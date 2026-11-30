@@ -162,7 +162,7 @@ function testSchedulerUnit(): void {
 
 // ------------------------------------------------------------ server + workers
 async function startServer(): Promise<Subprocess> {
-  const proc = spawn([BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", STATE_DIR, "--port", String(PORT), "--lease-ms", "5000", "--max-attempts", "3", "--affinity-hold-ms", "8000", "--affinity-ttl-ms", String(30 * 60_000)], {
+  const proc = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT), "--lease-ms", "5000", "--max-attempts", "3", "--affinity-hold-ms", "8000", "--affinity-ttl-ms", String(30 * 60_000)], {
     stdout: "pipe",
     stderr: "pipe",
     env: { ...process.env },

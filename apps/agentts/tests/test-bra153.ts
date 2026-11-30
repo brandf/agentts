@@ -28,13 +28,21 @@
  *      done, and a parent suspended at a fork (not a gate) 400.
  *   F. driveQueue lock refusal: a CLI drive in progress makes the
  *      direct call answer 409, and the run completes exactly once.
+ *   G. (defect 17) registry race: a fresh Host in the suspend window
+ *      (journal trap event ingested, registry entry not yet saved)
+ *      does NOT park the run as left-running — a plain "trap" or
+ *      "fork" event with no registry entry is the window, not
+ *      registry loss; a dispatch event (trap-dispatch /
+ *      trap-dispatched / trap-result / trap-error) with no registry
+ *      entry still is. Synthetic window state (deterministic) + a
+ *      live first-slice probe (the window caught by 1ms polling).
  *
  * MEASUREMENT (brief step 1, settled here before any test was
  * added): branch-exercise count over the six handlers' decision
  * points — option (b) in the brief, not (a) `bun test --coverage`.
  * (a) does not apply: these tests are standalone scripts run by
  * run.sh, not `bun test` files, so there is no coverage harness to
- * scope; and file-level coverage of the 2,100-line worker-server.ts
+ * scope; and file-level coverage of the 2,100-line agentts-worker.ts
  * would drown the six handlers' signal in noise (the handlers are
  * ~200 lines of the file — a percentage on the file says nothing
  * about whether their branches are exercised). (b) is exact and
@@ -81,7 +89,7 @@
  * No production change was needed: WorkerServer is already exported
  * and importable as-is; the six methods are private and are called
  * through a cast in this test, so the diff is the test + inventory
- * + run.sh + CHANGELOG only. No export was added to worker-server.ts.
+ * + run.sh + CHANGELOG only. No export was added to agentts-worker.ts.
  *
  *   DURABLETS_HOST=<built C host> bun tests/test-bra153.ts
  *   (run.sh builds the host and sets DURABLETS_HOST; the test also
@@ -98,8 +106,9 @@ import * as path from "node:path";
 import * as os from "node:os";
 import { spawn, type Subprocess } from "bun";
 import { spawnSync } from "node:child_process";
-import { WorkerServer, serverConfigFromArgs } from "../src/worker-server";
-import { Host } from "../src/host";
+import { WorkerServer, serverConfigFromArgs } from "../src/agentts-worker";
+import { Host, HostRefusalError } from "../src/host";
+import { ledgerFile } from "../src/run-ledger";
 import { MockAdapter } from "../plugins/mock/src/mock-adapter";
 
 const DIR = path.dirname(new URL(import.meta.url).pathname);
@@ -540,7 +549,7 @@ async function sectionF(): Promise<void> {
   );
   check(markerLines(marker) === 1, `F DONE OK: marker has 1 line — the exec ran once, not twice`);
   const quiescent = await h.driveQueue();
-  // `failed` is "any queue entry failed" (worker-server.ts), and
+  // `failed` is "any queue entry failed" (agentts-worker.ts), and
   // section C's throwing run is still failed — so a quiescent drive
   // still reports failed true. The drive itself is healthy: 200.
   check(
@@ -550,6 +559,343 @@ async function sectionF(): Promise<void> {
   );
 }
 
+// --- Section G (defect 17): the registry race -------------------------
+//
+// The state a fresh process sees in the suspend window: a "running"
+// queue entry, a journal with the suspension events, and NO registry
+// entry file (runs/<run>.json does not exist). The journal event
+// lands ~80ms before the registry entry is saved (ingestLog journals
+// it when the slice exits; saveRunEntry runs after storeBlob), so a
+// driver death in that window used to leave the healthy run parked
+// as left-running. The classifier now narrows to dispatch events
+// only (host.ts classifyStrandedEntry): a plain "trap" or "fork"
+// event with no registry entry is the window, not registry loss.
+//
+// Synthetic window state is deterministic (no C host, no race to
+// catch); the live probe (G7) catches the real window by 1ms
+// polling and classifies in it. Section E's wait-for-both handling
+// is untouched (it is correct test handling and stays).
+
+function buildWindowState(dir: string, runId: string, events: any[]): string {
+  const stateDir = path.join(dir, runId);
+  fs.mkdirSync(path.join(stateDir, "journals"), { recursive: true });
+  fs.writeFileSync(
+    path.join(stateDir, "queue.json"),
+    JSON.stringify([{ runId, workflowPath: CHILD_SLEEP_WF, adapter: "mock", status: "running" }], null, 2),
+  );
+  fs.writeFileSync(
+    path.join(stateDir, "journals", `${runId}.journal`),
+    events.map((e) => JSON.stringify({ runId, ...e })).join("\n") + "\n",
+  );
+  return stateDir;
+}
+
+function repairVerdict(stateDir: string, runId: string): string {
+  const host = new Host({ stateDir });
+  const report = host.repairQueue();
+  const action = report.actions.find((a: any) => a.runId === runId);
+  return action ? (action as any).to : "missing";
+}
+
+async function sectionG(): Promise<void> {
+  console.log("\n=== G. registry race (defect 17) ===");
+  const gDir = path.join(WORKDIR, "bra153-race");
+  fs.mkdirSync(gDir, { recursive: true });
+  const started = { event: "lifecycle", lifecycle: "started" };
+  const suspendedEv = { event: "lifecycle", lifecycle: "suspended" };
+  const trapEv = { event: "trap", trapId: "x/trap-0", type: "sleep", ordinal: 0, arg: { ms: 2000 } };
+
+  // G1: plain trap + no registry -> queued (the window, not loss).
+  // The repair also flips the queue entry to "queued".
+  const g1Dir = buildWindowState(gDir, "bra153-race-trap", [started, trapEv, suspendedEv]);
+  const g1 = repairVerdict(g1Dir, "bra153-race-trap");
+  check(g1 === "queued", `G RACE OK: plain trap + no registry -> queued, not left-running (got ${g1})`);
+  const g1q = JSON.parse(fs.readFileSync(path.join(g1Dir, "queue.json"), "utf8"));
+  check(
+    g1q.find((e: any) => e.runId === "bra153-race-trap")?.status === "queued",
+    `G RACE OK: the repair re-queued the run (queue status ${g1q.find((e: any) => e.runId === "bra153-race-trap")?.status})`,
+  );
+
+  // G2: fork + no registry -> queued (the children were never
+  // spawned — spawning requires the parent's registry entry).
+  const g2Dir = buildWindowState(gDir, "bra153-race-fork", [started, { event: "fork", forkId: "x/fork-0" }, suspendedEv]);
+  const g2 = repairVerdict(g2Dir, "bra153-race-fork");
+  check(g2 === "queued", `G RACE OK: fork + no registry -> queued, not left-running (got ${g2})`);
+
+  // G3–G6 (hostile): a dispatch event + no registry really is
+  // registry loss — the dispatch happened on a later drive, after
+  // the suspension completed and the entry was saved.
+  const g3Dir = buildWindowState(gDir, "bra153-race-dispatched", [
+    started, trapEv,
+    { event: "trap-dispatched", trapId: "x/trap-0", type: "sleep", ordinal: 0, result: { value: { sleptMs: 2000 } } },
+    suspendedEv,
+  ]);
+  const g3 = repairVerdict(g3Dir, "bra153-race-dispatched");
+  check(g3 === "left-running", `G RACE OK: trap-dispatched + no registry -> left-running (got ${g3})`);
+  const g4Dir = buildWindowState(gDir, "bra153-race-result", [
+    started, trapEv,
+    { event: "trap-result", trapId: "x/trap-0", type: "sleep", result: { sleptMs: 2000 } },
+    suspendedEv,
+  ]);
+  const g4 = repairVerdict(g4Dir, "bra153-race-result");
+  check(g4 === "left-running", `G RACE OK: trap-result + no registry -> left-running (got ${g4})`);
+  const g5Dir = buildWindowState(gDir, "bra153-race-error", [
+    started, trapEv,
+    { event: "trap-error", trapId: "x/trap-0", type: "sleep", error: "boom" },
+    suspendedEv,
+  ]);
+  const g5 = repairVerdict(g5Dir, "bra153-race-error");
+  check(g5 === "left-running", `G RACE OK: trap-error + no registry -> left-running (got ${g5})`);
+  const g6Dir = buildWindowState(gDir, "bra153-race-dispatch", [
+    started, trapEv,
+    { event: "trap-dispatch", trapId: "x/trap-0", type: "sleep", ordinal: 0 },
+    suspendedEv,
+  ]);
+  const g6 = repairVerdict(g6Dir, "bra153-race-dispatch");
+  check(g6 === "left-running", `G RACE OK: trap-dispatch + no registry -> left-running (got ${g6})`);
+
+  // G7 (live): catch the real first-slice window by 1ms polling and
+  // classify in it. The child drives the run; the test process only
+  // reads (a fresh Host per poll) and classifies through a cast —
+  // no driver lock is taken while the child holds it.
+  const liveRunId = "bra153-race-live";
+  const liveInput = path.join(WORKDIR, `${liveRunId}.input.json`);
+  fs.writeFileSync(liveInput, JSON.stringify({ ms: 2000 }));
+  submitCli(CHILD_SLEEP_WF, liveRunId, liveInput);
+  const liveChild = driveChild();
+  children.push(liveChild);
+  let caught: { verdict: string; regAtClassify: boolean } | null = null;
+  let missed = false;
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline && caught === null && !missed) {
+    const probe = new Host({ stateDir: STATE_DIR });
+    const events = probe.journal(liveRunId);
+    const hasTrap = events.some((e: any) => e.event === "trap");
+    if (hasTrap && !probe.registryHas(liveRunId)) {
+      // In the window: classify with THIS fresh Host (a consistent
+      // snapshot — the registry is loaded at construction, the
+      // journal lazily on first access).
+      const verdict = (probe as any).classifyStrandedEntry({
+        runId: liveRunId,
+        workflowPath: CHILD_SLEEP_WF,
+        adapter: "mock",
+        status: "running",
+      });
+      caught = { verdict: (verdict as any).to, regAtClassify: probe.registryHas(liveRunId) };
+    } else if (hasTrap && probe.registryHas(liveRunId)) {
+      // The window closed before the poll caught it — fail loudly
+      // rather than spinning on a window that will never reopen.
+      missed = true;
+    } else {
+      await sleep(1);
+    }
+  }
+  check(caught !== null && !missed, `G LIVE OK: the first-slice window was caught (trap present, registry absent)${missed ? " — window missed" : ""}`);
+  if (caught) {
+    check(caught.regAtClassify === false, `G LIVE OK: registry still absent at classify time`);
+    check(
+      caught.verdict === "queued",
+      `G LIVE OK: fresh Host in the window does not park the run (verdict ${caught.verdict}, expected queued)`,
+    );
+  }
+  await liveChild.exited;
+  check(
+    queueStatus(liveRunId) === "done",
+    `G LIVE OK: the live run completed after the window (got ${queueStatus(liveRunId) ?? "missing"})`,
+  );
+}
+async function sectionGResubmit(): Promise<void> {
+  console.log("\n=== G. same-runId re-submit after completion (defect 20) ===");
+  // N1 (defect 25 fix round): collect the Host's in-process events
+  // so G9d can assert the "workflow-completed" notification fires
+  // for the re-queued run. Without onEvent, notifyEvent POSTs to a
+  // worker server that is not running in this test (best-effort,
+  // swallowed) — the callback is the only observable channel here.
+  const events: Array<{ type: string; runId?: string }> = [];
+  const host = new Host({
+    stateDir: STATE_DIR,
+    onEvent: (type, detail) => {
+      events.push({ type, runId: detail.runId });
+    },
+  });
+  const entriesFor = (runId: string): any[] => readQueue().filter((e) => e.runId === runId);
+  // G1: a run driven to done.
+  host.submit(path.join(ROOT, "bench", "workflows", "bench-trivial.ts"), { runId: "bra153-d20-done", input: { n: 100 } });
+  await host.runQueue();
+  check(queueStatus("bra153-d20-done") === "done", `G DONE OK: trivial run driven to done (got ${queueStatus("bra153-d20-done") ?? "missing"})`);
+  // G2: re-submit the completed runId -> loud refusal naming the run.
+  let refusedDone: unknown = null;
+  try {
+    host.submit(path.join(ROOT, "bench", "workflows", "bench-trivial.ts"), { runId: "bra153-d20-done", input: { n: 100 } });
+  } catch (e) {
+    refusedDone = e;
+  }
+  check(
+    refusedDone instanceof HostRefusalError &&
+      (refusedDone as Error).message.includes("bra153-d20-done") &&
+      (refusedDone as Error).message.includes("already done"),
+    `G REFUSE OK: re-submit after done refused loudly (HostRefusalError, names the run + "already done") (got ${refusedDone instanceof Error ? refusedDone.constructor.name + ": " + refusedDone.message.slice(0, 120) : String(refusedDone)})`,
+  );
+  // G3: no queued entry was created — the queue still holds exactly
+  // the one done entry, so nothing can be mistaken for a re-drive.
+  check(
+    entriesFor("bra153-d20-done").length === 1 && entriesFor("bra153-d20-done")[0]?.status === "done",
+    `G QUEUE OK: queue still holds exactly one entry for the runId, done (got ${JSON.stringify(entriesFor("bra153-d20-done").map((e) => e.status))})`,
+  );
+  // G4: re-submit a FAILED runId (bra153-fail, from section C) -> the
+  // same loud refusal, naming "already failed".
+  let refusedFailed: unknown = null;
+  try {
+    host.submit(THROW_WF, { runId: "bra153-fail" });
+  } catch (e) {
+    refusedFailed = e;
+  }
+  check(
+    refusedFailed instanceof HostRefusalError &&
+      (refusedFailed as Error).message.includes("bra153-fail") &&
+      (refusedFailed as Error).message.includes("already failed"),
+    `G REFUSE OK: re-submit after failed refused loudly (got ${refusedFailed instanceof Error ? refusedFailed.constructor.name + ": " + refusedFailed.message.slice(0, 120) : String(refusedFailed)})`,
+  );
+  // G5: the existing guard is preserved — a re-submit while queued
+  // is still refused with the old "already queued/running/held"
+  // error (plain Error, unchanged message).
+  host.submit(path.join(ROOT, "bench", "workflows", "bench-trivial.ts"), { runId: "bra153-d20-queued", input: { n: 100 } });
+  let refusedQueued: unknown = null;
+  try {
+    host.submit(path.join(ROOT, "bench", "workflows", "bench-trivial.ts"), { runId: "bra153-d20-queued", input: { n: 100 } });
+  } catch (e) {
+    refusedQueued = e;
+  }
+  check(
+    refusedQueued instanceof Error &&
+      !(refusedQueued instanceof HostRefusalError) &&
+      (refusedQueued as Error).message.includes("already queued/running/held"),
+    `G GUARD OK: re-submit while queued still refused with the existing error (got ${refusedQueued instanceof Error ? refusedQueued.constructor.name + ": " + refusedQueued.message.slice(0, 120) : String(refusedQueued)})`,
+  );
+  await host.runQueue();
+  check(queueStatus("bra153-d20-queued") === "done", `G DRIVE OK: the queued run driven to done (got ${queueStatus("bra153-d20-queued") ?? "missing"})`);
+  // G6: the cancelled boundary is preserved — a cancelled runId may
+  // still be re-submitted (cancelWorkflowRun's documented contract).
+  // NOTE: only the submit is asserted here; the dispatch is
+  // asserted in G9 below. Defect 25 fixed it: the entry for a
+  // runId is now its most recent one (latestQueueEntry), so the
+  // drive flip lands on the re-queued entry, not the cancelled one.
+  host.submit(path.join(ROOT, "bench", "workflows", "bench-trivial.ts"), { runId: "bra153-d20-cancel", input: { n: 100 } });
+  host.cancelWorkflowRun("bra153-d20-cancel", { reason: "defect-20 probe" });
+  check(queueStatus("bra153-d20-cancel") === "cancelled", `G CANCEL OK: run cancelled (got ${queueStatus("bra153-d20-cancel") ?? "missing"})`);
+  let cancelResubmitThrew: unknown = null;
+  try {
+    host.submit(path.join(ROOT, "bench", "workflows", "bench-trivial.ts"), { runId: "bra153-d20-cancel", input: { n: 100 } });
+  } catch (e) {
+    cancelResubmitThrew = e;
+  }
+  check(
+    cancelResubmitThrew === null &&
+      entriesFor("bra153-d20-cancel").length === 2 &&
+      entriesFor("bra153-d20-cancel").map((e) => e.status).join(",") === "cancelled,queued",
+    `G CANCEL OK: re-submit after cancel still succeeds, queue holds cancelled + queued (got threw=${cancelResubmitThrew instanceof Error ? cancelResubmitThrew.message.slice(0, 80) : String(cancelResubmitThrew)}, entries=${JSON.stringify(entriesFor("bra153-d20-cancel").map((e) => e.status))})`,
+  );
+  // G9: defect 25 — the re-queued cancelled entry dispatches.
+  // The drive flip now finds the most recent entry (the queued
+  // re-submit), not the cancelled one kept first.
+  await host.runQueue();
+  check(
+    entriesFor("bra153-d20-cancel").map((e) => e.status).join(",") === "cancelled,done",
+    `G DRIVE OK: the re-queued cancelled entry dispatched, queue holds cancelled + done (got ${JSON.stringify(entriesFor("bra153-d20-cancel").map((e) => e.status))})`,
+  );
+  const resCancel = host.result("bra153-d20-cancel");
+  check(
+    resCancel.status === "done" && (resCancel as any).output?.n === 4950,
+    `G RESULT OK: result() returns the re-queued run's own report (done, n 4950), not the cancelled entry's (got ${resCancel.status}, n ${(resCancel as any).output?.n})`,
+  );
+  // G9c (defect 25 fix round, N1): the re-queued run's completion
+  // leaves a ledger record. Before the fix, the liveStatus read
+  // found the cancelled entry, so terminalStatus was "cancelled"
+  // and no record was written. The ledger is append-only JSONL
+  // under the state dir; the record for this runId must carry
+  // status "done".
+  const ledgerPath = ledgerFile(STATE_DIR);
+  const ledgerLines = fs.existsSync(ledgerPath) ? fs.readFileSync(ledgerPath, "utf8").trim().split("\n").filter(Boolean) : [];
+  const ledgerRec = ledgerLines
+    .map((l) => {
+      try {
+        return JSON.parse(l);
+      } catch {
+        return null;
+      }
+    })
+    .find((r) => r?.runId === "bra153-d20-cancel");
+  check(
+    ledgerRec?.status === "done",
+    `G LEDGER OK: the re-queued run's completion leaves a ledger record (done) (got ${ledgerRec ? JSON.stringify({ status: ledgerRec.status }) : "no record"})`,
+  );
+  // G9d (defect 25 fix round, N1): the "workflow-completed"
+  // notification fires for the re-queued run. Same branch as the
+  // ledger record (terminalStatus === "done"), observed here via
+  // the Host's in-process onEvent sink.
+  check(
+    events.some((e) => e.type === "workflow-completed" && e.runId === "bra153-d20-cancel"),
+    `G NOTIFY OK: the "workflow-completed" notification fired for the re-queued run (got ${JSON.stringify(events.filter((e) => e.runId === "bra153-d20-cancel").map((e) => e.type))})`,
+  );
+  // G10: defect 25 — cancelling a re-queued runId cancels the
+  // live entry. cancelWorkflowRun's lookup now finds the most
+  // recent entry, so the second cancel does not throw "already
+  // cancelled" on the old entry.
+  host.submit(path.join(ROOT, "bench", "workflows", "bench-trivial.ts"), { runId: "bra153-d25-recancel", input: { n: 100 } });
+  host.cancelWorkflowRun("bra153-d25-recancel", { reason: "defect-25 G10 first cancel" });
+  host.submit(path.join(ROOT, "bench", "workflows", "bench-trivial.ts"), { runId: "bra153-d25-recancel", input: { n: 100 } });
+  let recancelThrew: unknown = null;
+  try {
+    host.cancelWorkflowRun("bra153-d25-recancel", { reason: "defect-25 G10 second cancel" });
+  } catch (e) {
+    recancelThrew = e;
+  }
+  check(
+    recancelThrew === null &&
+      entriesFor("bra153-d25-recancel").map((e) => e.status).join(",") === "cancelled,cancelled",
+    `G CANCEL OK: cancelling a re-queued runId cancels the live entry, queue holds cancelled + cancelled (got threw=${recancelThrew instanceof Error ? recancelThrew.message.slice(0, 80) : String(recancelThrew)}, entries=${JSON.stringify(entriesFor("bra153-d25-recancel").map((e) => e.status))})`,
+  );
+  // G11 (defect 25 fix round, B1): a re-queued entry that hits a
+  // gate is re-queued by deliverGate and driven to done. The
+  // [cancelled, held] pair IS reachable (drive a re-queued entry
+  // to a gate), so deliverGate must resolve the most recent entry
+  // (latestQueueEntry), not the first (the cancelled one) — first-
+  // match left the held entry stuck held forever after the answer.
+  const gateRunId = "bra153-d25-gate";
+  const gateHost = new Host({ stateDir: STATE_DIR, adapter: new MockAdapter({ gates: "hold" }) });
+  gateHost.submit(path.join(ROOT, "tests", "workflows", "workflow-gate-hold.ts"), { runId: gateRunId });
+  gateHost.cancelWorkflowRun(gateRunId, { reason: "defect-25 G11 cancel" });
+  gateHost.submit(path.join(ROOT, "tests", "workflows", "workflow-gate-hold.ts"), { runId: gateRunId });
+  await gateHost.runQueue();
+  check(
+    entriesFor(gateRunId).map((e) => e.status).join(",") === "cancelled,held",
+    `G GATE OK: the re-queued entry hit a gate, queue holds cancelled + held (got ${JSON.stringify(entriesFor(gateRunId).map((e) => e.status))})`,
+  );
+  gateHost.deliverGate(gateRunId, { answer: "yes" });
+  check(
+    entriesFor(gateRunId).map((e) => e.status).join(",") === "cancelled,queued",
+    `G GATE OK: deliverGate re-queued the held entry, queue holds cancelled + queued (got ${JSON.stringify(entriesFor(gateRunId).map((e) => e.status))})`,
+  );
+  await gateHost.runQueue();
+  check(
+    entriesFor(gateRunId).map((e) => e.status).join(",") === "cancelled,done",
+    `G GATE OK: the re-queued entry completed after the gate answer, queue holds cancelled + done (got ${JSON.stringify(entriesFor(gateRunId).map((e) => e.status))})`,
+  );
+  // G7: result() after the refused re-submit returns the completed
+  // run's OWN report — the refusal, not a stale read, is what the
+  // driver sees for the re-drive.
+  const res = host.result("bra153-d20-done");
+  check(
+    res.status === "done" && (res as any).output?.n === 4950 && entriesFor("bra153-d20-done").length === 1,
+    `G RESULT OK: result() still returns the completed run's own report (done, n 4950, one entry) (got ${res.status}, n ${(res as any).output?.n})`,
+  );
+  // G8: a distinct runId still submits and drives fine — the normal
+  // path is untouched.
+  host.submit(path.join(ROOT, "bench", "workflows", "bench-trivial.ts"), { runId: "bra153-d20-fresh", input: { n: 100 } });
+  await host.runQueue();
+  check(queueStatus("bra153-d20-fresh") === "done", `G FRESH OK: a distinct runId submits and drives to done (got ${queueStatus("bra153-d20-fresh") ?? "missing"})`);
+}
+
 try {
   await sectionA();
   await sectionB();
@@ -557,7 +903,8 @@ try {
   await sectionD();
   await sectionE();
   await sectionF();
-} finally {
+  await sectionG();
+  await sectionGResubmit();} finally {
   for (const c of children) {
     try {
       c.kill(9);
@@ -569,4 +916,4 @@ if (FAILURES.length) {
   console.log(`\nFAIL bra153 direct-handler suite (${FAILURES.length} failure(s))`);
   process.exit(1);
 }
-console.log("\nPASS bra153 direct-handler suite (queueList/deliveries, empty + failed + locked + 500 drives, workers-config, deliverResult validation + done/failed/idempotent, escalate validation + host throw, deliverGate validation + held + fork-suspended 400)");
+console.log("\nPASS bra153 direct-handler suite (queueList/deliveries, empty + failed + locked + 500 drives, workers-config, deliverResult validation + done/failed/idempotent, escalate validation + host throw, deliverGate validation + held + fork-suspended 400, defect-17 registry race: plain trap/fork in the window queued, dispatch events left-running, live window caught, same-runId re-submit refusal after done/failed + cancelled re-submit still allowed (defect 20), defect-25 re-queued cancelled entry dispatches + result() returns the new report + re-cancel cancels the live entry + ledger record + notification for the re-queued run (G9c/G9d) + re-queued entry held at a gate re-queued by deliverGate + driven to done (G11))");

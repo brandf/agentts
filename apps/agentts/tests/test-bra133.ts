@@ -116,7 +116,7 @@ async function http(method: "GET" | "POST", p: string, body?: unknown): Promise<
 
 let server: Subprocess | null = null;
 async function startServer(): Promise<void> {
-  server = spawn([BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
+  server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
     stdout: "ignore",
     stderr: "ignore",
     env: { ...process.env },
@@ -236,11 +236,11 @@ async function main(): Promise<void> {
       delLegit.status === 400 && typeof delLegit.body?.error === "string" && !delLegit.body.error.includes("no run"),
       `D SHARED OK: deliver-result for the legit (non-terminal) run is 400, not 404 (got ${delLegit.status}, ${JSON.stringify(delLegit.body).slice(0, 160)})`,
     );
-    const serverSrc = fs.readFileSync(path.join(ROOT, "src", "worker-server.ts"), "utf8");
+    const serverSrc = fs.readFileSync(path.join(ROOT, "src", "agentts-worker.ts"), "utf8");
     const queueCond = (serverSrc.match(/host\.readQueue\(\)\.some\(\(e\) => e\.runId === runId\)/g) ?? []).length;
     check(
       queueCond === 1,
-      `D SHARED OK: the queue-entry condition appears exactly once in worker-server.ts (inside runExists; got ${queueCond})`,
+      `D SHARED OK: the queue-entry condition appears exactly once in agentts-worker.ts (inside runExists; got ${queueCond})`,
     );
     const callSites = (serverSrc.match(/this\.runExists\(/g) ?? []).length;
     check(

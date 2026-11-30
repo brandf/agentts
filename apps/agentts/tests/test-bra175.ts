@@ -143,7 +143,7 @@ async function main(): Promise<number> {
     JSON.stringify({ "bra73-slow": path.join(ROOT, "tests", "fixtures", "slow-worker.ts") }, null, 2),
   );
   const server = spawn(
-    [BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", STATE_DIR, "--port", String(PORT), "--lease-ms", "5000", "--max-attempts", "3"],
+    [BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT), "--lease-ms", "5000", "--max-attempts", "3"],
     { stdout: "pipe", stderr: "pipe", env: { ...process.env } },
   );
   const workerProcs: Subprocess[] = [];

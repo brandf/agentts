@@ -151,7 +151,7 @@ function track(runId: string): string[] {
 
 let server: Subprocess | null = null;
 async function startServer(): Promise<void> {
-  server = spawn([BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
+  server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
     stdout: "ignore",
     stderr: "ignore",
     env: { ...process.env },
@@ -940,9 +940,12 @@ async function main(): Promise<number> {
       // pending_qa entry is handled explicitly as awaiting Quality (not
       // skipped, not landed, not stalled); a second entry with a
       // genuinely unknown status is skipped-with-reason and named.
-      // The live file itself is never driven as test input — the
-      // copy is made first, and the case asserts only the pending /
-      // skip naming, never the live file's totals (they move).
+      // Defect 10: a third entry with NO title property at all
+      // (order 19's shape, Nov 23) is skipped-with-reason the same
+      // way, never a refusal. The live file itself is never driven
+      // as test input — the copy is made first, and the case asserts
+      // only the pending / skip naming, never the live file's totals
+      // (they move).
       const liveQueuePath = path.join(os.homedir(), "workspace", "goals", "agentts-r2-milestone", "hidden_files", "land-queue.json");
       const liveQueue = JSON.parse(fs.readFileSync(liveQueuePath, "utf8")) as { items: any[] };
       let pendingQaIssue = (liveQueue.items.find((it) => it.status === "pending_qa") as any)?.issue as string | undefined;
@@ -965,6 +968,7 @@ async function main(): Promise<number> {
         else liveQueue.items.push({ issue: pendingQaIssue, title: "Synthetic pending_qa (the live entry landed)", status: "pending_qa", copy: path.join(f.dir, "copies", "BRA-303"), ready_at: "2026-11-22T11:17:44Z" });
       }
       liveQueue.items.push({ issue: "BRA-999", title: "Unknown status", status: "flying", copy: path.join(f.dir, "copies", "BRA-303"), ready_at: "2026-11-22T11:00:00Z" });
+      liveQueue.items.push({ issue: "BRA-998", status: "ready", copy: path.join(f.dir, "copies", "BRA-303"), ready_at: "2026-11-22T11:00:00Z" });
       fs.writeFileSync(f.queuePath, JSON.stringify(liveQueue, null, 2) + "\n");
       const fOut = driveReport("tp-f", caseInput(f));
       if (fOut) {
@@ -974,8 +978,11 @@ async function main(): Promise<number> {
         check(fFile !== null && !(fFile.stalled as any[]).some((s: any) => s.issue === pendingQaIssue), `D-247f OK: the pending_qa entry is not stalled (got ${JSON.stringify(fFile?.stalled)})`);
         check(fFile !== null && !(fFile.items as any[]).some((i: any) => i.issue === "BRA-999"), "D-247f OK: the skipped entry has no item line");
         check(fFile !== null && Array.isArray(fFile.missing) && (fFile.missing as any[]).some((m: any) => m.source === "queue:BRA-999" && m.reason.includes("unknown status")), `D-247f OK: the skipped entry rides the missing sources (got ${JSON.stringify(fFile?.missing)})`);
+        check(fFile !== null && !(fFile.items as any[]).some((i: any) => i.issue === "BRA-998"), "D-247f OK: the skipped title-less entry has no item line");
+        check(fFile !== null && Array.isArray(fFile.missing) && (fFile.missing as any[]).some((m: any) => m.source === "queue:BRA-998" && m.reason.includes("no title")), `D-247f OK: the title-less entry rides the missing sources with its reason (got ${JSON.stringify(fFile?.missing)})`);
         check(Array.isArray(fOut.notes) && (fOut.notes as string[]).some((n) => n.includes("awaiting Quality") && n.includes(pendingQaIssue as string)), `D-247f OK: the report names ${pendingQaIssue} as awaiting Quality (got ${JSON.stringify(fOut.notes)})`);
-        check(Array.isArray(fOut.notes) && (fOut.notes as string[]).some((n) => n.includes("skipped 1 queue entry") && n.includes("BRA-999")), `D-247f OK: the report names the skipped entry (got ${JSON.stringify(fOut.notes)})`);
+        check(Array.isArray(fOut.notes) && (fOut.notes as string[]).some((n) => n.includes("skipped 2 queue entries") && n.includes("BRA-999")), `D-247f OK: the report names the skipped entry (got ${JSON.stringify(fOut.notes)})`);
+        check(Array.isArray(fOut.notes) && (fOut.notes as string[]).some((n) => n.includes("BRA-998") && n.includes("no title")), `D-247f OK: the report names the title-less entry with its reason (got ${JSON.stringify(fOut.notes)})`);
       }
     }
 

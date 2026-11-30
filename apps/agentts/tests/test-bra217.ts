@@ -113,7 +113,7 @@ function cli(args: string[]): { rc: number; out: string; err: string } {
 
 let server: Subprocess | null = null;
 async function startServer(): Promise<void> {
-  server = spawn([BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
+  server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
     stdout: "ignore",
     stderr: "ignore",
     env: { ...process.env },
@@ -270,8 +270,8 @@ async function main(): Promise<number> {
         `SCRIPT OK: suiteRunScript runs run.sh with the resume dir (got ${JSON.stringify(s.slice(0, 120))})`);
       check(s.includes("> '/w/run-sh.out' 2>&1"),
         `SCRIPT OK: suiteRunScript redirects run.sh stdout to a file (got ${JSON.stringify(s.slice(0, 200))})`);
-      check(s.includes("grep -E '^PASS tier") && s.includes("tail -1"),
-        `SCRIPT OK: suiteRunScript returns only the PASS line (got ${JSON.stringify(s.slice(0, 300))})`);
+      check(s.includes("grep -E '^(PASS|STOPPED) tier") && s.includes("tail -1"),
+        `SCRIPT OK: suiteRunScript returns only the PASS line (or the STOPPED line on a two-phase stop) (got ${JSON.stringify(s.slice(0, 300))})`);
       check(s.includes("exit $rc"),
         `SCRIPT OK: suiteRunScript keeps run.sh's exit code`);
       check(s.includes("DQUICKTS='/dq'") && s.includes("TMPDIR='/w/tmp'"),

@@ -5,675 +5,981 @@
    "slug": "ref",
    "tier": 2,
    "estSeconds": 10,
-   "label": "reference suite (core plugin/driver.ts)"
+   "label": "reference suite (core plugin/driver.ts)",
+   "area": "core-plugin",
+   "alwaysRun": false
   },
   {
    "slug": "mock",
    "tier": 1,
    "estSeconds": 65,
-   "label": "mock suite"
+   "label": "mock suite",
+   "area": "core-plugin",
+   "alwaysRun": false
   },
   {
    "slug": "host",
    "tier": 2,
    "estSeconds": null,
-   "label": "host suite"
+   "label": "host suite",
+   "area": "core-plugin",
+   "alwaysRun": false
   },
   {
    "slug": "improve",
    "tier": 2,
    "estSeconds": 30,
-   "label": "improve-loop tests"
+   "label": "improve-loop tests",
+   "area": "core-cli",
+   "alwaysRun": false
   },
   {
    "slug": "profiler",
    "tier": 1,
    "estSeconds": 3,
-   "label": "profiler tests (BRA-30)"
+   "label": "profiler tests (BRA-30)",
+   "area": "core-plugin",
+   "alwaysRun": true
   },
   {
    "slug": "checker",
    "tier": 1,
    "estSeconds": 56,
-   "label": "checker tests (BRA-29)"
+   "label": "checker tests (BRA-29)",
+   "area": "core-checker",
+   "alwaysRun": false
   },
   {
    "slug": "layering",
    "tier": 1,
    "estSeconds": 3,
-   "label": "layering import lint (BRA-68)"
+   "label": "layering import lint (BRA-68)",
+   "area": "core-lint",
+   "alwaysRun": true
   },
   {
    "slug": "swap",
    "tier": 2,
    "estSeconds": null,
-   "label": "swap test (reference vs mock vs host)"
+   "label": "swap test (reference vs mock vs host)",
+   "area": "core-plugin",
+   "alwaysRun": false
   },
   {
    "slug": "workerpool",
    "tier": 2,
    "estSeconds": null,
-   "label": "worker pool suite (BRA-48)"
+   "label": "worker pool suite (BRA-48)",
+   "area": "workers",
+   "alwaysRun": false
   },
   {
    "slug": "scheduling",
    "tier": 2,
    "estSeconds": null,
-   "label": "scheduling suite (BRA-49)"
+   "label": "scheduling suite (BRA-49)",
+   "area": "scheduler",
+   "alwaysRun": false
   },
   {
    "slug": "tick",
    "tier": 2,
    "estSeconds": null,
-   "label": "tick driver suite (BRA-65/66)"
+   "label": "tick driver suite (BRA-65/66)",
+   "area": "dispatch",
+   "alwaysRun": false
   },
   {
    "slug": "bra61",
    "tier": 2,
    "estSeconds": null,
-   "label": "stuck-worker suite (BRA-61)"
+   "label": "stuck-worker suite (BRA-61)",
+   "area": "dispatch",
+   "alwaysRun": false
   },
   {
    "slug": "bra75",
    "tier": 2,
    "estSeconds": null,
-   "label": "crash-recovery suite (BRA-75)"
+   "label": "crash-recovery suite (BRA-75)",
+   "area": "core-plugin",
+   "alwaysRun": false
   },
   {
    "slug": "bra72",
    "tier": 2,
    "estSeconds": null,
-   "label": "queue/driver integrity suite (BRA-72)"
+   "label": "queue/driver integrity suite (BRA-72)",
+   "area": "dispatch",
+   "alwaysRun": false
   },
   {
    "slug": "bra77",
    "tier": 2,
    "estSeconds": null,
-   "label": "corrupt-state resilience suite (BRA-77)"
+   "label": "corrupt-state resilience suite (BRA-77)",
+   "area": "core-plugin",
+   "alwaysRun": false
   },
   {
    "slug": "bra71",
    "tier": 2,
    "estSeconds": null,
-   "label": "run-integrity suite (BRA-71)"
+   "label": "run-integrity suite (BRA-71)",
+   "area": "core-snapshot",
+   "alwaysRun": false
   },
   {
    "slug": "bra74",
    "tier": 2,
    "estSeconds": null,
-   "label": "crash-resume suite (BRA-74)"
+   "label": "crash-resume suite (BRA-74)",
+   "area": "core-snapshot",
+   "alwaysRun": false
   },
   {
    "slug": "bra76",
    "tier": 2,
    "estSeconds": null,
-   "label": "smaller-robustness-gaps suite (BRA-76)"
+   "label": "smaller-robustness-gaps suite (BRA-76)",
+   "area": "core-snapshot",
+   "alwaysRun": false
   },
   {
    "slug": "bra67",
    "tier": 2,
    "estSeconds": null,
-   "label": "fault-injection coverage suite (BRA-67)"
+   "label": "fault-injection coverage suite (BRA-67)",
+   "area": "server-restart",
+   "alwaysRun": false
   },
   {
    "slug": "bra73",
    "tier": 2,
    "estSeconds": null,
-   "label": "journal-schema suite (BRA-73)"
+   "label": "journal-schema suite (BRA-73)",
+   "area": "core-plugin",
+   "alwaysRun": false
   },
   {
    "slug": "bra47",
    "tier": 2,
    "estSeconds": null,
-   "label": "decision-cascade suite (BRA-47)"
+   "label": "decision-cascade suite (BRA-47)",
+   "area": "dispatch",
+   "alwaysRun": false
   },
   {
    "slug": "bra52",
    "tier": 2,
    "estSeconds": 84,
-   "label": "workflow-library manifest suite (BRA-52)"
+   "label": "workflow-library manifest suite (BRA-52)",
+   "area": "suite",
+   "alwaysRun": false
   },
   {
    "slug": "bra82",
    "tier": 2,
    "estSeconds": null,
-   "label": "enqueue-race suite (BRA-82)"
+   "label": "enqueue-race suite (BRA-82)",
+   "area": "dispatch",
+   "alwaysRun": false
   },
   {
    "slug": "bra83",
    "tier": 2,
    "estSeconds": null,
-   "label": "atomic C snapshot writes suite (BRA-83)"
+   "label": "atomic C snapshot writes suite (BRA-83)",
+   "area": "core-snapshot",
+   "alwaysRun": false
   },
   {
    "slug": "bra84",
    "tier": 2,
    "estSeconds": null,
-   "label": "torn run-entry recovery suite (BRA-84)"
+   "label": "torn run-entry recovery suite (BRA-84)",
+   "area": "core-snapshot",
+   "alwaysRun": false
   },
   {
    "slug": "bra85",
    "tier": 2,
    "estSeconds": null,
-   "label": "state-dir relocation suite (BRA-85)"
+   "label": "state-dir relocation suite (BRA-85)",
+   "area": "core-snapshot",
+   "alwaysRun": false
   },
   {
    "slug": "bra88",
    "tier": 1,
    "estSeconds": 13,
-   "label": "verbatim-copy drift suite (BRA-88)"
+   "label": "verbatim-copy drift suite (BRA-88)",
+   "area": "core-lint",
+   "alwaysRun": false
   },
   {
    "slug": "bra89",
    "tier": 2,
    "estSeconds": 58,
-   "label": "trap-code pin suite (BRA-89)"
+   "label": "trap-code pin suite (BRA-89)",
+   "area": "core-trap",
+   "alwaysRun": false
   },
   {
    "slug": "bra101",
    "tier": 1,
    "estSeconds": 0,
-   "label": "HOLD-identity suite (BRA-101)"
+   "label": "HOLD-identity suite (BRA-101)",
+   "area": "core-plugin",
+   "alwaysRun": true
   },
   {
    "slug": "bra103",
    "tier": 1,
    "estSeconds": 1,
-   "label": "durablets-dir suite (BRA-103)"
+   "label": "durablets-dir suite (BRA-103)",
+   "area": "core-plugin",
+   "alwaysRun": true
   },
   {
    "slug": "bra106",
    "tier": 2,
    "estSeconds": null,
-   "label": "generic-specialization suite (BRA-106)"
+   "label": "generic-specialization suite (BRA-106)",
+   "area": "core-plugin",
+   "alwaysRun": false
   },
   {
    "slug": "bra112",
    "tier": 1,
    "estSeconds": 26,
-   "label": "stdin one-shot suite (BRA-112)"
+   "label": "stdin one-shot suite (BRA-112)",
+   "area": "core-gate",
+   "alwaysRun": false
   },
   {
    "slug": "bra90",
    "tier": 2,
    "estSeconds": null,
-   "label": "incremental snapshots suite (BRA-90)"
+   "label": "incremental snapshots suite (BRA-90)",
+   "area": "core-snapshot",
+   "alwaysRun": false
   },
   {
    "slug": "bra105",
    "tier": 2,
    "estSeconds": 30,
-   "label": "run/call suite (BRA-105)"
+   "label": "run/call suite (BRA-105)",
+   "area": "core-direct",
+   "alwaysRun": false
   },
   {
    "slug": "bra109",
    "tier": 2,
    "estSeconds": 77,
-   "label": "presentations suite (BRA-109)"
+   "label": "presentations suite (BRA-109)",
+   "area": "core-cli",
+   "alwaysRun": false
   },
   {
    "slug": "bra116",
    "tier": 2,
    "estSeconds": 36,
-   "label": "driver endpoints suite (BRA-116)"
+   "label": "driver endpoints suite (BRA-116)",
+   "area": "dispatch",
+   "alwaysRun": false
   },
   {
    "slug": "bra117",
    "tier": 2,
    "estSeconds": 66,
-   "label": "plan-driven-work suite (BRA-117)"
+   "label": "plan-driven-work suite (BRA-117)",
+   "area": "core-cli",
+   "alwaysRun": false
   },
   {
    "slug": "bra110",
    "tier": 1,
    "estSeconds": 12,
-   "label": "production deliver proof suite (BRA-110)"
+   "label": "production deliver proof suite (BRA-110)",
+   "area": "core-gate",
+   "alwaysRun": false
   },
   {
    "slug": "bra111",
    "tier": 2,
    "estSeconds": 24,
-   "label": "briefing live cutover suite (BRA-111)"
+   "label": "briefing live cutover suite (BRA-111)",
+   "area": "briefing",
+   "alwaysRun": false
   },
   {
    "slug": "bra124",
    "tier": 2,
    "estSeconds": 1,
-   "label": "briefing judge suite (BRA-124)"
+   "label": "briefing judge suite (BRA-124)",
+   "area": "briefing",
+   "alwaysRun": false
   },
   {
    "slug": "bra124pool",
    "tier": 1,
    "estSeconds": 5,
-   "label": "briefing pooling-supplement suite (BRA-124 remaining)"
+   "label": "briefing pooling-supplement suite (BRA-124 remaining)",
+   "area": "briefing",
+   "alwaysRun": true
   },
   {
    "slug": "bra121",
    "tier": 1,
    "estSeconds": 5,
-   "label": "join-slice failure reporting suite (BRA-121)"
+   "label": "join-slice failure reporting suite (BRA-121)",
+   "area": "core-gate",
+   "alwaysRun": false
   },
   {
    "slug": "bra125",
    "tier": 1,
    "estSeconds": 5,
-   "label": "cancelled-run failure reporting suite (BRA-125)"
+   "label": "cancelled-run failure reporting suite (BRA-125)",
+   "area": "core-gate",
+   "alwaysRun": true
   },
   {
    "slug": "bra131",
    "tier": 1,
    "estSeconds": 7,
-   "label": "host-result failure derivation suite (BRA-131)"
+   "label": "host-result failure derivation suite (BRA-131)",
+   "area": "core-gate",
+   "alwaysRun": false
   },
   {
    "slug": "bra94",
    "tier": 1,
    "estSeconds": 8,
-   "label": "driver-bundle cache suite (BRA-94)"
+   "label": "driver-bundle cache suite (BRA-94)",
+   "area": "core-adapter",
+   "alwaysRun": false
   },
   {
    "slug": "bra95",
    "tier": 2,
    "estSeconds": 25,
-   "label": "blob-recipe suite (BRA-95)"
+   "label": "blob-recipe suite (BRA-95)",
+   "area": "core-snapshot",
+   "alwaysRun": false
   },
   {
    "slug": "bra96",
    "tier": 1,
    "estSeconds": 3,
-   "label": "notifyEvent suite (BRA-96)"
+   "label": "notifyEvent suite (BRA-96)",
+   "area": "core-adapter",
+   "alwaysRun": true
   },
   {
    "slug": "bra119",
    "tier": 1,
    "estSeconds": 14,
-   "label": "gate auto-answer suite (BRA-119)"
+   "label": "gate auto-answer suite (BRA-119)",
+   "area": "core-adapter",
+   "alwaysRun": false
   },
   {
    "slug": "bra120",
    "tier": 1,
    "estSeconds": 7,
-   "label": "mock exec canned warning suite (BRA-120)"
+   "label": "mock exec canned warning suite (BRA-120)",
+   "area": "core-adapter",
+   "alwaysRun": false
   },
   {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
-   "label": "bundle validator string-literal suite (BRA-118)"
+   "label": "bundle validator string-literal suite (BRA-118)",
+   "area": "core-checker",
+   "alwaysRun": false
   },
   {
    "slug": "bra129",
    "tier": 1,
    "estSeconds": 35,
-   "label": "traps in native callbacks suite (BRA-129)"
+   "label": "traps in native callbacks suite (BRA-129)",
+   "area": "core-exec",
+   "alwaysRun": false
   },
   {
    "slug": "bra122",
    "tier": 1,
    "estSeconds": 25,
-   "label": "failed phase stdout suite (BRA-122)"
+   "label": "failed phase stdout suite (BRA-122)",
+   "area": "core-exec",
+   "alwaysRun": false
   },
   {
    "slug": "bra123",
    "tier": 1,
    "estSeconds": 12,
-   "label": "briefing htmlPath week-Monday suite (BRA-123)"
+   "label": "briefing htmlPath week-Monday suite (BRA-123)",
+   "area": "briefing",
+   "alwaysRun": false
   },
   {
    "slug": "bra133",
    "tier": 1,
    "estSeconds": 10,
-   "label": "foreign event rejection suite (BRA-133)"
+   "label": "foreign event rejection suite (BRA-133)",
+   "area": "core-plugin",
+   "alwaysRun": true
   },
   {
    "slug": "bra142",
    "tier": 1,
    "estSeconds": 5,
-   "label": "workflow-library pure-function unit suite (BRA-142)"
+   "label": "workflow-library pure-function unit suite (BRA-142)",
+   "area": "core-checker",
+   "alwaysRun": true
   },
   {
    "slug": "bra138",
    "tier": 1,
    "estSeconds": 70,
-   "label": "plan-driven-work CLI e2e suite (BRA-138)"
+   "label": "plan-driven-work CLI e2e suite (BRA-138)",
+   "area": "core-cli",
+   "alwaysRun": false
   },
   {
    "slug": "bra139",
    "tier": 1,
    "estSeconds": 75,
-   "label": "run/call CLI+direct e2e suite (BRA-139)"
+   "label": "run/call CLI+direct e2e suite (BRA-139)",
+   "area": "core-direct",
+   "alwaysRun": false
   },
   {
    "slug": "bra140",
    "tier": 1,
    "estSeconds": 30,
-   "label": "improve-loop CLI+direct e2e suite (BRA-140)"
+   "label": "improve-loop CLI+direct e2e suite (BRA-140)",
+   "area": "core-cli",
+   "alwaysRun": false
   },
   {
    "slug": "bra141",
    "tier": 1,
    "estSeconds": 25,
-   "label": "rubricReview CLI+direct e2e suite (BRA-141)"
+   "label": "rubricReview CLI+direct e2e suite (BRA-141)",
+   "area": "core-cli",
+   "alwaysRun": false
   },
   {
    "slug": "bra143",
    "tier": 1,
    "estSeconds": 135,
-   "label": "bugfix worker direct suite (BRA-143)"
+   "label": "bugfix worker direct suite (BRA-143)",
+   "area": "core-worker",
+   "alwaysRun": false
   },
   {
    "slug": "bra144",
    "tier": 1,
    "estSeconds": 30,
-   "label": "any/race CLI+direct suite (BRA-144)"
+   "label": "any/race CLI+direct suite (BRA-144)",
+   "area": "core-direct",
+   "alwaysRun": false
   },
   {
    "slug": "bra145",
    "tier": 1,
    "estSeconds": 30,
-   "label": "validation refusal CLI+direct suite (BRA-145)"
+   "label": "validation refusal CLI+direct suite (BRA-145)",
+   "area": "core-direct",
+   "alwaysRun": false
   },
   {
    "slug": "bra146",
    "tier": 1,
    "estSeconds": 40,
-   "label": "unextractable generic CLI refusal suite (BRA-146)"
+   "label": "unextractable generic CLI refusal suite (BRA-146)",
+   "area": "core-direct",
+   "alwaysRun": false
   },
   {
    "slug": "bra147",
    "tier": 1,
    "estSeconds": 15,
-   "label": "bundle cache CLI suite (BRA-147)"
+   "label": "bundle cache CLI suite (BRA-147)",
+   "area": "core-direct",
+   "alwaysRun": false
   },
   {
    "slug": "bra164",
    "tier": 1,
    "estSeconds": 15,
-   "label": "run-tests workflow driver suite (BRA-164)"
+   "label": "run-tests workflow driver suite (BRA-164)",
+   "area": "core-worker",
+   "alwaysRun": false
   },
   {
    "slug": "bra130",
    "tier": 1,
    "estSeconds": 15,
-   "label": "briefing must-read consequence-led suite (BRA-130)"
+   "label": "briefing must-read consequence-led suite (BRA-130)",
+   "area": "briefing",
+   "alwaysRun": false
   },
   {
    "slug": "bra132",
    "tier": 1,
    "estSeconds": 75,
-   "label": "snapshot format identity gate suite (BRA-132)"
+   "label": "snapshot format identity gate suite (BRA-132)",
+   "area": "core-snapshot",
+   "alwaysRun": false
   },
   {
    "slug": "bra158",
    "tier": 1,
    "estSeconds": 60,
-   "label": "fix verification workflow suite (BRA-158)"
+   "label": "fix verification workflow suite (BRA-158)",
+   "area": "verify-fix",
+   "alwaysRun": false
   },
   {
    "slug": "bra159",
    "tier": 1,
    "estSeconds": 60,
-   "label": "merge workflow suite (BRA-159)"
+   "label": "merge workflow suite (BRA-159)",
+   "area": "merge",
+   "alwaysRun": false
+  },
+  {
+   "slug": "preflight",
+   "file": "tests/test-preflight.ts",
+   "tier": 1,
+   "estSeconds": 10,
+   "label": "batch pre-flight suite (overlap identification + change-selected run + drive-time diff + expected-additions check)",
+   "area": "merge",
+   "alwaysRun": false
+  },
+  {
+   "slug": "message-queue",
+   "file": "tests/test-message-queue.ts",
+   "tier": 1,
+   "estSeconds": 180,
+   "label": "file-based message queue suite (format, send, poll, workflow, configs, dispatch, drill, down-lead hold, loop run, fallback trigger)",
+   "area": "lead-loop",
+   "alwaysRun": false
+  },
+  {
+   "slug": "two-phase",
+   "file": "tests/test-two-phase-tier1.ts",
+   "tier": 1,
+   "estSeconds": 30,
+   "label": "two-phase tier-1 suite (Phase 1 computation + --phase1 stop gate + phase fields + failed-section reconciliation)",
+   "area": "merge",
+   "alwaysRun": false
   },
   {
    "slug": "bra175",
    "tier": 1,
    "estSeconds": 60,
-   "label": "queue-drive self-deadlock suite (BRA-175)"
+   "label": "queue-drive self-deadlock suite (BRA-175)",
+   "area": "dispatch",
+   "alwaysRun": false
   },
   {
    "slug": "bra180",
    "tier": 1,
    "estSeconds": 60,
-   "label": "workers-config queue-drive suite (BRA-180)"
+   "label": "workers-config queue-drive suite (BRA-180)",
+   "area": "dispatch",
+   "alwaysRun": false
   },
   {
    "slug": "bra171",
    "tier": 1,
    "estSeconds": 60,
-   "label": "E2BIG trap-result delivery suite (BRA-171)"
+   "label": "E2BIG trap-result delivery suite (BRA-171)",
+   "area": "core-trap",
+   "alwaysRun": false
   },
   {
    "slug": "bra179",
    "tier": 1,
    "estSeconds": 60,
-   "label": "E2BIG job-input spawn suite (BRA-179)"
+   "label": "E2BIG job-input spawn suite (BRA-179)",
+   "area": "core-spawn",
+   "alwaysRun": false
   },
   {
    "slug": "bra174",
    "tier": 1,
    "estSeconds": 60,
-   "label": "spawnSync stdout cap suite (BRA-174)"
+   "label": "spawnSync stdout cap suite (BRA-174)",
+   "area": "core-spawn",
+   "alwaysRun": false
   },
   {
    "slug": "bra111-runner",
    "tier": 1,
    "estSeconds": 30,
-   "label": "trial-runner seen-state suite (BRA-111)"
+   "label": "trial-runner seen-state suite (BRA-111)",
+   "area": "briefing",
+   "alwaysRun": true
   },
   {
    "slug": "bra166",
    "tier": 1,
    "estSeconds": 120,
-   "label": "workflow efficiency audit suite (BRA-166)"
+   "label": "workflow efficiency audit suite (BRA-166)",
+   "area": "verify-fix",
+   "alwaysRun": false
   },
   {
    "slug": "bra162",
    "tier": 1,
    "estSeconds": 60,
-   "label": "mock-mode briefing without judgmentsPath suite (BRA-162)"
+   "label": "mock-mode briefing without judgmentsPath suite (BRA-162)",
+   "area": "briefing",
+   "alwaysRun": false
   },
   {
    "slug": "bra165",
    "tier": 1,
    "estSeconds": 60,
-   "label": "workflow run ledger suite (BRA-165)"
+   "label": "workflow run ledger suite (BRA-165)",
+   "area": "ledger",
+   "alwaysRun": false
   },
   {
    "slug": "bra126",
    "tier": 2,
    "estSeconds": 27,
-   "label": "phase-review diagnosis suite (BRA-126)"
+   "label": "phase-review diagnosis suite (BRA-126)",
+   "area": "core-cli",
+   "alwaysRun": false
   },
   {
    "slug": "bra98",
    "tier": 1,
    "estSeconds": 0,
-   "label": "lazy journal loading suite (BRA-98)"
+   "label": "lazy journal loading suite (BRA-98)",
+   "area": "core-plugin",
+   "alwaysRun": true
   },
   {
    "slug": "rubric",
    "tier": 2,
    "estSeconds": 61,
-   "label": "rubric-review suite"
+   "label": "rubric-review suite",
+   "area": "core-cli",
+   "alwaysRun": false
   },
   {
    "slug": "bench",
    "tier": 3,
    "estSeconds": null,
-   "label": "benchmark regression alarms (BRA-93)"
+   "label": "benchmark regression alarms (BRA-93)",
+   "area": "suite",
+   "alwaysRun": false
   },
   {
    "slug": "bra211a",
    "file": "tests/test-bra211a.ts",
    "tier": 1,
    "estSeconds": 60,
-   "label": "launch-attribution suite (BRA-211a)"
+   "label": "launch-attribution suite (BRA-211a)",
+   "area": "attribution",
+   "alwaysRun": false
   },
   {
    "slug": "bra211b",
    "file": "tests/test-bra211b.ts",
    "tier": 1,
    "estSeconds": 120,
-   "label": "owner-resolution suite (BRA-211b)"
+   "label": "owner-resolution suite (BRA-211b)",
+   "area": "attribution",
+   "alwaysRun": false
   },
   {
    "slug": "bra210a",
    "file": "tests/test-bra210a.ts",
    "tier": 1,
    "estSeconds": 60,
-   "label": "triage suite (BRA-210a)"
+   "label": "triage suite (BRA-210a)",
+   "area": "triage",
+   "alwaysRun": false
   },
   {
    "slug": "bra210b",
    "file": "tests/test-bra210b.ts",
    "tier": 1,
    "estSeconds": 120,
-   "label": "breakdown workflow suite (BRA-210b)"
+   "label": "breakdown workflow suite (BRA-210b)",
+   "area": "breakdown",
+   "alwaysRun": false
   },
   {
    "slug": "bra210c",
    "file": "tests/test-bra210c.ts",
    "tier": 1,
    "estSeconds": 120,
-   "label": "breakdown BACKLOG.md fallback suite (BRA-210c)"
+   "label": "breakdown BACKLOG.md fallback suite (BRA-210c)",
+   "area": "breakdown",
+   "alwaysRun": false
   },
   {
    "slug": "lead-loop",
    "file": "tests/test-lead-loop.ts",
    "tier": 1,
    "estSeconds": 180,
-   "label": "lead-loop suite"
+   "label": "lead-loop suite",
+   "area": "lead-loop",
+   "alwaysRun": false
+  },
+  {
+   "slug": "role-loop-pm",
+   "file": "tests/test-role-loop-pm.ts",
+   "tier": 1,
+   "estSeconds": 180,
+   "label": "role-loop-pm suite",
+   "area": "lead-loop",
+   "alwaysRun": false
+  },
+  {
+   "slug": "role-loop-landing",
+   "file": "tests/test-role-loop-landing.ts",
+   "tier": 1,
+   "estSeconds": 240,
+   "label": "role-loop-landing suite",
+   "area": "lead-loop",
+   "alwaysRun": false
+  },
+  {
+   "slug": "role-loop-fleet-ops",
+   "file": "tests/test-role-loop-fleet-ops.ts",
+   "tier": 1,
+   "estSeconds": 240,
+   "label": "role-loop-fleet-ops suite",
+   "area": "lead-loop",
+   "alwaysRun": false
+  },
+  {
+   "slug": "role-loop-implementation",
+   "file": "tests/test-role-loop-implementation.ts",
+   "tier": 1,
+   "estSeconds": 240,
+   "label": "role-loop-implementation suite",
+   "area": "lead-loop",
+   "alwaysRun": false
+  },
+  {
+   "slug": "role-loop-quality",
+   "file": "tests/test-role-loop-quality.ts",
+   "tier": 1,
+   "estSeconds": 240,
+   "label": "role-loop-quality suite",
+   "area": "lead-loop",
+   "alwaysRun": false
+  },
+  {
+   "slug": "role-loop-knowledge",
+   "file": "tests/test-role-loop-knowledge.ts",
+   "tier": 1,
+   "estSeconds": 240,
+   "label": "role-loop-knowledge suite",
+   "area": "lead-loop",
+   "alwaysRun": false
   },
   {
    "slug": "daily-brief",
    "file": "tests/test-bra274.ts",
    "tier": 1,
    "estSeconds": 180,
-   "label": "daily-brief suite (BRA-274)"
+   "label": "daily-brief suite (BRA-274)",
+   "area": "daily-brief",
+   "alwaysRun": false
   },
   {
    "slug": "land-queue",
    "file": "tests/test-bra261.ts",
    "tier": 1,
    "estSeconds": 120,
-   "label": "land-queue suite (BRA-261)"
+   "label": "land-queue suite (BRA-261)",
+   "area": "land-queue",
+   "alwaysRun": false
   },
   {
    "slug": "rebase",
    "file": "tests/test-bra262.ts",
    "tier": 1,
    "estSeconds": 120,
-   "label": "rebase suite (BRA-262)"
+   "label": "rebase suite (BRA-262)",
+   "area": "rebase",
+   "alwaysRun": false
   },
   {
    "slug": "test-batching",
    "file": "tests/test-bra263.ts",
    "tier": 1,
    "estSeconds": 120,
-   "label": "test-batching suite (BRA-263)"
+   "label": "test-batching suite (BRA-263)",
+   "area": "test-batching",
+   "alwaysRun": false
   },
   {
    "slug": "bra251",
    "file": "tests/test-bra251.ts",
    "tier": 1,
    "estSeconds": 120,
-   "label": "dependency mapping suite (BRA-251)"
+   "label": "dependency mapping suite (BRA-251)",
+   "area": "deps",
+   "alwaysRun": false
   },
   {
    "slug": "bra252",
    "file": "tests/test-bra252.ts",
    "tier": 1,
    "estSeconds": 120,
-   "label": "daily queue feed suite (BRA-252)"
+   "label": "daily queue feed suite (BRA-252)",
+   "area": "feed",
+   "alwaysRun": false
   },
   {
    "slug": "bra160",
    "file": "tests/test-bra160.ts",
    "tier": 1,
    "estSeconds": 120,
-   "label": "dynamic scheduler suite (BRA-160)"
+   "label": "dynamic scheduler suite (BRA-160)",
+   "area": "scheduler",
+   "alwaysRun": false
   },
   {
    "slug": "bra213",
    "file": "tests/test-bra213.ts",
    "tier": 1,
    "estSeconds": 120,
-   "label": "long-lived workers suite (BRA-213)"
+   "label": "long-lived workers suite (BRA-213)",
+   "area": "workers",
+   "alwaysRun": false
   },
   {
    "slug": "bra214",
    "file": "tests/test-bra214.ts",
    "tier": 1,
    "estSeconds": 180,
-   "label": "large trap result suite (BRA-214)"
+   "label": "large trap result suite (BRA-214)",
+   "area": "core-trap",
+   "alwaysRun": false
   },
   {
    "slug": "bra176",
    "file": "tests/test-bra176.ts",
    "tier": 1,
    "estSeconds": 180,
-   "label": "dispatch suite (BRA-176)"
+   "label": "dispatch suite (BRA-176)",
+   "area": "dispatch",
+   "alwaysRun": false
   },
   {
    "slug": "bra178",
    "file": "tests/test-bra178.ts",
    "tier": 1,
    "estSeconds": 120,
-   "label": "garbage collection suite (BRA-178)"
+   "label": "garbage collection suite (BRA-178)",
+   "area": "gc",
+   "alwaysRun": false
   },
   {
    "slug": "throughput-report",
    "file": "tests/test-bra247.ts",
    "tier": 1,
    "estSeconds": 120,
-   "label": "throughput report suite (BRA-247)"
+   "label": "throughput report suite (BRA-247)",
+   "area": "throughput",
+   "alwaysRun": false
   },
   {
    "slug": "bottleneck-detect",
    "file": "tests/test-bra248.ts",
    "tier": 1,
    "estSeconds": 120,
-   "label": "bottleneck detection suite (BRA-248)"
+   "label": "bottleneck detection suite (BRA-248)",
+   "area": "bottleneck",
+   "alwaysRun": false
   },
   {
    "slug": "server-restart",
    "file": "tests/test-bra245.ts",
    "tier": 1,
    "estSeconds": 180,
-   "label": "server auto-restart suite (BRA-245)"
+   "label": "server auto-restart suite (BRA-245)",
+   "area": "server-restart",
+   "alwaysRun": false
   },
   {
    "slug": "vm-recovery",
    "file": "tests/test-bra246.ts",
    "tier": 1,
    "estSeconds": 180,
-   "label": "VM-replacement recovery suite (BRA-246)"
+   "label": "VM-replacement recovery suite (BRA-246)",
+   "area": "vm-recovery",
+   "alwaysRun": false
   },
   {
    "slug": "push",
    "file": "tests/test-bra260.ts",
    "tier": 1,
    "estSeconds": 180,
-   "label": "push manifest + push suite (BRA-260)"
+   "label": "push manifest + push suite (BRA-260)",
+   "area": "push",
+   "alwaysRun": false
   },
   {
    "slug": "dual-report",
    "file": "tests/test-bra256.ts",
    "tier": 1,
    "estSeconds": 180,
-   "label": "dual-report verification suite (BRA-256)"
+   "label": "dual-report verification suite (BRA-256)",
+   "area": "dual-report",
+   "alwaysRun": false
   },
   {
    "slug": "bra217",
    "file": "tests/test-bra217.ts",
    "tier": 1,
    "estSeconds": 120,
-   "label": "verify-fix suite-step trap cap suite (BRA-217)"
+   "label": "verify-fix suite-step trap cap suite (BRA-217)",
+   "area": "verify-fix",
+   "alwaysRun": false
   },
   {
    "slug": "bra134",
    "file": "tests/test-bra134.ts",
    "tier": 1,
    "estSeconds": 180,
-   "label": "snapshot convert suite (BRA-134)"
+   "label": "snapshot convert suite (BRA-134)",
+   "area": "core-snapshot",
+   "alwaysRun": false
   },
   {
    "slug": "bra153",
    "file": "tests/test-bra153.ts",
    "tier": 1,
    "estSeconds": 120,
-   "label": "direct handler tests suite (BRA-153)"
+   "label": "direct handler tests suite (BRA-153)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
+   "slug": "alarm-check-watchdog",
+   "file": "tests/test-alarm-check-watchdog.ts",
+   "tier": 1,
+   "estSeconds": 60,
+   "label": "alarm-check watchdog (defect 12)",
+   "area": "alarm-check",
+   "alwaysRun": false
   }
  ]
 }

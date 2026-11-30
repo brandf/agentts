@@ -68,6 +68,7 @@ import {
   parseTier1Aggregation,
   checkDiffConfinement,
   compareBaseline,
+  compareSectionBaseline,
   buildVerifyReport,
   VERIFY_KNOWN_LIMIT,
   type BaselineResult,
@@ -133,7 +134,7 @@ function cli(args: string[]): { rc: number; out: string; err: string } {
 
 let server: Subprocess | null = null;
 async function startServer(): Promise<void> {
-  server = spawn([BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
+  server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
     stdout: "ignore",
     stderr: "ignore",
     env: { ...process.env },
@@ -320,6 +321,21 @@ async function main(): Promise<number> {
       check(parseTierSummaryLine("PASS tier 2 (broad) — 68 sections ran, 2702 OK, 1700s; skipped 3 via resume, 0 by tier/selection")?.skippedViaResume === 3,
         `PARSE OK: tier-2 line with skipped 3 parses (got ${JSON.stringify(parseTierSummaryLine("PASS tier 2 (broad) — 68 sections ran, 2702 OK, 1700s; skipped 3 via resume, 0 by tier/selection"))})`);
 
+      // parseTierSummaryLine: BRA-155 selection-mode PASS lines. The
+      // merge's --change-files line (which the old regex rejected,
+      // failing the merge as "summary does not match") and an --areas
+      // line — both must parse to their numbers.
+      const cf = parseTierSummaryLine(
+        "PASS tier 1 (quick) --change-files apps/agentts/README.md,apps/agentts/run.sh,apps/agentts/scripts/suite-inventory.ts,apps/agentts/suite-inventory.json,apps/agentts/tests/test-bra158.ts,apps/agentts/tests/test-bra159.ts,apps/agentts/workflows/library/merge.ts,apps/agentts/workflows/library/verify-fix.ts — 73 sections ran, 5477 OK, 4290s; skipped 0 via resume, 35 by tier/selection",
+      );
+      check(cf !== null && cf.sectionsRan === 73 && cf.ok === 5477 && cf.skippedViaResume === 0,
+        `PARSE OK: --change-files PASS line parses to 73/5477/0 (got ${JSON.stringify(cf)})`);
+      const ar = parseTierSummaryLine(
+        "PASS tier 1 (quick) --areas scheduling — 12 sections ran, 379 OK, 195s; skipped 0 via resume, 96 by tier/selection",
+      );
+      check(ar !== null && ar.sectionsRan === 12 && ar.ok === 379 && ar.skippedViaResume === 0,
+        `PARSE OK: --areas PASS line parses to 12/379/0 (got ${JSON.stringify(ar)})`);
+
       // parseTier1Aggregation: synthetic, incl. a no-PASS section
       // (layering prints "LAYERING OK: ..." — no line starts PASS).
       const agg = parseTier1Aggregation(
@@ -382,6 +398,150 @@ async function main(): Promise<number> {
       );
       check(bu.explained === false && /UNEXPLAINED DELTA/.test(bu.explanation) && /\+2 OK/.test(bu.explanation),
         `BASELINE OK: a +2 OK residual is unexplained and named (got ${JSON.stringify(bu.explanation)})`);
+
+      // compareSectionBaseline (BRA-155, the tier-1 re-tiering): the
+      // per-section comparison for a change-selected tier-1. A
+      // section in the baseline that did NOT run is not compared.
+      const secBase = { bra160: { ok: 120 }, bra175: { ok: 12 }, bra213: { ok: 173 } };
+      const sb = compareSectionBaseline(
+        [{ slug: "bra160", ok: 120 }, { slug: "bra175", ok: 12 }],
+        secBase,
+        "live tier-1 per-section baseline",
+      );
+      check(sb.explained === true && sb.compared === true,
+        `SECTION-BASELINE OK: two matching sections explain (got ${JSON.stringify(sb.explanation)})`);
+      check(sb.baselineSections === 2 && sb.deltaSections === 0,
+        `SECTION-BASELINE OK: the un-run section (bra213) is not compared (got baselineSections ${sb.baselineSections}, deltaSections ${sb.deltaSections})`);
+      const sbr = compareSectionBaseline(
+        [{ slug: "bra160", ok: 118 }, { slug: "bra175", ok: 12 }],
+        secBase,
+        "live tier-1 per-section baseline",
+      );
+      check(sbr.explained === false && /REGRESSION/.test(sbr.explanation) && /bra160 \(118 < 120\)/.test(sbr.explanation),
+        `SECTION-BASELINE OK: a below-baseline section is a regression and named (got ${JSON.stringify(sbr.explanation)})`);
+      const sbu = compareSectionBaseline(
+        [{ slug: "bra160", ok: 121 }, { slug: "bra175", ok: 12 }],
+        secBase,
+        "live tier-1 per-section baseline",
+      );
+      check(sbu.explained === false && /UNEXPLAINED DELTA/.test(sbu.explanation) && /bra160 \(121 > 120\)/.test(sbu.explanation),
+        `SECTION-BASELINE OK: an above-baseline section is an unexplained delta and named (got ${JSON.stringify(sbu.explanation)})`);
+      const sba = compareSectionBaseline(
+        [{ slug: "bra160", ok: 120 }, { slug: "bra999", ok: 5 }],
+        secBase,
+        "live tier-1 per-section baseline",
+      );
+      check(sba.explained === true && /additions: bra999/.test(sba.explanation),
+        `SECTION-BASELINE OK: a section with no baseline entry is a named addition, not a regression (got ${JSON.stringify(sba.explanation)})`);
+      // Cancelling pair (BRA-155 fix round): one section below by 5
+      // and another above by 5 has a zero aggregate delta, but it is
+      // NOT "all match" — the below section is a regression and must
+      // be named (before the fix this explained as true and hid it).
+      const sbc = compareSectionBaseline(
+        [{ slug: "bra160", ok: 115 }, { slug: "bra175", ok: 17 }],
+        secBase,
+        "live tier-1 per-section baseline",
+      );
+      check(sbc.explained === false && /REGRESSION/.test(sbc.explanation) && /bra160 \(115 < 120\)/.test(sbc.explanation) && !/all match/.test(sbc.explanation),
+        `SECTION-BASELINE OK: a cancelling pair (below by 5 + above by 5) is a regression and named, not "all match" (got ${JSON.stringify(sbc.explanation)})`);
+
+      // compareSectionBaseline with per-section expected additions
+      // (defect 22): a declared addition raises the effective
+      // baseline for one named section by the declared amount.
+      // (a) The demonstrated shape, explained: record bra158 67,
+      // measured 69, addition +2 → the section matches its baseline
+      // plus the declared addition.
+      const d22a = compareSectionBaseline(
+        [{ slug: "bra158", ok: 69 }],
+        { bra158: { ok: 67 } },
+        "live tier-1 per-section baseline",
+        [{ slug: "bra158", ok: 2, note: "defect 22: new compareSectionBaseline unit tests" }],
+      );
+      check(d22a.explained === true && d22a.expectedOk === 2 && d22a.deltaOk === 2,
+        `SECTION-BASELINE OK: bra158 67 -> 69 with +2 declared is explained (got ${JSON.stringify(d22a)})`);
+      check(/per-section additions: bra158 \+2/.test(d22a.explanation),
+        `SECTION-BASELINE OK: the explained case names the per-section addition (got ${JSON.stringify(d22a.explanation)})`);
+      // (b) Growth beyond the declared addition still fails: record
+      // 67, measured 70, addition +2 → effective 69, 70 is above it.
+      const d22b = compareSectionBaseline(
+        [{ slug: "bra158", ok: 70 }],
+        { bra158: { ok: 67 } },
+        "live tier-1 per-section baseline",
+        [{ slug: "bra158", ok: 2, note: "defect 22: new compareSectionBaseline unit tests" }],
+      );
+      check(d22b.explained === false && /UNEXPLAINED DELTA/.test(d22b.explanation) && /bra158 \(70 > 69\)/.test(d22b.explanation),
+        `SECTION-BASELINE OK: bra158 67 -> 70 with only +2 declared is an unexplained delta against the effective baseline 69 (got ${JSON.stringify(d22b.explanation)})`);
+      check(d22b.deltaOk === 3 && d22b.expectedOk === 2,
+        `SECTION-BASELINE OK: the beyond-declaration residual is +1 OK (deltaOk 3 vs expectedOk 2, got ${d22b.deltaOk}/${d22b.expectedOk})`);
+      // (c) Undeclared growth still fails (current behavior,
+      // preserved): record 67, measured 69, no addition.
+      const d22c = compareSectionBaseline(
+        [{ slug: "bra158", ok: 69 }],
+        { bra158: { ok: 67 } },
+        "live tier-1 per-section baseline",
+      );
+      check(d22c.explained === false && /UNEXPLAINED DELTA/.test(d22c.explanation) && /bra158 \(69 > 67\)/.test(d22c.explanation),
+        `SECTION-BASELINE OK: bra158 67 -> 69 with no addition declared is still an unexplained delta (got ${JSON.stringify(d22c.explanation)})`);
+      check(d22c.deltaOk === 2 && d22c.expectedOk === 0,
+        `SECTION-BASELINE OK: undeclared growth leaves expectedOk 0 (got ${d22c.expectedOk})`);
+      // (d) A regression still fails, even with an addition: record
+      // 67, measured 66, addition +2 → effective 69, 66 is below it.
+      const d22d = compareSectionBaseline(
+        [{ slug: "bra158", ok: 66 }],
+        { bra158: { ok: 67 } },
+        "live tier-1 per-section baseline",
+        [{ slug: "bra158", ok: 2, note: "defect 22: new compareSectionBaseline unit tests" }],
+      );
+      check(d22d.explained === false && /REGRESSION/.test(d22d.explanation) && /bra158 \(66 < 69\)/.test(d22d.explanation),
+        `SECTION-BASELINE OK: bra158 67 -> 66 with +2 declared is a regression against the effective baseline 69 (got ${JSON.stringify(d22d.explanation)})`);
+      check(d22d.deltaOk === -1 && d22d.expectedOk === 2,
+        `SECTION-BASELINE OK: the regression delta is -1 OK against expectedOk 2 (got ${d22d.deltaOk}/${d22d.expectedOk})`);
+      // (e) Both growth kinds together: a new section (no record
+      // entry) plus an existing section grown by exactly its declared
+      // addition → explained, naming both.
+      const d22e = compareSectionBaseline(
+        [{ slug: "bra158", ok: 69 }, { slug: "bra999", ok: 5 }],
+        { bra158: { ok: 67 } },
+        "live tier-1 per-section baseline",
+        [{ slug: "bra158", ok: 2, note: "defect 22: new compareSectionBaseline unit tests" }],
+      );
+      check(d22e.explained === true && d22e.deltaSections === 1 && d22e.expectedSections === 1 && d22e.deltaOk === 7 && d22e.expectedOk === 7,
+        `SECTION-BASELINE OK: a new section (+5) plus bra158 +2 declared explains with delta +1/+7 (got ${JSON.stringify(d22e)})`);
+      check(/additions: bra999/.test(d22e.explanation) && /per-section additions: bra158 \+2/.test(d22e.explanation),
+        `SECTION-BASELINE OK: the explained case names both the new section and the per-section addition (got ${JSON.stringify(d22e.explanation)})`);
+      // (f) A cancelling pair still fails with additions in play: the
+      // pair itself has no addition declared, but a third section
+      // grows by exactly its declared addition — so the totals check
+      // (deltaOk === expectedOk) holds and the failure is the
+      // below/above lists deciding, not the totals. The additions
+      // must not re-open the BRA-155 fix-round hole.
+      const d22f = compareSectionBaseline(
+        [
+          { slug: "bra160", ok: 115 },
+          { slug: "bra175", ok: 17 },
+          { slug: "bra213", ok: 178 },
+        ],
+        secBase,
+        "live tier-1 per-section baseline",
+        [{ slug: "bra213", ok: 5, note: "defect 22: declared growth on a third section" }],
+      );
+      check(d22f.explained === false && /REGRESSION/.test(d22f.explanation) && /bra160 \(115 < 120\)/.test(d22f.explanation),
+        `SECTION-BASELINE OK: a cancelling pair (below by 5 + above by 5) still fails even when a third section's declared addition makes the totals check hold (got ${JSON.stringify(d22f.explanation)})`);
+      check(d22f.deltaOk === 5 && d22f.expectedOk === 5,
+        `SECTION-BASELINE OK: the totals check holds (deltaOk 5 === expectedOk 5) yet the pair fails on the below/above lists (got ${d22f.deltaOk}/${d22f.expectedOk})`);
+      // (g) An addition for a section with no record entry is
+      // ignored: it names a slug that is neither in the baseline
+      // nor measured, so it feeds nothing and changes nothing.
+      const d22g = compareSectionBaseline(
+        [{ slug: "bra160", ok: 120 }],
+        { bra160: { ok: 120 } },
+        "live tier-1 per-section baseline",
+        [{ slug: "bra999", ok: 5, note: "defect 22: addition for an unrecorded, unmeasured slug" }],
+      );
+      check(d22g.explained === true && d22g.expectedOk === 0 && d22g.deltaOk === 0,
+        `SECTION-BASELINE OK: an addition naming an unrecorded, unmeasured slug is ignored (expectedOk 0, got ${JSON.stringify(d22g)})`);
+      check(!/bra999/.test(d22g.explanation),
+        `SECTION-BASELINE OK: the ignored addition is not named in the explanation (got ${JSON.stringify(d22g.explanation)})`);
 
       // buildVerifyReport: verified case, then one failure each.
       const v = buildVerifyReport({

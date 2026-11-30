@@ -25,7 +25,7 @@
  *     via the CLI and resumes RIGHT/7 — identical — under the new
  *     engine, the unconverted copy is refused by the BRA-132 format
  *     gate under the new engine); the already-converted case
- *     (state-new-sig, plus the stale-record variant); the 7-case
+ *     (state-new-sig, plus the stale-record variant); the 8-case
  *     fault matrix (each exit 2, no output, no state touched).
  *
  * The unconverted-resume discriminator: BRA-132's format-identity
@@ -118,7 +118,7 @@ async function startServer(
   envOverride: Record<string, string> = {},
 ): Promise<Subprocess> {
   const server = spawn(
-    [BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", stateDir, "--port", String(port)],
+    [BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", stateDir, "--port", String(port)],
     { stdout: "ignore", stderr: "ignore", env: { ...process.env, ...envOverride } },
   );
   const url = `http://127.0.0.1:${port}`;
@@ -350,6 +350,68 @@ async function main(): Promise<number> {
     } finally {
       fs.rmSync(workDir, { recursive: true, force: true });
     }
+
+    // Compile-helper zero-termination (defect 15): the helper must
+    // compile valid JS regardless of where a construct lands in the
+    // file. The engine requires a zero-terminated input (quickjs.c
+    // __JS_EvalInternal: 'input' must be zero terminated, i.e.
+    // input[input_len] = '\0'; the host's durablets.c complies).
+    // The helper used to pass a buffer of exactly len bytes, so at
+    // EOF the lexer read one heap byte past the end — whose value
+    // depends on the allocation size — and valid files failed at
+    // exact sizes (7,816 and 9,000 bytes) while +-1 byte passed.
+    // The fix NUL-terminates the buffer. These checks pad the real
+    // tier-1 bundle's line-2 working-directory comment to the exact
+    // demonstrated sizes and compile each with the helper.
+    const d15Dir = fs.mkdtempSync(path.join(os.tmpdir(), "bra134-d15-"));
+    try {
+      const helper15 = buildCompileHelper(NEW_TREE, d15Dir);
+      const orig2Bundle = fs.readFileSync(
+        path.join(BRA115, "state-orig2", "slices", `bundle-${RUN_ID}.js`),
+        "utf8",
+      );
+      const orig2Lines = orig2Bundle.split("\n");
+      check(
+        orig2Lines[1].startsWith("// state-orig2/"),
+        `D15 SETUP OK: the bundle's line 2 is the working-directory comment (${JSON.stringify(orig2Lines[1].slice(0, 40))})`,
+      );
+      const baseLen = Buffer.byteLength(orig2Bundle, "utf8");
+      const outHashes: string[] = [];
+      for (const target of [7815, 7816, 8999, 9000, 9001]) {
+        const pad = target - baseLen;
+        const padded =
+          orig2Lines[0] + "\n" + orig2Lines[1] + "x".repeat(pad) + "\n" + orig2Lines.slice(2).join("\n");
+        const src = path.join(d15Dir, `bundle-${target}.js`);
+        fs.writeFileSync(src, padded);
+        check(
+          Buffer.byteLength(padded, "utf8") === target,
+          `D15 SETUP OK: the padded bundle is exactly ${target} bytes`,
+        );
+        const out = path.join(d15Dir, `bundle-${target}.bc`);
+        const r = spawnSync(helper15, [src, `bundle-${RUN_ID}.js`, out], { encoding: "utf8" });
+        check(
+          r.status === 0,
+          `D15 COMPILE OK: the ${target}-byte bundle compiles (rc ${r.status}: ${(r.stderr ?? "").trim().slice(0, 120)})`,
+        );
+        if (r.status === 0) outHashes.push(createHash("sha256").update(fs.readFileSync(out)).digest("hex"));
+      }
+      check(
+        outHashes.length === 5 && outHashes.every((h) => h === outHashes[0]),
+        `D15 COMPILE OK: all five sizes compile to identical bytecode (same recorded filename)`,
+      );
+      // Hostile: a genuine syntax error still fails.
+      const bad = path.join(d15Dir, "bad-syntax.js");
+      fs.writeFileSync(bad, "const x = ;\n");
+      const badR = spawnSync(helper15, [bad, "bad-syntax.js", path.join(d15Dir, "bad.bc")], {
+        encoding: "utf8",
+      });
+      check(
+        badR.status === 1 && (badR.stderr ?? "").includes("SyntaxError"),
+        `D15 HOSTILE OK: a genuine syntax error still fails (rc ${badR.status})`,
+      );
+    } finally {
+      fs.rmSync(d15Dir, { recursive: true, force: true });
+    }
   }
 
   // --------------------------------------------- §D live runs
@@ -577,10 +639,20 @@ async function main(): Promise<number> {
         runId: RUN_ID,
         expect: "no checkpoint manifest",
       },
+      {
+        name: "uncompilable",
+        setup: () => {
+          const d = path.join(WORKDIR, "fault-uncompilable");
+          setEngine(OLD_HOST, OLD_TREE);
+          return d;
+        },
+        runId: RUN_ID,
+        expect: "compile helper failed",
+      },
     ];
     for (const fc of faultCases) {
       const dir = fc.setup();
-      if (fc.name === "drift" || fc.name === "delta" || fc.name === "pc" || fc.name === "class-table") {
+      if (fc.name === "drift" || fc.name === "delta" || fc.name === "pc" || fc.name === "class-table" || fc.name === "uncompilable") {
         await startSuspendedRun(dir, RUN_ID);
       }
       if (fc.name === "drift") {
@@ -588,6 +660,16 @@ async function main(): Promise<number> {
         const text = fs.readFileSync(bundle, "utf8");
         check(text.includes("const base = 3;"), `D3 DRIFT SETUP OK: the bundle carries "const base = 3;"`);
         fs.writeFileSync(bundle, text.replace("const base = 3;", "const base = 4;"));
+      }
+      if (fc.name === "uncompilable") {
+        const bundle = path.join(dir, "slices", `bundle-${RUN_ID}.js`);
+        const text = fs.readFileSync(bundle, "utf8");
+        check(text.includes("const base = 3;"), `D3 UNCOMPILABLE SETUP OK: the bundle carries "const base = 3;"`);
+        // Defect 16 req 2: a genuine syntax error appended past the last
+        // function — every recorded excerpt is still present (the drift
+        // verdict must NOT fire), but the file does not compile at any
+        // padding, so the compile error stands.
+        fs.appendFileSync(bundle, "\n{{{\n");
       }
       if (fc.name === "delta") {
         const ckptPath = path.join(dir, "blobs", `${RUN_ID}.checkpoint.json`);
@@ -640,6 +722,12 @@ async function main(): Promise<number> {
         r.err.includes("CONVERT REFUSED:") && r.err.includes(fc.expect),
         `D3 ${fc.name.toUpperCase()} OK: refusal names ${JSON.stringify(fc.expect)} (got ${JSON.stringify(r.err.slice(0, 200))})`,
       );
+      if (fc.name === "uncompilable") {
+        check(
+          !r.err.includes("source excerpt differs"),
+          `D3 UNCOMPILABLE OK: refusal does NOT name drift (got ${JSON.stringify(r.err.slice(0, 200))})`,
+        );
+      }
       check(!r.out.includes("CONVERT OK"), `D3 ${fc.name.toUpperCase()} OK: no CONVERT OK on stdout`);
       check(
         hashTree(dir) === before,
@@ -655,7 +743,7 @@ async function main(): Promise<number> {
     return 1;
   }
   console.log(
-    `PASS bra134 snapshot convert (inventory check, agentts check, pure unit checks, live e2e + already-converted + 7-case fault matrix — ${CHECKS.total} checks)`,
+    `PASS bra134 snapshot convert (inventory check, agentts check, pure unit checks, live e2e + already-converted + 8-case fault matrix — ${CHECKS.total} checks)`,
   );
   return 0;
 }

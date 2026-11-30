@@ -419,7 +419,24 @@ async function main(): Promise<number> {
   await runFixture("run-bra166-fast-6", 30);
   const recRep = runWorkflowAudit(STATE_DIR);
   check(recRep.ok, "INT OK: three fast runs after the regression recover the audit to green");
-  check(recRep.results.find((r) => r.metric === "wallMs")?.verdict === "pass", "INT OK: the recovered wall verdict is pass");
+  // Load tolerance (defect 21): the recovery window (last 5) still
+  // holds 2 slow runs, so its median is the LARGEST fast run — a
+  // single stalled fast run (~1s, observed twice in tier-1s under
+  // load) flips it above the threshold. The audit's confirm-before-
+  // fail is the designed recovery detector: when the last 3 runs
+  // (all fast) are green, the breach was stale and the check passes
+  // as "confirmed-pass". Accepting confirmed-pass here is the
+  // recovery the audit defines — it still fails when the recovery
+  // is genuinely slow (2+ of the 3 fast runs slow makes the confirm
+  // median breach). Raising the multiple cannot fix this: the
+  // threshold would have to exceed a stalled fast run (~1036ms)
+  // and stay below a slow run (~1035ms) at once. The multiple stays
+  // 3.0 and the regression case is unchanged.
+  const recWall = recRep.results.find((r) => r.metric === "wallMs")!;
+  check(
+    recWall.verdict === "pass" || recWall.verdict === "confirmed-pass",
+    `INT OK: the recovered wall verdict is pass or confirmed-pass (got ${recWall.verdict})`,
+  );
 
   // A failing run of another workflow lands in the same ledger but
   // never fails the audit (failed runs are excluded from medians).

@@ -14,7 +14,7 @@
  * since BRA-175 landed, and test-bra175.ts doesn't cover it.
  *
  * The fix: driveQueue() appends `--adapter direct` alongside
- * `--workers-config` (src/worker-server.ts, one line + comment).
+ * `--workers-config` (src/agentts-worker.ts, one line + comment).
  * The workers-config mechanism is defined as direct-only (cli.ts:139
  * — it registers worker scripts on the driver Host's DirectAdapters),
  * so forcing direct on the child is consistent, not a behavior
@@ -123,7 +123,7 @@ async function main(): Promise<number> {
     JSON.stringify({ "bra73-slow": path.join(ROOT, "tests", "fixtures", "slow-worker.ts") }, null, 2),
   );
   const server = spawn(
-    [BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", STATE_DIR, "--port", String(PORT), "--lease-ms", "5000", "--max-attempts", "3", "--workers-config", WORKERS_JSON],
+    [BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT), "--lease-ms", "5000", "--max-attempts", "3", "--workers-config", WORKERS_JSON],
     { stdout: "pipe", stderr: "pipe", env: { ...process.env } },
   );
   try {

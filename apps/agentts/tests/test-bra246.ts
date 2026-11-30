@@ -68,7 +68,15 @@
  *        established;
  *      D-246j suite continuation, live: run.sh --bash
  *        --resume-dir skips the marked sections (SKIP lines
- *        for the done slugs) and starts the next one.
+ *        for the done slugs) and starts the next one. (The
+ *        fixture writes a journal row for each marked section:
+ *        defect 18 — a marker alone no longer skips.)
+ *      D-246l 0-byte marker (defect 18), live: run.sh --bash
+ *        --resume-dir re-runs a section whose completion
+ *        record is incomplete (a 0-byte marker with no journal
+ *        row; a valid marker with no journal row; a 0-byte
+ *        marker with a journal row) and still skips one whose
+ *        record is complete (a valid marker + a journal row).
  *      D-246k replacement, server ALREADY UP → recovered,
  *        verified only (restarted false, the same pid alive,
  *        no restart log, the note names the already-up state
@@ -182,7 +190,7 @@ function track(runId: string): string[] {
 
 let server: Subprocess | null = null;
 async function startServer(): Promise<void> {
-  server = spawn([BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
+  server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
     stdout: "ignore",
     stderr: "ignore",
     env: { ...process.env },
@@ -678,6 +686,16 @@ async function main(): Promise<number> {
       fs.mkdirSync(path.join(resumeDir, ".done"), { recursive: true });
       const doneSlugs = firstTier1Slugs(3);
       for (const slug of doneSlugs) fs.writeFileSync(path.join(resumeDir, ".done", slug), "ok=10\n");
+      // Defect 18: a done section's completion record is BOTH a
+      // marker AND a journal row. Write the journal rows too, so
+      // this fixture is a valid completion record (the markers
+      // alone no longer prove a section done).
+      fs.writeFileSync(
+        path.join(resumeDir, "progress.jsonl"),
+        doneSlugs
+          .map((s) => JSON.stringify({ event: "section", section: s, ok: 10, elapsed_s: 1, rc: 0, ts: "2026-11-26T00:00:00.000000+00:00" }))
+          .join("\n") + "\n",
+      );
       const nextSlug = firstTier1Slugs(4)[3]!;
       const f = makeFixture({
         bootId: FAKE_OLD_BOOT_ID,
@@ -863,6 +881,16 @@ async function main(): Promise<number> {
       fs.mkdirSync(path.join(resumeDir, "logs"), { recursive: true });
       const doneSlugs = firstTier1Slugs(3);
       for (const slug of doneSlugs) fs.writeFileSync(path.join(resumeDir, ".done", slug), "ok=10\n");
+      // Defect 18: a valid marker alone is no longer enough to
+      // skip — the resume requires a journal row too. Write one
+      // for each marked section, so D-246j still tests the skip
+      // (a valid marker + a journal row), not the re-run.
+      fs.writeFileSync(
+        path.join(resumeDir, "progress.jsonl"),
+        doneSlugs
+          .map((s) => JSON.stringify({ event: "section", section: s, ok: 10, elapsed_s: 1, rc: 0, ts: "2026-11-26T00:00:00.000000+00:00" }))
+          .join("\n") + "\n",
+      );
       const nextSlug = firstTier1Slugs(4)[3]!;
       const runLogPath = path.join(WORKDIR, "resume-d246j.log");
       const runLogFd = fs.openSync(runLogPath, "w");
@@ -890,6 +918,110 @@ async function main(): Promise<number> {
       check(sawNextLog, `D-246j OK: run.sh starts the next section (${nextSlug}) after the skips — its log file exists`);
     }
 
+    // ---- D-246l 0-byte marker (defect 18), live: run.sh --bash
+    // --resume-dir re-runs a section whose completion record is
+    // incomplete and still skips one whose record is complete.
+    // The fixture puts one section in each completion state
+    // (the first 7 tier-1 slugs, in order — mock, profiler,
+    // checker, layering, bra88, bra101, bra103):
+    //   mock     valid marker + journal row  -> SKIP (control)
+    //   profiler 0-byte marker, no row       -> RE-RUN (the
+    //            demonstrated shape: Quality's drive 2 skipped
+    //            land-queue on exactly this state)
+    //   checker  valid marker + journal row  -> SKIP (control)
+    //   layering valid marker, no row        -> RE-RUN (the
+    //            second window: the marker lands before the row)
+    //   bra88    0-byte marker + journal row -> RE-RUN (a torn
+    //            marker with a journal row is re-run, not
+    //            repaired — the marker is the resume's own
+    //            completion record; see run.sh)
+    //   bra101   valid marker + journal row  -> SKIP (control)
+    //   bra103   no marker                   -> runs (the run
+    //            continues past the skips and re-runs)
+    // The fixture ok=10 is a placeholder: the completeness check
+    // reads only the row's presence, not its ok value. A re-run
+    // writes its real count (profiler 0, layering 1, bra88 14 —
+    // the live record), so the re-run's journal row may disagree
+    // with a fixture row's ok=10; that is a fixture artifact,
+    // not a conflicting duplicate from the code under test.
+    {
+      const resumeDir = path.join(WORKDIR, "resume-d246l");
+      fs.mkdirSync(path.join(resumeDir, ".done"), { recursive: true });
+      fs.mkdirSync(path.join(resumeDir, "logs"), { recursive: true });
+      const slugs = firstTier1Slugs(7);
+      const [skipA, rerunZero, skipB, rerunNoRow, rerunTorn, skipC, nextSlug] = slugs as [string, string, string, string, string, string, string];
+      const ts = "2026-11-26T00:00:00.000000+00:00";
+      const markerOk = (s: string) => path.join(resumeDir, ".done", s);
+      const journalRow = (s: string) => JSON.stringify({ event: "section", section: s, ok: 10, elapsed_s: 1, rc: 0, ts });
+      // Valid markers (ok=10) for the skips and the no-row re-run.
+      for (const s of [skipA, skipB, rerunNoRow, skipC]) fs.writeFileSync(markerOk(s), `ok=10\nelapsed_s=1\nts=${ts}\n`);
+      // 0-byte markers for the demonstrated shape + the torn case.
+      fs.writeFileSync(markerOk(rerunZero), "");
+      fs.writeFileSync(markerOk(rerunTorn), "");
+      // Journal rows for every section EXCEPT the two whose row is
+      // missing (rerunZero, rerunNoRow). rerunTorn HAS a row (the
+      // torn-marker-with-journal-row case).
+      fs.writeFileSync(path.join(resumeDir, "progress.jsonl"), [skipA, skipB, rerunTorn, skipC].map(journalRow).join("\n") + "\n");
+      const runLogPath = path.join(WORKDIR, "resume-d246l.log");
+      const runLogFd = fs.openSync(runLogPath, "w");
+      const proc = spawn(["/bin/bash", path.join(ROOT, "run.sh"), "--bash", "--resume-dir", resumeDir], {
+        stdout: runLogFd,
+        stderr: runLogFd,
+        cwd: ROOT,
+        env: { ...process.env, DQUICKTS: process.env.DQUICKTS ?? path.join(os.homedir(), "workspace", "dquickts-build-minimal") },
+      });
+      const deadline = Date.now() + 120_000;
+      let done = false;
+      while (Date.now() < deadline) {
+        await sleep(500);
+        const captured = read(runLogPath) ?? "";
+        const journal = read(path.join(resumeDir, "progress.jsonl")) ?? "";
+        const markerHasOk = (s: string) => /^ok=\d+\n/.test(read(markerOk(s)) ?? "");
+        const hasRow = (s: string) => journal.includes(`"event":"section","section":"${s}"`);
+        if (
+          captured.includes(`SKIP ${skipA} (done,`) && captured.includes(`SKIP ${skipB} (done,`) && captured.includes(`SKIP ${skipC} (done,`) &&
+          !captured.includes(`SKIP ${rerunZero}`) && !captured.includes(`SKIP ${rerunNoRow}`) && !captured.includes(`SKIP ${rerunTorn}`) &&
+          markerHasOk(rerunZero) && markerHasOk(rerunNoRow) && markerHasOk(rerunTorn) &&
+          hasRow(rerunZero) && hasRow(rerunNoRow) && hasRow(rerunTorn) &&
+          fs.existsSync(path.join(resumeDir, "logs", nextSlug + ".log"))
+        ) { done = true; break; }
+      }
+      try { proc.kill(9); } catch { /* already dead */ }
+      await proc.exited;
+      fs.closeSync(runLogFd);
+      const captured = read(runLogPath) ?? "";
+      const journal = read(path.join(resumeDir, "progress.jsonl")) ?? "";
+      const markerHasOk = (s: string) => /^ok=\d+\n/.test(read(markerOk(s)) ?? "");
+      const hasRow = (s: string) => journal.includes(`"event":"section","section":"${s}"`);
+      check(done, `D-246l OK: all outcomes observed within the deadline (skips ${skipA}/${skipB}/${skipC}, re-runs ${rerunZero}/${rerunNoRow}/${rerunTorn}, next ${nextSlug} started)`);
+      check(
+        captured.includes(`SKIP ${skipA} (done,`) && captured.includes(`SKIP ${skipB} (done,`) && captured.includes(`SKIP ${skipC} (done,`),
+        `D-246l OK: run.sh still skips sections with a complete record (SKIP ${skipA}/${skipB}/${skipC})`,
+      );
+      check(
+        !captured.includes(`SKIP ${rerunZero}`) && !captured.includes(`SKIP ${rerunNoRow}`) && !captured.includes(`SKIP ${rerunTorn}`),
+        `D-246l OK: run.sh skips NONE of the incomplete sections (${rerunZero}/${rerunNoRow}/${rerunTorn})`,
+      );
+      check(
+        markerHasOk(rerunZero) && markerHasOk(rerunNoRow) && markerHasOk(rerunTorn),
+        `D-246l OK: the re-run sections' markers were rewritten with an ok= line (${rerunZero}/${rerunNoRow}/${rerunTorn})`,
+      );
+      check(
+        hasRow(rerunZero) && hasRow(rerunNoRow) && hasRow(rerunTorn),
+        `D-246l OK: the re-run sections have a journal row (${rerunZero}/${rerunNoRow}/${rerunTorn})`,
+      );
+      check(
+        fs.existsSync(path.join(resumeDir, "logs", nextSlug + ".log")),
+        `D-246l OK: run.sh continues to the next section (${nextSlug}) after the skips and re-runs — its log file exists`,
+      );
+      check(
+        fs.existsSync(path.join(resumeDir, "logs", rerunZero + ".log")) &&
+          fs.existsSync(path.join(resumeDir, "logs", rerunNoRow + ".log")) &&
+          fs.existsSync(path.join(resumeDir, "logs", rerunTorn + ".log")),
+        `D-246l OK: the re-run sections' log files were written (${rerunZero}/${rerunNoRow}/${rerunTorn})`,
+      );
+    }
+
     // ---- D-246k replacement, server ALREADY UP → recovered,
     // verified only: restarted false, the same pid alive, no
     // restart log, the note names the already-up state
@@ -901,7 +1033,7 @@ async function main(): Promise<number> {
     // never happened.
     {
       const f = makeFixture({ bootId: FAKE_OLD_BOOT_ID });
-      const fixtureServer = spawn([BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", f.dir, "--port", String(f.port)], {
+      const fixtureServer = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", f.dir, "--port", String(f.port)], {
         stdout: "ignore",
         stderr: "ignore",
         env: { ...process.env },

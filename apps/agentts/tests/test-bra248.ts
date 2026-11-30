@@ -143,7 +143,7 @@ function track(runId: string): string[] {
 
 let server: Subprocess | null = null;
 async function startServer(): Promise<void> {
-  server = spawn([BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
+  server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
     stdout: "ignore",
     stderr: "ignore",
     env: { ...process.env },
@@ -796,12 +796,14 @@ async function main(): Promise<number> {
       // the live land-queue.json drives end to end. The copy's
       // pending_qa entry is named as awaiting Quality (not skipped);
       // a second entry with a genuinely unknown status is
-      // skipped-with-reason and named. The live file itself is
-      // never driven as test input — the copy is made first, and
-      // the case asserts only the pending / skip naming, never the
-      // live file's totals (they move). No fixture merge report
-      // matches a live issue, so nothing decomposes: the verdict
-      // is "checked", nothing filed.
+      // skipped-with-reason and named. Defect 10: a third entry with
+      // NO title property at all (order 19's shape, Nov 23) is
+      // skipped-with-reason the same way, never a refusal. The live
+      // file itself is never driven as test input — the copy is made
+      // first, and the case asserts only the pending / skip naming,
+      // never the live file's totals (they move). No fixture merge
+      // report matches a live issue, so nothing decomposes: the
+      // verdict is "checked", nothing filed.
       const liveQueuePath = path.join(os.homedir(), "workspace", "goals", "agentts-r2-milestone", "hidden_files", "land-queue.json");
       const liveQueue = JSON.parse(fs.readFileSync(liveQueuePath, "utf8")) as { items: any[] };
       let pendingQaIssue248 = (liveQueue.items.find((it) => it.status === "pending_qa") as any)?.issue as string | undefined;
@@ -824,6 +826,7 @@ async function main(): Promise<number> {
         else liveQueue.items.push({ issue: pendingQaIssue248, title: "Synthetic pending_qa (the live entry landed)", status: "pending_qa", ready_at: "2026-11-22T11:17:44Z" });
       }
       liveQueue.items.push({ issue: "BRA-999", title: "Unknown status", status: "flying", ready_at: "2026-11-22T11:00:00Z" });
+      liveQueue.items.push({ issue: "BRA-998", status: "ready", ready_at: "2026-11-22T11:00:00Z" });
       fs.writeFileSync(g.queuePath, JSON.stringify(liveQueue, null, 2) + "\n");
       const gOut = driveDetect("bd-g", caseInput(g, { fixCostMs: 3_600_000, fixProbability: 1 }));
       if (gOut) {
@@ -831,7 +834,8 @@ async function main(): Promise<number> {
         check(gOut.filed === false, `D-248g OK: nothing filed (got filed=${gOut.filed})`);
         check((gOut.bottleneck as any).kind === "unknown", `D-248g OK: bottleneck unknown with nothing decomposed (got ${(gOut.bottleneck as any).kind})`);
         check(Array.isArray(gOut.notes) && (gOut.notes as string[]).some((x) => x.includes("awaiting Quality") && x.includes(pendingQaIssue248 as string)), `D-248g OK: the report names ${pendingQaIssue248} as awaiting Quality (got ${JSON.stringify(gOut.notes)})`);
-        check(Array.isArray(gOut.notes) && (gOut.notes as string[]).some((x) => x.includes("skipped 1 queue entry") && x.includes("BRA-999")), `D-248g OK: the report names the skipped entry (got ${JSON.stringify(gOut.notes)})`);
+        check(Array.isArray(gOut.notes) && (gOut.notes as string[]).some((x) => x.includes("skipped 2 queue entries") && x.includes("BRA-999")), `D-248g OK: the report names the skipped entry (got ${JSON.stringify(gOut.notes)})`);
+        check(Array.isArray(gOut.notes) && (gOut.notes as string[]).some((x) => x.includes("BRA-998") && x.includes("no title")), `D-248g OK: the report names the title-less entry with its reason (got ${JSON.stringify(gOut.notes)})`);
         check(!fs.existsSync(g.backlogPath), "D-248g OK: no backlog file written");
       }
     }

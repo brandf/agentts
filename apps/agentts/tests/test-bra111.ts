@@ -102,7 +102,7 @@ async function startServer(stateDir: string, envExtra: Record<string, string>): 
   const url = `http://127.0.0.1:${port}`;
   fs.mkdirSync(stateDir, { recursive: true });
   const proc = spawn(
-    [BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", stateDir, "--port", String(port)],
+    [BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", stateDir, "--port", String(port)],
     { stdout: "ignore", stderr: "ignore", env: { ...process.env, ...envExtra }, cwd: ROOT },
   );
   const deadline = Date.now() + 10_000;

@@ -171,7 +171,7 @@ function track(runId: string): string[] {
 
 let server: Subprocess | null = null;
 async function startServer(): Promise<void> {
-  server = spawn([BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
+  server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
     stdout: "ignore",
     stderr: "ignore",
     env: { ...process.env },
@@ -376,6 +376,20 @@ function minimalFields(workflow: string): Record<string, JsonValue> {
       return { queuePath: "/g/q.json", goalPath: "/g/GOAL.md", graphPath: "/g/graph.json", datedGraphPath: "/g/graph-2026-11-21.json" };
     case "daily-feed":
       return { queuePath: "/g/q.json", graphPath: "/g/graph.json", goalPath: "/g/GOAL.md", feedPath: "/g/feed.md", datedFeedPath: "/g/feed-2026-11-21.md" };
+    case "daily-brief":
+      return { phase: "aggregate", date: "2026-11-26", reportsDir: "/g/reports", rosterPath: "/g/roster.json", goalNotesPath: "/g/GOAL.md", ledgerPath: "/g/ledger.jsonl", predictorRecordPath: "/g/predictor.md", backlogPath: "/g/BACKLOG.md", briefPath: "/g/brief.html", aggregationPath: "/g/aggregation.json", logPath: "/g/log", deadlines: {} };
+    case "rebase":
+      return { copyRoot: "/c", liveRoot: "/l" };
+    case "test-batching":
+      return { changes: [{ changeId: "c1", copyRoot: "/c", suites: ["layering"] }] };
+    case "land-queue":
+      return { queuePath: "/g/q.json" };
+    case "push":
+      return { queuePath: "/g/q.json", queueIssue: "BRA-1", mergeReportPath: "/g/report.json", liveRoot: "/l", checkoutPath: "/c/checkout" };
+    case "throughput-report":
+      return { date: "2026-11-26", reportPath: "/g/report.json", queuePath: "/g/q.json" };
+    case "bottleneck-detect":
+      return { date: "2026-11-26", queuePath: "/g/q.json" };
     case "scheduler":
       return { targetRunId: "run-x", newOwner: PM_OWNER, serverUrl: "http://127.0.0.1:1" };
     case "worker-lifecycle":
@@ -386,6 +400,8 @@ function minimalFields(workflow: string): Record<string, JsonValue> {
       return { repoRoot: "/r", directTests: ["t"], claimedFiles: ["a"], changedFiles: ["a"] };
     case "gc":
       return { stateDir: "/s", archiveDir: "/a" };
+    case "message-check":
+      return { recipient: "implementation" };
     default:
       throw new Error("no minimal fields for " + workflow);
   }

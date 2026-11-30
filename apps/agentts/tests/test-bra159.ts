@@ -192,7 +192,13 @@ import {
   shellQuote,
   hashScript,
   applyScript,
+  parseSectionBaselineRecord,
+  mergeSectionBaselineRecord,
+  writeSectionBaselineRecordScript,
+  shouldWriteSectionBaselineRecord,
+  uncomparedBaseline,
   MERGE_BASELINES_PATH,
+  TIER1_SECTION_BASELINES_PATH,
   MERGE_HOST_PATH,
   MERGE_MANIFEST_NAME,
   MERGE_KNOWN_LIMIT,
@@ -254,7 +260,7 @@ function cli(args: string[]): { rc: number; out: string; err: string } {
 
 let server: Subprocess | null = null;
 async function startServer(): Promise<void> {
-  server = spawn([BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
+  server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
     stdout: "ignore",
     stderr: "ignore",
     env: { ...process.env },
@@ -699,8 +705,58 @@ async function main(): Promise<number> {
       check(tcs.includes("x tsc --noEmit") && tcs.includes("head -c 4000") && tcs.includes("exit $rc"),
         `SCRIPT OK: typecheckScript caps tsc output at 4000 bytes and keeps tsc's exit code`);
       const t1s = tier1RunScript({ dquickts: "/dq", tmpdir: "/w/tmp", runSh: "/l/apps/agentts/run.sh", resumeDir: "/w/resume", outPath: "/w/tier1.out" });
-      check(t1s.includes("'/l/apps/agentts/run.sh'") && t1s.includes("--resume-dir '/w/resume'") && t1s.includes("grep -E '^PASS tier") && t1s.includes("exit $rc"),
-        `SCRIPT OK: tier1RunScript redirects run.sh to a file and returns only its PASS line`);
+      check(t1s.includes("'/l/apps/agentts/run.sh'") && t1s.includes("--resume-dir '/w/resume'") && t1s.includes("grep -E '^(PASS|STOPPED) tier") && t1s.includes("exit $rc"),
+        `SCRIPT OK: tier1RunScript redirects run.sh to a file and returns only its PASS line (or the STOPPED line on a two-phase stop)`);
+      const t1c = tier1RunScript({ dquickts: "/dq", tmpdir: "/w/tmp", runSh: "/l/apps/agentts/run.sh", resumeDir: "/w/resume", outPath: "/w/tier1.out", changeFiles: "apps/agentts/workflows/library/scheduler.ts" });
+      check(t1c.includes("--change-files 'apps/agentts/workflows/library/scheduler.ts'") && t1c.includes("grep -E '^(PASS|STOPPED) tier"),
+        `SCRIPT OK: tier1RunScript with changeFiles passes --change-files to run.sh (BRA-155)`);
+      check(!t1s.includes("--change-files"),
+        `SCRIPT OK: tier1RunScript without changeFiles runs the full tier-1 (no --change-files)`);
+
+      // Per-section baseline record (BRA-155): parse (valid /
+      // malformed / wrong version), merge (fresh + existing), and
+      // the atomic-write script's shape.
+      const recText = JSON.stringify({ version: 1, label: "live tier-1 per-section baseline", updatedAt: "2026-11-26T00:00:00.000Z", runId: "BRA-155", sections: { bra160: { ok: 120, updatedAt: "2026-11-26T00:00:00.000Z", runId: "BRA-155" } } });
+      const rec = parseSectionBaselineRecord(recText);
+      check(rec !== null && rec.version === 1 && rec.sections.bra160?.ok === 120,
+        `RECORD OK: a valid per-section baseline record parses (got ${JSON.stringify(rec?.sections)})`);
+      check(parseSectionBaselineRecord("not json") === null,
+        `RECORD OK: unparseable text is no record`);
+      check(parseSectionBaselineRecord(JSON.stringify({ version: 2, sections: {} })) === null,
+        `RECORD OK: a wrong-version record is no record`);
+      check(parseSectionBaselineRecord(JSON.stringify({ version: 1 })) === null,
+        `RECORD OK: a record without sections is no record`);
+      check(parseSectionBaselineRecord("") === null,
+        `RECORD OK: empty text (missing record file) is no record`);
+      const fresh = mergeSectionBaselineRecord(null, [{ slug: "bra160", ok: 120 }], "BRA-155", "2026-11-26T00:00:00.000Z");
+      check(fresh.sections.bra160?.ok === 120 && fresh.runId === "BRA-155" && fresh.version === 1,
+        `RECORD OK: merging into no record starts a fresh one (got ${JSON.stringify(fresh.sections)})`);
+      const mergedRec = mergeSectionBaselineRecord(rec, [{ slug: "bra160", ok: 121 }, { slug: "bra175", ok: 12 }], "BRA-156", "2026-11-26T01:00:00.000Z");
+      check(mergedRec.sections.bra160?.ok === 121 && mergedRec.sections.bra160?.runId === "BRA-156" && mergedRec.sections.bra175?.ok === 12,
+        `RECORD OK: merging updates the sections that ran and keeps the rest (got ${JSON.stringify(mergedRec.sections)})`);
+      const ws = writeSectionBaselineRecordScript({ recordPath: "/l/apps/agentts/bench/tier1-section-baselines.json", recordJson: "{\"version\":1}" });
+      check(ws.includes("tier1-section-baselines.json") && ws.includes(".tmp.$$") && ws.includes("mv ") && ws.includes("echo updated"),
+        `SCRIPT OK: writeSectionBaselineRecordScript writes atomically (temp + rename) and prints updated`);
+
+      // Step 10b gate (defect 24): the per-section record is
+      // written only when the tier-1 passed AND the baseline
+      // comparison is explained. A failed comparison writes
+      // nothing, so its growth is not laundered into the record;
+      // a skipped comparison (no baseline given) is explained by
+      // construction, so the bootstrap path still writes.
+      check(shouldWriteSectionBaselineRecord({ allPassed: true, explained: true }) === true,
+        `GATE OK: pass + explained writes the record`);
+      check(shouldWriteSectionBaselineRecord({ allPassed: true, explained: false }) === false,
+        `GATE OK: pass + failed comparison does NOT write the record (defect 24 — H1's shape)`);
+      check(shouldWriteSectionBaselineRecord({ allPassed: false, explained: true }) === false,
+        `GATE OK: failed tier-1 does NOT write the record (existing behavior)`);
+      check(shouldWriteSectionBaselineRecord({ allPassed: false, explained: false }) === false,
+        `GATE OK: failed tier-1 + failed comparison does NOT write the record`);
+      const noBaseline = uncomparedBaseline(undefined, "no baseline given — comparison skipped");
+      check(noBaseline.explained === true,
+        `GATE OK: a skipped comparison (no baseline given) is explained by construction (got ${JSON.stringify(noBaseline.explanation)})`);
+      check(shouldWriteSectionBaselineRecord({ allPassed: true, explained: noBaseline.explained }) === true,
+        `GATE OK: pass + skipped comparison writes the record (the bootstrap path still writes)`);
 
       // hashScript nested prune: a scratch tree with junk dirs at
       // any depth (apps/agentts/node_modules, .agentts-state,
@@ -824,6 +880,25 @@ async function main(): Promise<number> {
       });
       check(planB2.baselinesRefused.length === 0,
         `PLAN OK: identical baselines are not refused (got ${JSON.stringify(planB2.baselinesRefused)})`);
+      // The per-section record (BRA-155): a copy-vs-live difference
+      // on it is refused the same way — it is written by the
+      // workflow into live, never merged from a copy.
+      const planB3 = buildMergePlan({
+        claimedFiles: [TIER1_SECTION_BASELINES_PATH],
+        base: { [TIER1_SECTION_BASELINES_PATH]: h("v1") },
+        copy: { [TIER1_SECTION_BASELINES_PATH]: h("v2") },
+        live: { [TIER1_SECTION_BASELINES_PATH]: h("v1") },
+      });
+      check(JSON.stringify(planB3.baselinesRefused) === JSON.stringify([TIER1_SECTION_BASELINES_PATH]),
+        `PLAN OK: a changed per-section baseline record is refused (got ${JSON.stringify(planB3.baselinesRefused)})`);
+      const planB4 = buildMergePlan({
+        claimedFiles: [TIER1_SECTION_BASELINES_PATH],
+        base: { [TIER1_SECTION_BASELINES_PATH]: h("v1") },
+        copy: { [TIER1_SECTION_BASELINES_PATH]: h("v1") },
+        live: { [TIER1_SECTION_BASELINES_PATH]: h("v1") },
+      });
+      check(planB4.baselinesRefused.length === 0,
+        `PLAN OK: an identical per-section baseline record is not refused (got ${JSON.stringify(planB4.baselinesRefused)})`);
       // host.ts: a conflict carries the merge-time-resolution note.
       const planH = buildMergePlan({
         claimedFiles: [MERGE_HOST_PATH],

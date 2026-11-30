@@ -11,7 +11,7 @@
  * trap/job counts, and tokens as reported by workers.
  *
  * Token finding (verified in code, not assumed): the complete-job
- * payload carries NO token counts (worker-server.ts completeJob
+ * payload carries NO token counts (agentts-worker.ts completeJob
  * reads jobId/workerId/files/error/result only; the worker loop
  * posts no tokens; the CLI has no --tokens flag), and no adapter
  * reports TrapAnswer.tokens today (adapter.ts says so outright).

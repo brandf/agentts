@@ -49,6 +49,13 @@
  *        cancelled true, nothing written;
  *      D-245i validation, live (a run missing serverUrl is
  *        refused with the field named).
+ *      D-245j–D-245m defect 11 (fleet-server stray-kill
+ *        hardening): D-245j the Nov 23 broad pattern leaves the
+ *        server running + the PID registry names it; D-245k
+ *        hostile (a pattern matching the new name DOES list it);
+ *        D-245l restart (the defense holds across a restart);
+ *        D-245m the PID registry, in-process (a graceful stop
+ *        removes the PID file).
  *
  *   DQUICKTS=$HOME/workspace/dquickts-build-minimal
  *   bun tests/test-bra245.ts
@@ -64,6 +71,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 import { spawn, type Subprocess } from "bun";
 import { spawnSync } from "node:child_process";
+import { WorkerServer, readFleetServerPid, serverConfigFromArgs } from "../src/agentts-worker";
 import restartServer, {
   validateServerRestartInput,
   healthPollScript,
@@ -158,7 +166,7 @@ function track(runId: string): string[] {
 
 let server: Subprocess | null = null;
 async function startServer(): Promise<void> {
-  server = spawn([BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
+  server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
     stdout: "ignore",
     stderr: "ignore",
     env: { ...process.env },
@@ -331,7 +339,7 @@ function validInput(): ServerRestartInput {
  * subprocess. */
 async function startFixtureServer(f: Fixture): Promise<Subprocess> {
   const proc = spawn(
-    [BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", f.dir, "--port", String(f.port)],
+    [BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", f.dir, "--port", String(f.port)],
     { stdout: "ignore", stderr: "ignore", env: { ...process.env } },
   );
   const deadline = Date.now() + 15_000;
@@ -350,6 +358,24 @@ async function stopFixtureServer(proc: Subprocess): Promise<void> {
     proc.kill(9);
   } catch { /* already dead */ }
   await proc.exited;
+}
+
+/** Wait until a spawned Python fixture server answers /health
+ * (defect 26: the fixed 500ms sleep below raced Python startup
+ * under tier-1 load — the single poll attempt then failed
+ * connection-refused. Any HTTP 200 counts: the not-ok server
+ * also answers 200 with ok:false, so the wait only proves the
+ * server is listening, never that it is ok). */
+async function waitForPyServer(port: number): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/health`);
+      if (res.ok) return;
+    } catch { /* not up yet */ }
+    if (Date.now() > deadline) throw new Error(`fixture server did not come up on ${port}`);
+    await sleep(50);
+  }
 }
 
 /** Kill a server by pid (the pid the workflow's spawn reported
@@ -494,7 +520,11 @@ async function main(): Promise<number> {
     const okProc = spawn(["python3", okPy, String(okPort), "ok"], { stdout: "ignore", stderr: "ignore" });
     const notOkProc = spawn(["python3", okPy, String(notOkPort), "not-ok"], { stdout: "ignore", stderr: "ignore" });
     try {
-      await sleep(500);
+      // Wait for both servers to be listening before the
+      // single-attempt poll (defect 26: the fixed 500ms sleep raced
+      // Python startup under tier-1 load).
+      await waitForPyServer(okPort);
+      await waitForPyServer(notOkPort);
       const okRun = sh(healthPollScript(`http://127.0.0.1:${okPort}`, 1, 0));
       const okParsed = parseHealthPoll(okRun.out);
       check(okRun.rc === 0 && okParsed.state.ok === true && okParsed.state.detail === "ok", `C OK: a live ok-server polls ok (rc ${okRun.rc}, ${JSON.stringify(okParsed.state)})`);
@@ -833,6 +863,157 @@ async function main(): Promise<number> {
         check(out.verdict === "failed", `D-245i OK: verdict failed for the invalid run (got ${out.verdict})`);
         check((out.notes as string[]).some((n) => n.includes("run.serverUrl")), `D-245i OK: the refusal names run.serverUrl (got ${JSON.stringify(out.notes)})`);
         check(out.restarted === false, `D-245i OK: nothing restarted (got ${out.restarted})`);
+      }
+    }
+
+    // ---- Defect 11 (fleet-server stray-kill hardening): the Nov 23
+    // broad pattern must not match a fleet server. The entry file
+    // was renamed worker-server.ts -> agentts-worker.ts, so the
+    // server's command line contains no "server.ts". D-245j is the
+    // probe (the Nov 23 pattern leaves the server running),
+    // D-245k is the hostile case (a pattern matching the new name
+    // DOES list it — the probe is not vacuous), D-245l is the
+    // restart case (the defense holds across a restart), D-245m is
+    // the PID registry (written on start, removed on a graceful
+    // stop, and a stale file reads as null).
+    //
+    // The probe servers run on throwaway ports in 31000-39999 (a
+    // range distinct from the main test server's 22000-30000 and
+    // from the production port 18741) with throwaway state dirs —
+    // never the production state dir, never port 18741. The pgrep
+    // shell's own command line contains the pattern text, so pgrep
+    // always lists the shell itself — the assertions are only about
+    // the SERVER pid (absent for the Nov 23 pattern, present for
+    // the hostile pattern), never about the output being empty.
+    {
+      const NOV23_PATTERN = "server.ts|remote-debugging-port";
+      const probePort = (): number => 31000 + Math.floor(Math.random() * 8000);
+      const pgrepPids = (pattern: string): number[] => {
+        const r = sh(`pgrep -f '${pattern}' || true`);
+        return r.out.split("\n").map((l) => parseInt(l.trim(), 10)).filter((n) => Number.isInteger(n));
+      };
+      const mustPid = (p: Subprocess): number => {
+        const n = p.pid;
+        if (typeof n !== "number" || n <= 0) throw new Error("defect-11 probe server has no pid");
+        return n;
+      };
+      const startProbeServer = async (dir: string, port: number): Promise<Subprocess> => {
+        fs.mkdirSync(dir, { recursive: true });
+        const proc = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", dir, "--port", String(port)], {
+          stdout: "ignore",
+          stderr: "ignore",
+          env: { ...process.env },
+        });
+        const deadline = Date.now() + 10_000;
+        for (;;) {
+          try {
+            const res = await fetch(`http://127.0.0.1:${port}/health`);
+            if (res.ok) return proc;
+          } catch { /* not up yet */ }
+          if (Date.now() > deadline) throw new Error("defect-11 probe server did not come up");
+          await sleep(50);
+        }
+      };
+      const stopProbeServer = async (proc: Subprocess | null): Promise<void> => {
+        if (!proc) return;
+        try { proc.kill(9); } catch { /* already dead */ }
+        await proc.exited;
+      };
+
+      // ---- D-245j the probe: the Nov 23 broad pattern leaves the
+      // server running, and the PID registry names it.
+      {
+        const dir = path.join(WORKDIR, "defect11-j");
+        const port = probePort();
+        const url = `http://127.0.0.1:${port}`;
+        const proc = await startProbeServer(dir, port);
+        const pid = mustPid(proc);
+        try {
+          check(pid > 0, `D-245j OK: the probe server started (pid ${pid})`);
+          check(!pgrepPids(NOV23_PATTERN).includes(pid), "D-245j OK: the Nov 23 broad pattern does not list the server pid");
+          check(!pgrepPids("server.ts").includes(pid), "D-245j OK: pgrep -f 'server.ts' does not list the server pid");
+          check(await healthOk(url), "D-245j OK: /health still answers ok:true after the pgrep attempts");
+          const pidFile = readJson(path.join(dir, "server.pid")) as { pid?: unknown; port?: unknown; entry?: unknown } | null;
+          check(pidFile !== null && pidFile.pid === pid && pidFile.port === port && pidFile.entry === "agentts-worker.ts", `D-245j OK: the PID file names this server (got ${JSON.stringify(pidFile)})`);
+          check(readFleetServerPid(dir) === pid, `D-245j OK: readFleetServerPid returns this server's pid (got ${readFleetServerPid(dir)})`);
+        } finally {
+          await stopProbeServer(proc);
+        }
+        check(!pidAlive(pid), "D-245j OK: the probe server is gone after the exact-PID kill");
+        check(readFleetServerPid(dir) === null, "D-245j OK: a stale PID file reads as null after the server dies");
+      }
+
+      // ---- D-245k hostile: a pattern matching the new name DOES
+      // list the server — the probe is not vacuous (pgrep works,
+      // the server is findable by its new name). Nothing is killed
+      // by pattern here, ever.
+      {
+        const dir = path.join(WORKDIR, "defect11-k");
+        const port = probePort();
+        const url = `http://127.0.0.1:${port}`;
+        const proc = await startProbeServer(dir, port);
+        const pid = mustPid(proc);
+        try {
+          check(pgrepPids("agentts-worker").includes(pid), "D-245k OK: pgrep -f 'agentts-worker' lists the server pid (the probe is not vacuous)");
+          check(await healthOk(url), "D-245k OK: /health answers ok:true");
+        } finally {
+          await stopProbeServer(proc);
+        }
+        check(!pidAlive(pid), "D-245k OK: the probe server is gone after the exact-PID kill");
+      }
+
+      // ---- D-245l restart: the defense holds across a restart —
+      // the new server (a new pid, same state dir + port) is still
+      // hidden from the Nov 23 pattern, and the PID file names the
+      // new pid.
+      {
+        const dir = path.join(WORKDIR, "defect11-l");
+        const port = probePort();
+        const url = `http://127.0.0.1:${port}`;
+        const proc1 = await startProbeServer(dir, port);
+        const pid1 = mustPid(proc1);
+        await stopProbeServer(proc1);
+        check(!pidAlive(pid1), "D-245l OK: the first server is gone after the exact-PID kill");
+        check(!(await healthOk(url)), "D-245l OK: /health is down after the first server stops");
+        const proc2 = await startProbeServer(dir, port);
+        const pid2 = mustPid(proc2);
+        try {
+          check(pid2 !== pid1, `D-245l OK: the restarted server is a new process (got ${pid2}, was ${pid1})`);
+          check(!pgrepPids(NOV23_PATTERN).includes(pid2), "D-245l OK: the Nov 23 broad pattern does not list the restarted server pid");
+          check(await healthOk(url), "D-245l OK: /health answers ok:true after the restart");
+          check(readFleetServerPid(dir) === pid2, `D-245l OK: the PID file names the restarted server's pid (got ${readFleetServerPid(dir)})`);
+        } finally {
+          await stopProbeServer(proc2);
+        }
+        check(!pidAlive(pid2), "D-245l OK: the restarted server is gone after the exact-PID kill");
+      }
+
+      // ---- D-245m the PID registry, in-process: a graceful stop
+      // removes the PID file. (The subprocess cases above kill by
+      // exact PID with SIGKILL, which bypasses stop() — so the
+      // removal path is exercised here, in-process.)
+      {
+        const dir = path.join(WORKDIR, "defect11-m");
+        const port = probePort();
+        const url = `http://127.0.0.1:${port}`;
+        const savedServer = process.env.AGENTTS_WORKER_SERVER;
+        const inProc = new WorkerServer(serverConfigFromArgs(["--state-dir", dir, "--port", String(port)]));
+        try {
+          inProc.start();
+          const deadline = Date.now() + 10_000;
+          for (;;) {
+            if (await healthOk(url)) break;
+            if (Date.now() > deadline) throw new Error("defect-11 in-process server did not come up");
+            await sleep(50);
+          }
+          check(readFleetServerPid(dir) === process.pid, `D-245m OK: the PID file names this process (got ${readFleetServerPid(dir)})`);
+          inProc.stop();
+          check(!fs.existsSync(path.join(dir, "server.pid")), "D-245m OK: a graceful stop removes the PID file");
+        } finally {
+          try { inProc.stop(); } catch { /* already stopped */ }
+          if (savedServer === undefined) delete process.env.AGENTTS_WORKER_SERVER;
+          else process.env.AGENTTS_WORKER_SERVER = savedServer;
+        }
       }
     }
   } finally {

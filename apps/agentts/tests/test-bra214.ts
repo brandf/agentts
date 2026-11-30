@@ -160,7 +160,7 @@ async function startServer(
   envOverride: Record<string, string> = {},
 ): Promise<Subprocess> {
   const server = spawn(
-    [BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", stateDir, "--port", String(port)],
+    [BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", stateDir, "--port", String(port)],
     { stdout: "ignore", stderr: "ignore", env: { ...process.env, ...envOverride } },
   );
   const url = `http://127.0.0.1:${port}`;
