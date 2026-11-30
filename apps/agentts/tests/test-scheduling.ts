@@ -335,7 +335,7 @@ console.log("\n=== D. quotas unit ===");
 console.log("\n=== E. live server (quotas + priority + cost model) ===");
 let server: Subprocess | null = null;
 try {
-  server = spawn([BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", SERVER_STATE, "--port", String(PORT),
+  server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", SERVER_STATE, "--port", String(PORT),
     "--lease-ms", "60000", "--max-attempts", "2",
     "--max-pool-size", "2", "--max-cpu-slots", "1",
     "--max-decisions-per-sec", "1", "--max-tokens-per-hour", "100"], {

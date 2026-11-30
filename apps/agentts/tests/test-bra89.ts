@@ -74,7 +74,7 @@ import * as os from "node:os";
 import * as crypto from "node:crypto";
 import { spawn, type Subprocess } from "bun";
 import { spawnSync } from "node:child_process";
-import { WorkerServer, serverConfigFromArgs } from "../src/worker-server";
+import { WorkerServer, serverConfigFromArgs } from "../src/agentts-worker";
 
 const DIR = path.dirname(new URL(import.meta.url).pathname);
 const ROOT = path.resolve(DIR, "..");

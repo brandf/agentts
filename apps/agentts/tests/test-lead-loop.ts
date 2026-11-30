@@ -216,7 +216,7 @@ function track(runId: string): string[] {
 
 let server: Subprocess | null = null;
 async function startServer(): Promise<void> {
-  server = spawn([BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
+  server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
     stdout: "ignore",
     stderr: "ignore",
     env: { ...process.env },
@@ -511,6 +511,32 @@ async function main(): Promise<number> {
         validateLeadLoopInput(badPeriodic).some((e) => e.includes("every periodic entry needs a workflow string")),
         "C periodic entry without a workflow refused",
       );
+      const periodicNoTable = validInput();
+      periodicNoTable.run.periodic = [{ workflow: "hourly-review", cron: "@hourly" }];
+      check(
+        validateLeadLoopInput(periodicNoTable).includes("lead-loop: periodic entry hourly-review has no dispatch-table entry"),
+        "C periodic non-lead entry without a dispatch-table entry refused",
+      );
+      const periodicLeadWithTable = validInput();
+      periodicLeadWithTable.run.periodic = [{ workflow: "hello", cron: "@hourly", leadJob: true }];
+      check(
+        validateLeadLoopInput(periodicLeadWithTable).includes(
+          "lead-loop: periodic lead job hello has a dispatch-table entry — a lead job needs none",
+        ),
+        "C periodic lead job with a dispatch-table entry refused",
+      );
+      const periodicLeadNoTable = validInput();
+      periodicLeadNoTable.run.periodic = [{ workflow: "self-review", cron: "@hourly", leadJob: true }];
+      check(
+        validateLeadLoopInput(periodicLeadNoTable).length === 0,
+        "C periodic lead job without a dispatch-table entry passes",
+      );
+      const periodicWithTable = validInput();
+      periodicWithTable.run.periodic = [{ workflow: "hello", cron: "@daily" }];
+      check(
+        validateLeadLoopInput(periodicWithTable).length === 0,
+        "C periodic entry with a dispatch-table entry passes",
+      );
       const noRun = { project: testProject(STATE_DIR), owner: IMPL_OWNER } as unknown as LeadLoopInput;
       check(validateLeadLoopInput(noRun).includes("lead-loop: input has no run object"), "C missing run object refused");
       const noProjectWorkDir = validInput();
@@ -556,17 +582,17 @@ async function main(): Promise<number> {
         { jobId: "c", kind: "hello", owner: IMPL_OWNER, bucket: "ready", fields: {} },
         { jobId: "d", kind: "hello", owner: IMPL_OWNER, bucket: "ready", fields: {} },
       ];
-      const cl = claimJob(jobs, IMPL_OWNER, new Set(), new Set(), new Set());
+      const cl = claimJob(jobs, IMPL_OWNER, new Set(), new Set(), new Set(), new Set());
       check(cl.claimed?.jobId === "c", "C claimJob claims the first ready owned job");
       check(cl.otherOwnerCount === 1, "C claimJob counts other-owner jobs, not lists them");
       check(cl.skipped.some((s) => s.jobId === "b" && s.reason === "gated — not claimed as ready"), "C claimJob skips gated with the reason named");
-      const clWaiting = claimJob(jobs, IMPL_OWNER, new Set(), new Set(["hello"]), new Set());
+      const clWaiting = claimJob(jobs, IMPL_OWNER, new Set(), new Set(["hello"]), new Set(), new Set());
       check(clWaiting.claimed === null, "C claimJob claims nothing when the kind is waiting-sequential");
       check(clWaiting.skipped.some((s) => s.jobId === "c" && s.reason.includes("waiting-sequential")), "C claimJob names the waiting-sequential skip");
-      const clCollected = claimJob(jobs, IMPL_OWNER, new Set(), new Set(), new Set(["c"]));
+      const clCollected = claimJob(jobs, IMPL_OWNER, new Set(), new Set(), new Set(["c"]), new Set(["c"]));
       check(clCollected.claimed?.jobId === "d", "C claimJob skips already-collected jobs and claims the next");
       check(clCollected.skipped.some((s) => s.jobId === "c" && s.reason.includes("already-collected")), "C claimJob names the already-collected skip");
-      const clClaimed = claimJob(jobs, IMPL_OWNER, new Set(["c"]), new Set(), new Set());
+      const clClaimed = claimJob(jobs, IMPL_OWNER, new Set(["c"]), new Set(), new Set(), new Set());
       check(clClaimed.claimed?.jobId === "d", "C claimJob skips already-claimed ids");
       // Size case: 1,200 dummy jobs claim the first, in input order.
       const bigJobs: LoopJob[] = Array.from({ length: 1200 }, (_, i) => ({
@@ -576,7 +602,7 @@ async function main(): Promise<number> {
         bucket: "ready" as const,
         fields: {},
       }));
-      const clBig = claimJob(bigJobs, IMPL_OWNER, new Set(), new Set(), new Set());
+      const clBig = claimJob(bigJobs, IMPL_OWNER, new Set(), new Set(), new Set(), new Set());
       check(clBig.claimed?.jobId === "big-0", "C claimJob size case claims the first of 1,200 jobs");
 
       // ---- validateCron / isCronDue.
@@ -808,6 +834,9 @@ async function main(): Promise<number> {
         skipped: [],
         pendingDecides: [],
         periodicRunsDone: [],
+        leadJobsDue: [],
+        interrupts: [],
+        interruptCount: 0,
         parked: null,
         livenessPath: "/s/liveness/implementation.json",
         queueDepth: 0,

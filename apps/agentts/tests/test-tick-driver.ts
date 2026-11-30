@@ -44,6 +44,13 @@
  *      must not keep being assigned jobs (a dead worker's waiter
  *      would burn the job's attempts), and a dead tick must not
  *      hold the tick slot.
+ *   G. watchdog restarts a dead tick agent with no pending work
+ *      (defect 13): a stale tick (5.7 days, the Nov 18 shape) with
+ *      an EMPTY queue exits 2 (the old gate exited 0); dead with
+ *      pending work still exits 2; live with or without pending
+ *      work exits 0; never-ticked exits 2; stale under the 15m
+ *      bound exits 0; and after a restart (fresh server + standin
+ *      on the stale dir) the watchdog exits 0.
  *
  * What this does NOT prove (stated plainly): a REAL VM
  * replacement. The simulation kills processes and keeps home-dir
@@ -158,7 +165,7 @@ let standinProc: Subprocess | null = null;
 
 async function startServer(): Promise<void> {
   serverProc = spawn(
-    [BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)],
+    [BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)],
     { stdout: "pipe", stderr: "pipe" },
   );
   const up = await waitFor(async () => {
@@ -589,7 +596,157 @@ async function main(): Promise<number> {
     check(r.status === 200 && r.body?.timedOut === true, `F2: fresh tick after disconnect succeeds (HTTP ${r.status})`);
   }
 
-  console.log(`\n${FAILURES.length ? `FAIL tick driver suite: ${FAILURES.length} failure(s)` : "PASS tick driver suite (get-job long-poll, tick wake, tick+drive+deliver, watchdog + VM-replacement simulation, lease expiry, disconnect unregisters the waiter)"}`);
+  // ---------------------------------------------------------- G. watchdog restarts a dead tick agent with no pending work (defect 13)
+  console.log("\n=== G. watchdog restarts a dead tick agent with no pending work (defect 13) ===");
+  {
+    // The Nov 18 shape: the tick agent died (last tick 5.7 days
+    // ago) with an EMPTY queue. The old gate (dead AND pending)
+    // exited 0 and the death was invisible for ~5.7 days while the
+    // watchdog fired every 30 minutes. The fix: needsRestart is
+    // !alive — a dead tick agent is restarted whether or not there
+    // is pending work. All cases use synthetic state dirs under
+    // WORKDIR (never the real state dir, never the production
+    // server); the watchdog CLI reads files directly and needs no
+    // server.
+    const gDir = (name: string): string => {
+      const d = path.join(WORKDIR, `g-${name}`);
+      fs.mkdirSync(path.join(d, "tick"), { recursive: true });
+      return d;
+    };
+    const writeTick = (dir: string, lastTickAt: string | null): void => {
+      if (lastTickAt !== null) {
+        fs.writeFileSync(path.join(dir, "tick", "state.json"), JSON.stringify({ lastTickAt }));
+      }
+    };
+    const writeQueue = (dir: string, entries: Array<{ runId: string; status: string }>): void => {
+      fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify(entries));
+    };
+    const wd = (dir: string): { rc: number; report: any } => {
+      const r = cli(["watchdog", "--state-dir", dir, "--json"]);
+      let report: any = null;
+      try {
+        report = JSON.parse(r.out);
+      } catch {
+        fail(`G: watchdog --json output did not parse for ${dir}: ${r.out.slice(0, 200)}`);
+      }
+      return { rc: r.rc, report };
+    };
+    const stale57 = new Date(Date.now() - 5.7 * 24 * 60 * 60 * 1000).toISOString();
+    const fresh = new Date().toISOString();
+    const subBound = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+
+    // G1: stale tick (5.7 days) + EMPTY queue -> exit 2 (the fix).
+    const g1 = gDir("empty");
+    writeTick(g1, stale57);
+    writeQueue(g1, []);
+    const w1 = wd(g1);
+    check(w1.rc === 2, `G1: stale tick (5.7d) + empty queue exits 2 (got ${w1.rc})`);
+    if (w1.report) {
+      check(w1.report.tick?.alive === false, `G1: watchdog says the tick agent is dead`);
+      check(w1.report.needsRestart === true, `G1: watchdog says a restart is needed with no pending work`);
+      check(w1.report.pendingCount === 0, `G1: pending work is 0 (got ${w1.report.pendingCount})`);
+    }
+    // G2: stale tick + 2 undelivered results (the Nov 23 shape) -> exit 2 (preserved).
+    const g2 = gDir("pending");
+    writeTick(g2, stale57);
+    writeQueue(g2, [
+      { runId: "run-bra134-breakdown-dryrun2", status: "done" },
+      { runId: "run-bra134-breakdown-real", status: "done" },
+    ]);
+    const w2 = wd(g2);
+    check(w2.rc === 2, `G2: stale tick (5.7d) + 2 undelivered results exits 2 (got ${w2.rc})`);
+    if (w2.report) {
+      check(w2.report.needsRestart === true, `G2: watchdog says a restart is needed`);
+      check(Array.isArray(w2.report.pending?.undeliveredResults) && w2.report.pending.undeliveredResults.length === 2, `G2: pending work lists both undelivered results`);
+    }
+    // G3: live tick + pending work -> exit 0 (the tick agent is already on it).
+    const g3 = gDir("live-pending");
+    writeTick(g3, fresh);
+    writeQueue(g3, [{ runId: "g3-run", status: "queued" }]);
+    const w3 = wd(g3);
+    check(w3.rc === 0, `G3: live tick + pending work exits 0 (got ${w3.rc})`);
+    if (w3.report) {
+      check(w3.report.tick?.alive === true, `G3: watchdog says the tick agent is alive`);
+      check(w3.report.needsRestart === false, `G3: watchdog says no restart is needed`);
+    }
+    // G4: live tick + no pending work -> exit 0.
+    const g4 = gDir("live-empty");
+    writeTick(g4, fresh);
+    writeQueue(g4, []);
+    const w4 = wd(g4);
+    check(w4.rc === 0, `G4: live tick + empty queue exits 0 (got ${w4.rc})`);
+    if (w4.report) check(w4.report.needsRestart === false, `G4: watchdog says no restart is needed`);
+    // G5: never ticked (no tick/state.json) -> exit 2 (a state dir with no tick agent needs one).
+    const g5 = gDir("never");
+    writeQueue(g5, []);
+    const w5 = wd(g5);
+    check(w5.rc === 2, `G5: never ticked exits 2 (got ${w5.rc})`);
+    if (w5.report) {
+      check(w5.report.tick?.alive === false, `G5: watchdog says the tick agent is dead`);
+      check(w5.report.needsRestart === true, `G5: watchdog says a restart is needed`);
+    }
+    // G6: stale by LESS than the bound (10 min < 15) -> exit 0 (not hair-trigger).
+    const g6 = gDir("sub-bound");
+    writeTick(g6, subBound);
+    writeQueue(g6, []);
+    const w6 = wd(g6);
+    check(w6.rc === 0, `G6: tick 10m stale (under the 15m bound) exits 0 (got ${w6.rc})`);
+    if (w6.report) check(w6.report.tick?.alive === true, `G6: watchdog says the tick agent is alive`);
+    // G7: the restart half — a fresh server + standin on the G1 dir
+    // ticks, and the watchdog then reports healthy (exit 0). This
+    // is the probe's restart: exit 2 -> spawn -> tick -> exit 0.
+    // A separate server on a fresh port, so the main server (still
+    // running on PORT) is untouched.
+    const gPort = 31000 + Math.floor(Math.random() * 900);
+    const gUrl = `http://127.0.0.1:${gPort}`;
+    let gServer: Subprocess | null = null;
+    let gStandin: Subprocess | null = null;
+    try {
+      gServer = spawn([BUN, path.join(ROOT, "src", "cli.ts"), "worker", "serve", "--state-dir", g1, "--port", String(gPort)], { stdout: "pipe", stderr: "pipe" });
+      const gUp = await waitFor(async () => {
+        try {
+          const r = await fetch(`${gUrl}/health`);
+          return r.status === 200;
+        } catch {
+          return false;
+        }
+      }, 15_000, "G7 worker server /health");
+      check(gUp, `G7: fresh server came up on port ${gPort}`);
+      if (gUp) {
+        gStandin = spawn(
+          [BUN, path.join(ROOT, "tests", "tick-standin.ts"), "--state-dir", g1, "--server", gUrl, "--tick-timeout-ms", "1000", "--max-cycles", "200"],
+          { stdout: "pipe", stderr: "pipe", env: { ...process.env } },
+        );
+        const ticked = await waitFor(async () => {
+          const w = wd(g1);
+          return w.rc === 0 && w.report?.tick?.alive === true;
+        }, 60_000, "G7 standin ticking (watchdog exit 0)");
+        check(ticked, `G7: after the restart, the standin ticks and the watchdog exits 0`);
+        const w7 = wd(g1);
+        if (w7.report) {
+          check(w7.report.tick?.alive === true, `G7: watchdog says the restarted tick agent is alive`);
+          check(w7.report.needsRestart === false, `G7: watchdog says no restart is needed after the restart`);
+        }
+      }
+    } finally {
+      if (gStandin) {
+        try {
+          gStandin.kill("SIGKILL");
+        } catch {
+          /* already dead */
+        }
+      }
+      if (gServer) {
+        try {
+          gServer.kill("SIGKILL");
+        } catch {
+          /* already dead */
+        }
+      }
+    }
+  }
+
+  console.log(`\n${FAILURES.length ? `FAIL tick driver suite: ${FAILURES.length} failure(s)` : "PASS tick driver suite (get-job long-poll, tick wake, tick+drive+deliver, watchdog + VM-replacement simulation, lease expiry, disconnect unregisters the waiter, watchdog restarts a dead tick agent with no pending work (defect 13))"}`);
   return FAILURES.length ? 1 : 0;
 }
 

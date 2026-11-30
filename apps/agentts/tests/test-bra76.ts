@@ -305,7 +305,7 @@ async function scenarioA(): Promise<void> {
 // ------------------------------------------------------------ worker server (G7)
 function serverChild(): Subprocess {
   return spawn(
-    [BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", STATE_DIR, "--port", String(WORKER_PORT)],
+    [BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(WORKER_PORT)],
     { stdout: "pipe", stderr: "pipe", env: { ...process.env } },
   );
 }

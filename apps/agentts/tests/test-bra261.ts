@@ -13,7 +13,11 @@
  *      skipped-with-reason, structural errors still refuse),
  *      copiesOf (copies wins, copy
  *      normalizes), ensureFailureNamed (idempotent),
- *      applyQueueUpdates (unknown issue errors), orderQueueEntries
+ *      applyQueueUpdates (unknown issue errors), applyQueueAdditions
+ *      (defect 23: a valid addition appends; an addition without an
+ *      issue, a duplicate issue, a title-less addition, an unknown
+ *      status, a malformed verification all refuse; the applied list
+ *      names the created issue), orderQueueEntries
  *      (ready first by ready_at, blocked with the failure named,
  *      ready -> blocked transitions, landed kept as history,
  *      pending_qa its own bucket — never ordered as ready, never
@@ -77,7 +81,15 @@
  *        most recent landed entries stay, the older ones move);
  *      D-261m dry-run rotation (a near-bound queue in dry-run
  *        names the would-be rotation and writes nothing — the
- *        file is byte-identical, no history file appears).
+ *        file is byte-identical, no history file appears);
+ *      D-261n additions (defect 23: run.add creates an entry —
+ *        it appears in the file on disk, ordered, with the
+ *        addition named in the report's notes; an addition
+ *        without an issue refuses the run with the missing issue
+ *        named and the file byte-identical; a duplicate issue
+ *        refuses the same way; a title-less addition refuses;
+ *        a dry-run names the planned addition and writes
+ *        nothing).
  *
  *   DQUICKTS=$HOME/workspace/dquickts-build-minimal
  *   bun tests/test-bra261.ts
@@ -100,6 +112,7 @@ import landQueue, {
   copiesOf,
   ensureFailureNamed,
   applyQueueUpdates,
+  applyQueueAdditions,
   orderQueueEntries,
   buildLandQueueReport,
   nowScript,
@@ -119,6 +132,7 @@ import landQueue, {
   type LandQueueProjectConfig,
   type LandQueueRunInput,
   type LandQueueEntry,
+  type LandQueueEntryAdd,
   type LandQueueEntryUpdate,
   type QueueVerification,
 } from "../workflows/library/land-queue";
@@ -189,7 +203,7 @@ function track(runId: string): string[] {
 
 let server: Subprocess | null = null;
 async function startServer(): Promise<void> {
-  server = spawn([BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
+  server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
     stdout: "ignore",
     stderr: "ignore",
     env: { ...process.env },
@@ -562,6 +576,31 @@ async function main(): Promise<number> {
         validateLandQueueInput(badAuth).some((e) => /authorization is malformed/.test(e)),
         `VALIDATE OK: an update with a malformed authorization is refused`,
       );
+      // validateLandQueueInput: run.add guards (defect 23).
+      const goodAdd = validInput();
+      goodAdd.run.add = [{ issue: "BRA-905", title: "New one", status: "paused" }];
+      check(
+        validateLandQueueInput(goodAdd).length === 0,
+        `VALIDATE OK: a valid run.add validates (got ${JSON.stringify(validateLandQueueInput(goodAdd))})`,
+      );
+      const badAddShape = validInput();
+      (badAddShape.run as Record<string, unknown>).add = "BRA-905";
+      check(
+        validateLandQueueInput(badAddShape).some((e) => /run\.add must be an array/.test(e)),
+        `VALIDATE OK: a non-array run.add is refused`,
+      );
+      const badAddIssue = validInput();
+      badAddIssue.run.add = [{ title: "No issue", status: "paused" }];
+      check(
+        validateLandQueueInput(badAddIssue).some((e) => /run\.add\[0\] has no issue string/.test(e)),
+        `VALIDATE OK: an addition without an issue is refused at input validation`,
+      );
+      const badAddStatus = validInput();
+      badAddStatus.run.add = [{ issue: "BRA-905", title: "New one", status: "flying" as never }];
+      check(
+        validateLandQueueInput(badAddStatus).some((e) => /run\.add\[0\]\.status is not a queue status/.test(e)),
+        `VALIDATE OK: an addition with an unknown status is refused at input validation`,
+      );
 
       // validateQueueFile: both shapes valid; malformations refused.
       const fixture = queueFixture();
@@ -645,6 +684,70 @@ async function main(): Promise<number> {
         `QUEUE OK: the lenient read still refuses a duplicate issue`,
       );
 
+      // validateQueueFileForRead (defect 10): an entry whose ONLY
+      // defect is a missing title is skipped-with-reason, in the
+      // same shape as the unknown-status skip — excluded from
+      // items, named, no error. A title-less entry with a second
+      // defect still refuses; the strict read still refuses a
+      // title-less entry (the writer contract stands).
+      const lenientNoTitle = queueFixture();
+      delete lenientNoTitle.items[3].title;
+      const lenientNoTitleRead = validateQueueFileForRead(lenientNoTitle);
+      check(
+        lenientNoTitleRead.errors.length === 0 && lenientNoTitleRead.items.length === 4,
+        `QUEUE OK: the lenient read passes a file with one title-less entry (got errors ${JSON.stringify(lenientNoTitleRead.errors)}, items ${lenientNoTitleRead.items.length})`,
+      );
+      check(
+        lenientNoTitleRead.skipped.length === 1 && lenientNoTitleRead.skipped[0].issue === "BRA-903" && lenientNoTitleRead.skipped[0].status === "paused" && /has no title string/.test(lenientNoTitleRead.skipped[0].reason),
+        `QUEUE OK: the title-less entry is skipped-with-reason, named (got ${JSON.stringify(lenientNoTitleRead.skipped)})`,
+      );
+      check(
+        !lenientNoTitleRead.items.some((e) => e.issue === "BRA-903"),
+        `QUEUE OK: the skipped title-less entry is excluded from the items`,
+      );
+      const lenientEmptyTitle = queueFixture();
+      lenientEmptyTitle.items[3].title = "";
+      const lenientEmptyTitleRead = validateQueueFileForRead(lenientEmptyTitle);
+      check(
+        lenientEmptyTitleRead.errors.length === 0 && lenientEmptyTitleRead.skipped.length === 1 && lenientEmptyTitleRead.skipped[0].issue === "BRA-903",
+        `QUEUE OK: an empty-string title is skipped the same as a missing title (got ${JSON.stringify(lenientEmptyTitleRead.skipped)})`,
+      );
+      const lenientNoTitleNoIssue = queueFixture();
+      delete lenientNoTitleNoIssue.items[3].title;
+      lenientNoTitleNoIssue.items[3].issue = "";
+      const lenientNoTitleNoIssueRead = validateQueueFileForRead(lenientNoTitleNoIssue);
+      check(
+        lenientNoTitleNoIssueRead.errors.length > 0 && lenientNoTitleNoIssueRead.skipped.length === 0,
+        `QUEUE OK: a title-less entry with no issue still refuses (got ${JSON.stringify(lenientNoTitleNoIssueRead.errors)})`,
+      );
+      const lenientNoTitleBadStatus = queueFixture();
+      delete lenientNoTitleBadStatus.items[3].title;
+      lenientNoTitleBadStatus.items[3].status = "flying";
+      const lenientNoTitleBadStatusRead = validateQueueFileForRead(lenientNoTitleBadStatus);
+      check(
+        lenientNoTitleBadStatusRead.errors.length > 0 && lenientNoTitleBadStatusRead.skipped.length === 0,
+        `QUEUE OK: a title-less entry with an unknown status still refuses (got ${JSON.stringify(lenientNoTitleBadStatusRead.errors)})`,
+      );
+      const lenientStrict = queueFixture();
+      delete lenientStrict.items[3].title;
+      const lenientStrictRead = validateQueueFile(lenientStrict);
+      check(
+        lenientStrictRead.errors.length > 0 && lenientStrictRead.errors.some((e) => /has no title string/.test(e)),
+        `QUEUE OK: the strict read still refuses a title-less entry (got ${JSON.stringify(lenientStrictRead.errors)})`,
+      );
+      const lenientBoth = queueFixture();
+      lenientBoth.items[2].status = "flying";
+      delete lenientBoth.items[3].title;
+      const lenientBothRead = validateQueueFileForRead(lenientBoth);
+      check(
+        lenientBothRead.errors.length === 0 && lenientBothRead.items.length === 3 && lenientBothRead.skipped.length === 2,
+        `QUEUE OK: an unknown-status skip and a title-less skip ride together (got errors ${JSON.stringify(lenientBothRead.errors)}, items ${lenientBothRead.items.length}, skipped ${JSON.stringify(lenientBothRead.skipped)})`,
+      );
+      check(
+        lenientBothRead.skipped.some((s) => s.issue === "BRA-902" && /unknown status "flying"/.test(s.reason)) && lenientBothRead.skipped.some((s) => s.issue === "BRA-903" && /has no title string/.test(s.reason)),
+        `QUEUE OK: both skips are named with their own reasons`,
+      );
+
       // copiesOf: copies wins; copy normalizes; neither is empty.
       check(
         JSON.stringify(copiesOf({ issue: "x", title: "t", copies: ["a", "b"], copy: "c", status: "landed" })) === JSON.stringify(["a", "b"]),
@@ -683,6 +786,85 @@ async function main(): Promise<number> {
       check(
         updItems.find((e) => e.issue === "BRA-903")?.status === "ready",
         `UPDATES OK: the update sets the status on the entry`,
+      );
+
+      // applyQueueAdditions (defect 23): a valid addition appends;
+      // an addition without an issue, a duplicate issue, a
+      // title-less addition, an unknown status, a malformed
+      // verification all refuse — and a refused addition appends
+      // nothing.
+      const addItems = validateQueueFile(queueFixture()).items;
+      const add = applyQueueAdditions(addItems, [
+        { issue: "BRA-905", title: "New one", copy: "~/workspace/agentts-copy-z", status: "paused" },
+      ]);
+      check(
+        add.errors.length === 0,
+        `ADDITIONS OK: a valid addition applies clean (got ${JSON.stringify(add.errors)})`,
+      );
+      check(
+        add.applied.some((a) => a.startsWith("BRA-905:")),
+        `ADDITIONS OK: the applied list names the created issue (got ${JSON.stringify(add.applied)})`,
+      );
+      check(
+        addItems.some((e) => e.issue === "BRA-905") && addItems.length === 6,
+        `ADDITIONS OK: the addition is appended to the items (got ${addItems.length} items)`,
+      );
+      const noIssueItems = validateQueueFile(queueFixture()).items;
+      const noIssue = applyQueueAdditions(noIssueItems, [
+        { title: "No issue", copy: "~/workspace/agentts-copy-z", status: "paused" },
+      ]);
+      check(
+        noIssue.errors.some((e) => /has no issue string/.test(e)),
+        `ADDITIONS OK: an addition without an issue is refused, naming the missing issue (got ${JSON.stringify(noIssue.errors)})`,
+      );
+      check(
+        noIssueItems.length === 5 && !noIssueItems.some((e) => e.title === "No issue"),
+        `ADDITIONS OK: the refused addition appends nothing`,
+      );
+      const dupItems = validateQueueFile(queueFixture()).items;
+      const dupAdd = applyQueueAdditions(dupItems, [
+        { issue: "BRA-901", title: "Duplicate", copy: "~/workspace/agentts-copy-z", status: "paused" },
+      ]);
+      check(
+        dupAdd.errors.some((e) => /two entries for issue BRA-901/.test(e)),
+        `ADDITIONS OK: a duplicate issue is refused (got ${JSON.stringify(dupAdd.errors)})`,
+      );
+      check(
+        dupItems.length === 5,
+        `ADDITIONS OK: the duplicate addition appends nothing`,
+      );
+      const noTitleItems = validateQueueFile(queueFixture()).items;
+      const noTitle = applyQueueAdditions(noTitleItems, [
+        { issue: "BRA-905", copy: "~/workspace/agentts-copy-z", status: "paused" },
+      ]);
+      check(
+        noTitle.errors.some((e) => /has no title string/.test(e)),
+        `ADDITIONS OK: a title-less addition is refused (got ${JSON.stringify(noTitle.errors)})`,
+      );
+      const badStatusItems = validateQueueFile(queueFixture()).items;
+      const badStatusAdd = applyQueueAdditions(badStatusItems, [
+        { issue: "BRA-905", title: "New one", copy: "~/workspace/agentts-copy-z", status: "flying" as never },
+      ]);
+      check(
+        badStatusAdd.errors.some((e) => /unknown status/.test(e)),
+        `ADDITIONS OK: an addition with an unknown status is refused (got ${JSON.stringify(badStatusAdd.errors)})`,
+      );
+      const badVerItems = validateQueueFile(queueFixture()).items;
+      const badVerAdd = applyQueueAdditions(badVerItems, [
+        { issue: "BRA-905", title: "New one", copy: "~/workspace/agentts-copy-z", status: "paused", verification: { passed: "yes", summary: "x" } as unknown as QueueVerification },
+      ]);
+      check(
+        badVerAdd.errors.some((e) => /verification needs/.test(e)),
+        `ADDITIONS OK: an addition with a malformed verification is refused (got ${JSON.stringify(badVerAdd.errors)})`,
+      );
+      const twoSameItems = validateQueueFile(queueFixture()).items;
+      const twoSame = applyQueueAdditions(twoSameItems, [
+        { issue: "BRA-905", title: "First", copy: "~/workspace/agentts-copy-z", status: "paused" },
+        { issue: "BRA-905", title: "Second", copy: "~/workspace/agentts-copy-z", status: "paused" },
+      ]);
+      check(
+        twoSame.errors.some((e) => /two entries for issue BRA-905/.test(e)) && twoSameItems.length === 6,
+        `ADDITIONS OK: two additions with the same issue in one run — the first appends, the second refuses as a duplicate`,
       );
 
       // orderQueueEntries: ready first by ready_at; blocked with
@@ -1295,6 +1477,89 @@ async function main(): Promise<number> {
         check((outM.notes as string[]).some((n) => n.startsWith("rotation would fire: 3 landed entries would move to land-queue-rotated-")), `M the dry-run names the would-be rotation (got ${JSON.stringify(outM.notes)})`);
         check(read(queueM) === beforeM, `M the file is byte-identical after a dry-run rotation plan`);
         check(fs.readdirSync(dirM).filter((f) => f.startsWith("land-queue-rotated-")).length === 0, `M no history file appears on a dry-run`);
+      }
+
+      // ---- D-261n additions (defect 23): run.add creates an
+      // entry — it appears in the file on disk, ordered, with the
+      // addition named in the report's notes; an addition without
+      // an issue refuses the run with the missing issue named and
+      // the file byte-identical; a duplicate issue refuses the
+      // same way; a title-less addition refuses; a dry-run names
+      // the planned addition and writes nothing.
+      const dirN = path.join(WORKDIR, "cases", "N-additions");
+      const queueN = writeQueueFixture(dirN);
+      const outN = driveQueueRun("run-bra261-N", caseInput(queueN, path.join(dirN, "work"), {
+        add: [{ issue: "BRA-905", title: "New one", copy: "~/workspace/agentts-copy-z", status: "paused" }],
+      }));
+      if (outN) {
+        check(outN.verdict === "ordered", `N OK: verdict ordered on a valid addition (got ${outN.verdict}: ${JSON.stringify(outN.notes)})`);
+        check(outN.items === 6, `N OK: the report carries 6 items after the addition (got ${outN.items})`);
+        check(
+          (outN.notes as string[]).some((n) => n.includes("additions applied: BRA-905: entry created")),
+          `N OK: the addition is named in the report's notes (got ${JSON.stringify(outN.notes)})`,
+        );
+        const afterN = readJson(queueN);
+        const entryAfterN = (afterN?.items as any[] | undefined)?.find((e) => e.issue === "BRA-905");
+        check(entryAfterN?.title === "New one", `N OK: the created entry is in the file on disk (got ${JSON.stringify(entryAfterN?.title)})`);
+        check(entryAfterN?.status === "paused", `N OK: the created entry keeps its status (got ${JSON.stringify(entryAfterN?.status)})`);
+        check(entryAfterN?.order === 5, `N OK: the created entry is ordered (order 5, after BRA-903 in the paused bucket; got ${JSON.stringify(entryAfterN?.order)})`);
+      }
+      const dirN2 = path.join(WORKDIR, "cases", "N2-add-no-issue");
+      const queueN2 = writeQueueFixture(dirN2);
+      const beforeN2 = read(queueN2);
+      const outN2 = driveQueueRun("run-bra261-N2", caseInput(queueN2, path.join(dirN2, "work"), {
+        add: [{ title: "No issue", copy: "~/workspace/agentts-copy-z", status: "paused" }],
+      }));
+      if (outN2) {
+        check(outN2.verdict === "failed", `N2 OK: verdict failed on an addition without an issue (got ${outN2.verdict})`);
+        check(
+          (outN2.notes as string[]).some((n) => /has no issue string/.test(n)),
+          `N2 OK: the missing issue is named (got ${JSON.stringify(outN2.notes)})`,
+        );
+        check(read(queueN2) === beforeN2, `N2 OK: the file is byte-identical after the refusal`);
+      }
+      const dirN3 = path.join(WORKDIR, "cases", "N3-add-duplicate");
+      const queueN3 = writeQueueFixture(dirN3);
+      const beforeN3 = read(queueN3);
+      const outN3 = driveQueueRun("run-bra261-N3", caseInput(queueN3, path.join(dirN3, "work"), {
+        add: [{ issue: "BRA-901", title: "Duplicate", copy: "~/workspace/agentts-copy-z", status: "paused" }],
+      }));
+      if (outN3) {
+        check(outN3.verdict === "failed", `N3 OK: verdict failed on a duplicate-issue addition (got ${outN3.verdict})`);
+        check(
+          (outN3.notes as string[]).some((n) => /two entries for issue BRA-901/.test(n)),
+          `N3 OK: the duplicate issue is named (got ${JSON.stringify(outN3.notes)})`,
+        );
+        check(read(queueN3) === beforeN3, `N3 OK: the file is byte-identical after the refusal`);
+      }
+      const dirN4 = path.join(WORKDIR, "cases", "N4-add-no-title");
+      const queueN4 = writeQueueFixture(dirN4);
+      const beforeN4 = read(queueN4);
+      const outN4 = driveQueueRun("run-bra261-N4", caseInput(queueN4, path.join(dirN4, "work"), {
+        add: [{ issue: "BRA-905", copy: "~/workspace/agentts-copy-z", status: "paused" }],
+      }));
+      if (outN4) {
+        check(outN4.verdict === "failed", `N4 OK: verdict failed on a title-less addition (got ${outN4.verdict})`);
+        check(
+          (outN4.notes as string[]).some((n) => /has no title string/.test(n)),
+          `N4 OK: the missing title is named (got ${JSON.stringify(outN4.notes)})`,
+        );
+        check(read(queueN4) === beforeN4, `N4 OK: the file is byte-identical after the refusal`);
+      }
+      const dirN5 = path.join(WORKDIR, "cases", "N5-add-dryrun");
+      const queueN5 = writeQueueFixture(dirN5);
+      const beforeN5 = read(queueN5);
+      const outN5 = driveQueueRun("run-bra261-N5", caseInput(queueN5, path.join(dirN5, "work"), {
+        dryRun: true,
+        add: [{ issue: "BRA-905", title: "New one", copy: "~/workspace/agentts-copy-z", status: "paused" }],
+      }));
+      if (outN5) {
+        check(outN5.verdict === "dry-run", `N5 OK: verdict dry-run on a planned addition (got ${outN5.verdict})`);
+        check(
+          (outN5.notes as string[]).some((n) => n.includes("dry-run: additions planned, not applied: BRA-905: entry created")),
+          `N5 OK: the dry-run names the planned addition (got ${JSON.stringify(outN5.notes)})`,
+        );
+        check(read(queueN5) === beforeN5, `N5 OK: the file is byte-identical after a dry-run addition`);
       }
     }
   } finally {

@@ -236,12 +236,18 @@ documents the real-engine end-to-end run. Gate: `CHECK OK`
 
 **What it does.** A real edition end to end through the real
 engine: arXiv discovery (reads arxiv.org/list past-week pages —
-the API 429s on the shared egress IP), parallel full-text reads
-(`all`), dedupe against a copy of the seen list, computed
-prior-work relations, a deterministic must-read selection (top of
-the consequence-led ranking, BRA-130), rendered markdown +
-meta.json, a JudgeFixLoop structural polish over the draft, and the
-weekly HTML page via the existing builder — all into scratch.
+the API 429s on the shared egress IP), an LLM consequence-judge
+pass over the discovery pool (step 2b, BRA-124 — each pool paper's
+abstract is scored 0–10 for consequence per
+`plugins/muse/jobspecs/briefing-judge-consequence.md`, the pool is
+re-ranked consequence-led and cut to the candidate count; a run
+with no judge pass dies loudly at the judge step — see the
+production path below), parallel full-text reads (`all`), dedupe
+against a copy of the seen list, computed prior-work relations, a
+deterministic must-read selection (top of the consequence-led
+ranking, BRA-130), rendered markdown + meta.json, a JudgeFixLoop
+structural polish over the draft, and the weekly HTML page via the
+existing builder — all into scratch.
 
 **Morning-report rubric (v0.2).** Step 0 reads
 `workflows/rubrics/morning-report-rubric.md` (the reviewed rubric,
@@ -314,6 +320,38 @@ ran the real day's inputs on a scratch server and is compared
 against the cron's Nov 18 edition in `~/workspace/bra111-comparison.md`.
 The live briefing stays on the cron until parity is shown and
 Brandon decides the switch.
+
+**The judge pass is a required step of the production path — a
+bare run does not judge.** Under the direct adapter the judge
+handler (`workflows/dogfood/briefing-worker.ts`) only carries
+recorded LLM verdicts: it has no LLM, and it fails loudly rather
+than falling back to keyword scores (a keyword fallback would be
+stem-coverage, not judgment). A run with no `judgmentsPath` dies
+at step 2b with "no LLM judge available under the direct adapter
+— pass judgments (recorded LLM verdicts) or judgmentsPath, or run
+through the worker pool". The production path is therefore three
+steps, in order: (1) **Probe** — run the workflow with no
+`judgmentsPath`; it does prep + discovery, then fails loudly at
+the judge step as designed. Extract the pool (discovery
+candidates + the abstract-pass supplement) from the run journal's
+`briefing-discover` trap-result and write `pool.json`. (2)
+**Judge** — an LLM reads each pool paper's abstract and scores
+consequence 0–10 per
+`plugins/muse/jobspecs/briefing-judge-consequence.md`, writing
+`verdicts.json` (`{"scores": [{id, consequence, reasons,
+evidence}]}`) with exactly one verdict per pool paper. The same
+judging can be done in-engine by submitting the single-job probe
+workflow `tests/workflows/workflow-bra124-pooljudge.ts` under
+`--adapter muse`, where a pool worker judges live (proven by the
+BRA-124 pool-judge probe). Never pass fixture verdicts to a real
+run. (3) **Run** — run the workflow again with `judgmentsPath`
+in the input (absolute path to `verdicts.json`); the judge step
+carries the recorded verdicts and the edition completes.
+`tests/test-bra124.ts` proves the handler (loud failure with no
+verdicts, recorded verdicts carried, incomplete coverage fails
+loudly); the probe → judge → run trial in
+`~/workspace/bra111-judge-path-trial/` proves the documented path
+end to end.
 
 ### 1.4 `dogfood/workflow-bugfix-bra54.ts` — the bug-fix workflow (BRA-54)
 
@@ -1101,7 +1139,31 @@ script (`scripts/triage-rank.ts`, run under `bun` from disk — the
 script reads the fetched issues JSON + GOAL.md, ranks with this
 file's pure helpers, renders the drift note, and writes the outputs
 atomically, temp file + rename, then self-verifies by re-reading the
-queue) and returns only a one-line JSON summary; (4) produces a
+queue) and returns only a one-line JSON summary; (3b) checks
+BACKLOG.md for filings that arrived since the last pass and triages
+them — the PM triage step (`scripts/triage-untriaged.ts`, run under
+`bun` from disk: it reads BACKLOG.md + GOAL.md, maps each new
+filing's dependencies against the backlog, assigns its code area
+from the GOAL.md parallel-work map, keeps its rank, and applies the
+ripple rule — a newly placed P0 bumps the most recently filed
+existing P0 to P1, recorded as a proposed re-rank, never applied to
+the bumped filing's text — then writes the marker
+(`- **Marker:** pm-triage: <slug>/<date>.`) on each triaged filing
+and a dated entry to the re-triage record in the PM triage step
+filing's own section, atomically, then self-verifies by re-reading
+BACKLOG.md). A filing is "untriaged" when it is missing any of a
+dependency mapping, a code area, or a rank against the rest of the
+backlog; all three present means triaged. A second pass skips every
+marked filing; a filing arriving with all three present is skipped
+as triaged-as-filed and the record says so (it is marked, so later
+passes skip it silently). A filing with no priority signal in its
+record gets no rank — the step never invents a priority, and the PM
+decides. A missing BACKLOG.md skips the step with a note — the
+triage verdict is unaffected. A pass with nothing to decide writes
+nothing. The exception: an untriaged filing that disputes the
+settled order triggers a full re-triage of the whole backlog, and
+the record says why. A step failure refuses the run — the step never
+claims a triage without the record. (4) produces a
 triage report. The ranking is (bucket, GOAL.md position, Linear
 priority, id), where the buckets are ready, gated-but-speculable
 (decision-gated — flagged, never speculated), blocked (an open
@@ -1111,6 +1173,8 @@ each bucket; the drift note flags where bucketing moved an item
 relative to GOAL.md. The drift note proposes order changes; it never
 makes them — the PM decides. The workflow never files to Linear,
 never closes an issue, never merges code, never decides acceptance.
+The null-run guard: a null or absent `run` yields a failed report,
+never a throw (the lead-loop / dispatch pattern).
 Known v0 limits, carried verbatim in every report: the ranking sees
 only what Linear + GOAL.md record — dependencies and code areas not
 written in either are unknown, never inferred; GOAL.md parsing is
@@ -1140,14 +1204,20 @@ is NOT diagnosed by this workflow (same limit as BRA-126/verify-fix).
 - Output: `TriageReport` — `{ triageId, verdict, dryRun, owner,
   launchedBy?, cancelChecked, cancelled, open, counts, queuePath,
   driftNotePath, stableQueuePath, drift, duplicates, wontFix,
-  knownLimit, notes }`, where `verdict` is "triaged" (the queue +
-  drift note were written — NOT acceptance), "dry-run" (the plan is
-  clean, nothing written), or "failed", and `notes` names every
-  failure. `counts` is `{ open, ready, gatedButSpeculable, blocked,
-  parked, duplicates, wontFix }`; `drift` is the full drift list
-  (unslotted, priority-vs-position, stale-state, unknown-code-area)
-  — a few KB for the real tree, carried in the report because the
-  report is the auditable record.
+  knownLimit, notes, untriagedChecked, untriagedFound,
+  untriagedTriaged, untriagedSkipped, untriagedOrderChanged,
+  untriagedBumps, untriagedRecordPath, untriagedNote }`, where
+  `verdict` is "triaged" (the queue + drift note were written — NOT
+  acceptance), "dry-run" (the plan is clean, nothing written), or
+  "failed", and `notes` names every failure. `counts` is `{ open,
+  ready, gatedButSpeculable, blocked, parked, duplicates, wontFix }`;
+  `drift` is the full drift list (unslotted, priority-vs-position,
+  stale-state, unknown-code-area) — a few KB for the real tree,
+  carried in the report because the report is the auditable record.
+  The `untriaged*` fields carry step 3b's result: whether it ran,
+  how many filings it found / triaged / skipped, whether the
+  settled order changed, the ripple bumps recorded, the BACKLOG.md
+  it read, and its note.
 - Shared shapes: `parseLinearIssues(text)` (the MCP envelope →
   inner issues JSON, throws loudly on any malformation),
   `parseGoalOrder(text)` (the "**r2 priority order" bullet →
@@ -1162,14 +1232,28 @@ is NOT diagnosed by this workflow (same limit as BRA-126/verify-fix).
   sort + drift rule), `renderDriftNote(args)`, `parseFetchSummary`,
   `parseRankSummary`, `rankErrorMessage`, `parseRunStatus`,
   `linearListScript` / `triageRankScript` / `cancelCheckScript`
-  (the three in-shell steps), `buildTriageReport(args)`.
+  (the three in-shell steps), `buildTriageReport(args)`. The
+  untriaged step's shapes: `parseBacklogFilings(text)` ("## Unfiled:"
+  sections → `{ heading, title, line, endLine, body, dependencies,
+  codeArea, rank, marker }`), `untriagedMissing(filing)` (the
+  "untriaged" definition), `disputesSettledOrder(filing)`,
+  `checkUntriaged(text)` (the untriaged set + the skipped sets +
+  the full-re-triage flag), `triageUntriagedFilings({ check,
+  codeMap })` (per-item verdicts + the ripple + whether the settled
+  order changed), `renderRetriageRecord(args)`,
+  `applyUntriagedResults(text, args)` (markers + record entry,
+  pure — the caller writes atomically), `parseUntriagedSummary`,
+  `triageUntriagedScript` (the step's in-shell invocation),
+  `filingSlug(title)`, `assignCodeArea(body, codeMap)`.
 
 **State.** Tested by `tests/test-bra210a.ts` (inventory check,
 `agentts check` on this file, pure unit checks on every exported
 helper, and live runs through the CLI on direct against scratch
 trees with a stub `linear` CLI: happy path, dry-run, CLI failure,
 unparsable output, missing GOAL.md, size regression, owner missing,
-cancelled run, duplicates, won't-fix). Acceptance: a triage run on
+cancelled run, duplicates, won't-fix, plus the untriaged step's
+live cases — happy path, dry-run, no BACKLOG.md, two-pass, order
+dispute, cancelled run). Acceptance: a triage run on
 the live open list reproduces the GOAL.md r2 order and flags the
 known drift (BRA-155 unslotted, BRA-157 Urgent low, BRA-212/159
 state stale). Gate: `check` — this file passes `agentts check`.
@@ -2074,6 +2158,17 @@ record (`rotated_at`, `rotated_by` = "land-queue workflow",
 `archived_to`, `archived_count`, `archived_issues`, `note`)
 appended to a `rotations` array (an existing singular
 `rotation` seeds the array first), and the report's notes.
+The rotation covers two pools in the same pass: the queue's
+landed `items` and the file's `throughput.landed` entries —
+the bloat lives in `throughput.landed` when the queue holds no
+landed items. Archived throughput entries go under a separate
+`throughputLanded` key in the history file, so the two pools
+never mix. The plan is size-aware: after the count-based plan,
+further entries are archived — oldest kept first across both
+pools — until the projected live-file size lands below the
+rotation target (the 36KB trigger minus one landing's growth,
+~3,700 bytes), so a rotation leaves room for the next landing
+instead of being re-crossed by it.
 The history file is written first, then the live file is
 re-read immediately before the live write — if the bytes
 differ, the whole run refuses loudly and writes nothing to
@@ -2904,6 +2999,8 @@ inventory is complete and so nobody mistakes them for entries.
 | `dogfood/briefing-prior-work.ts` | Data: the prior-work index (`PRIOR_WORK`) the briefing workflow passes to its relate jobs. Imported by §1.3, so it IS in the frozen closure. | §1.3 |
 | `library/improve-loop.INTEGRATION-TEST.md` | Manual runbook for the real-engine improve-loop run (not a workflow). | §1.2 |
 | `scripts/triage-rank.ts` | The triage workflow's rank step (BRA-210): reads the fetched Linear issues JSON + GOAL.md from disk, ranks with `library/triage.ts`'s pure helpers, renders the drift note, writes the dated queue + stable queue + drift note atomically (temp file + rename), self-verifies by re-reading the queue, and prints a one-line JSON summary. Lives under `scripts/`, not `workflows/`, because it is invoked by path from the workflow's rank trap. | §1.14 |
+| `scripts/triage-untriaged.ts` | The triage workflow's untriaged step (BRA-210 amendment — the PM triage step): reads BACKLOG.md + GOAL.md from disk, checks for filings that arrived since the last pass, triages them with `library/triage.ts`'s pure helpers (dependencies mapped, code areas assigned, priorities re-ranked with ripple effects), writes the markers + re-triage record atomically (temp file + rename), self-verifies by re-reading BACKLOG.md, and prints a one-line JSON summary. A missing BACKLOG.md skips the step with a note (summary `checked: false`, exit 0); a pass with nothing to decide writes nothing. Lives under `scripts/`, not `workflows/`, because it is invoked by path from the workflow's untriaged trap. | §1.14 |
+| `scripts/dependency-graph.ts` | The dependency-mapping workflow's graph step (BRA-251): reads the ranked queue JSON from disk, verifies the GOAL.md release plan exists, builds the graph with `library/dependency-mapping.ts`'s pure helpers (`buildGraph`), diffs it against the previous graph when one is supplied, writes the outputs atomically (temp file + rename), self-verifies by re-reading the graph, and prints a one-line JSON summary. Lives under `scripts/`, not `workflows/`, because it is invoked by path from the workflow's graph trap — the graph itself never crosses a trap boundary, because exec-trap stdout caps at ~60KB and the real graph is ~70KB. Exit 0 = mapped (and written, unless --dry-run); 2 = the queue file is missing, unparsable, or has zero items; 3 = GOAL.md is missing; 4 = the previous graph is missing or unparsable; 1 = any other failure. | §1.16 |
 | `scripts/daily-feed-publish.ts` | The daily-feed workflow's publish step (BRA-252): reads the ranked queue JSON + the dependency graph JSON + GOAL.md from disk, builds the feed with `library/daily-feed.ts`'s pure helpers, writes the dated feed + stable feed atomically (temp file + rename), self-verifies by re-reading the feed, and prints a one-line JSON summary. Lives under `scripts/`, not `workflows/`, because it is invoked by path from the workflow's publish trap. | §1.17 |
 | `scripts/scheduler-reassign.ts` | The scheduler workflow's reassign step (BRA-160): POSTs `/reassign-run` to the worker-server URL, writes the full response to a file atomically (temp file + rename), and prints a one-line JSON summary. The response itself never crosses a trap boundary. Exit 0 = the server answered ok, 1 = the server refused, 2 = unreachable or malformed. Lives under `scripts/`, not `workflows/`, because it is invoked by path from the workflow's reassign trap. | §1.18 |
 | `scripts/worker-lifecycle.ts` | The worker-lifecycle workflow's lifecycle step (BRA-213): calls the worker-server endpoint for the operation (POST `/register-worker`, GET `/workers`, POST `/close-worker`), writes the full response to a file atomically (temp file + rename), and prints a one-line JSON summary. The response itself never crosses a trap boundary. Exit 0 = the server answered ok, 1 = the server refused, 2 = unreachable or malformed. Lives under `scripts/`, not `workflows/`, because it is invoked by path from the workflow's lifecycle trap. | §1.19 |

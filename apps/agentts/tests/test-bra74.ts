@@ -438,7 +438,7 @@ async function startServer(leaseMs: number, maxAttempts: number): Promise<void> 
   serverProc = spawn(
     [
       BUN,
-      path.join(ROOT, "src", "worker-server.ts"),
+      path.join(ROOT, "src", "agentts-worker.ts"),
       "--state-dir",
       STATE_DIR,
       "--port",

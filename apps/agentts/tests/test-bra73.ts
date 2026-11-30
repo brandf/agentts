@@ -351,7 +351,7 @@ async function testPoolWorker(): Promise<void> {
     JSON.stringify({ "bra73-slow": path.join(ROOT, "tests", "fixtures", "slow-worker.ts") }, null, 2),
   );
   const server = spawn(
-    [BUN, path.join(ROOT, "src", "worker-server.ts"), "--state-dir", STATE_DIR, "--port", String(PORT), "--lease-ms", "5000", "--max-attempts", "3", "--affinity-hold-ms", "8000", "--affinity-ttl-ms", String(30 * 60_000)],
+    [BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT), "--lease-ms", "5000", "--max-attempts", "3", "--affinity-hold-ms", "8000", "--affinity-ttl-ms", String(30 * 60_000)],
     { stdout: "pipe", stderr: "pipe", env: { ...process.env } },
   );
   const workerProcs: Subprocess[] = [];

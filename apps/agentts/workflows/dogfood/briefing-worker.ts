@@ -667,9 +667,10 @@ const GENERIC_RELATE = new Set(
 );
 
 // A prior-work title as quoted in a relation note: strip any markdown
-// link / bracket-tag residue that survived index generation, so no
-// link ever leaks into a rendered edition (it would inflate the
-// builder's paper count).
+// link / bracket-tag residue that survived index generation, so the
+// title is clean text when we link it (arXiv + past briefing) below.
+// (The builder counts papers from the header arXiv links only, so
+// relation links do not inflate its paper count.)
 function cleanPriorTitle(t: string): string {
   return t
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
@@ -677,6 +678,16 @@ function cleanPriorTitle(t: string): string {
     .replace(/\s*\*\*\[[^\]]+\]\*\*\s*$/, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+// The Monday of the week containing `dateStr` ("YYYY-MM-DD"), as the
+// weekly HTML builder names its pages: `ai-briefings-week-<monday>.html`.
+// Mirrors weekMonday in daily-ai-briefing.ts (UTC throughout).
+function weekMonday(dateStr: string): string {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  const offset = (d.getUTCDay() + 6) % 7; // Monday=0 ... Sunday=6
+  d.setUTCDate(d.getUTCDate() - offset);
+  return d.toISOString().slice(0, 10);
 }
 
 function pickNumberSentences(text: string, n: number): string[] {
@@ -813,13 +824,19 @@ async function relate(): Promise<any> {
     if (score >= 4 && uniq.length >= 2) scored.push({ entry: e, score, shared: uniq });
   }
   scored.sort((a, b) => b.score - a.score || a.entry.date.localeCompare(b.entry.date));
-  const relations = scored.slice(0, 3).map((s) => ({
-    priorId: s.entry.id,
-    priorTitle: cleanPriorTitle(s.entry.title),
-    priorDate: s.entry.date,
-    basis: s.shared.slice(0, 6).join(", "),
-    note: `Shares ${s.shared.slice(0, 6).join(", ")} with “${cleanPriorTitle(s.entry.title)}” (${s.entry.date}, arXiv:${s.entry.id}).`,
-  }));
+  const relations = scored.slice(0, 3).map((s) => {
+    const title = cleanPriorTitle(s.entry.title);
+    // Link text must not contain raw square brackets (they would close
+    // the markdown link early); escape them. priorTitle stays clean.
+    const linkTitle = title.replace(/\]/g, "\\]").replace(/\[/g, "\\[");
+    return {
+      priorId: s.entry.id,
+      priorTitle: title,
+      priorDate: s.entry.date,
+      basis: s.shared.slice(0, 6).join(", "),
+      note: `Shares ${s.shared.slice(0, 6).join(", ")} with “[${linkTitle}](https://arxiv.org/abs/${s.entry.id})” (briefed [${s.entry.date}](ai-briefings-week-${weekMonday(s.entry.date)}.html#day-${s.entry.date})).`,
+    };
+  });
   // Standing-thread note, computed from the paper's own topic flags.
   const topics: string[] = Array.isArray(paper.topics) ? paper.topics : [];
   let threadNote = "";
@@ -917,7 +934,8 @@ function render(): any {
   const mustWhy = must
     ? (must.abstract ?? "").split(/(?<=[.!?])\s+/).slice(0, 1).join(" ")
     : "";
-  lines.push(`**Must-read if you're short on time: ${must?.title ?? ""} (${must?.id ?? ""})** — ${mustWhy}`);
+  const mustLinkTitle = (must?.title ?? "").replace(/\]/g, "\\]").replace(/\[/g, "\\[");
+  lines.push(`**Must-read if you're short on time: [${mustLinkTitle}](https://arxiv.org/abs/${must?.id ?? ""})** — ${mustWhy}`);
   const markdown = lines.join("\n");
   const meta = {
     date,
@@ -940,7 +958,7 @@ function computeEditionLinks(p: any, papers: any[]): string[] {
     const shared = [...new Set(theirs.filter((t) => mine.has(t) && t.length >= 7))].slice(0, 4);
     if (shared.length >= 2) {
       links.push(
-        `Pairs with #${j + 1} (${q.id}): both papers turn on ${shared.join(", ")} — compare their numbers directly before trusting either.`,
+        `Pairs with #${j + 1} ([${q.id}](https://arxiv.org/abs/${q.id})): both papers turn on ${shared.join(", ")} — compare their numbers directly before trusting either.`,
       );
     }
   });

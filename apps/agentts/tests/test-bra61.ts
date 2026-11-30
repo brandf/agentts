@@ -32,7 +32,7 @@
  * that never completes is nudged once and surfaced to the tick
  * agent, but the server does NOT cancel it on its own — cancelling
  * a live worker is a coordinator decision (see the nudge design in
- * worker-server.ts). The nudge is the warning; the escalation is
+ * agentts-worker.ts). The nudge is the warning; the escalation is
  * human/agent judgment.
  */
 import * as fs from "node:fs";
@@ -152,7 +152,7 @@ async function startServer(): Promise<void> {
   serverProc = spawn(
     [
       BUN,
-      path.join(ROOT, "src", "worker-server.ts"),
+      path.join(ROOT, "src", "agentts-worker.ts"),
       "--state-dir",
       STATE_DIR,
       "--port",
