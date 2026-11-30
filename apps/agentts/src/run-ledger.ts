@@ -99,6 +99,127 @@ export interface LedgerEntry {
   error: string | null;
 }
 
+/** A GC collection record (BRA-178): one line per collected run,
+ * appended to the same ledger file by the GC workflow — the ledger
+ * is append-only by design (BRA-165), so GC never deletes a line;
+ * it appends a `collected` record naming the run, the archive path,
+ * and the reason (Director ruling, Nov 21, 2026).
+ *
+ * It is NOT a LedgerEntry: its status is "collected", never
+ * "done"/"failed", so the audit's done-run count and the cost
+ * model's means (both skip null wallMs / null token totals) never
+ * count a collection as a run. Its measurement fields are null /
+ * zeroed because a collection measures nothing — the `kind` +
+ * `collected` fields are what a reader keys on. Exactly one
+ * collected record per run: a second GC run over an already
+ * collected run appends no duplicate (the GC workflow checks
+ * first; appendCollectedRecord enforces the same rule here). */
+export interface CollectedLedgerRecord {
+  version: typeof LEDGER_VERSION;
+  kind: "collected";
+  runId: string;
+  /** Workflow as submitted (the queue entry's workflowPath). */
+  workflow: string;
+  status: "collected";
+  /** The GC workflow's adapter (always "gc"). */
+  adapter: "gc";
+  startedAt: null;
+  /** The collected run's completion time (the ledger record's
+   * finishedAt, or the journal's last wallTs for a cancelled run,
+   * which leaves no ledger entry). */
+  finishedAt: string | null;
+  wallMs: null;
+  gateHoldMs: null;
+  traps: LedgerTrapCounts;
+  tokens: LedgerTokens;
+  error: null;
+  collected: {
+    /** Where the run's journal + run.json were archived. */
+    archivePath: string;
+    /** Why it was collected (e.g. "retention-expired"). */
+    reason: string;
+    /** When GC collected it (ISO). */
+    collectedAt: string;
+  };
+}
+
+/** True when a loaded ledger line is a GC collection record
+ * (BRA-178), not a terminal-run record. Pure. */
+export function isCollectedRecord(e: unknown): e is CollectedLedgerRecord {
+  return (
+    typeof e === "object" &&
+    e !== null &&
+    (e as Record<string, unknown>).kind === "collected" &&
+    typeof (e as Record<string, unknown>).runId === "string"
+  );
+}
+
+/** The collected records for one run in a loaded ledger (usually
+ * zero or one — two is a duplicate, which GC must never write).
+ * Pure. */
+export function collectedRecordsFor(entries: unknown[], runId: string): CollectedLedgerRecord[] {
+  const out: CollectedLedgerRecord[] = [];
+  for (const e of entries) {
+    if (isCollectedRecord(e) && e.runId === runId) out.push(e);
+  }
+  return out;
+}
+
+/** Build one collected record for a run GC is collecting. Pure:
+ * no I/O. The measurement fields are null / zeroed — a collection
+ * measures nothing (see CollectedLedgerRecord). */
+export function buildCollectedRecord(args: {
+  runId: string;
+  workflow: string;
+  finishedAt: string | null;
+  archivePath: string;
+  reason: string;
+  collectedAt: string;
+}): CollectedLedgerRecord {
+  return {
+    version: LEDGER_VERSION,
+    kind: "collected",
+    runId: args.runId,
+    workflow: args.workflow,
+    status: "collected",
+    adapter: "gc",
+    startedAt: null,
+    finishedAt: args.finishedAt,
+    wallMs: null,
+    gateHoldMs: null,
+    traps: { total: 0, byType: {}, jobsCompleted: 0, jobsFailed: 0 },
+    tokens: { total: null, reportedTraps: 0, totalTraps: 0 },
+    error: null,
+    collected: {
+      archivePath: args.archivePath,
+      reason: args.reason,
+      collectedAt: args.collectedAt,
+    },
+  };
+}
+
+/** Append one collected record to the ledger file — exactly one
+ * per run. Returns "appended" when the line was written,
+ * "duplicate" when a collected record for the run already exists
+ * (nothing written). Best-effort like appendLedgerEntry: an I/O
+ * failure returns "failed", never throws — the GC workflow treats
+ * a failed append as a failed run (it verifies the append itself
+ * through its own trap; this helper is the engine-side shape). */
+export function appendCollectedRecord(
+  file: string,
+  record: CollectedLedgerRecord,
+): "appended" | "duplicate" | "failed" {
+  try {
+    const existing = loadLedger(file);
+    if (collectedRecordsFor(existing.entries, record.runId).length > 0) return "duplicate";
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, JSON.stringify(record) + "\n");
+    return "appended";
+  } catch {
+    return "failed";
+  }
+}
+
 /** Build one ledger entry from a run's journal tree. Returns null
  * when there is nothing to record (no journals in the tree). Pure:
  * no I/O. The caller supplies the run's identity (workflow as

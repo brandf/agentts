@@ -1651,7 +1651,7 @@ export class Host {
     if (reg?.frozenHash && reg?.frozenPath) {
       return this.requireFrozen({ hash: reg.frozenHash, entryPath: reg.frozenPath }, runId);
     }
-    const q = this.readQueue().find((e) => e.runId === runId);
+    const q = this.latestQueueEntry(this.readQueue(), runId);
     if (q?.frozenHash && q?.frozenPath) {
       return this.requireFrozen({ hash: q.frozenHash, entryPath: q.frozenPath }, runId);
     }
@@ -1682,7 +1682,7 @@ export class Host {
     // the stamp or the new entry.
     this.withQueueLock(() => {
       const q = this.readQueue();
-      const e = q.find((x) => x.runId === runId);
+      const e = this.latestQueueEntry(q, runId);
       if (!e) return;
       Object.assign(e, fields);
       this.writeQueue(q);
@@ -1939,7 +1939,7 @@ export class Host {
     if (mem) return mem;
     const reg = this.registry.get(runId);
     if (reg?.trapPin) return reg.trapPin;
-    const q = this.readQueue().find((e) => e.runId === runId);
+    const q = this.latestQueueEntry(this.readQueue(), runId);
     if (q?.trapPin) return q.trapPin;
     return null;
   }
@@ -2243,12 +2243,44 @@ export class Host {
    * two concurrent submits each read the same queue and the
    * second write used to overwrite the first, losing an entry
    * (last writer wins). The lock makes the whole sequence atomic
-   * across processes. */
+   * across processes.
+   * Defect 20: a runId that already completed (done/failed) may
+   * NOT be re-submitted. The refusal is loud (HostRefusalError,
+   * surfaced by the CLI as REFUSED:) and names the completed run.
+   * The completed run's report is settled — a re-submit would make
+   * the report ambiguous — so re-drive with carryForwardResume, or
+   * submit a fresh runId. (The original rationale — that a
+   * first-match lookup would find the completed entry and a new
+   * queued entry would never dispatch — is superseded by defect
+   * 25: entry resolution is now the most recent entry, see
+   * latestQueueEntry.) A cancelled runId MAY still be
+   * re-submitted (see cancelWorkflowRun): the old cancel does not
+   * stick to the new run (a fresh lifecycle "started" event
+   * starts a fresh status segment).
+   * Defect 25: the entry for a runId is its most recent one
+   * (latestQueueEntry) — a cancelled entry kept first no longer
+   * shadows the re-queued entry, which dispatches and reports as
+   * the live run. */
   enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin } = {}): QueueEntry {
     return this.withQueueLock(() => {
     const q = this.readQueue();
     if (q.some((e) => e.runId === runId && (e.status === "queued" || e.status === "running" || e.status === "held"))) {
       throw new Error(`run ${runId} is already queued/running/held`);
+    }
+    // Defect 20: refuse a same-runId re-submit after completion.
+    // A done/failed entry stays in the queue forever, and the
+    // completed run's report is settled — a re-submit would make
+    // the report ambiguous. Refuse loudly here, at submit time,
+    // before anything is written: no queued entry is ever
+    // created, so a driver can never mistake the old report for
+    // a re-drive's outcome. Cancelled stays allowed (see the
+    // enqueue doc): a cancelled runId may be re-submitted and
+    // starts fresh.
+    const terminal = q.find((e) => e.runId === runId && (e.status === "done" || e.status === "failed"));
+    if (terminal) {
+      throw new HostRefusalError(
+        `run ${runId} already ${terminal.status} — cannot re-submit a completed runId (the completed run's report is settled — a re-submit would make the report ambiguous). Re-drive with carryForwardResume, or submit a fresh runId.`,
+      );
     }
     const entry: QueueEntry = {
       runId,
@@ -2427,16 +2459,39 @@ export class Host {
       this.releaseQueueLock();
     }
   }
+  /**
+   * The most recent queue entry for a runId (defect 25). The queue keeps a
+   * cancelled entry first and the re-queued entry after it, so the FIRST
+   * match is the dead entry — the drive flip, result(), and every other
+   * "the entry for runId X" lookup would find the cancelled entry and
+   * the re-queued entry would never dispatch. The entry for a runId is
+   * its most recent one: the re-submit supersedes the cancelled entry.
+   * The invariant that makes this exact: for a given runId the entries
+   * are ordered [terminal..., live] with at most one live entry —
+   * enqueue refuses a re-submit while queued/running/held, and
+   * defect 20 refuses one after done/failed — so the last match is
+   * the live entry when one exists, else the most recent terminal
+   * entry. Scans from the end; `.findLast()` does not type-check
+   * under this target (ES2022). */
+  private latestQueueEntry(q: readonly QueueEntry[], runId: string): QueueEntry | undefined {
+    for (let i = q.length - 1; i >= 0; i--) {
+      if (q[i].runId === runId) return q[i];
+    }
+    return undefined;
+  }
+
   /** Re-read the queue under the enqueue lock, mutate one entry,
    * write it back (BRA-82). The fresh read matters: a driver
    * holding a snapshot of the queue across a drive would
    * otherwise clobber entries enqueued mid-drive on its next
-   * write. Returns false when the entry is gone (nothing to
-   * update). */
+   * write. The entry mutated is the most recent one for the
+   * runId (defect 25: latestQueueEntry) — a cancelled entry kept
+   * first must not shadow the re-queued entry. Returns false
+   * when the entry is gone (nothing to update). */
   private updateQueueEntry(runId: string, mutate: (e: QueueEntry) => void): boolean {
     return this.withQueueLock(() => {
       const q = this.readQueue();
-      const e = q.find((x) => x.runId === runId);
+      const e = this.latestQueueEntry(q, runId);
       if (!e) return false;
       mutate(e);
       this.writeQueue(q);
@@ -2774,15 +2829,28 @@ export class Host {
       };
     }
     // No registry entry: the run either never started, or its
-    // registry record is lost. Trap activity in the journal is the
-    // tell — a dispatch only happens after a registry entry is
-    // saved, so trap/fork events with no registry entry mean the
-    // record is gone, and re-driving would restart from scratch and
-    // could double-execute the dispatched trap.
-    const trapActivity = events.some((e) =>
-      ["trap", "trap-dispatch", "trap-dispatched", "trap-result", "trap-error", "fork"].includes(e.event),
+    // registry record is lost. DISPATCH activity in the journal is
+    // the tell — a dispatch only happens on a drive after the
+    // suspension completed and the registry entry was saved (the
+    // dispatch path runs on a subsequent drive; see driveStepOnce),
+    // so a dispatch event with no registry entry means the record
+    // is gone, and re-driving would restart from scratch and could
+    // double-execute the dispatched trap. A plain "trap" or "fork"
+    // event does NOT imply a saved registry: it is the suspension
+    // itself, journaled by ingestLog when the slice exits — ~80ms
+    // before the registry entry is saved (defect 17; measured 82ms
+    // in the first-slice probe). A fresh process in that window sees
+    // the trap/fork event but no registry entry, and the run is
+    // healthy, mid-suspension — the trap was never dispatched, so
+    // re-driving starts it fresh without double-executing anything.
+    // (A "trap-error" IS a dispatch event: the C host emits it on
+    // resume when the delivered answer is a throw — the dispatch
+    // happened. The fatal case never reaches here: the lifecycle
+    // "failed" check above runs first.)
+    const dispatchActivity = events.some((e) =>
+      ["trap-dispatch", "trap-dispatched", "trap-result", "trap-error"].includes(e.event),
     );
-    if (trapActivity) {
+    if (dispatchActivity) {
       // BRA-84: when the missing entry is missing because its file
       // was corrupt with no usable backup (not merely never
       // written), say so — the repair report is the operator-visible
@@ -2796,15 +2864,24 @@ export class Host {
         from: "running",
         to: "left-running",
         reason: corruptEntry
-          ? "journal shows trap/fork activity but the registry entry file is corrupt and no usable backup exists (see corruption.log) — state is inconsistent (registry lost); re-driving would restart from scratch and could double-execute the dispatched trap. Left for a human to inspect."
-          : "journal shows trap/fork activity but there is no registry entry — state is inconsistent (registry lost); re-driving would restart from scratch and could double-execute the dispatched trap. Left for a human to inspect.",
+          ? "journal shows dispatch activity but the registry entry file is corrupt and no usable backup exists (see corruption.log) — state is inconsistent (registry lost); re-driving would restart from scratch and could double-execute the dispatched trap. Left for a human to inspect."
+          : "journal shows dispatch activity but there is no registry entry — state is inconsistent (registry lost); re-driving would restart from scratch and could double-execute the dispatched trap. Left for a human to inspect.",
       };
     }
+    // No dispatch activity: either the run never started, or it
+    // suspended at a plain trap/fork and the registry entry had not
+    // landed yet (the suspend window). Either way the trap was never
+    // dispatched, so re-driving starts it fresh without
+    // double-executing anything (the BRA-75 journal check guards
+    // the resume path when a blob is present).
+    const suspendedAtTrap = events.some((e) => e.event === "trap" || e.event === "fork");
     return {
       runId,
       from: "running",
       to: "queued",
-      reason: "no registry entry and no trap activity in the journal — the run never started (driver crashed before the first slice); re-drive starts it fresh",
+      reason: suspendedAtTrap
+        ? "no registry entry and no dispatch activity — the run suspended at a trap/fork but the registry entry had not landed yet (the suspend window: the journal event lands ~80ms before the registry entry is saved); the trap was never dispatched, so re-drive starts it fresh"
+        : "no registry entry and no dispatch activity in the journal — the run never started (driver crashed before the first slice); re-drive starts it fresh",
     };
   }
   /** Repair stranded "running" entries: acquire the driver lock,
@@ -2984,7 +3061,7 @@ export class Host {
         // mid-drive suppresses the completion/failure notification
         // and the ledger record. A cancelled run is neither done
         // nor failed; like a held run it leaves no ledger entry.
-        const liveStatus = this.readQueue().find((e) => e.runId === entry.runId)?.status;
+        const liveStatus = this.latestQueueEntry(this.readQueue(), entry.runId)?.status;
         const terminalStatus = liveStatus === "cancelled" ? "cancelled" : entry.status;
         // The state above is durable (queue.json written) before the
         // event fires: a tick agent woken by it reads the new status.
@@ -3215,6 +3292,20 @@ export class Host {
     const p = this.journalPath(runId);
     if (!fs.existsSync(p)) return;
     const fd = fs.openSync(p, "r");
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+  /** Same durability for the C-host log as fsyncJournal gives the
+   * journal (see above): the log is the forensics record, and a
+   * stale log must not be observable after a slice completes. A
+   * missing log file means nothing was written yet — nothing to make
+   * durable, skip silently. */
+  private fsyncLog(logPath: string): void {
+    if (!fs.existsSync(logPath)) return;
+    const fd = fs.openSync(logPath, "r");
     try {
       fs.fsyncSync(fd);
     } finally {
@@ -3987,7 +4078,7 @@ export class Host {
   private enrichRunStart(runId: string, ev: any): void {
     const extraction = this.extractions.get(runId);
     if (extraction) ev.workflowHash = extraction.sourceHash;
-    const q = this.readQueue().find((e) => e.runId === runId);
+    const q = this.latestQueueEntry(this.readQueue(), runId);
     const wp =
       q?.workflowPath ?? this.registry.get(runId)?.workflowPath ?? this.workflowPaths.get(runId);
     if (wp) ev.workflowPath = wp;
@@ -4129,6 +4220,12 @@ export class Host {
     this.lastHostSignal = r.signal ?? null;
     if (r.stdout) fs.appendFileSync(outPath, r.stdout);
     if (r.stderr) fs.appendFileSync(logPath, r.stderr);
+    // Defense in depth (chunk-runner misattribution): fsync the log
+    // so it cannot go stale vs the fsynced journal. The log lost its
+    // latest slice's append on a host loss while the journal kept it.
+    // Cost is one fsync per slice (~11 ms on this VM, the BRA-99
+    // figure) — paid at slice boundaries, never per event.
+    this.fsyncLog(logPath);
     if (r.error) throw new Error(`host spawn failed: ${r.error}`);
     this.ingestLog(logPath);
     return r.status ?? 1;
@@ -4246,7 +4343,7 @@ export class Host {
     const wp =
       this.workflowPaths.get(runId) ??
       this.registry.get(runId)?.workflowPath ??
-      this.readQueue().find((e) => e.runId === runId)?.workflowPath;
+      this.latestQueueEntry(this.readQueue(), runId)?.workflowPath;
     if (!wp) {
       throw new Error(
         `cannot resume ${runId}: no workflow path recorded, so the extraction cannot be restored from cache`,
@@ -4425,7 +4522,7 @@ export class Host {
    * returned — a result that does not match the entry's declared
    * output is a failure, not a result. */
   result(runId: string): RunResult {
-    const queued = this.readQueue().find((e) => e.runId === runId);
+    const queued = this.latestQueueEntry(this.readQueue(), runId);
     if (queued) {
       if (queued.status === "done") {
         return this.readResultFile(runId, "done");
@@ -4550,7 +4647,7 @@ export class Host {
   recordDelivery(runId: string, deliveredBy = "tick-agent"): DeliveryRecord {
     const res = this.result(runId);
     const workflowPath =
-      this.readQueue().find((e) => e.runId === runId)?.workflowPath ??
+      this.latestQueueEntry(this.readQueue(), runId)?.workflowPath ??
       this.registry.get(runId)?.workflowPath ??
       "";
     let record: DeliveryRecord;
@@ -4883,7 +4980,7 @@ export class Host {
     // on the run entry without the queue. (A terminal-first-slice
     // run deletes the entry below; its attribution lives on the
     // queue entry.)
-    const launchEntry = this.readQueue().find((e) => e.runId === runId);
+    const launchEntry = this.latestQueueEntry(this.readQueue(), runId);
     if (launchEntry?.launchedBy) entry.launchedBy = launchEntry.launchedBy;
     if (launchEntry?.owner) entry.owner = launchEntry.owner;
     this.refresh(entry);
@@ -5650,20 +5747,25 @@ export class Host {
   }
 
   // ------------------------------------------------------------- drive
-  private lastTrap(logPath: string): any | null {
-    if (!fs.existsSync(logPath)) return null;
-    let last: any = null;
-    for (const line of fs.readFileSync(logPath, "utf8").split("\n")) {
-      const m = line.match(/^\[durablets\] (\{.*\})\s*$/);
-      if (!m) continue;
-      try {
-        const ev = JSON.parse(m[1]);
-        if (ev.event === "trap") last = ev;
-      } catch {
-        /* ignore */
-      }
-    }
-    return last;
+  /**
+   * The pending trap, read from the JOURNAL — never from the C-host
+   * log file. The journal is the source of truth: it is fsynced at
+   * every suspension boundary (BRA-99), so it survives host loss.
+   * The log is append-only WITHOUT fsync (runHost), so a host loss
+   * can drop the latest slice's append while the journal keeps it —
+   * and the log's last trap event is then the PREVIOUS trap. Reading
+   * the pending trap from the log made the G3 check deliver the
+   * previous trap's recorded answer to the pending trap (the
+   * chunk-runner resume misattribution: bra159's 281 recorded under
+   * bra175, which never ran). The journal's last trap event is
+   * always the trap the snapshot is suspended at — the same source
+   * refresh() already derives entry.ordinal from. Verbatim copy in
+   * plugins/mock/src/mock-plugin.ts — keep the two in sync, per the
+   * BRA-88 verbatim-copy rule.
+   */
+  private lastTrap(runId: string): any | null {
+    const traps = this.journal(runId).filter((e) => e.event === "trap");
+    return traps.length ? traps[traps.length - 1] : null;
   }
 
   /**
@@ -5831,7 +5933,7 @@ export class Host {
         `C host crashed resuming ${runId} at ${point.trapId ?? point.forkId} ${prior} times — the slice fails deterministically, not transiently; refusing to resume again (last blob intact at ${this.blobPath(runId)})`,
       );
     }
-    const q = this.readQueue().find((x) => x.runId === runId);
+    const q = this.latestQueueEntry(this.readQueue(), runId);
     this.assertEngineVersion(runId, entry, (q ?? {}) as QueueEntry);
     this.loadBlob(runId, entry.snap);
     entry.rc = rc;
@@ -6385,8 +6487,8 @@ export class Host {
     }
     let rc = entry.rc!;
     if (rc === 2) {
-      const trapEv = this.lastTrap(entry.log);
-      if (!trapEv) throw new Error(`no trap event in ${entry.log} for ${runId}`);
+      const trapEv = this.lastTrap(runId);
+      if (!trapEv) throw new Error(`no trap event in journal for ${runId}`);
       // G3 (BRA-75): check the journal BEFORE re-dispatching. A
       // prior dispatch may have completed and its answer recorded,
       // with the host crashing before the resume — re-dispatching
@@ -6715,7 +6817,11 @@ export class Host {
     // the re-queue flip or the new entry.
     this.withQueueLock(() => {
       const q = this.readQueue();
-      const entry = q.find((e) => e.runId === runId);
+      // Defect 25 (fix round): the most recent entry — a
+      // [cancelled, held] pair is reachable (a re-queued entry
+      // driven to a gate), and first-match would return the
+      // cancelled entry, so the re-queue would never fire.
+      const entry = this.latestQueueEntry(q, runId);
       if (entry && entry.status === "held") {
         entry.status = "queued";
         this.writeQueue(q);
@@ -6730,7 +6836,7 @@ export class Host {
       // parent above it) until a held queue entry is found.
       let up = this.registry.get(runId)?.parentRunId;
       while (up) {
-        const parentEntry = q.find((e) => e.runId === up);
+        const parentEntry = this.latestQueueEntry(q, up);
         if (parentEntry && parentEntry.status === "held") {
           parentEntry.status = "queued";
           this.writeQueue(q);
@@ -6844,7 +6950,7 @@ export class Host {
    * unknown to both.
    */
   runAttribution(runId: string): { launchedBy?: string; owner?: string } | null {
-    const qe = this.readQueue().find((e) => e.runId === runId);
+    const qe = this.latestQueueEntry(this.readQueue(), runId);
     if (qe)
       return {
         ...(qe.launchedBy ? { launchedBy: qe.launchedBy } : {}),
@@ -6911,7 +7017,7 @@ export class Host {
     }
     return this.withQueueLock(() => {
       const q = this.readQueue();
-      const qe = q.find((e) => e.runId === runId);
+      const qe = this.latestQueueEntry(q, runId);
       let entry = this.registry.get(runId);
       if (!entry) {
         const { entry: disk } = this.parseRunEntryFile(this.runEntryPath(runId));
@@ -6956,7 +7062,7 @@ export class Host {
    * stops the tree at the parent's next step boundary.
    */
   private isRunCancelled(runId: string): boolean {
-    return this.readQueue().find((e) => e.runId === runId)?.status === "cancelled";
+    return this.latestQueueEntry(this.readQueue(), runId)?.status === "cancelled";
   }
 
   /**
@@ -7004,7 +7110,7 @@ export class Host {
     opts: { reason?: string; cancelledBy?: string } = {},
   ): { runId: string; status: "cancelled"; reason: string } {
     const reason = opts.reason ?? "cancelled";
-    const qe = this.readQueue().find((e) => e.runId === runId);
+    const qe = this.latestQueueEntry(this.readQueue(), runId);
     if (!qe) throw new Error(`no run ${runId} in ${this.stateDir}`);
     if (qe.status === "done" || qe.status === "failed" || qe.status === "cancelled") {
       throw new Error(`run ${runId} is already ${qe.status} — cannot cancel a terminal run`);

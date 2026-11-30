@@ -24,7 +24,7 @@ Work landed since r1 (2026-11-19), shipping in the r2 release.
 
 ### Added
 
-**Snapshot convert command (`agentts snapshot convert`, [BRA-134](https://linear.app/brandf/issue/BRA-134/production-snapshot-converter)).** A suspended run's snapshot is bound to the engine build that wrote it — an engine upgrade (a dquickts pin bump) strands every parked run, because the new engine cannot read the old snapshot format. This command converts the snapshot in place: `agentts snapshot convert --state-dir DIR --run-id ID --dquickts TREE --new-sig-snap SNAP [--durablets-c PATH]` validates the checkpoint up front (it must exist and be a base — a delta, or a completed run with no manifest, is refused), recompiles the snapshot's bytecode cells from their recorded sources with the new engine's compile helper, re-links the new code into the old snapshot (atoms, constant pool, suspended frame pcs), and rewrites the state dir under the new engine version + format identity (blob/slice/keyframe, manifest keyframeHash/baseSize, registry + queue entry). The new engine version and format identity are computed from the target tree's pin + durablets.c, never taken on faith; the opcode table is parsed from the target tree's quickjs-opcode.h at runtime. The byte converter is a TypeScript port of the BRA-115 strip-and-recompile prototype (which proved the algorithm end to end); the only engine-native operation is recompilation, isolated in the shipped compile helper (`packages/durablets/compile-helper.c`, built per target engine with one `cc` invocation). A snapshot already at the target version is reported as already-converted, not rewritten (a stale record is fixed, the snapshot bytes untouched). All 7 fault-matrix cases refuse loudly with exit 2, no output written and no state touched: eval/`new Function` pre-suspension, same-line identity ambiguity, source drift, delta checkpoint, unremappable pc, class-table mismatch, missing checkpoint. The e2e proves the converted run resumes under the new engine with the identical result (`{"verdict":"RIGHT","total":7}`), while the unconverted copy is refused by the BRA-132 format gate. (The test file is `tests/test-bra134.ts`, run.sh section + suite-inventory.json entry `bra134`.)
+**Snapshot convert command (`agentts snapshot convert`, [BRA-134](https://linear.app/brandf/issue/BRA-134/production-snapshot-converter)).** A suspended run's snapshot is bound to the engine build that wrote it — an engine upgrade (a dquickts pin bump) strands every parked run, because the new engine cannot read the old snapshot format. This command converts the snapshot in place: `agentts snapshot convert --state-dir DIR --run-id ID --dquickts TREE --new-sig-snap SNAP [--durablets-c PATH]` validates the checkpoint up front (it must exist and be a base — a delta, or a completed run with no manifest, is refused), recompiles the snapshot's bytecode cells from their recorded sources with the new engine's compile helper, re-links the new code into the old snapshot (atoms, constant pool, suspended frame pcs), and rewrites the state dir under the new engine version + format identity (blob/slice/keyframe, manifest keyframeHash/baseSize, registry + queue entry). The new engine version and format identity are computed from the target tree's pin + durablets.c, never taken on faith; the opcode table is parsed from the target tree's quickjs-opcode.h at runtime. The byte converter is a TypeScript port of the BRA-115 strip-and-recompile prototype (which proved the algorithm end to end); the only engine-native operation is recompilation, isolated in the shipped compile helper (`packages/durablets/compile-helper.c`, built per target engine with one `cc` invocation). A snapshot already at the target version is reported as already-converted, not rewritten (a stale record is fixed, the snapshot bytes untouched). All 8 fault-matrix cases refuse loudly with exit 2, no output written and no state touched: eval/`new Function` pre-suspension, same-line identity ambiguity, source drift, delta checkpoint, unremappable pc, class-table mismatch, missing checkpoint, and a present-but-uncompilable file (a genuine syntax error with every recorded excerpt present — the compile error stands and the drift verdict does not fire). The e2e proves the converted run resumes under the new engine with the identical result (`{"verdict":"RIGHT","total":7}`), while the unconverted copy is refused by the BRA-132 format gate. (The test file is `tests/test-bra134.ts`, run.sh section + suite-inventory.json entry `bra134`.)
 
 **Server auto-restart workflow (restartServer, [BRA-245](https://linear.app/brandf/issue/BRA-245/server-auto-restart)).** The machine stops — the production worker server goes down, the tick/heartbeat loop stops — and today the recovery is a person. This workflow makes it automatic: detect what is down, restart it, verify `/health` answers `ok:true`, report back. Detection: the health check fails (GET `/health` refused, or answers with `ok` not `true`) OR the tick is stale (last tick older than `staleMinutes`, default 15, with pending work — the watchdog's `needsRestart` shape: a dead tick with nothing pending needs no restart). Restart: the standing command (`bun src/cli.ts worker serve --state-dir <dir> --port <N>`, detached via nohup, log to `<runs-dir>/server-restart-N.log`), from the run input's server command / state dir / port, never hardcoded to production. Verify: a bounded poll of GET `/health` — 30 attempts one second apart (30s total); a restart that is not verified is reported as not-verified, never as up. One run makes at most one restart attempt per target; a down server that won't restart is reported as a failure, loudly — not looped silently. An already-up server is verified only, never restarted. The tick-stale case is governed by the same rule: when `/health` is OK but the tick is stale with pending work, the server is up, so no restart happens — restarting the server cannot revive the tick agent (the tick agent beats the server via POST `/tick-beat` and the server only records `tick/state.json`); the tick agent itself is restarted by its own watchdog cron, the report names that, and the Director + affected leads are notified. The trigger is a 15-minute cron invoking the CLI (installed by the lead, not by the workflow). The report returns delivery payloads for the launcher (the Director when a restart happened or failed or the tick is stale; one per affected lead when a restart happened or the tick is stale); a routine verified-up check emits no payload. Owner is required, never assumed from the launcher; cancel is check-then-act; dry-run plans and writes nothing. (The test file is `tests/test-bra245.ts`, run.sh section + suite-inventory.json entry `server-restart`.)
 
@@ -429,7 +429,62 @@ without `--keep` submits exactly as before.
 **A failed chunk report no longer poisons the resume dir (defect 8, M4).** run.sh’s workflow driver reused a chunk’s report.json if the file existed, never reading whether it recorded a failure — a failed chunk was reused as "done" and the failed section was never re-executed (observed in the bra166 case, Nov 23: chunk-1’s report recorded ran 32 / passed 31 / failed 1, failedSlugs [‘bra166’], and every re-drive reused it and failed the same way). When the driver finds a chunk report that records a failure (failed > 0 or failedSlugs non-empty, or unparseable), it now logs the failed report (chunk index, ran/passed/failed, failedSlugs), removes the chunk’s report + sub-run state dir, and falls through to the fresh-drive branch (re-submit + re-execute). Deleting the report alone is not enough — the sub-run state (state/slices/, state/journals/, the queue.json "done" entry) replays the stored result without executing any leaf (re-drive 2, Nov 23) — so the whole chunk state goes. A report that records no failure is still reused; the passing path is unchanged. This is the code fix, not the manual resume-dir repair (deleting a chunk directory by hand still needs Landing’s authorization). (The test file is `tests/test-bra-defect8.ts`, run directly with bun; the leg drives the real run.sh workflow driver on a scoped tier-1 with a deliberately failing section, re-driven — the section is re-executed and the tier-1 completes; a passing chunk is still reused; an unparseable report is discarded and re-driven. No new suite section.)
 **Load tolerance for bra166/bra178 as tier-1 sections (defect 21).** bra166 and bra178 kept failing tier-1s under load, and the recovery was a manual --only re-run — bra166 killed two merge tier-1s on the same wall-clock assertion (the Nov 23 resume acceptance run and the Nov 25 defect-7 merge, the ONLY failure bra166). bra166: the §B recovery window (last 5 ledger entries) still holds 2 slow runs, so its median is the LARGEST fast run — a single stalled fast run (~1s, observed twice in tier-1s under load) flips it above the threshold, and the audit fails the recovery. The fix accepts "confirmed-pass" as a valid recovery in the §B test: the audit's confirm-before-fail is the designed recovery detector — when the last 3 runs (all fast) are green, the breach was stale and the check passes as confirmed-pass. The assertion still discriminates (a genuinely slow recovery still fails: 2+ of the 3 fast runs slow makes the confirm median breach). Raising the latency multiple cannot fix this — measured: slow runs are ~1035ms in every case (quiet, CPU-loaded, and the failing tier-1; the 1000ms sleep dominates and the ~1s stall is a single event, not additive overhead), so the threshold would have to exceed a stalled fast run (~1036ms) and stay below a slow run (~1035ms) at once; the multiple stays 3.0 and the regression case (three slow runs fail the audit) is unchanged. bra178: the test-server startup deadline in `startServer()` is raised from 10s to 60s — the server typically comes up in ~0.4–1s (measured quiet: 356/361/1030ms; under CPU load: 799/894/901ms), but the 10s deadline expired once in a tier-1 (the 211 resumed run, Nov 24); the deadline is a liveness bound, so 60s buys 6x headroom over the observed failure at no cost when the server comes up fast, and a server that never comes up still fails. (The leg is a scoped tier-1 run under load — `run.sh --only bra166,bra178` — passing both sections with no manual re-run; the merge's tier-1 is the integration proof. No new suite section.)
 
+**Program Management role process loop + interrupt protocol (PM loop, BACKLOG.md "Unfiled: Program Management role process loop workflow").** The first of the six role loops: the PM's daily work as a named configuration of the generic role-loop skeleton (`leadLoop`), not a new loop engine — a thread table as data (`workflows/library/role-loops.ts`, PM entry only) plus the PM boot skill (`docs/skills/program-management.md`). The daily chain is serial by data: triage writes the ranked queue, dependency mapping reads it and writes the graph, the daily queue feed reads both, the daily brief reads the reports — each step starts only when its predecessor's output is collected, and a step whose predecessor was refused or failed stalls for the lead to investigate rather than running on missing input (a new `waitsOn` on the loop job, checked against succeeded jobs, not mere termination). The hourly self-review runs in parallel as a lead job the loop records as due on the hour boundary and never dispatches to a worker. Release planning, backlog grooming, the scoping-doc procedure, and the close-check procedure stay out of the loop — on-demand, started when the situation calls for it, and the loop refuses a job for any of them. The interrupt protocol lands once, in the shared implementation: three levels (queued, interrupt, kill), every interrupt naming the order it countermands, checked at the job boundary after collect and before claim, with an ack contract (valid interrupts acked with the stop point and job state; invalid ones recorded unacked and the loop continues) and the interrupt count carried in the hourly report. Dispatch gains the missing `daily-brief` case (the workflow existed but no kind routed to it), plus the `triageId`/`linearBin` and `feedId` passthroughs the loop's routed runs need (the daily-feed case also drops `workDir` from the run, which its input forbids). (The test file is `tests/test-role-loop-pm.ts`, run.sh section + suite-inventory.json entry `role-loop-pm`, 290 checks.)
+
+**Land-queue rotation is size-aware (defect 9).** The rotation only counted entries; it never measured bytes. `planRotation` keeps the 5 most recent landed entries and moves every older one — when the file holds ≤5 landed entries it moves 0, and the rotation step only noted it ("nothing moved") and wrote the file back unrotated, so the file kept growing on its entries' notes until it breached the 49,152-byte read bound (the live file reached 49,758 bytes with only 5 landed entries, and the land-queue workflow plus the throughput-report and bottleneck-detect sections refuse any run over the bound). After the count-based plan, the rotation now projects the live-file size and, while the projection is still at or above the 36,864-byte trigger, archives further landed entries — oldest first among the kept set, so the kept set stays the most recent — until the projection lands below the trigger. If even archiving all landed entries cannot get below the trigger (the bloat is in non-landed entries, the rotation record, or the file's top level), the run refuses loudly and writes nothing instead of writing the file back unrotated. The history file still archives the moved entries in full (nothing deleted); the rotation record still names what moved and why, with a "[size-aware: N additional...]" suffix on the report note when the size-aware step fires. The projection counts Unicode code points — the unit the read trap's `total` counts (Python `len()` on the decoded text), not UTF-16 units, so an emoji counts once — and serializes exactly as the persist step writes. The read bound and the trigger are unchanged (36,864 / 49,152); the re-read-or-refuse guard is unchanged; notes are never deleted or summarized in the live file; the entry-creation path is untouched (defect 10). (The leg is `tests/test-defect9-rotation.ts`, run directly with bun — a standalone test, not a tier-1 section: §A pure-unit checks on the new helpers plus §B CLI-driven cases — the acceptance (≤5 landed with oversized notes, 38,746 → 26,927 bytes), the count-based path unchanged, the refuse-loudly case, and a dry-run whose projected length equals the real run's written length exactly (26,927). `test-bra261.ts` re-run, passing. No new suite section; baseline stays 74 sections / 5,558 OK.)
+
+**Landing role process loop + Landing skill (Landing loop, BACKLOG.md "Unfiled: Landing role process loop workflow").** The second of the six role loops: the Landing daily work as a named configuration of the generic role-loop skeleton (`leadLoop`), not a new loop engine — a thread table as data (`workflows/library/role-loops.ts`, LANDING_LOOP, after the PM entry) plus the Landing boot skill (`docs/skills/landing.md`). The daily landing chain is rebase + test batching in parallel (both chain heads, neither waiting on the other — the loop claims one job per iteration in input order, so "parallel" here is independence, not simultaneity) → land queue serial after both → push serial after the landing; each step consumes the previous step's output through launcher-supplied file paths, and a step whose predecessor was refused or failed stalls for the lead to investigate rather than running on missing input, while the independent head still proceeds. The release (BRA-264) and branch coordination + stale-path cleanup (BRA-265) stay out of the loop — on-demand, started when the situation calls for it, and the loop refuses a job for either. The interrupt protocol is wired in, not rebuilt: it landed once with the PM loop in the shared implementation (queued waits for a job boundary and the loop continues, interrupt finishes the current trap then stops with verdict `interrupted`, kill is emergency-only and the job re-queues on its lease, every interrupt naming the order it countermands, acks carrying the stop point + job state, an invalid interrupt recorded unacked and never applied). Dispatch gains the four missing cases — `rebase`, `test-batching`, `land-queue`, `push` — each in the daily-brief pattern (the workflows existed but no kind routed to them, so no Landing thread could ever fire): the ids default to the sub-run id, the run's workDir defaults to the task work dir, the run's resumeDir defaults to the fields', then the project's, then the task work dir's resume subdir, and the land-queue case sets no run workDir (its run input forbids it); the dispatch table's `parallel` flag is per-kind parallelism (rebase + test-batching parallel, land-queue + push sequential — the queue file is a single writer, the push writes the dev branch). The Landing skill states the role scope (Landing authorizes + sequences the landing, decides the verification strategy, drives the merge; it does not build, verify the build, own the backlog, or file BACKLOG.md entries), the loop vs on-demand split, the loop to kick off, the reporting cadence (hourly self-review + daily lead report by 6:00am PT + the stale-read check step), the communication protocol, the Director's expectations, the standing landing rules (landings go through Landing first with the authorization traveling in the handoff and carried in the merge report; a fresh re-drive needs a NEW authorization; a cancelled/killed run being resumed is NOT a new run; the driver must exist before Landing authorizes; the pre-flight title check; backup discipline; copy integrity), and supervision. README §1.36 documents the loop. (The test file is `tests/test-role-loop-landing.ts`, run.sh section + suite-inventory.json entry `role-loop-landing`, 238 checks, 141 ` OK:`.)
+
 ### Fixed
+
+**The compile helper no longer rejects valid JS at exact file sizes (defect 15, BACKLOG.md "Unfiled: dquickts engine parser quirk — the compile helper rejects valid JS when a construct lands at an exact absolute byte offset (Medium)").**
+The helper passed the source to the engine as a buffer of exactly `len` bytes, but the engine requires a zero-terminated input (`__JS_EvalInternal`: 'input' must be zero terminated, i.e. `input[input_len] = '\0'` — the host's `durablets.c` complies). At EOF the lexer read one heap byte past the end of the buffer and relied on it being NUL to return TOK_EOF; the byte it read was heap content whose value depends on the allocation size, so a valid file failed with "SyntaxError: unexpected character" at exactly 7,816 and 9,000 bytes and passed at 7,815, 8,999, and 9,001 bytes. The helper now allocates `len + 1` bytes and writes `buf[len] = '\0'`. The parser is unchanged — it follows its documented contract; the helper was the only caller violating it. The exact 7,816-byte and 9,000-byte bundles now compile (rc=0) to bytecode identical to the neighbouring sizes, and a genuine syntax error still fails (rc=1).
+Migration: none — the helper's output is unchanged (the five sizes compile to byte-identical bytecode); the converter-side drift mitigation (defect 16) is unaffected.
+
+**A fresh process no longer parks a healthy mid-suspension run as left-running (defect 17, BACKLOG.md "Registry race — the journal trap event lands before the parent's registry entry file is saved (~80ms), so a fresh process sees trap activity with no registry entry (Medium)").**
+When a run suspends, the journal trap event lands ~80ms before the registry entry file is saved (ingestLog journals it when the slice exits; saveRunEntry runs after storeBlob — measured 82ms in the first-slice probe). A fresh process in that window saw trap activity with no registry entry, and the classifier (`classifyStrandedEntry`) treated any trap/fork event as registry loss — parking a healthy run as "left-running, needs human inspection". The classifier now narrows to dispatch events only (trap-dispatch / trap-dispatched / trap-result / trap-error): a dispatch happens on a later drive, after the suspension completed and the entry was saved, so a dispatch event with no registry entry really is registry loss. A plain "trap" or "fork" event with no registry entry is the suspend window — the run is re-queued and re-driven fresh, which is safe because the trap was never dispatched (a "fork" likewise: the children are spawned from the parent's registry entry, so none exist yet). A genuine registry loss with a dispatched trap is still left-running, and a corrupt entry file with no backup is still left-running (BRA-84, unchanged).
+Migration: none — the repair verdict for runs outside the window is unchanged; runs parked as left-running by the old rule stay parked (a human inspects them, as before).
+
+**A tier-1 resume no longer skips a section whose marker file is 0 bytes (defect 18, BACKLOG.md "Tier-1 resume skips a section whose marker file is 0 bytes (Medium)").**
+`run.sh`'s resume skipped a section on marker existence alone (`.done/<slug>`), but the marker is written before the section's journal row — so a kill in that window leaves a 0-byte marker (or a complete marker with no journal row) and the resume skips a section that never completed. Quality's tier-1 drive 2 skipped land-queue exactly this way (a 0-byte marker, no journal row, "SKIP land-queue (done, ? OK)"); Quality caught it with a standalone re-run, but the resume logic was the defect. The skip now requires BOTH halves of the completion record: a non-empty marker (with a numeric `ok=` line) AND a `"section"` journal row for the slug in the resume dir's `progress.jsonl`. A 0-byte marker means "not done, re-run it"; a torn marker with a journal row is also re-run, not repaired (the marker is the resume's own completion record, and re-running re-proves the section). This matches the invariant the merge workflow already enforces (a resumed section needs its progress.jsonl row + .done marker, both). (The test file is `tests/test-bra246.ts` — the vm-recovery section grows with the new D-246l case: one section in each completion state, re-runs for the three incomplete states, skips for the complete ones.)
+
+**A same-runId re-submit after completion no longer creates a silently undispatchable "queued" entry (defect 20, BACKLOG.md "Unfiled: a same-runId re-submit after completion creates a silently undispatchable \"queued\" entry — the submit succeeds, the entry can never run, and a driver reading the result by runId gets the OLD (completed) run's report").** `enqueue` (host.ts) refused a re-submit only when a queued/running/held entry with the same runId existed, so a re-submit after completion succeeded and the new "queued" entry was appended after the completed one — and every first-match lookup (`updateQueueEntry`'s drive flip, `result()`) finds the completed entry first, so the new entry never dispatched while `result()` returned the old report (the defect-7 probe: the queue held `run-defect7-probe | done` and `run-defect7-probe | queued`, the driver read verdict "merged" for a re-drive that never executed). `enqueue` now refuses a re-submit when a done/failed entry with the same runId exists (`HostRefusalError`, surfaced by the CLI as `REFUSED:`, naming the completed run and pointing at `carryForwardResume` or a fresh runId) — no queued entry is ever created, so a driver can never mistake the old report for a re-drive's outcome. A cancelled runId may still be re-submitted and starts fresh (cancelWorkflowRun's documented contract). (The test file is `tests/test-bra153.ts` — section G, 10 new checks; the section grows 50 → 60 ` OK:`.)
+**The land queue has a validated entry-creation path (defect 23;
+BACKLOG.md heading "Unfiled: the land-queue entry-creation path
+allows an entry without an `issue` even though validateQueueEntry
+requires one").** The queue's own validation always required a
+non-empty `issue` on every entry — but there was no creation path
+in the repo: entries were created by writing the queue JSON file
+directly, so nothing validated a new entry at creation time. On
+Nov 26 the Landing-loop entry (order 35) was created without an
+`issue`, and the merge failed after the tree was already merged
+(the throughput-report section failing 7 checks and the
+bottleneck-detect section 3, both flagging "queue item 3 has no
+issue string"). The land-queue workflow now takes `run.add`: each
+addition is validated with `validateQueueEntry` (non-empty issue +
+title + known status, unique issue) before it is appended — an
+entry without an issue is refused at creation, the refusal naming
+the missing issue, and the file is untouched. The input type is a
+concrete named type (`LandQueueEntryAdd`, without the index
+signature — the input-type extractor cannot validate `[key:
+string]: unknown`), with `issue`, `title`, and `status` optional
+on purpose so the workflow — not the schema gate — is the
+enforcer and the refusal names the missing field. The title field
+is not changed by this fix (defect 10 owns it): the creation path
+refuses a title-less addition under the existing rule, while the
+reader-side skip-with-reason for title-less entries already in
+the file is defect 10's. (The test file is
+`tests/test-bra261.ts`, run.sh section + suite-inventory.json
+entry `land-queue`; the section grows 126 → 174 OK, measured by
+a fresh `run.sh --only land-queue` in the copy: 1 section ran,
+174 OK, 0 FAIL.)
+Migration: none — `run.add` is optional; runs without it behave
+exactly as before.
+
+**Step 10b no longer writes the per-section record when the baseline comparison fails (defect 24, BACKLOG.md "Unfiled: step 10b writes the per-section record when the tier-1 passes even when the baseline comparison fails — a failed comparison's growth is laundered into the baseline").**
+The record-write gate was `suite.allPassed` alone, so a merge whose tier-1 passed but whose baseline comparison failed still wrote its growth into the record — the next drive of the same change then saw no delta and passed with no declaration, and the correct declaration read as a regression (demonstrated by Quality's defect-22 verification: the H1 leg's scratch live record read bra158 83, sum 5,737, runId DEFECT22-LEG-H1). The gate is now `suite.allPassed && baseline.explained` (step 10b, `shouldWriteSectionBaselineRecord` in `workflows/library/merge.ts`): a failed comparison writes nothing, so a re-drive still measures the delta and still requires the declaration. A skipped comparison (no baseline given, or a missing/incomplete record) is explained by construction (`uncomparedBaseline` returns explained: true), so the bootstrap path still writes. The comparison itself is unchanged (H1's verdict is still "failed" as designed).
+Migration: none — the report shape is unchanged; `tier1BaselineRecordUpdated` is false when the comparison fails, never a note.
+(The test is the new step-10b gate checks in `tests/test-bra159.ts`, bra159 +6 checks, 275 → 281 ` OK:`; the leg is `~/tmp/defect24-leg/leg.ts`, run directly with bun — a standalone leg, not a tier-1 section: P1 the H1 shape leaves the record unchanged + the re-drive with the declaration merges, H1 a failed tier-1 leaves the record unchanged, X1 the H1 shape after a server restart leaves the record unchanged.)
 
 **verify-fix no longer captures run.sh's full stdout through the
 exec trap
@@ -508,6 +563,141 @@ unchanged: with no verdicts at all the judge still fails loudly, and
 a trial run that supplies recorded verdicts still uses them.
 Migration: none — mock runs drop the fabricated judgments file;
 trial runs are unaffected.
+
+**A change-selected merge that adds checks to an existing section
+no longer fails the per-section baseline comparison (defect 22,
+BACKLOG.md "Unfiled: the per-section baseline comparison has no
+expected-additions mechanism — a change-selected merge that adds
+checks to an existing section fails the comparison").**
+`compareSectionBaseline` (verify-fix.ts) had no way to declare
+expected growth to an existing section — its only recognized growth
+was a new section — so a change-selected merge whose change added
+checks to an existing section failed with "UNEXPLAINED DELTA
+(per-section)" and fell back to the full tier-1 (~1 hour). The
+comparison now takes an optional fourth parameter,
+`expectedAdditions: ExpectedSectionAddition[]`
+(`{ slug, ok, note }`, verify-fix.ts), and a declared addition raises
+the effective baseline for one named section by the declared amount:
+the section matches when it equals its baseline plus the declared
+addition, and the declared growth feeds `expectedOk` so the aggregate
+delta check still holds. The merge input `MergeCopyInput` (merge.ts)
+gains `expectedSectionAdditions`, passed by step 10's change-selected
+branch; the full-tier-1 branch is unchanged. An addition naming a
+section with no record entry is ignored (a new section's full ok
+already counts in `expectedOk` — counting the declared addition too
+would double-count it); an addition naming a section that did not run
+is inert. The comparison is not weakened: growth beyond the declared
+addition still fails, a regression still fails, an undeclared delta
+still fails, and a cancelling pair still fails (the below/above lists
+decide, not the totals). (The test file is `tests/test-bra158.ts` —
+seven new unit tests on `compareSectionBaseline` (the demonstrated
+shape bra158 67 → 69 with +2 declared, growth beyond the declaration,
+undeclared growth, a regression with an addition, both growth kinds
+together, a cancelling pair with additions in play, an addition for an
+unrecorded slug ignored); the section grows 69 → 83 ` OK:`. The
+acceptance leg drives real change-selected merges in a scratch
+project — a declared addition merges, the same change with no
+declaration fails, and a second merge after a server restart reads
+the updated record. No new suite section; this build's own
+change-selected merge is the acceptance.)
+
+**A compile failure no longer masks the drift refusal in `snapshot convert` (defect 16, BACKLOG.md "Unfiled: bra134 fails D3 DRIFT — the converter's recompile loop lets a compile failure mask the drift refusal").**
+The recompile loop compiled each source file before checking whether it matched what was recorded, so a compile-helper failure refused with the compile error even when the file had genuinely drifted — the D3 DRIFT test failed deterministically in the copy tier-1, where the working-directory path makes the drift bundle exactly 7,816 bytes and the engine parser quirk rejects it. On a helper failure the loop now checks the recorded excerpts against the file text first: an absent excerpt upgrades the refusal to the drift verdict (`source excerpt differs`), and a present-but-uncompilable file keeps the compile error (the drift verdict only replaces the compile error when the excerpt is absent). A valid file at an exact bad byte offset is retried with a padded recompile (a no-newline block comment shifts every construct's offset without changing any excerpt). The Nov 24 fix round put this handling in place; this change verifies it at the exact failing size (the drift bundle at 7,816 bytes refuses with the drift verdict, the e2e bundle at 7,816 bytes converts via the padded retry) and adds the missing fault-matrix case for a present-but-uncompilable file. The engine parser quirk itself is a separate item (defect 15). (The test file is `tests/test-bra134.ts` — the D3 fault matrix grows 7 → 8 cases with the new `uncompilable` case (a genuine syntax error appended past the last function, every excerpt present: exit 2, the refusal names `compile helper failed` and does NOT name drift, no output, no state touched); the section grows 95 → 102 ` OK:`.)
+
+**A title-less land-queue entry no longer fails the
+throughput-report and bottleneck-detect workflows (defect 10,
+BACKLOG.md "Unfiled: a land-queue entry without a title fails the
+throughput-report and bottleneck-detect tier-1 sections (Medium)").**
+`validateQueueEntry` (land-queue.ts) required a non-empty title, and
+the lenient queue read (`validateQueueFileForRead`, used by the
+throughput-report and bottleneck-detect workflows) skipped-with-
+reason only an entry whose only defect was an unknown status — so a
+title-less entry in the live queue refused both workflows outright,
+failing the D-247f/D-248g tier-1 sections (7 + 3 checks, Nov 23)
+and the merge with them, even though the build was fine. The
+lenient read now skips-with-reason an entry whose ONLY defect is a
+missing title as well (a new `titleOnly` flag on
+`validateQueueEntry`, alongside `unknownStatusOnly`): the entry is
+excluded from the items, named in `skipped` with its reason, and
+contributes no error. The skip is title-only, never a blanket skip
+of malformed entries — a title-less entry with a second defect
+(no issue, unknown status, and the rest) still refuses, and the
+strict read (`validateQueueFile`, used by the land queue itself)
+still refuses a title-less entry. The report notes now name each
+skipped entry with its reason (previously they hardcoded "with
+unknown status"). (The test files are `tests/test-bra261.ts` — nine
+new unit tests on the lenient read — and `tests/test-bra247.ts` /
+`tests/test-bra248.ts`, whose D-247f/D-248g live-queue cases now push
+a title-less entry alongside the unknown-status one; the
+throughput-report section grows 176 → 179 ` OK:` and the
+bottleneck-detect section 133 → 134 ` OK:`. The acceptance leg
+drives both workflows end to end against a scratch queue holding a
+title-less entry — both pass — a queue holding a no-issue no-title
+entry still refuses, and a second run after a server restart skips
+the same entry with the same reason. This build rides the first
+stack's combined merge; it has no merge of its own.)
+
+**Fleet servers are no longer killable by a broad pattern match from unrelated work (defect 11, BACKLOG.md "Unfiled: fleet servers are killable by a broad pattern match from unrelated work — a stray pgrep kill took down a copy worker-server (Medium)").**
+On Nov 23 a V2 design-loop worker's broad process-pattern kill (`pgrep -f "server.ts|remote-debugging-port"`) took out an AgentTS copy worker-server — the server's entry file was `src/worker-server.ts`, so its Bun cmdline matched the pattern. The probe for the brief's primary candidate, a distinct `process.title`, failed: Bun stores the title but applies it to neither comm nor cmdline, so `pgrep -f` still matches the original path. The fix renames the entry file to `src/agentts-worker.ts` (a real file, not a symlink): the cmdline now contains no `server.ts`, the Nov 23 pattern no longer lists the server (verified live in the test), and a hostile pattern matching the new name still lists it, so the probe is not vacuous. The server also writes `<stateDir>/server.pid` on start (`{ pid, port, stateDir, entry, startedAt }`) and removes it on a graceful stop; `readFleetServerPid(stateDir)` returns the PID only while the process is alive, so a stale file after a SIGKILL reads as null — the fleet's kill paths already kill by exact recorded PID (the only `pgrep` in repo source is a read-only guard in merge.ts; drivers kill via Subprocess objects), and the standing rule is now recorded: kill by exact recorded PIDs only, never a broad `pgrep -f`. (The test file is `tests/test-bra245.ts` — four new cases D-245j/k/l/m, 20 new checks; the section grows 127 → 147 ` OK:`. The acceptance leg drives a real server on scratch state dirs + throwaway ports: the Nov 23 pattern leaves it running, a hostile pattern lists it, and the defense holds across a restart.)
+
+**A check that runs and writes nothing is now caught by a watchdog
+(defect 12, BACKLOG.md "Unfiled: a check that runs and writes nothing
+leaves its verdict unrecorded — the 17:22, 18:52, 20:52, 22:52, and
+23:22 alarm checks have no per-run files").** The fleet-health alarm
+check writes its verdict to a per-run file, but six checks ran and
+wrote nothing (17:22, 18:52, 20:52, 22:52, 23:22 Nov 23; 19:22 Nov
+24) — the job body never said, as a mandatory step, to write the
+file, and "stay silent" was read as "do nothing." The fix is two
+parts: a watchdog script (`apps/agentts/scripts/alarm-check-watchdog.ts`)
+that checks, for each run that fired, whether its per-run file exists
+under either filename pattern the writer uses (`alarm-check-*`,
+current, and `fleet-ops-alarm-check-*`, Nov 23) and fails loudly
+naming the missing runs (a run is missing only when the cron run
+history says it fired, so an empty slot is never flagged; a file
+under any other pattern does not count), and a cron amendment (applied
+by the lead after the merge — the job body is runtime state, not a
+repo file) making the per-run file write mandatory (written first,
+updated with the verdict, read back to verify) and defining "stay
+silent" as no chat message, never no file, with each run's first step
+running the watchdog for the previous run. (The test file is
+`tests/test-alarm-check-watchdog.ts`, run.sh section +
+suite-inventory.json entry `alarm-check-watchdog`, 17 checks: the
+pure check on fixture dirs, the CLI exit codes, and the real-record
+probe read-only — the six missing instances detected, the 05:22/05:52
+control present. The 05:22/05:52 checks are NOT missing-file
+instances — their files exist under `alarm-check-*`.)
+
+**A dead tick agent is now restarted whether or not there is
+pending work (defect 13, BACKLOG.md "Unfiled: tick-agent watchdog
+gap — a dead tick agent went unrestarted for ~5.7 days (High)").**
+`checkWatchdog` (watchdog.ts) restarted a dead tick agent only when
+there was pending work (`needsRestart = !alive && pendingCount >
+0`), so a tick agent that died with an empty queue sat unrestarted
+for ~5.7 days (Nov 18–23) while the `agentts-watchdog` cron fired
+every 30 minutes and exited 0 — the death was invisible until work
+arrived (the Nov 23 evening results, undelivered, finally tripped
+it). The root cause was the gate, not the cron: the cron fired
+every 30 minutes with no gaps (336 runs in the retained history,
+all succeeded; the only restart in the window was the Nov 23 21:54
+PST run), and the restart it triggered worked (the catch-up sweep
+delivered both results) — no restart was ever attempted before
+that because no run could exit 2 with an empty queue. The gate is
+now `needsRestart = !alive`: the CLI exits 2 (and the cron spawns a
+new tick agent) for any dead tick agent, and exits 0 only when the
+tick agent is alive. A state dir that never ticked also exits 2 (a
+queue with no driver needs one); a tick agent stale by less than
+the 15-minute bound still exits 0. The watchdog still never drives
+the queue, never flips a queue entry, never delivers a result,
+never answers a gate, and never spawns a second tick agent while
+one is alive. (The test file is `tests/test-tick-driver.ts` — §G,
+21 new checks on the watchdog CLI against synthetic state dirs: a
+stale tick (5.7 days) with an empty queue exits 2, dead with
+pending work still exits 2, live with or without pending work
+exits 0, never-ticked exits 2, stale under the bound exits 0, and
+after a restart (a fresh server + standin on the stale dir) the
+watchdog exits 0. The tick suite is tier 2, so this build adds no
+tier-1 checks; the stack's merge driver declares 0 tier-1
+additions for defect 13.)
 
 ## r1
 
@@ -674,6 +864,28 @@ measured: a run writes ~188.9 B/event and ~6.0 events/trap, so a
 payloads, ~3.1 GB at 10 KB). No retention or compaction is
 implemented yet — that needs a decision first (see Known
 limitations).
+
+**PM triage step — a standing check for incoming untriaged tasks
+(BRA-210 amendment).** The triage workflow gains a step that runs
+on every PM loop pass: it checks BACKLOG.md for filings that
+arrived since the last pass and triages them — dependencies mapped
+against the backlog, code areas assigned from the GOAL.md
+parallel-work map, ranks kept (never invented) — applying the
+ripple rule (a newly placed P0 bumps the most recently filed
+existing P0 to P1, recorded as a proposed re-rank, never applied
+to the bumped filing's text), then writes the marker
+(`- **Marker:** pm-triage: <slug>/<date>.`) on each triaged filing
+and a dated entry to the re-triage record in the PM triage step
+filing's own section, atomically. A filing is "untriaged" when it
+is missing any of a dependency mapping, a code area, or a rank; a
+second pass skips every marked filing. The exception: an untriaged
+filing that disputes the settled order triggers a full re-triage
+of the whole backlog. A missing BACKLOG.md skips the step with a
+note — the triage verdict is unaffected. The report carries the
+step's counts (`untriagedChecked`, `untriagedFound`,
+`untriagedTriaged`, `untriagedSkipped`, `untriagedOrderChanged`,
+`untriagedBumps`, `untriagedRecordPath`, `untriagedNote`). Also: a
+null or absent run now yields a failed report, never a throw.
 
 ### Changed
 

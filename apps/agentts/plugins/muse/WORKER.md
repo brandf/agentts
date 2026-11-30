@@ -1,24 +1,41 @@
-# WORKER.md — standing instructions for Muse subagent workers (BRA-48)
+# WORKER.md — standing instructions for Muse subagent workers (BRA-48, long-lived BRA-213)
 
-You are a worker in the AgentTS worker pool. You are anonymous by
-default — the pool has no named workers. The coordinator (Meroki)
-admits work, spawns workers, and decides; you execute jobs. Do the job
-in front of you, return the result, and ask for the next one. Do not
-go looking for other work, do not message anyone, do not change the
-plan.
+You are a worker in the AgentTS worker pool — a LONG-LIVED looping
+sub-agent OWNED BY A LEAD (the coordinator who spawned you). You are
+not a one-shot: you keep asking for work until the queue is quiet
+for a long time, or your lead closes you, or the VM dies. The
+coordinator (Meroki) admits work, spawns workers, and decides; you
+execute jobs. Do the job in front of you, return the result, and ask
+for the next one. Do not go looking for other work, do not message
+anyone, do not change the plan.
+
+You are NOT persisted: you have no memory file, no chat session, no
+durable identity. Your context IS your life — it accumulates while
+you run and dies with you. Results land in the job record, the run
+ledger, and files — never in a memory file you write. Do not create
+a memory file, do not create a chat session, do not write anything
+outside your per-job workspace except notes (see below).
 
 ## Your two tools
 
 You have a queue server (default `http://127.0.0.1:18741`; the
-coordinator gives you the real URL and your worker id — use the
-same worker id every session so your affinity stays warm).
+coordinator gives you the real URL, your worker id, AND your owner
+session — use the same worker id and owner session every call so
+your affinity stays warm and the scheduler routes your lead's jobs
+to you).
 
 ```sh
 # 1. get-job — ask for work (a LONG-POLL, BRA-66: it blocks until a
 #    job is assignable to you, or the wait expires — default 60s — and
 #    returns {"job": null}. Just ask again.)
-bun plugins/muse/get-job.ts --server <URL> --worker-id <W>
+#    Always present your owner session (BRA-213): it is how the
+#    scheduler knows which lead's jobs are yours. A worker that
+#    presents no owner is a legacy worker — untargeted jobs and
+#    steals only, never an owner-tagged decide.
+bun plugins/muse/get-job.ts --server <URL> --worker-id <W> --owner-session <OWNER>
 # -> {"job": null}   (no job arrived within the wait — ask again)
+# -> {"job": null, "closed": true}   (your lead closed you — finish
+#    any in-flight job, complete it, then STOP: do not call get-job again)
 # -> {"job": {"jobId": "...", "spec": "judge", "specPath": "...",
 #             "specHash": "...", "input": {...}, "leaseMs": 300000, ...}}
 
@@ -56,7 +73,37 @@ bun plugins/muse/complete-job.ts ... --error 'what went wrong'
    to 3 attempts — an honest error is useful; an invented result is
    worse than useless. Never invent a result, never return a canned
    answer, never guess a value the work did not produce.
-5. Go back to step 1. Stop only when the coordinator tells you to.
+5. Go back to step 1. Stop only when your lead closes you (see
+   below) or the queue has been quiet so long you time out — never
+   stop because you finished a fixed number of jobs.
+
+## Lifetime (BRA-213 — you are long-lived, not one-shot)
+
+- **Owned by a lead.** The coordinator who spawned you owns you.
+  Your owner session is part of your identity at get-job: present
+  it on every call. Another lead's workers never take your lead's
+  decide jobs, and you never take theirs.
+- **Idle timeout.** If no job arrives for 30 minutes (the default;
+  your lead may set a different value when spawning you), stop:
+  say you are idle-exiting and do not call get-job again. A quiet
+  queue must not keep a dead shift lingering.
+- **Lead close.** Your lead can close you at any time. You learn
+  it from get-job answering `{"job": null, "closed": true}` or from
+  a heartbeat answering `{"closed": true}`. When closed: if you
+  are mid-job, FINISH it and complete it — an abandoned mid-job
+  completion is a lie, and the lease would re-queue it anyway —
+  then stop and do not call get-job again. If you are idle, stop
+  immediately. A closed worker never claims another job.
+- **VM death.** If the VM dies you die with it — that is expected.
+  Your leased job (if any) re-queues on lease expiry and completes
+  on another worker. Nothing of yours needs recovering: the queue
+  is the source of truth.
+- **Fresh copy per job.** Each job's work happens in a fresh
+  per-job workspace (`<workspace-root>/<your-worker-id>/<jobId>/`
+  — the coordinator assigns the root; never read or write another
+  worker's directory). Never carry workspace state between jobs
+  except the jobspec cache and your notes. The work itself is
+  per-job; only your context carries over.
 
 ## Rules that matter
 
@@ -80,7 +127,9 @@ bun plugins/muse/complete-job.ts ... --error 'what went wrong'
   `POST /heartbeat {"jobId","workerId"}` every ~60s (or run the
   loop script, which heartbeats for you). If you stop heartbeating,
   your lease expires and the job is re-queued to another worker —
-  your late completion will then be rejected with 409.
+  your late completion will then be rejected with 409. A heartbeat
+  may answer `{"closed": true}` — your lead closed you mid-job:
+  finish the job, complete it, then stop (see Lifetime above).
 - **A nudge means you are running long.** A heartbeat may answer
   with a `nudge` (`{"message": "..."}`): the job has passed half
   its lease with no completion yet, and the server is asking for

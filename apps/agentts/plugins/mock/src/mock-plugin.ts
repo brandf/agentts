@@ -770,6 +770,21 @@ export class MockPlugin {
    * src/host.ts runHost (BRA-88) — keep the two in sync. */
   private static readonly SPAWN_STDOUT_MAX_BYTES = 16 * 1024 * 1024;
 
+  /** Same durability for the C-host log as the host's fsyncJournal
+   * gives the journal: the log is the forensics record, and a stale
+   * log must not be observable after a slice completes. Verbatim
+   * copy of host.ts fsyncLog — keep the two in sync, per the BRA-88
+   * verbatim-copy rule. */
+  private fsyncLog(logPath: string): void {
+    if (!fs.existsSync(logPath)) return;
+    const fd = fs.openSync(logPath, "r");
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+
   private runHost(
     args: string[],
     outPath: string,
@@ -782,6 +797,10 @@ export class MockPlugin {
     const r = spawnSync(this.hostPath, args, { env, encoding: "utf8", maxBuffer: MockPlugin.SPAWN_STDOUT_MAX_BYTES });
     if (r.stdout) fs.appendFileSync(outPath, r.stdout);
     if (r.stderr) fs.appendFileSync(logPath, r.stderr);
+    // Defense in depth (chunk-runner misattribution): fsync the log
+    // so it cannot go stale vs the fsynced journal — see host.ts
+    // runHost. Cost is one fsync per slice (~11 ms on this VM).
+    this.fsyncLog(logPath);
     if (r.error) throw new Error(`host spawn failed: ${r.error}`);
     this.ingestLog(logPath);
     return r.status ?? 1;
@@ -1317,20 +1336,22 @@ export class MockPlugin {
   }
 
   // ------------------------------------------------------------- drive
-  private lastTrap(logPath: string): any | null {
-    if (!fs.existsSync(logPath)) return null;
-    let last: any = null;
-    for (const line of fs.readFileSync(logPath, "utf8").split("\n")) {
-      const m = line.match(/^\[durablets\] (\{.*\})\s*$/);
-      if (!m) continue;
-      try {
-        const ev = JSON.parse(m[1]);
-        if (ev.event === "trap") last = ev;
-      } catch {
-        /* ignore */
-      }
-    }
-    return last;
+  /**
+   * The pending trap, read from the JOURNAL — never from the C-host
+   * log file. The journal is the source of truth: it is fsynced at
+   * every suspension boundary (BRA-99), so it survives host loss.
+   * The log is append-only WITHOUT fsync (runHost), so a host loss
+   * can drop the latest slice's append while the journal keeps it —
+   * and the log's last trap event is then the PREVIOUS trap. Reading
+   * the pending trap from the log made the G3 check deliver the
+   * previous trap's recorded answer to the pending trap (the
+   * chunk-runner resume misattribution: bra159's 281 recorded under
+   * bra175, which never ran). Verbatim copy of host.ts lastTrap —
+   * keep the two in sync, per the BRA-88 verbatim-copy rule.
+   */
+  private lastTrap(runId: string): any | null {
+    const traps = this.journal(runId).filter((e) => e.event === "trap");
+    return traps.length ? traps[traps.length - 1] : null;
   }
   private lastFork(runId: string): any | null {
     const forks = this.journal(runId).filter((e) => e.event === "fork");
@@ -1713,8 +1734,8 @@ export class MockPlugin {
     }
     let rc = entry.rc!;
     if (rc === 2) {
-      const trapEv = this.lastTrap(entry.log);
-      if (!trapEv) throw new Error(`no trap event in ${entry.log} for ${runId}`);
+      const trapEv = this.lastTrap(runId);
+      if (!trapEv) throw new Error(`no trap event in journal for ${runId}`);
       // BRA-57: time the dispatch (same measurement the host records
       // in cost-actuals.jsonl) and record provenance for the
       // trap-result/trap-error event the C host emits on resume.

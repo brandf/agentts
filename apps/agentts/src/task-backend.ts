@@ -222,7 +222,20 @@ export class LocalTaskBackend implements TaskBackend {
 
 /** Derive a run's status from its journal (the source of truth). */
 export function runStatusFromJournal(events: any[]): string {
-  const lifecycle = events.filter((e) => e.event === "lifecycle");
+  // BRA-211: a run-cancelled event is terminal and sticky within its
+  // drive segment — a slice already executing when the cancel landed
+  // may still write a lifecycle event afterwards, but the run is
+  // cancelled, not done. A segment starts at a lifecycle "started"
+  // event (every slice start emits one, including a resume), so a
+  // re-submitted runId starts a fresh segment and an old cancel does
+  // not stick to the new run.
+  let segmentStart = 0;
+  for (let i = 0; i < events.length; i++) {
+    if (events[i]?.event === "lifecycle" && events[i]?.lifecycle === "started") segmentStart = i;
+  }
+  const segment = events.slice(segmentStart);
+  if (segment.some((e) => e?.event === "run-cancelled")) return "cancelled";
+  const lifecycle = segment.filter((e) => e.event === "lifecycle");
   const last = lifecycle[lifecycle.length - 1];
   if (!last) return "unknown";
   if (last.lifecycle === "completed") return "done";

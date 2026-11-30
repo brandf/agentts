@@ -10,15 +10,60 @@
 // Endpoints (all JSON; server is the sole writer of the store):
 //   GET  /health                          { ok: true, ... }
 //   POST /enqueue   { spec, input, runId, trapId, workspace?, leaseMs?, maxAttempts?,
-//                       priority?, cpuHeavy?, isDecision?, tokensEst? }
+//                       priority?, cpuHeavy?, isDecision?, tokensEst?, target?, targetSession? }
 //                                              -> { jobId, status: "queued" }
-//   GET  /get-job?workerId=W&lastSpec=S&waitMs=N
+//   POST /reassign-run { runId, newOwner, requestedBy? }
+//                                              -> { runId, oldOwner, newOwner, retaggedQueued,
+//                                                   retaggedRunning, decideRetagged,
+//                                                   pendingDecideJobId } | { error }
+//         The Director's supervisor operation (BRA-160): retag a run's
+//         jobs to a new owner on the shared queue (queued + running
+//         jobs; terminal jobs keep their historical tag) and update
+//         the run's owner on the queue entry + the registry entry.
+//         A run with no record is a 404; a missing/empty newOwner is
+//         a 400. The retag rewrites deduped jobs' tags in place (the
+//         dedup is a trapId lookup over the jobs map), so a later
+//         re-dispatch adopts the job with the NEW tag.
+//   GET  /owners                               -> { owners: OwnerLiveness[] }
+//         Per-owner liveness signals (BRA-160): the engine's side of
+//         the dead-owner trigger. See OwnerLiveness below.
+//   GET  /get-job?workerId=W&lastSpec=S&waitMs=N&ownerSession=O
 //                                              -> { job: null } | { job: JobAssignment }
 //         waitMs (default 60000, max 120000): the call BLOCKS until a
 //         job is assignable to this worker, or the wait expires
 //         (BRA-66: get-job was designed to be blocking/long-poll).
 //         waitMs=0 is the old immediate return, for tests/scripts
 //         that need it.
+//         ownerSession (BRA-160, optional): the session that owns
+//         this worker — the lead session the worker belongs to. The
+//         server records it on the worker record (last presentation
+//         wins) and the scheduler reads it for owner-routed
+//         dispatch. A worker that presents no owner is a legacy
+//         worker: untargeted jobs + steals, never an owner-tagged
+//         decide.
+//         A closed worker (BRA-213) gets {"job": null, "closed":
+//         true} instead of a job — it never claims another job.
+//   POST /register-worker { workerId, ownerSession }
+//                                              -> { worker: RegistryEntry } | { error }
+//         Register a worker under an owner (BRA-213): the lead's
+//         spawn record, so the registry knows the worker before its
+//         first get-job. A missing/empty ownerSession is a 400 — a
+//         worker with no owner is refused at registration. A closed
+//         worker cannot re-register (409: closed is terminal).
+//   GET  /workers[?owner=O]                    -> { workers: RegistryEntry[] }
+//         The worker registry (BRA-213): owner + spawned-at +
+//         last-seen + status (alive/idle/closed/dead) per worker,
+//         sorted by worker id. `owner` filters to one lead's
+//         workers; no filter is the PM's view of all workers.
+//   POST /close-worker { workerId }            -> { workerId, closed: true,
+//                                                   wasRunning: bool,
+//                                                   runningJobId: string | null } | { error }
+//         Close a worker (BRA-213): the lead's clean shutdown. The
+//         record is marked closed (it persists with status closed);
+//         parked get-job waiters are woken so the worker learns
+//         promptly. An in-flight job is NOT cancelled: the worker
+//         finishes it under its existing lease, completes it, then
+//         exits. Unknown worker is a 404.
 //   GET  /tick?timeoutMs=N                   -> { events: SystemEvent[], timedOut: bool, at }
 //         The tick agent's blocking long-poll (BRA-65): holds until a
 //         system event arrives or the timeout fires (default 60000,
@@ -100,6 +145,18 @@ export interface Job {
   input: unknown;
   runId: string;
   trapId: string;
+  /** Dispatch target as requested (BRA-211): `"owner"` is the
+   * pseudo-name, resolved by the host at dispatch to the run's
+   * `owner` field; any other value is refused by the host before
+   * enqueue (named targets belong to BRA-50). Null when the job
+   * was enqueued untargeted. The tag is recorded here, not
+   * enforced — owner-routed dispatch is the scheduler's job
+   * (BRA-160), which reads `targetSession`. */
+  target?: string | null;
+  /** The resolved dispatch target (BRA-211): the session the job
+   * is tagged for — the run's `owner` when `target` is `"owner"`.
+   * The owner tag on the shared queue. Null when untargeted. */
+  targetSession?: string | null;
   /** Run/task priority, Linear scale: 1 urgent, 2 high, 3 medium,
    * 4 low. Default 3. Dispatch orders by effective priority first. */
   priority: number;
@@ -201,6 +258,40 @@ export interface WorkerInfo {
   completedAtBySpec: Record<string, number>;
   totalCompleted: number;
   lastSeenAt: number;
+  /** Session that owns this worker (BRA-160): the lead session the
+   * worker belongs to, or null when the worker presents no owner
+   * (legacy worker). Set when the worker presents `ownerSession`
+   * at get-job — last presentation wins; a worker id is a handle,
+   * the owner is whoever currently presents it. The scheduler
+   * reads it for owner-routed dispatch (see scheduler.ts). */
+  ownerSession: string | null;
+  /** First sight of this worker id (BRA-213, set by touchWorker
+   * on creation). Null for records written before BRA-213 — the
+   * registry reports unknown, never invents a spawn time. */
+  spawnedAt: number | null;
+  /** True once the lead closed this worker (BRA-213, terminal).
+   * A closed worker never claims another job; the record persists
+   * with status "closed" (see worker-registry.ts). */
+  closed: boolean;
+  /** When the lead closed this worker, or null. */
+  closedAt: number | null;
+}
+
+/** One owner's liveness signal, as GET /owners returns it (BRA-160):
+ * the engine's side of the dead-owner trigger. An owner appears here
+ * when it has workers, or when jobs carry its tag (an owner with jobs
+ * but no workers is itself a signal). `leaseExpiredRequeues` counts
+ * the owner's jobs whose requeueReason is "lease-expired". */
+export interface OwnerLiveness {
+  ownerSession: string;
+  /** Worker ids owned by this session (empty when it has none). */
+  workerIds: string[];
+  /** Newest lastSeenAt over the owner's workers (null when none). */
+  lastSeenAt: number | null;
+  /** Jobs tagged to this owner currently running. */
+  runningJobs: number;
+  /** Jobs tagged to this owner re-queued for lease expiry (history). */
+  leaseExpiredRequeues: number;
 }
 
 export interface GateNotice {
@@ -225,6 +316,7 @@ export type SystemEventType =
   | "job-failed"
   | "lease-expired"
   | "job-nudged"
+  | "run-reassigned"
   | "timer-fired";
 export const SYSTEM_EVENT_TYPES: SystemEventType[] = [
   "run-submitted",
@@ -236,6 +328,7 @@ export const SYSTEM_EVENT_TYPES: SystemEventType[] = [
   "job-failed",
   "lease-expired",
   "job-nudged",
+  "run-reassigned",
   "timer-fired",
 ];
 export interface SystemEvent {

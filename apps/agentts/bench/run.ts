@@ -715,7 +715,6 @@ async function mProductionPath(ctx: Ctx): Promise<MetricResult[]> {
   const port = 18992;
   const serverUrl = `http://127.0.0.1:${port}`;
   const cliPath = path.join(REPO_ROOT, "apps", "agentts", "src", "cli.ts");
-  const serverPath = path.join(REPO_ROOT, "apps", "agentts", "src", "worker-server.ts");
   const wf = path.join(WORKFLOWS, "bench-trivial.ts");
   const { spawn } = await import("node:child_process");
   const savedNotify = process.env.AGENTTS_WORKER_SERVER;
@@ -740,7 +739,10 @@ async function mProductionPath(ctx: Ctx): Promise<MetricResult[]> {
   }
   try {
     process.env.AGENTTS_WORKER_SERVER = serverUrl;
-    server = spawn(process.execPath, [serverPath, "--state-dir", dir, "--port", String(port)], {
+    // Server entry moved (defect 11): src/worker-server.ts was renamed to
+    // src/agentts-worker.ts; the supported start is `bun src/cli.ts worker
+    // serve ...`, the same CLI form the production driver uses.
+    server = spawn(process.execPath, [cliPath, "worker", "serve", "--state-dir", dir, "--port", String(port)], {
       stdio: "ignore",
     });
     // Wait for the server's /health (up to 5s), as mNotify does.

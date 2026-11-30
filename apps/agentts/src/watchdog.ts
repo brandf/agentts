@@ -22,10 +22,16 @@
 //     queue entries stranded at "running" (a driver died mid-drive;
 //     reported, never auto-flipped — BRA-62 G2). Escalations are
 //     listed so the cron surfaces them.
-//   - needsRestart: the tick agent is dead AND there is pending
-//     work. A dead tick agent with nothing pending needs no restart
-//     (nothing would do); a live tick agent with pending work is
-//     already on it.
+//   - needsRestart: the tick agent is dead — regardless of
+//     pending work. Defect 13: the old gate was dead AND pending
+//     work, so a tick agent that died with an empty queue sat
+//     unrestarted for ~5.7 days (Nov 18–23) while the watchdog
+//     fired every 30 minutes and exited 0 — the death was
+//     invisible until work arrived. A restarted tick agent ticks,
+//     beats, and is ready when work arrives, and its first act is
+//     the catch-up sweep that recovers undelivered work — so
+//     "nothing would do" does not hold. A live tick agent with
+//     pending work is already on it (no restart).
 //
 // The check reads files directly (queue.json, deliveries/,
 // escalations/, tick/state.json) and never constructs a Host — it
@@ -131,7 +137,11 @@ export function checkWatchdog(stateDir: string, staleMinutes: number = DEFAULT_W
   const escalations = readEscalations(stateDir);
 
   const pendingCount = queuedRuns.length + heldRuns.length + undeliveredResults.length + stuckRunning.length;
-  const needsRestart = !alive && pendingCount > 0;
+  // Defect 13: a dead tick agent is restarted whether or not there
+  // is pending work. The old gate (dead AND pending) let a tick
+  // agent that died with an empty queue sit unrestarted for ~5.7
+  // days while the watchdog fired every 30 minutes and exited 0.
+  const needsRestart = !alive;
 
   const parts: string[] = [];
   parts.push(
@@ -146,10 +156,8 @@ export function checkWatchdog(stateDir: string, staleMinutes: number = DEFAULT_W
   );
   parts.push(
     needsRestart
-      ? "RESTART NEEDED: tick agent is dead and there is pending work — spawn a new tick agent (see plugins/muse/TICK-AGENT.md)"
-      : alive
-        ? "no restart: tick agent is alive"
-        : "no restart: tick agent is dead but there is no pending work",
+      ? `RESTART NEEDED: tick agent is dead${pendingCount > 0 ? " and there is pending work" : " (no pending work — restart anyway so the queue has a driver when work arrives)"} — spawn a new tick agent (see plugins/muse/TICK-AGENT.md)`
+      : "no restart: tick agent is alive",
   );
   return {
     stateDir,

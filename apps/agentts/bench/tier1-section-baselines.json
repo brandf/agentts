@@ -1,0 +1,423 @@
+{
+  "version": 1,
+  "label": "live tier-1 per-section baseline",
+  "updatedAt": "2026-11-29T15:15:24.630Z",
+  "runId": "ROTATION-MECHANISM-FIX-MERGE",
+  "sections": {
+    "bottleneck-detect": {
+      "ok": 134,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra101": {
+      "ok": 3,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra103": {
+      "ok": 5,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra110": {
+      "ok": 40,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra111-runner": {
+      "ok": 14,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra112": {
+      "ok": 15,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra118": {
+      "ok": 29,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra119": {
+      "ok": 27,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra120": {
+      "ok": 30,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra121": {
+      "ok": 44,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra122": {
+      "ok": 23,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra123": {
+      "ok": 23,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra124pool": {
+      "ok": 21,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra125": {
+      "ok": 5,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra129": {
+      "ok": 38,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra130": {
+      "ok": 27,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra131": {
+      "ok": 13,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra132": {
+      "ok": 84,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra133": {
+      "ok": 19,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra134": {
+      "ok": 115,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra138": {
+      "ok": 56,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra139": {
+      "ok": 32,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra140": {
+      "ok": 43,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra141": {
+      "ok": 69,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra142": {
+      "ok": 73,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra143": {
+      "ok": 11,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra144": {
+      "ok": 10,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra145": {
+      "ok": 9,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra146": {
+      "ok": 10,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra147": {
+      "ok": 17,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra153": {
+      "ok": 79,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra158": {
+      "ok": 83,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra159": {
+      "ok": 281,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra160": {
+      "ok": 185,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra162": {
+      "ok": 15,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra164": {
+      "ok": 50,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra165": {
+      "ok": 60,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra166": {
+      "ok": 120,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra171": {
+      "ok": 26,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra174": {
+      "ok": 18,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra175": {
+      "ok": 16,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra176": {
+      "ok": 220,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra178": {
+      "ok": 296,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra179": {
+      "ok": 25,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra180": {
+      "ok": 14,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra210a": {
+      "ok": 141,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra210b": {
+      "ok": 194,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra210c": {
+      "ok": 179,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra211a": {
+      "ok": 137,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra211b": {
+      "ok": 60,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra213": {
+      "ok": 187,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra214": {
+      "ok": 68,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra217": {
+      "ok": 55,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra251": {
+      "ok": 118,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra252": {
+      "ok": 128,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra88": {
+      "ok": 14,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra94": {
+      "ok": 28,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra96": {
+      "ok": 31,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "bra98": {
+      "ok": 22,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "checker": {
+      "ok": 62,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "daily-brief": {
+      "ok": 276,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "dual-report": {
+      "ok": 103,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "land-queue": {
+      "ok": 183,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "layering": {
+      "ok": 1,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "lead-loop": {
+      "ok": 83,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "mock": {
+      "ok": 284,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "profiler": {
+      "ok": 0,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "push": {
+      "ok": 139,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "rebase": {
+      "ok": 97,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "server-restart": {
+      "ok": 147,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "test-batching": {
+      "ok": 80,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "throughput-report": {
+      "ok": 179,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "vm-recovery": {
+      "ok": 161,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "role-loop-pm": {
+      "ok": 73,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "role-loop-landing": {
+      "ok": 141,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "alarm-check-watchdog": {
+      "ok": 17,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "role-loop-fleet-ops": {
+      "ok": 127,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "role-loop-implementation": {
+      "ok": 112,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "role-loop-knowledge": {
+      "ok": 109,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "role-loop-quality": {
+      "ok": 113,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "preflight": {
+      "ok": 44,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "message-queue": {
+      "ok": 128,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    },
+    "two-phase": {
+      "ok": 80,
+      "updatedAt": "2026-11-29T15:15:24.630Z",
+      "runId": "ROTATION-MECHANISM-FIX-MERGE"
+    }
+  }
+}

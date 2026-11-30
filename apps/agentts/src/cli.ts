@@ -126,7 +126,7 @@ import { loadActualsFile } from "./cost-model";
 import { admitTasks, type InFlightLink } from "./admittance";
 import { workerServerUrl } from "./worker-protocol";
 import { httpAsync } from "./worker-http";
-import { serverConfigFromArgs, WorkerServer } from "./worker-server";
+import { serverConfigFromArgs, WorkerServer } from "./agentts-worker";
 import { checkWatchdog, DEFAULT_WATCHDOG_STALE_MINUTES } from "./watchdog";
 import {
   loadJournalTree,
@@ -387,7 +387,7 @@ async function cmdRun(args: string[]): Promise<number> {
     // --wait: submit, then drive the queue, then fetch the result —
     // the same path `queue run` + `result` take, not a second mode.
     const q = await host.runQueue();
-    const entry = q.find((e) => e.runId === submitted);
+    const entry = [...q].reverse().find((e) => e.runId === submitted);
     if (entry && entry.status === "held") {
       console.log(`GATE PENDING ${submitted} — deliver an answer with:`);
       console.log(`  agentts deliver-gate ${submitted} '{"answer":"yes"}' --state-dir ${host.stateDir}`);
@@ -510,10 +510,12 @@ async function cmdEscalate(args: string[]): Promise<number> {
 }
 
 /** The watchdog check (BRA-65): tick-agent liveness + pending work.
- * Exit 0 healthy / nothing pending, 2 tick agent dead AND pending
- * work (restart it), 1 error. The check itself never drives the
- * queue or flips state — it reports, and the runtime cron that runs
- * it restarts the tick agent when the report says to. */
+ * Exit 0 healthy (tick agent alive), 2 tick agent dead (restart it
+ * — defect 13: regardless of pending work; a dead tick agent with
+ * an empty queue used to exit 0 and sit unrestarted for days),
+ * 1 error. The check itself never drives the queue or flips state
+ * — it reports, and the runtime cron that runs it restarts the tick
+ * agent when the report says to. */
 async function cmdWatchdog(args: string[]): Promise<number> {
   const dir = stateDir(args);
   const staleArg = flag(args, "--stale-minutes");

@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 /**
- * worker-loop — the worker-side loop for the BRA-48 pool (script mode).
+ * worker-loop — the worker-side loop for the BRA-48 pool (script mode),
+ * long-lived (BRA-213).
  *
  * A generic thread-pool worker, but an agent: it long-polls get-job
  * (BRA-66: the call blocks until a job is assignable, up to 60s —
@@ -9,6 +10,43 @@
  * another worker), and posts complete-job with a JSON result or an
  * exception. Two tools + standing instructions — see
  * plugins/muse/WORKER.md for the subagent version of this same loop.
+ *
+ * Long-lived (BRA-213): a worker is a looping sub-agent OWNED BY A
+ * LEAD. It presents a stable worker id AND its owner session at
+ * every get-job (the server records the owner — last presentation
+ * wins — and the scheduler reads it for owner-routed dispatch; a
+ * worker that presents no owner is a legacy worker). The loop ends
+ * on idle timeout, lead close, or VM death — never by finishing a
+ * fixed number of jobs unless --once/--max-jobs says so.
+ *
+ * Lifetime policy (settled, BRA-213):
+ * - Idle timeout: DEFAULT_WORKER_IDLE_TIMEOUT_MS (30 minutes) of
+ *   no claimed job, then exit 0. A quiet queue must not keep a dead
+ *   shift lingering, and 30 minutes survives a quiet queue. The
+ *   lead overrides it with --idle-exit-ms; an explicit 0 means
+ *   never exit on idle. The get-job wait is bounded by the time
+ *   left until the idle deadline (at most 10s per poll), so the
+ *   exit fires promptly instead of sleeping out a 60s long-poll.
+ * - Clean shutdown on lead close: the server answers a closed
+ *   worker with { job: null, closed: true } on get-job and with
+ *   { closed: true } on heartbeat. A closed worker finishes its
+ *   in-flight job, completes it, then exits BEFORE the next
+ *   get-job — it never claims another job. SIGTERM/SIGINT do the
+ *   same: set the closing flag, abort the in-flight get-job fetch,
+ *   finish the in-flight job, then exit. A SIGKILL (or VM death)
+ *   is the unclean path: the leased job re-queues on lease expiry
+ *   and completes on another worker (the queue is the source of
+ *   truth; maxAttempts 3 — existing machinery, untouched here).
+ * - NOT persisted: this loop writes no memory file and creates no
+ *   chat session. Context accumulates during life and dies with
+ *   the worker; results land in the job record, the run ledger,
+ *   and files. The spec cache under the workspace root is a
+ *   content-addressed read cache, not a memory file.
+ *
+ * Per job (unchanged by BRA-213 — worker-per-copy still applies
+ * PER JOB): a fresh per-job workspace <root>/<workerId>/<jobId>/;
+ * the worker script runs there with a heartbeat (lease extension)
+ * while it runs.
  *
  * Script mode (this file): the work for a spec is a registered Bun
  * worker script (workers config: JSON { spec: scriptPath }), run as
@@ -24,7 +62,7 @@
  * (get-job.ts / complete-job.ts + WORKER.md).
  *
  * Per job:
- *   1. GET /get-job?workerId=... — the server picks the job for this
+ *   1. GET /get-job?workerId=...&ownerSession=... — the server picks the job for this
  *      worker (affinity preference + load-balancing fallback).
  *   2. Jobspec hash check: if the spec's hash changed since this
  *      worker last read it, GET /jobspec and cache it under
@@ -58,15 +96,16 @@
  * fetches them from the worker's workspace.
  *
  *   bun plugins/muse/worker-loop.ts --server http://127.0.0.1:18741 \
- *       --worker-id w1 --workspace-root <dir> \
+ *       --worker-id w1 --owner-session <lead-session-id> --workspace-root <dir> \
  *       --workers-config <spec->script.json> [--once] [--max-jobs N]
  *       [--poll-ms 500] [--idle-exit-ms N]
- * Env: AGENTTS_WORKER_SERVER, AGENTTS_WORKER_ID.
+ * Env: AGENTTS_WORKER_SERVER, AGENTTS_WORKER_ID, AGENTTS_OWNER_SESSION.
  */
 
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { DEFAULT_WORKER_IDLE_TIMEOUT_MS } from "../../src/worker-registry";
 
 const BUN = "/opt/hatch-image/bin/bun";
 
@@ -78,10 +117,20 @@ function has(args: string[], name: string): boolean {
   return args.includes(name);
 }
 
+/** Default idle timeout (BRA-213): 30 minutes with no claimed job,
+ * then the loop exits 0 — see DEFAULT_WORKER_IDLE_TIMEOUT_MS in
+ * src/worker-registry.ts (one source of truth; the test asserts it
+ * there). The lead overrides it with --idle-exit-ms; an explicit 0
+ * means never exit on idle. */
+
 const ARGS = process.argv.slice(2);
 const SERVER = (flag(ARGS, "--server") ?? process.env.AGENTTS_WORKER_SERVER ?? "http://127.0.0.1:18741").replace(/\/$/, "");
 const WORKER_ID =
   flag(ARGS, "--worker-id") ?? process.env.AGENTTS_WORKER_ID ?? `bun-worker-${process.pid}`;
+// BRA-213: the lead session that owns this worker, presented at
+// every get-job. Absent = legacy worker (untargeted jobs + steals,
+// never an owner-tagged decide).
+const OWNER_SESSION = flag(ARGS, "--owner-session") ?? process.env.AGENTTS_OWNER_SESSION ?? "";
 const WORKSPACE_ROOT = path.resolve(
   flag(ARGS, "--workspace-root") ?? path.join(process.cwd(), "worker-workspaces"),
 );
@@ -89,7 +138,16 @@ const WORKERS_CONFIG_PATH = flag(ARGS, "--workers-config") ?? process.env.AGENTT
 const POLL_MS = Number(flag(ARGS, "--poll-ms") ?? "500");
 const ONCE = has(ARGS, "--once");
 const MAX_JOBS = Number(flag(ARGS, "--max-jobs") ?? "0");
-const IDLE_EXIT_MS = Number(flag(ARGS, "--idle-exit-ms") ?? "0");
+// BRA-213: --idle-exit-ms overrides the 30-minute default; an
+// explicit 0 disables the idle exit. Absent = the default.
+const IDLE_EXIT_MS = flag(ARGS, "--idle-exit-ms") === undefined ? DEFAULT_WORKER_IDLE_TIMEOUT_MS : Number(flag(ARGS, "--idle-exit-ms") ?? "0");
+
+// BRA-213: set when the lead closes this worker (get-job or
+// heartbeat answers closed) or when SIGTERM/SIGINT arrives. The
+// loop finishes the in-flight job, then exits before the next
+// get-job. Module-level so both the heartbeat (inside runOneJob)
+// and main() can read it.
+let closing = false;
 
 const SPECS_DIR = path.join(WORKSPACE_ROOT, "specs");
 const CACHE_DIR = path.join(WORKSPACE_ROOT, ".spec-cache");
@@ -106,13 +164,14 @@ function loadWorkersConfig(): Record<string, string> {
   return out;
 }
 const WORKERS = loadWorkersConfig();
-console.log(`[worker ${WORKER_ID}] server=${SERVER} root=${WORKSPACE_ROOT} specs=${Object.keys(WORKERS).join(",") || "(none)"}`);
+console.log(`[worker ${WORKER_ID}] server=${SERVER} root=${WORKSPACE_ROOT} owner=${OWNER_SESSION || "(legacy)"} specs=${Object.keys(WORKERS).join(",") || "(none)"}`);
 
-async function api(method: "GET" | "POST", p: string, body?: unknown): Promise<{ status: number; body: any }> {
+async function api(method: "GET" | "POST", p: string, body?: unknown, signal?: AbortSignal): Promise<{ status: number; body: any }> {
   const res = await fetch(`${SERVER}${p}`, {
     method,
     headers: { "content-type": "application/json" },
     body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
+    ...(signal ? { signal } : {}),
   });
   const text = await res.text();
   let parsed: any = null;
@@ -192,6 +251,9 @@ async function runOneJob(job: any): Promise<boolean> {
 
   // Heartbeat while the worker runs (lease extension). If the server
   // says the job was cancelled, kill the worker and do NOT complete.
+  // BRA-213: if the server says this worker is closed, finish the
+  // job and complete it, then exit before the next get-job — the
+  // closing flag is read by main() after runOneJob returns.
   let cancelled = false;
   let procRef: ReturnType<typeof Bun.spawn> | null = null;
   const leaseMs: number = job.leaseMs ?? 300_000;
@@ -203,6 +265,13 @@ async function runOneJob(job: any): Promise<boolean> {
         cancelled = true;
         procRef?.kill("SIGTERM");
         setTimeout(() => procRef?.kill("SIGKILL"), 5000);
+      }
+      // BRA-213: the lead closed this worker mid-job. Do NOT kill
+      // the job: finish it, complete it, then exit (main() reads
+      // the flag after runOneJob returns).
+      if (r.body?.closed === true && !closing) {
+        closing = true;
+        console.log(`[worker ${WORKER_ID}] ${jobId} closed by lead — finishing the job, then exiting`);
       }
       // Nudge (BRA-61): the server says this job is running long
       // past its estimate (or silent) — surface it loudly. The
@@ -315,11 +384,53 @@ async function runOneJob(job: any): Promise<boolean> {
 async function main(): Promise<number> {
   let done = 0;
   let lastJobAt = Date.now();
+  // BRA-213: `closing` (module-level) is set when the lead closes
+  // this worker (get-job or heartbeat answers closed) or when
+  // SIGTERM/SIGINT arrives. The loop finishes the in-flight job,
+  // then exits before the next get-job.
+  let abortGetJob: AbortController | null = null;
+  const requestStop = (why: string): void => {
+    if (!closing) {
+      closing = true;
+      console.log(`[worker ${WORKER_ID}] ${why} — finishing the in-flight job, then exiting`);
+    }
+    abortGetJob?.abort();
+  };
+  process.on("SIGTERM", () => requestStop("SIGTERM received"));
+  process.on("SIGINT", () => requestStop("SIGINT received"));
   for (;;) {
+    if (closing) {
+      console.log(`[worker ${WORKER_ID}] closed by lead — exiting`);
+      return 0;
+    }
+    // BRA-213: bound the long-poll by the time left until the
+    // idle deadline (at most 10s per poll), so the idle exit
+    // fires promptly instead of sleeping out a 60s long-poll.
+    // The server still wakes the poll early on enqueue, so job
+    // pickup latency is unaffected.
+    const idleDeadline = IDLE_EXIT_MS > 0 ? lastJobAt + IDLE_EXIT_MS : null;
+    let waitMs = 60_000;
+    if (idleDeadline !== null) {
+      const left = idleDeadline - Date.now();
+      if (left <= 0) {
+        console.log(`[worker ${WORKER_ID}] idle ${IDLE_EXIT_MS}ms — exiting`);
+        return 0;
+      }
+      waitMs = Math.min(10_000, left);
+    }
+    const q = new URLSearchParams({ workerId: WORKER_ID, waitMs: String(waitMs) });
+    if (OWNER_SESSION) q.set("ownerSession", OWNER_SESSION);
     let r: { status: number; body: any };
     try {
-      r = await api("GET", `/get-job?workerId=${encodeURIComponent(WORKER_ID)}`);
+      abortGetJob = new AbortController();
+      r = await api("GET", `/get-job?${q.toString()}`, undefined, abortGetJob.signal);
+      abortGetJob = null;
     } catch (e) {
+      abortGetJob = null;
+      if (closing) {
+        console.log(`[worker ${WORKER_ID}] closed by lead — exiting`);
+        return 0;
+      }
       console.log(`[worker ${WORKER_ID}] get-job failed: ${e instanceof Error ? e.message : String(e)} — retrying`);
       await Bun.sleep(POLL_MS);
       continue;
@@ -329,9 +440,15 @@ async function main(): Promise<number> {
       await Bun.sleep(POLL_MS);
       continue;
     }
+    // BRA-213: the lead closed this worker — exit promptly (no
+    // job is in flight at this point).
+    if (r.body?.closed === true) {
+      console.log(`[worker ${WORKER_ID}] closed by lead — exiting`);
+      return 0;
+    }
     const job = r.body?.job ?? null;
     if (!job) {
-      if (IDLE_EXIT_MS > 0 && Date.now() - lastJobAt > IDLE_EXIT_MS) {
+      if (idleDeadline !== null && Date.now() - lastJobAt > IDLE_EXIT_MS) {
         console.log(`[worker ${WORKER_ID}] idle ${IDLE_EXIT_MS}ms — exiting`);
         return 0;
       }
@@ -341,6 +458,10 @@ async function main(): Promise<number> {
     lastJobAt = Date.now();
     await runOneJob(job);
     done += 1;
+    if (closing) {
+      console.log(`[worker ${WORKER_ID}] closed by lead — exiting after ${done} job(s)`);
+      return 0;
+    }
     if (ONCE || (MAX_JOBS > 0 && done >= MAX_JOBS)) {
       console.log(`[worker ${WORKER_ID}] done ${done} job(s) — exiting`);
       return 0;

@@ -4,14 +4,22 @@
 # TIERS (BRA-137 P0; Brandon's design, Nov 19). A 30-min suite on
 # every change is a terrible design, so this script runs in tiers:
 #
-#   ./run.sh              Tier 1 (DEFAULT): the quick tier, <3-5 min.
-#                         Targeted tests for what changed (see the
-#                         table below) + a sampled quick tier: the
-#                         fast unit tests, the most important
-#                         integration test across all features, and a
-#                         small subset of e2e. This is what every
-#                         change runs. A tier-1 PASS is NOT a full
-#                         PASS — the final line says so.
+#   ./run.sh              Tier 1 (DEFAULT): the quick tier. With no
+#                         selection flag this is the FULL tier-1
+#                         (all 73 sections, ~90 min wall on a loaded
+#                         VM) — the merge does not run it that way.
+#                         The merge runs the CHANGE-SELECTED tier-1
+#                         (BRA-155, <3-5 min): the always-run set
+#                         (11 fast sections, broad quick coverage)
+#                         plus the area tests for the code areas the
+#                         change touches. Pass the changed files
+#                         with --change-files, or the areas with
+#                         --areas; the selection is computed by
+#                         scripts/suite-inventory.ts from the
+#                         file->area map and the section->area table
+#                         in suite-inventory.json. A tier-1 PASS is
+#                         NOT a full PASS — the final line says so
+#                         (it names the selection mode).
 #   ./run.sh --tier 2     Tier 2 (opt-in): broader integration + more
 #                         e2e. For complex/risky changes. Everything
 #                         except the bench alarms.
@@ -21,6 +29,15 @@
 #   ./run.sh --only a,b   Run exactly sections a,b (forcing re-run),
 #                         plus the gate + host build. Targets the
 #                         unproven tail after a kill, or one area.
+#   ./run.sh --areas a,b  Run the change-selected tier-1 for areas
+#                         a,b (BRA-155): the always-run set plus
+#                         those areas' tier-1 sections.
+#   ./run.sh --change-files f,g
+#                         Run the change-selected tier-1 for the
+#                         changed files f,g (BRA-155): the areas the
+#                         files map to, via the file->area map in
+#                         scripts/suite-inventory.ts. This is what
+#                         the merge runs.
 #   ./run.sh --bash       Force the bash section loop (escape hatch
 #                         when the engine is down; the default is the
 #                         workflow driver, BRA-164).
@@ -29,7 +46,10 @@
 #   ./run.sh --help       This help.
 #
 # TARGETED TESTS — what to run for what you changed (before tier 1,
-# or with --only). Obvious from the change; no guessing:
+# or with --only). Obvious from the change; no guessing. The
+# machine-readable version of this table is the file->area map in
+# scripts/suite-inventory.ts (BRA-155): --change-files <files> runs
+# exactly the areas the files map to, plus the always-run set.
 #   fix for issue BRA-NNN        tests/test-braNNN.ts, then tier 1
 #   workflows/library/<x>.ts     its test (improve-loop / bra117 /
 #                                bra126 / rubric-review), then tier 1
@@ -115,6 +135,10 @@ BUN=/opt/hatch-image/bin/bun
 TIER=1
 WORKFLOW=1
 ONLY=""
+AREAS=""
+CHANGE_FILES=""
+PHASE1=""
+SELECTION=""
 RESUME_DIR_ARG=""
 LIST_ONLY=0
 SHOW_HELP=0
@@ -125,6 +149,12 @@ while [ $# -gt 0 ]; do
     --full) TIER=3; shift ;;
     --only) ONLY="$2"; shift 2 ;;
     --only=*) ONLY="${1#--only=}"; shift ;;
+    --areas) AREAS="$2"; shift 2 ;;
+    --areas=*) AREAS="${1#--areas=}"; shift ;;
+    --change-files) CHANGE_FILES="$2"; shift 2 ;;
+    --change-files=*) CHANGE_FILES="${1#--change-files=}"; shift ;;
+    --phase1) PHASE1="$2"; shift 2 ;;
+    --phase1=*) PHASE1="${1#--phase1=}"; shift ;;
     --resume-dir) RESUME_DIR_ARG="$2"; shift 2 ;;
     --resume-dir=*) RESUME_DIR_ARG="${1#--resume-dir=}"; shift ;;
     --bash) WORKFLOW=0; shift ;;
@@ -138,6 +168,27 @@ case "$TIER" in
   1|2|3) ;;
   *) echo "--tier must be 1, 2, or 3 (got $TIER)" >&2; exit 2 ;;
 esac
+
+# --- two-phase tier-1 (D1) ---
+# --phase1 is the full tier-1 only: it is refused with --only,
+# --areas, or --change-files (those select a different section set),
+# and unless --tier is 1 (two-phase is the tier-1 gate; tiers 2/3
+# run complete). The merge driver computes the list once per merge
+# (scripts/phase1-sections.ts) and passes it here.
+if [ -n "$PHASE1" ]; then
+  if [ "$TIER" != "1" ]; then
+    echo "--phase1 is only valid with --tier 1 (got --tier $TIER)" >&2; exit 2
+  fi
+  if [ -n "$ONLY" ]; then
+    echo "--phase1 cannot be combined with --only" >&2; exit 2
+  fi
+  if [ -n "$AREAS" ]; then
+    echo "--phase1 cannot be combined with --areas" >&2; exit 2
+  fi
+  if [ -n "$CHANGE_FILES" ]; then
+    echo "--phase1 cannot be combined with --change-files" >&2; exit 2
+  fi
+fi
 
 # --- tree fingerprint (BRA-137: resume guard) ---
 # sha256 over the files that can change test outcomes, plus the
@@ -193,7 +244,7 @@ if [ "$SHOW_HELP" -eq 1 ]; then
   exit 0
 fi
 if [ "$LIST_ONLY" -eq 1 ]; then
-  printf '%-14s %-4s %-4s %s\n' SECTION TIER SECS LABEL
+  printf '%-14s %-4s %-4s %s %s\n' SECTION TIER SECS LABEL AREA
   list_sections
   echo
   echo "tier-1 timed total (numeric entries only): $(list_sections | awk '$2==1 && $3 ~ /^[0-9]+$/ {s+=$3} END {print s+0}')s — TBD entries not yet timed"
@@ -208,6 +259,28 @@ fi
 # carries the short label for --list, the section call the long label
 # for the section header.)
 "$BUN" "$SCRIPT_DIR/scripts/suite-inventory.ts" check || exit 1
+
+# --areas / --change-files (BRA-155): compute the selected slugs
+# via the inventory script and set ONLY to them, reusing the --only
+# validation + section filter below (and the workflow driver's
+# --only path). SELECTION names the mode for the PASS line. The
+# three selection flags are mutually exclusive.
+if [ -n "$AREAS" ] && [ -n "$CHANGE_FILES" ]; then
+  echo "--areas and --change-files are mutually exclusive" >&2; exit 2
+fi
+if { [ -n "$AREAS" ] || [ -n "$CHANGE_FILES" ]; } && [ -n "$ONLY" ]; then
+  echo "--areas/--change-files and --only are mutually exclusive" >&2; exit 2
+fi
+if [ -n "$AREAS" ]; then
+  SELECTION="--areas $AREAS"
+  SEL_JSON=$("$BUN" "$SCRIPT_DIR/scripts/suite-inventory.ts" sections --areas "$AREAS") || exit 1
+  ONLY=$(printf '%s' "$SEL_JSON" | "$BUN" -e 'const a = JSON.parse(await new Response(Bun.stdin.stream()).text()); console.log(a.map((s) => s.slug).join(","));') || exit 1
+fi
+if [ -n "$CHANGE_FILES" ]; then
+  SELECTION="--change-files $CHANGE_FILES"
+  SEL_JSON=$("$BUN" "$SCRIPT_DIR/scripts/suite-inventory.ts" sections --change-files "$CHANGE_FILES") || exit 1
+  ONLY=$(printf '%s' "$SEL_JSON" | "$BUN" -e 'const a = JSON.parse(await new Response(Bun.stdin.stream()).text()); console.log(a.map((s) => s.slug).join(","));') || exit 1
+fi
 
 # --only validation (BRA-164): a typo'd --only slug used to silently
 # run 0 sections and PASS (every section call skipped as
@@ -247,13 +320,38 @@ section() {
   fi
   LOG="$RESUME_DIR/logs/$slug.log"
   MARK="$RESUME_DIR/.done/$slug"
+  # Defect 18: a section is only "done" when BOTH halves of its
+  # completion record exist — a non-empty marker (with a numeric
+  # ok= line) AND a "section" journal row for the slug. The marker
+  # is written before the journal row (below), so a kill in that
+  # window leaves a 0-byte marker (or a complete marker with no
+  # journal row) — and the old check, marker existence alone,
+  # skipped a section that never completed (Quality's drive 2
+  # skipped land-queue on a 0-byte marker with no journal row:
+  # "SKIP land-queue (done, ? OK)"). A torn marker with a journal
+  # row is also re-run, not repaired: the marker is the resume's
+  # own completion record, a torn one means the resume state is
+  # inconsistent, and re-running re-proves the section (a duplicate
+  # agreeing journal row is deduped by the existing rule). A 0-byte
+  # marker means "not done, re-run it". This matches the invariant
+  # merge.ts already enforces (a resumed section needs its
+  # progress.jsonl row + .done marker, both).
   if [ -z "$ONLY" ] && [ -f "$MARK" ]; then
     oks=$(sed -n 's/^ok=//p' "$MARK" | head -1)
-    echo "--- $label ---"
-    echo "SKIP $slug (done, ${oks:-?} OK)"
-    SKIPPED_RESUME=$((SKIPPED_RESUME+1))
-    jsonl "{\"event\":\"skip\",\"section\":\"$slug\",\"ok\":${oks:-0},\"ts\":\"$(TS_NOW)\"}"
-    return 0
+    case "$oks" in ''|*[!0-9]*) oks="" ;; esac
+    if [ -n "$oks" ] && grep -q -F "{\"event\":\"section\",\"section\":\"$slug\"" "$RESUME_DIR/progress.jsonl" 2>/dev/null; then
+      echo "--- $label ---"
+      echo "SKIP $slug (done, $oks OK)"
+      SKIPPED_RESUME=$((SKIPPED_RESUME+1))
+      jsonl "{\"event\":\"skip\",\"section\":\"$slug\",\"ok\":$oks,\"ts\":\"$(TS_NOW)\"}"
+      return 0
+    fi
+    # Incomplete completion record: the marker is 0 bytes, has no
+    # (numeric) ok= line, or the journal holds no "section" row for
+    # this slug — the section did not provably complete, so re-run
+    # it instead of skipping it. The re-run overwrites the marker
+    # and appends a fresh journal row.
+    echo "note: $slug has no complete completion record (marker + journal row) — re-running instead of skipping (defect 18)"
   fi
   echo "--- $label ---"
   sec_start=$(date +%s)
@@ -484,25 +582,25 @@ run_workflow_driver() {
     SECTIONS_JSON=$("$BUN" "$SCRIPT_DIR/scripts/suite-inventory.ts" sections --tier "$TIER") || return 1
   fi
   # Split the sections into chunk files (sections-<i>.json); prints
-  # "<chunk count> <section count>".
-  SPLIT_OUT=$(printf '%s' "$SECTIONS_JSON" | WF_BASE="$WF_BASE" CHUNK_SIZE="$CHUNK_SIZE" "$BUN" -e '
-    const raw = await new Response(Bun.stdin.stream()).text();
-    const arr = JSON.parse(raw);
-    const n = Number(Bun.env.CHUNK_SIZE ?? "32");
-    const base = Bun.env.WF_BASE;
-    let count = 0;
-    for (let i = 0; i < arr.length; i += n) {
-      await Bun.write(base + "/sections-" + count + ".json", JSON.stringify(arr.slice(i, i + n)));
-      count++;
-    }
-    console.log(count + " " + arr.length);
-  ') || return 1
+  # "<chunk count> <section count> <phase-1 chunk count>". The split
+  # is phase-aware (two-phase tier-1): with --phase1 the ordered
+  # list is [preflight, the Phase 1 slugs in inventory order, the
+  # rest in inventory order] and no chunk straddles the phase
+  # boundary; the split validates the Phase 1 list (every slug must
+  # be a tier-1 section, preflight must be in it) and pins it to
+  # phase1.json, refusing loudly on drift or on a changed Phase 1
+  # list for a resume dir.
+  SPLIT_OUT=$(printf '%s' "$SECTIONS_JSON" | WF_BASE="$WF_BASE" CHUNK_SIZE="$CHUNK_SIZE" PHASE1="$PHASE1" "$BUN" "$SCRIPT_DIR/scripts/split-tier1-chunks.ts") || return 1
   CHUNK_COUNT=${SPLIT_OUT%% *}
-  TIER_SECTIONS=${SPLIT_OUT##* }
+  _REST=${SPLIT_OUT#* }
+  TIER_SECTIONS=${_REST%% *}
+  PHASE1_CHUNKS=${_REST##* }
   TOTAL_SECTIONS=$(list_sections | wc -l)
   SKIPPED_TIER=$((TOTAL_SECTIONS - TIER_SECTIONS))
   RAN_THIS_TIME=0
   REUSED_SECTIONS=0
+  STOPPED=0
+  DRIVEN_CHUNKS="$CHUNK_COUNT"
   i=0
   while [ "$i" -lt "$CHUNK_COUNT" ]; do
     CHUNK_DIR="$WF_BASE/chunk-$i"
@@ -513,6 +611,35 @@ run_workflow_driver() {
     mkdir -p "$CHUNK_DIR"
     # Section count of this chunk (from its sections file).
     CHUNK_SECTIONS=$(SECTIONS_FILE="$WF_BASE/sections-$i.json" "$BUN" -e 'const a = JSON.parse(await Bun.file(Bun.env.SECTIONS_FILE).text()); console.log(a.length);') || return 1
+    # A chunk report that records a failure is NOT reused (defect 8,
+    # M4): discard the failed chunk's report + sub-run state and
+    # re-drive it. Deleting the report alone is not enough — the
+    # sub-run state (state/slices/, state/journals/, the queue.json
+    # "done" entry) replays the stored result without executing any
+    # leaf (re-drive 2, Nov 23). An unparseable report is treated as
+    # failed. The failure is logged before discarding; the section's
+    # log and the tier-1 journal keep the primary evidence.
+    if [ -f "$REPORT" ]; then
+      REPORT_FAILED=$(REPORT="$REPORT" "$BUN" -e '
+        try {
+          const r = JSON.parse(await Bun.file(Bun.env.REPORT).text());
+          const failed = Number(r.failed ?? 0);
+          const slugs = Array.isArray(r.failedSlugs) ? r.failedSlugs : [];
+          console.log(failed > 0 || slugs.length > 0 ? "1" : "0");
+        } catch { console.log("1"); }
+      ') || REPORT_FAILED=1
+      if [ "$REPORT_FAILED" = "1" ]; then
+        CHUNK_INDEX="$i" REPORT="$REPORT" "$BUN" -e '
+          try {
+            const r = JSON.parse(await Bun.file(Bun.env.REPORT).text());
+            console.log("DISCARD failed chunk " + Bun.env.CHUNK_INDEX + " report (ran " + r.ran + ", passed " + r.passed + ", failed " + r.failed + ", failedSlugs " + JSON.stringify(r.failedSlugs) + ") — re-driving");
+          } catch {
+            console.log("DISCARD chunk " + Bun.env.CHUNK_INDEX + " report (unparseable) — re-driving");
+          }
+        ' || true
+        rm -rf "$CHUNK_DIR/state" "$REPORT"
+      fi
+    fi
     if [ -f "$REPORT" ]; then
       # Chunk already driven by an earlier invocation; reuse its report.
       REUSED_SECTIONS=$((REUSED_SECTIONS + CHUNK_SECTIONS))
@@ -532,36 +659,41 @@ run_workflow_driver() {
       "$BUN" "$HOSTSRC/src/cli.ts" result "$RUNID" --state-dir "$STATE_DIR" > "$REPORT" || return 1
       RAN_THIS_TIME=$((RAN_THIS_TIME + CHUNK_SECTIONS))
     fi
+    # Two-phase gate (D4): after a Phase 1 chunk's report is present
+    # (reused or freshly driven), a failure in it stops the run — the
+    # remaining chunks are not driven and Phase 2 is not started.
+    # Reused reports are passing by construction (a failed chunk
+    # report is discarded above and re-driven), so a reused report
+    # never triggers the gate. A Phase 2 chunk failure does not stop
+    # the run. An unparseable report stops it (the combiner would
+    # fail on it anyway).
+    if [ -n "$PHASE1" ] && [ "$i" -lt "$PHASE1_CHUNKS" ]; then
+      CHUNK_FAILED=$(REPORT="$REPORT" "$BUN" -e '
+        try {
+          const r = JSON.parse(await Bun.file(Bun.env.REPORT).text());
+          const failed = Number(r.failed ?? 0);
+          const slugs = Array.isArray(r.failedSlugs) ? r.failedSlugs : [];
+          console.log(failed > 0 || slugs.length > 0 ? "1" : "0");
+        } catch { console.log("1"); }
+      ') || CHUNK_FAILED=1
+      if [ "$CHUNK_FAILED" = "1" ]; then
+        STOPPED=1
+        DRIVEN_CHUNKS=$((i + 1))
+        break
+      fi
+    fi
     i=$((i+1))
   done
   # Combine the chunk reports and print the summary; the combiner
-  # exits 1 iff any section failed (the summary still prints first).
-  WF_BASE="$WF_BASE" CHUNK_COUNT="$CHUNK_COUNT" TIER="$TIER" ONLY="$ONLY" \
+  # reads only the driven chunk reports (a stopped run has no Phase 2
+  # chunk reports) and exits 1 iff any section failed (the summary
+  # still prints first).
+  WF_BASE="$WF_BASE" CHUNK_COUNT="$CHUNK_COUNT" DRIVEN_CHUNKS="$DRIVEN_CHUNKS" \
+    PHASE1_CHUNKS="$PHASE1_CHUNKS" STOPPED="$STOPPED" TIER="$TIER" ONLY="$ONLY" \
+    SELECTION="$SELECTION" \
     RAN_THIS_TIME="$RAN_THIS_TIME" REUSED_SECTIONS="$REUSED_SECTIONS" \
     SKIPPED_TIER="$SKIPPED_TIER" RUN_START_S="$RUN_START" RESUME_DIR="$RESUME_DIR" \
-    "$BUN" -e '
-    const base = Bun.env.WF_BASE;
-    const n = Number(Bun.env.CHUNK_COUNT);
-    let ran = 0, passed = 0, failed = 0, totalOk = 0;
-    const flaky = [];
-    const failedSlugs = [];
-    for (let i = 0; i < n; i++) {
-      const r = JSON.parse(await Bun.file(base + "/chunk-" + i + "/report.json").text());
-      ran += r.ran; passed += r.passed; failed += r.failed; totalOk += r.totalOk;
-      flaky.push(...r.flaky); failedSlugs.push(...r.failedSlugs);
-    }
-    const summary = { tier: Number(Bun.env.TIER), ran, passed, failed, totalOk, flaky, failedSlugs };
-    await Bun.write(base + "/report-tier" + Bun.env.TIER + ".json", JSON.stringify(summary, null, 2));
-    const tier = Number(Bun.env.TIER);
-    const tierName = (tier === 1 ? "tier 1 (quick)" : tier === 2 ? "tier 2 (broad)" : "tier 3 (full)") + (Bun.env.ONLY ? " --only " + Bun.env.ONLY : "");
-    const elapsed = Math.round(Date.now() / 1000 - Number(Bun.env.RUN_START_S));
-    console.log("");
-    console.log("PASS " + tierName + " — " + Bun.env.RAN_THIS_TIME + " sections ran, " + totalOk + " OK, " + elapsed + "s; skipped " + Bun.env.REUSED_SECTIONS + " via resume, " + Bun.env.SKIPPED_TIER + " by tier/selection");
-    if (flaky.length > 0) console.log("FLAKY: " + flaky.join(", ") + " passed only after a retry — file each as a real defect (a flaky test is worse than no test)");
-    if (failed > 0) { console.log("FAILED: " + failedSlugs.join(", ")); process.exit(1); }
-    if (tier < 3 && !Bun.env.ONLY) console.log("NOTE: tier " + tier + " is not the full suite — run \x27./run.sh --tier 2\x27 for broad coverage, \x27./run.sh --full\x27 before a release or ~once a day");
-    console.log("resume dir: " + Bun.env.RESUME_DIR + " (workflow/tier" + tier + "/ + progress.jsonl + logs/ + .done/)");
-  '
+    "$BUN" "$SCRIPT_DIR/scripts/combine-tier1.ts"
 }
 
 # --- driver selection (BRA-164) ---
@@ -721,6 +853,12 @@ section bra217 1 "verify-fix suite-step trap cap suite (BRA-217: verify-fix no l
   env BRA217_WORKDIR="$SCRATCH/bra217" "$BUN" "$HOSTSRC/tests/test-bra217.ts"
 section bra159 1 "merge workflow suite (BRA-159: the merge workflow encodes the worker-per-copy merge — copy-time manifest base, three-way classification, baselines never merged, host.ts conflicts to a human, fresh tier-1 after the apply with log-grep counts vs the PASS line; it applies the diff but never decides acceptance; a live modification or deletion the copy never touched is preserved, not a failure — the step-7 fix)" \
   env BRA159_WORKDIR="$SCRATCH/bra159" "$BUN" "$HOSTSRC/tests/test-bra159.ts"
+section preflight 1 "batch pre-flight suite (overlap identification + change-selected run against the rebased tree + drive-time tree-vs-live diff + drive-time expected-additions check)" \
+  env PREFLIGHT_WORKDIR="$SCRATCH/preflight" "$BUN" "$HOSTSRC/tests/test-preflight.ts"
+section message-queue 1 "file-based message queue suite (the queue replaces the platform handoff as the primary path for lead-to-lead communication — one JSON file per message in the shared directory, the receiving lead's loop polls it on its @hourly message-check periodic; the format, send, poll, workflow, configs, dispatch, drill, down-lead hold, loop run, and fallback trigger; the platform handoff stays as a fallback, used only when the queue is unavailable)" \
+  env MESSAGEQUEUE_WORKDIR="$SCRATCH/message-queue" "$BUN" "$HOSTSRC/tests/test-message-queue.ts"
+section two-phase 1 "two-phase tier-1 suite (two-phase tier-1: the Phase 1 set — change-selected + overlap readers + recently-failed in the last 7 days, preflight first — is computed by scripts/phase1-sections.ts, run.sh --phase1 stops the tier-1 after a Phase 1 chunk failure and reports phase stopped-phase1 with Phase 2 not started, and the merge workflow's tier-1 reconciliation accounts for a failed section's log OK lines; the phase-aware split and the combiner live in scripts/split-tier1-chunks.ts and scripts/combine-tier1.ts)" \
+  env TWOPHASE_WORKDIR="$SCRATCH/two-phase" "$BUN" "$HOSTSRC/tests/test-two-phase-tier1.ts"
 section bra210a 1 "triage workflow suite (BRA-210a: the triage workflow ranks the Linear backlog from Linear + GOAL.md — the fetch trap redirects the full list_issues JSON to a file and returns only a FETCHED line, the bun rank script reads it + GOAL.md from disk and writes a dated ranked queue JSON + a stable ranked-queue.json + a drift note atomically, the report carries the drift list; it proposes order and never changes it, never files, never closes; owner is required and never assumed from the launcher; cancel is check-then-act before the write step)" \
   env BRA210A_WORKDIR="$SCRATCH/bra210a" "$BUN" "$HOSTSRC/tests/test-bra210a.ts"
 section bra210b 1 "breakdown workflow suite (BRA-210b: the breakdown workflow turns a filed feature issue into filed, estimated tasks with acceptance criteria and code areas — the split is supplied in the run input by the PM lead, never invented; it files each task file-first in Linear with the parent's full URL, verifies each filing by reading it back, updates the parent's Breakdown section deterministically, and is idempotent on re-run after a partial filing — a partial filing is NOT rolled back; a dry-run plans without filing; a parent that is not filed refuses as a wish; tests run only against a stub linear CLI, never the real project)" \
@@ -729,6 +867,18 @@ section bra210c 1 "breakdown BACKLOG.md fallback suite (BRA-210c: when a Linear 
   env BRA210C_WORKDIR="$SCRATCH/bra210c" "$BUN" "$HOSTSRC/tests/test-bra210c.ts"
 section lead-loop 1 "lead-loop suite (no BRA number — unfiled while the Linear limit holds: the generic lead-loop skeleton every lead boots as its main entry point — claim the next job for its owner from the launcher-supplied list, dispatch it per the table via BRA-176 dispatch whose switch is the single source of truth, submit the routed run through the scheduler with --adapter direct, progress-check the owned runs pull-only, collect completed reports, file first to BACKLOG.md in the same iteration, run periodic work on cron, park cheaply between jobs, and emit liveness to <stateDir>/liveness/<loopId>.json; owner is required and never assumed from the launcher; cancel is check-then-act before advancing; a decide is surfaced, never answered; the loop never closes an issue, merges code, or decides acceptance)" \
   env LEADLOOP_WORKDIR="$SCRATCH/lead-loop" "$BUN" "$HOSTSRC/tests/test-lead-loop.ts"
+section role-loop-pm 1 "role-loop-pm suite (the PM role process loop — the first of the six role loops: the PM loop is a named configuration of the lead-loop skeleton (its thread table in workflows/library/role-loops.ts as PM_LOOP, its boot skill in docs/skills/program-management.md) — the daily serial chain triage → dependency mapping → daily queue feed → daily brief, with the hourly self-review parallel to the chain as a lead job that fires from the loop on the hour boundary and is never dispatched; the chain serializes through waitsOn (each step consumes the previous step's output through launcher-supplied file paths) and a predecessor must have SUCCEEDED (a cancelled predecessor stalls the chain for the lead, the next step never runs on missing input); BRA-249, BRA-250, the scoping-doc procedure, and the close-check procedure are on-demand OUT of the loop (a job of each kind is refused); the interrupt protocol lives once in the shared implementation (queued waits for a job boundary and the loop continues, interrupt finishes the current trap then stops with verdict interrupted, kill is emergency-only and the job re-queues on its lease, every interrupt names the order it countermands, acks carry the stop point + job state, an invalid interrupt is recorded unacked and never applied); tests run only against a stub linear CLI, never the real project)" \
+  env ROLELOOPPM_WORKDIR="$SCRATCH/role-loop-pm" "$BUN" "$HOSTSRC/tests/test-role-loop-pm.ts"
+section role-loop-landing 1 "role-loop-landing suite (the Landing role process loop — the second of the six role loops: the Landing loop is a named configuration of the lead-loop skeleton (its thread table in workflows/library/role-loops.ts as LANDING_LOOP, its boot skill in docs/skills/landing.md) — the daily landing chain rebase + test batching in parallel → land queue serial after both → push serial after the landing, with the release (BRA-264) and branch coordination + stale-path cleanup (BRA-265) on-demand OUT of the loop (a job of each kind is refused); the chain serializes through waitsOn (each step consumes the previous step's output through launcher-supplied file paths) and a predecessor must have SUCCEEDED (a cancelled predecessor stalls the chain for the lead, the next step never runs on missing input, while the independent head still proceeds); the interrupt protocol lives once in the shared implementation (queued waits for a job boundary and the loop continues, interrupt finishes the current trap then stops with verdict interrupted, kill is emergency-only and the job re-queues on its lease, every interrupt names the order it countermands, acks carry the stop point + job state, an invalid interrupt is recorded unacked and never applied); tests run only against scratch trees, never the live tree or a real remote)" \
+  env ROLELOOPLANDING_WORKDIR="$SCRATCH/role-loop-landing" "$BUN" "$HOSTSRC/tests/test-role-loop-landing.ts"
+section role-loop-fleet-ops 1 "role-loop-fleet-ops suite (the Fleet Ops role process loop — the third of the six role loops: the Fleet Ops loop is a named configuration of the lead-loop skeleton (its thread table in workflows/library/role-loops.ts as FLEET_OPS_LOOP, its boot skill in docs/skills/fleet-ops.md) — the round serial chain throughput-report → bottleneck-detect, with the hourly self-review parallel to the chain as a lead job that fires from the loop on the round cron (2 hours by day, 4 hours by night, Pacific) and is never dispatched; the chain serializes through waitsOn (the bottleneck step cross-checks the report the throughput step wrote) and a predecessor must have SUCCEEDED (a cancelled predecessor stalls the chain for the lead, the next step never runs on missing input); the driver-skeleton preparation and the handoff-latency fix are on-demand OUT of the loop (a job of each kind is refused); the interrupt protocol lives once in the shared implementation (queued waits for a job boundary and the loop continues, interrupt finishes the current trap then stops with verdict interrupted, kill is emergency-only and the job re-queues on its lease, every interrupt names the order it countermands, acks carry the stop point + job state, an invalid interrupt is recorded unacked and never applied); tests run only against scratch trees, never the live tree or the real goal hidden files)" \
+  env ROLELOOPFLEETOPS_WORKDIR="$SCRATCH/role-loop-fleet-ops" "$BUN" "$HOSTSRC/tests/test-role-loop-fleet-ops.ts"
+section role-loop-implementation 1 "role-loop-implementation suite (the Implementation role process loop — the fourth of the six role loops: the Implementation loop is a named configuration of the lead-loop skeleton (its thread table in workflows/library/role-loops.ts as IMPLEMENTATION_LOOP, its boot skill in docs/skills/implementation.md) — three lead jobs, all independent, all firing on the round cron (2 hours by day, 4 hours by night, Pacific): prime (read the scoping doc + the code, write the brief, spawn the worker), verify (run the mechanical checks from the raw artifacts — manifest audit, typecheck, tier-1 counts, NO section re-run, NO leg re-run — spawn a reviewing worker per build to read the diff in full, judge its review, coordinate the bounce capped at two rounds, and hand it to Quality READY), and self-review (the hourly self-review, the lead's own job); the loop calls into no focused workflow, so its dispatch table is empty and it never dispatches — the workers it spawns are spawned by the lead's jobs, not loop threads; the fix round and the driver-skeleton preparation are on-demand OUT of the loop (a job of each kind is refused); the interrupt protocol lives once in the shared implementation (queued waits for a job boundary and the loop continues, interrupt finishes the current trap then stops with verdict interrupted, kill is emergency-only and the job re-queues on its lease, every interrupt names the order it countermands, acks carry the stop point + job state, an invalid interrupt is recorded unacked and never applied); tests run only against scratch trees, never the live tree or the real goal hidden files)" \
+  env ROLELOOPIMPLEMENTATION_WORKDIR="$SCRATCH/role-loop-implementation" "$BUN" "$HOSTSRC/tests/test-role-loop-implementation.ts"
+section role-loop-quality 1 "role-loop-quality suite (the Quality role process loop — the fifth of the six role loops: the Quality loop is a named configuration of the lead-loop skeleton (its thread table in workflows/library/role-loops.ts as QUALITY_LOOP, its boot skill in docs/skills/quality.md) — two lead jobs, both independent, both firing on the round cron (2 hours by day, 4 hours by night, Pacific): verify-build (verify Implementation's builds by the independent read — grounding, copy audit, diffs read in full, the section re-run by a verification worker per build in a fresh resume dir whose evidence the lead reviews, tsc NOT re-run by Quality — and hand them back READY or NOT READY) and self-review (the hourly self-review, the lead's own job); the loop calls into no focused workflow, so its dispatch table is empty and it never dispatches — the section re-run is done by a verification worker the lead spawns per build, not a dispatched workflow; the batch verification and the fix-round verification are on-demand OUT of the loop (a job of each kind is refused); the interrupt protocol lives once in the shared implementation (queued waits for a job boundary and the loop continues, interrupt finishes the current trap then stops with verdict interrupted, kill is emergency-only and the job re-queues on its lease, every interrupt names the order it countermands, acks carry the stop point + job state, an invalid interrupt is recorded unacked and never applied); tests run only against scratch trees, never the live tree or the real goal hidden files)" \
+  env ROLELOOPQUALITY_WORKDIR="$SCRATCH/role-loop-quality" "$BUN" "$HOSTSRC/tests/test-role-loop-quality.ts"
+section role-loop-knowledge 1 "role-loop-knowledge suite (the Knowledge role process loop — the sixth of the six role loops: the Knowledge loop is a named configuration of the lead-loop skeleton (its thread table in workflows/library/role-loops.ts as KNOWLEDGE_LOOP, its boot skill in docs/skills/knowledge.md) — two lead jobs, both independent, both firing on the round cron (2 hours by day, 4 hours by night, Pacific): keep-current (maintain the project's memory each round — check whether the GOAL.md current-state lines, the BACKLOG.md record, and the design docs reflect the current state, and update what drifted) and self-review (the hourly self-review, the lead's own job); the loop calls into no focused workflow, so its dispatch table is empty and it never dispatches — the blind A/B rubric instrument is Knowledge's analytical tool, not a dispatched workflow; there is NO build-verification thread in this loop (Knowledge does not verify builds — Quality is the sole verifier; Implementation self-verifies first); the landing review and the rubric instrument run are on-demand OUT of the loop (a job of each kind is refused); Knowledge is retroactive — it reviews after the landing, never before, and never gates it; the interrupt protocol lives once in the shared implementation (queued waits for a job boundary and the loop continues, interrupt finishes the current trap then stops with verdict interrupted, kill is emergency-only and the job re-queues on its lease, every interrupt names the order it countermands, acks carry the stop point + job state, an invalid interrupt is recorded unacked and never applied); tests run only against scratch trees, never the live tree or the real goal hidden files)" \
+  env ROLELOOPKNOWLEDGE_WORKDIR="$SCRATCH/role-loop-knowledge" "$BUN" "$HOSTSRC/tests/test-role-loop-knowledge.ts"
 section daily-brief 1 "daily-brief suite (BRA-274: the daily brief workflow runs the 05:30 prompt / 06:30 aggregate / 07:00 brief phases — one phase per cron, crons stay as triggers; it sends no messages, the prompt payloads and the 07:00 delivery payload return in the report for the launcher; the aggregate derives decisions-needed (every needs_pm, roster order, attributed), must-know (Director-supplied run.mustKnow, then the PM report's optional mustKnow, then the first decision), risks (every solutions[].problem), per-lead sections (status + numbers with trend arrows vs the prior day) and the Director's own report (overall state from the goal notes, what changed from the ledger + status changes, what is next from the backlog + predictions) deterministically, and renders the dated HTML brief from the aggregation with the Nov 21 template structure; a missing lead report is noted with the reason named and never blocks the brief; all lead-report fields except lead and date are optional — an absent optional field is empty, never invalid; a wrong shape on a present field is invalid and recorded missing-with-reason; the brief phase validates the aggregation's date before rendering and refuses loudly on a missing or wrong-date aggregation; the predictor record is read and logged, never scored; owner is required, never assumed from the launcher; cancel is check-then-act before any read or write; dry-run writes nothing)" \
   env BRA274_WORKDIR="$SCRATCH/daily-brief" "$BUN" "$HOSTSRC/tests/test-bra274.ts"
 section land-queue 1 "land-queue suite (BRA-261: the land queue workflow is the file's single writer — it orders the landing queue from the queue file (ready first by ready_at ascending, then blocked, then paused, then landed as history; order reassigned 1..N), demotes a ready entry whose verification failed or is missing to blocked with the failure named in the notes, never promotes on its own, applies caller updates by issue before ordering (an unknown issue refuses the run), reads/writes via exec traps in the dispatch pattern (base64 chunks + temp + rename + read-back, never trap stdout, never Buffer), and carries the settled MergeAuthorization from merge.ts verbatim; cancel is check-then-act before any read or write; a null/absent run is refused, never dereferenced; dry-run orders and writes nothing, the file byte-identical after)" \
@@ -791,6 +941,8 @@ section bra134 1 "snapshot convert suite (BRA-134: agentts snapshot convert conv
   env BRA134_WORKDIR="$SCRATCH/bra134" "$BUN" "$HOSTSRC/tests/test-bra134.ts"
 section bra153 1 "direct handler tests suite (BRA-153: direct in-process handler tests for the six driver endpoints — driveQueue, deliverResult, queueList, deliveries, escalate, deliverGate — measured by branch-exercise count over their 20 decision points, 0/20 before, 20/20 after; covers the 409 lock refusal, the 500s, workers-config loading, failed/done/idempotent deliveries, the escalate host-throw branch, and the fork-suspended deliverGate 400 the e2e said no deterministic workflow produces)" \
   env BRA153_WORKDIR="$SCRATCH/bra153" "$BUN" "$HOSTSRC/tests/test-bra153.ts"
+section alarm-check-watchdog 1 "alarm-check watchdog suite (defect 12: the fleet-health alarm check writes its verdict to a per-run file, but six checks ran and wrote nothing — 17:22, 18:52, 20:52, 22:52, 23:22 Nov 23 and 19:22 Nov 24 — and a missing file was only caught if someone looked for it; the watchdog script checks, for each run that fired, whether its per-run file exists under either filename pattern the writer uses — alarm-check-* and fleet-ops-alarm-check-* — and fails loudly naming the missing runs; a run is missing only when the cron run history says it fired, so an empty 30-min slot where no run fired is never flagged; the test proves the pure check on fixture dirs, the CLI exit codes, and the real-record probe read-only — the six missing instances detected, the 05:22/05:52 control present)" \
+  env ALARMCHECKWATCHDOG_WORKDIR="$SCRATCH/alarm-check-watchdog" "$BUN" "$HOSTSRC/tests/test-alarm-check-watchdog.ts"
 
 # --- bench (tier 3 only; BRA-93) ---
 # Benchmark regression alarms (bench/check.sh runs the suite itself).
@@ -829,7 +981,8 @@ case "$TIER" in
   2) TIER_NAME="tier 2 (broad)" ;;
   3) TIER_NAME="tier 3 (full)" ;;
 esac
-if [ -n "$ONLY" ]; then TIER_NAME="$TIER_NAME --only $ONLY"; fi
+if [ -n "$SELECTION" ]; then TIER_NAME="$TIER_NAME $SELECTION";
+elif [ -n "$ONLY" ]; then TIER_NAME="$TIER_NAME --only $ONLY"; fi
 echo "PASS $TIER_NAME — $RAN sections ran, $TOTAL_OK OK, ${RUN_ELAPSED}s; skipped $SKIPPED_RESUME via resume, $SKIPPED_TIER by tier/selection"
 if [ "$TIER" -lt 3 ] && [ -z "$ONLY" ]; then
   echo "NOTE: tier $TIER is not the full suite — run './run.sh --tier 2' for broad coverage, './run.sh --full' before a release or ~once a day"

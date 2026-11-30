@@ -195,8 +195,8 @@ const DEFAULT_POLL_MS = 500;
 function serverScriptPath(): string {
   const here = path.dirname(new URL(import.meta.url).pathname);
   const candidates = [
-    path.resolve(here, "..", "..", "..", "src", "worker-server.ts"),
-    path.resolve(here, "..", "..", "..", "..", "agentts-repo", "apps", "agentts", "src", "worker-server.ts"),
+    path.resolve(here, "..", "..", "..", "src", "agentts-worker.ts"),
+    path.resolve(here, "..", "..", "..", "..", "agentts-repo", "apps", "agentts", "src", "agentts-worker.ts"),
   ];
   for (const c of candidates) if (fs.existsSync(c)) return c;
   throw new Error(`muse adapter: worker server script not found (tried ${candidates.join(", ")})`);
@@ -434,14 +434,23 @@ export class MuseAdapter implements Adapter {
   }
 
   // ------------------------------------------------------- sync queue calls
-  private enqueueJob(spec: string, input: unknown, ctx: TrapContext, workspace?: string): string {
+  private enqueueJob(spec: string, input: unknown, ctx: TrapContext, workspace?: string, jobArg?: any): string {
     this.ensureServer();
+    // BRA-211: forward the dispatch target as requested and the
+    // resolved session, when the host resolved one — the host is
+    // the only layer that knows the run's owner, so it stamps the
+    // resolved session on the trap arg as `targetSession` (see
+    // Host.resolveJobTarget) and this enqueue is what carries it
+    // onto the Job record as the owner tag. The server records the
+    // tag; it does not enforce routing (BRA-160).
     const r = httpPostSync(`${this.serverUrl}/enqueue`, {
       spec,
       input,
       runId: ctx.runId,
       trapId: ctx.trapId,
       ...(workspace ? { workspace } : {}),
+      ...(typeof jobArg?.target === "string" ? { target: jobArg.target } : {}),
+      ...(typeof jobArg?.targetSession === "string" ? { targetSession: jobArg.targetSession } : {}),
     });
     if (r.status !== 200 || typeof r.body?.jobId !== "string") {
       throw new Error(
@@ -516,7 +525,7 @@ export class MuseAdapter implements Adapter {
         if (typeof spec !== "string") {
           throw new Error(`muse adapter: job trap ${ctx.trapId} has no string spec — the muse adapter routes jobs by spec`);
         }
-        const jobId = this.enqueueJob(spec, arg?.input ?? null, ctx);
+        const jobId = this.enqueueJob(spec, arg?.input ?? null, ctx, undefined, arg);
         return this.waitForJobSync(jobId, ctx);
       }
       case "exec": {
