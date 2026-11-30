@@ -120,6 +120,19 @@ export interface ExpectedAddition {
   note: string;
 }
 
+/** One expected per-section growth item (checks the fix itself adds
+ * to an existing section). Declared by the merge driver in the merge
+ * input; the per-section comparison treats the declared growth as
+ * expected, not as an unexplained delta (defect 22). */
+export interface ExpectedSectionAddition {
+  /** Slug of the existing section, e.g. "bra158". */
+  slug: string;
+  /** Checks the change adds to it. */
+  ok: number;
+  /** What adds it, e.g. "defect 22: new compareSectionBaseline unit tests". */
+  note: string;
+}
+
 /** The pre-change baseline, from the recorded suite-count progression. */
 export interface SuiteBaseline {
   sections: number;
@@ -233,6 +246,16 @@ export interface SuiteResult {
   /** The summary's sections/OK match the independent log counts
    * (full mode only; scoped mode has no summary line). */
   summaryMatchesIndependent: boolean;
+  /** Two-phase tier-1: the phase the run ended in, from
+   * report-tier1.json (merge.ts reads it after the tier-1 run).
+   * "stopped-phase1" when the run stopped after a Phase 1 failure
+   * (Phase 2 never started); "complete" when it ran to completion.
+   * Optional: callers that run a suite without --phase1 (verify-fix
+   * itself) leave it absent — their runs are never phased. */
+  phase?: "stopped-phase1" | "complete";
+  /** Two-phase tier-1: whether Phase 2 ran ("complete") or never
+   * started ("not-started") — absent with `phase`. */
+  phase2Status?: "not-started" | "complete";
   elapsedMs: number;
 }
 
@@ -297,7 +320,16 @@ export function parseDirectTestOutput(
 
 /** Parse run.sh's printed tier PASS line. Pure — unit-tested directly.
  * Returns null when the line is absent or malformed (a missing
- * summary is itself evidence: the run did not finish cleanly). */
+ * summary is itself evidence: the run did not finish cleanly).
+ * The line may name the selection mode after the mode in parens
+ * (BRA-155: `--areas <list>` / `--change-files <list>`); the
+ * optional group below accepts it and the plain line alike.
+ * Two-phase tier-1: a run that stops in Phase 1 prints a STOPPED
+ * line instead of PASS — `STOPPED tier 1 (quick) Phase 1 — X
+ * sections ran, Y OK, Zs; skipped W via resume; Phase 2 not
+ * started` — which parses to the same counts (the Phase 1 counts);
+ * the phase itself is read from report-tier1.json, not from this
+ * line. */
 export function parseTierSummaryLine(stdout: string): {
   sectionsRan: number;
   ok: number;
@@ -305,14 +337,14 @@ export function parseTierSummaryLine(stdout: string): {
   skippedViaResume: number;
 } | null {
   const m = stdout.match(
-    /PASS tier \d+ \([^)]*\) — (\d+) sections ran, (\d+) OK, (\d+)s; skipped (\d+) via resume/,
+    /(PASS|STOPPED) tier \d+ \([^)]*\)(?: --(?:areas|change-files) [^—]*)?(?: Phase 1)? — (\d+) sections ran, (\d+) OK, (\d+)s; skipped (\d+) via resume(?:; Phase 2 not started)?/,
   );
   if (!m) return null;
   return {
-    sectionsRan: Number(m[1]),
-    ok: Number(m[2]),
-    wallSeconds: Number(m[3]),
-    skippedViaResume: Number(m[4]),
+    sectionsRan: Number(m[2]),
+    ok: Number(m[3]),
+    wallSeconds: Number(m[4]),
+    skippedViaResume: Number(m[5]),
   };
 }
 
@@ -511,6 +543,131 @@ export function compareBaseline(
   };
 }
 
+/** Per-section baseline comparison (BRA-155, the tier-1 re-tiering).
+ * Compares the measured per-section ok counts against the recorded
+ * per-section baseline for exactly the sections that ran. A section
+ * in the baseline that did NOT run is not compared (a
+ * change-selected run does not run it). A section that ran with no
+ * baseline entry is an addition — expected, named in the
+ * explanation, not a regression. A declared per-section addition
+ * (defect 22) raises the effective baseline for one named section
+ * by the declared amount: a section matches when it equals its
+ * baseline plus its declared addition, and the declared growth
+ * feeds expectedOk so the aggregate delta check still holds. An
+ * addition naming a section with no record entry is ignored (a new
+ * section's full ok already counts in expectedOk — counting the
+ * declared addition too would double-count it); an addition naming
+ * a section that did not run is inert. The BaselineResult shape is
+ * the same as compareBaseline: explained=true when every section
+ * that ran matches its baseline (or is a named addition, or matches
+ * its baseline plus a declared per-section addition), false with a
+ * REGRESSION explanation when any section is below its baseline,
+ * and an UNEXPLAINED DELTA when any section is above. Pure —
+ * unit-tested directly. */
+export function compareSectionBaseline(
+  measured: { slug: string; ok: number }[],
+  baseline: Record<string, { ok: number }>,
+  baselineLabel: string,
+  expectedAdditions: ExpectedSectionAddition[] = [],
+): BaselineResult {
+  let baselineSections = 0;
+  let baselineOk = 0;
+  let measuredOk = 0;
+  let expectedSections = 0;
+  let expectedOk = 0;
+  const below: string[] = [];
+  const above: string[] = [];
+  const added: string[] = [];
+  const appliedAdditions: string[] = [];
+  // Additions apply only to a section that has a record entry. An
+  // addition naming a section with no record entry is ignored (a new
+  // section is already "added" and its full ok already counts in
+  // expectedOk). Multiple additions for one slug sum.
+  const additionOkBySlug = new Map<string, number>();
+  for (const a of expectedAdditions) {
+    if (baseline[a.slug] !== undefined) {
+      additionOkBySlug.set(a.slug, (additionOkBySlug.get(a.slug) ?? 0) + a.ok);
+    }
+  }
+  for (const m of measured) {
+    measuredOk += m.ok;
+    const b = baseline[m.slug];
+    if (b === undefined) {
+      added.push(m.slug);
+      expectedSections++;
+      expectedOk += m.ok;
+      continue;
+    }
+    baselineSections++;
+    baselineOk += b.ok;
+    const addOk = additionOkBySlug.get(m.slug) ?? 0;
+    if (addOk !== 0) {
+      appliedAdditions.push(m.slug + " +" + addOk);
+      expectedOk += addOk;
+    }
+    const effective = b.ok + addOk;
+    if (m.ok < effective) below.push(m.slug + " (" + m.ok + " < " + effective + ")");
+    else if (m.ok > effective) above.push(m.slug + " (" + m.ok + " > " + effective + ")");
+  }
+  const deltaSections = measured.length - baselineSections;
+  const deltaOk = measuredOk - baselineOk;
+  // A cancelling pair (one section below, another above by the same
+  // amount) has a zero aggregate delta but is not "all match" — the
+  // per-section below/above lists decide, not the totals alone
+  // (BRA-155 fix round: a below-by-5 + above-by-5 pair was reported
+  // as explained with the regression hidden).
+  const explained =
+    below.length === 0 &&
+    above.length === 0 &&
+    deltaSections === expectedSections &&
+    deltaOk === expectedOk;
+  let explanation: string;
+  if (explained) {
+    explanation =
+      "per-section baseline: " +
+      measured.length +
+      " sections ran, all match " +
+      baselineLabel +
+      (added.length > 0 ? " (additions: " + added.join(", ") + ")" : "") +
+      (appliedAdditions.length > 0
+        ? " (per-section additions: " + appliedAdditions.join(", ") + ")"
+        : "");
+  } else if (below.length > 0) {
+    explanation =
+      "REGRESSION (per-section): " +
+      below.join(", ") +
+      " below " +
+      baselineLabel +
+      (above.length > 0 ? "; above: " + above.join(", ") : "") +
+      (added.length > 0 ? "; additions: " + added.join(", ") : "") +
+      (appliedAdditions.length > 0
+        ? "; per-section additions: " + appliedAdditions.join(", ")
+        : "");
+  } else {
+    explanation =
+      "UNEXPLAINED DELTA (per-section): " +
+      above.join(", ") +
+      " above " +
+      baselineLabel +
+      (added.length > 0 ? "; additions: " + added.join(", ") : "") +
+      (appliedAdditions.length > 0
+        ? "; per-section additions: " + appliedAdditions.join(", ")
+        : "");
+  }
+  return {
+    compared: true,
+    baselineLabel,
+    baselineSections,
+    baselineOk,
+    deltaSections,
+    deltaOk,
+    expectedSections,
+    expectedOk,
+    explained,
+    explanation,
+  };
+}
+
 /** Assemble the report and its verdict from the step results. Pure —
  * unit-tested directly. The verdict is "verified" only when every
  * check passes; every failure is named in notes with its counts. */
@@ -649,7 +806,7 @@ export function suiteRunScript(args: {
       " > " +
       shellQuote(args.outPath) +
       " 2>&1; rc=$?",
-    "grep -E '^PASS tier [0-9]+ \\(' " + shellQuote(args.outPath) + " 2>/dev/null | tail -1 || true",
+    "grep -E '^(PASS|STOPPED) tier [0-9]+ \\(' " + shellQuote(args.outPath) + " 2>/dev/null | tail -1 || true",
     "exit $rc",
   ].join("\n");
 }

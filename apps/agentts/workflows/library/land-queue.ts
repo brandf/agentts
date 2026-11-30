@@ -11,7 +11,8 @@
 // The queue lives in one file (the run input's queuePath — for the
 // AgentTS project, the goal's hidden_files/land-queue.json). This
 // workflow is the file's single writer: callers pass updates (a Quality
-// verdict, an Landing authorization, a status change) in the run input,
+// verdict, an Landing authorization, a status change) and additions (a
+// new entry to create, in run.add — defect 23) in the run input,
 // the workflow applies them, orders, and persists atomically. Nobody
 // hand-edits the file while the workflow owns it.
 //
@@ -64,7 +65,13 @@
 //    before ordering. An update naming an unknown issue refuses
 //    the run (fail-closed). When an update marks an entry ready
 //    with a passing verification and ready_at is null, ready_at
-//    is set to run.now (or the run's clock time).
+//    is set to run.now (or the run's clock time). Additions arrive
+//    in run.add (defect 23) and apply after the updates, before
+//    ordering: each is validated with validateQueueEntry before it
+//    is appended — an entry without an issue (or title, or a known
+//    status, or a duplicate issue) refuses the run before any
+//    write, so the creation path enforces what the file
+//    validation enforces.
 // 4. Queue-file read bound 48KB (the generic bound) — the live
 //    file is 19,577 bytes at build time, past the brief's 16KB
 //    figure (corrected in the brief amendment). A file over the
@@ -83,10 +90,27 @@
 //    report's notes, and refuses loudly — writing nothing to the
 //    live file — if the file changed between the rotation's read
 //    and its write (re-read or refuse, never overwrite blind).
-//    A file already over the bound still refuses before any
-//    rotation; the rotation prevents the recurrence, it does not
-//    repair the breach. A dry-run plans the rotation and names
-//    it in the notes, and writes nothing.
+//    The plan is size-aware (defect 9): after the count-based
+//    plan, if the projected live-file size is still at or above
+//    the target, further landed entries are archived — oldest
+//    first among the kept sets, so each kept set stays the most
+//    recent — until the projection lands below the target (the
+//    trigger minus one landing's growth, ~3,700 bytes). The plan
+//    covers two pools in the same pass: the queue's landed
+//    `items` and the file's `throughput.landed` entries (the
+//    bloat lives there when the queue holds no landed items).
+//    Archived throughput entries go under a separate
+//    `throughputLanded` key in the history file, so the two
+//    pools never mix. When even archiving all landed entries
+//    in both pools cannot get below the trigger (the bloat is in
+//    non-landed entries, the rotation record, or the file's top
+//    level), the run refuses loudly
+//    and writes nothing — a rotation that cannot help never
+//    writes the file back unrotated. A file already over the
+//    bound still refuses before any rotation; the rotation
+//    prevents the recurrence, it does not repair the breach.
+//    A dry-run plans the rotation and names it in the notes,
+//    and writes nothing.
 // 5. Reads/writes via exec traps in the dispatch pattern (base64
 //    chunks + temp + rename + read-back), never trap stdout, never
 //    Buffer. The write temp file lives under project.workDir.
@@ -154,6 +178,42 @@ export const LAND_QUEUE_ROTATION_THRESHOLD_BYTES = 36 * 1024;
  * entry moves to the history file, preserved in full. */
 export const LAND_QUEUE_KEEP_RECENT_LANDED = 5;
 
+/** One landing's growth (bytes): the largest observed
+ * single-landing addition — order 45 added ~3,700 bytes. The
+ * rotation target is the trigger minus this margin, so a rotation
+ * leaves room for the next landing without immediately
+ * re-crossing the trigger. The margin is conservative against
+ * the largest measured single throughput entry (order 45,
+ * 2,254 bytes) plus rotation-record overhead (~500 bytes) and
+ * the per-entry recheck field growth (BACKLOG.md heading
+ * "Unfiled: Quality's re-check wait is visible only in chat",
+ * ~150 bytes per entry). */
+export const LAND_QUEUE_ONE_LANDING_GROWTH_BYTES = 3700;
+
+/** The rotation target (bytes): a rotation archives until the
+ * projected live-file size lands below the trigger by one
+ * landing's growth, instead of stopping at the trigger. A
+ * rotation that lands just below the trigger is re-crossed by
+ * the next landing; a rotation that lands below the target is
+ * not. The workflow always passes this target; the planner's
+ * `targetBytes` defaults to the trigger for callers that do not
+ * specify one (the defect-9 behavior is preserved). */
+export const LAND_QUEUE_ROTATION_TARGET_BYTES =
+  LAND_QUEUE_ROTATION_THRESHOLD_BYTES - LAND_QUEUE_ONE_LANDING_GROWTH_BYTES;
+
+/** One `throughput.landed` entry, as carried in the file. Unlike
+ * a queue entry it has no `status` (every entry under
+ * `throughput.landed` is landed by construction) and no `title`;
+ * it carries the landing's own record (`mergeId`, `sections`,
+ * `ok`, `ready_to_landed_min`, `attempts`, `note`). Unknown
+ * fields are preserved on write (index signature). */
+export interface ThroughputLandedEntry {
+  issue: string;
+  order?: number;
+  landed_at?: string | null;
+  [key: string]: unknown;
+}
+
 export type JsonObject = Record<string, unknown>;
 
 function isPlainObject(v: unknown): v is JsonObject {
@@ -216,6 +276,39 @@ export interface LandQueueEntry {
   [key: string]: unknown;
 }
 
+/** One entry to create (defect 23): the same shape as
+ * LandQueueEntry, WITHOUT the index signature — the input-type
+ * extractor (ts-json-schema-generator, run by `agentts check`
+ * and the CLI submit gate) cannot validate `[key: string]:
+ * unknown` ("type is unknown — supply a concrete named type"),
+ * so the run input carries this concrete named type instead.
+ * `issue`, `title`, and `status` are OPTIONAL here on purpose:
+ * the workflow — not the schema gate — is the enforcer (defect
+ * 23's fix: applyQueueAdditions validates each addition with
+ * validateQueueEntry and refuses the run naming the missing
+ * field), so a CLI-driven run with an addition missing an issue
+ * reaches the workflow and is refused with "has no issue
+ * string", never rejected at the gate. (Updates differ: their
+ * `issue` is a KEY naming the entry to update, so the type
+ * requires it.) Unknown fields are not accepted on an addition
+ * (they would be dropped by the conversion); the created entry
+ * is exactly these fields. */
+export interface LandQueueEntryAdd {
+  issue?: string;
+  title?: string;
+  copies?: string[];
+  copy?: string;
+  order?: number;
+  ready_at?: string | null;
+  landed_at?: string | null;
+  status?: LandQueueStatus;
+  parts?: string[];
+  notes?: string;
+  authorized_at?: string;
+  verification?: QueueVerification;
+  authorization?: MergeAuthorization;
+}
+
 /** One update to apply to an entry, keyed by issue. */
 export interface LandQueueEntryUpdate {
   issue: string;
@@ -233,6 +326,11 @@ export interface LandQueueRunInput {
   queuePath: string;
   /** Updates to apply before ordering (by issue). */
   updates?: LandQueueEntryUpdate[];
+  /** Entries to create this run (defect 23): each is validated
+   * with validateQueueEntry (non-empty issue + title + known
+   * status, unique issue) before it is appended — an entry
+   * without an issue is refused at creation, never written. */
+  add?: LandQueueEntryAdd[];
   dryRun?: boolean;
   /** Present when the run is cancellable (the cancel check reads
    * the live flag from stateDir/queue.json). */
@@ -343,6 +441,32 @@ export function validateLandQueueInput(input: unknown): string[] {
       });
     }
   }
+  if (r.add !== undefined) {
+    if (!Array.isArray(r.add)) {
+      errors.push("land-queue: run.add must be an array when present");
+    } else {
+      (r.add as unknown[]).forEach((a, i) => {
+        if (!isPlainObject(a)) {
+          errors.push("land-queue: run.add[" + i + "] is not an object");
+          return;
+        }
+        if (!isNonEmptyString(a.issue)) errors.push("land-queue: run.add[" + i + "] has no issue string");
+        if (a.status !== undefined && !LAND_QUEUE_STATUSES.includes(a.status as LandQueueStatus)) {
+          errors.push("land-queue: run.add[" + i + "].status is not a queue status");
+        }
+        if (a.verification !== undefined) {
+          const v = a.verification as JsonObject;
+          if (!isPlainObject(v) || typeof v.passed !== "boolean" || !isNonEmptyString(v.summary)) {
+            errors.push("land-queue: run.add[" + i + "].verification needs passed (boolean) and summary (string)");
+          }
+        }
+        if (a.authorization !== undefined && a.authorization !== null) {
+          const err = validateMergeAuthorization(a.authorization);
+          if (err !== null) errors.push("land-queue: run.add[" + i + "].authorization is malformed");
+        }
+      });
+    }
+  }
   if (!isNonEmptyString((input as JsonObject).owner)) {
     errors.push("land-queue: input has no owner string — the owner is the driving session, never assumed from the launcher");
   }
@@ -359,7 +483,9 @@ export function copiesOf(entry: LandQueueEntry): string[] {
 
 /** One queue entry skipped by the lenient read: a status nobody
  * recognizes (a typo, or a status added after this code was
- * written). The entry is named, never silently dropped. */
+ * written), or an entry with no title (defect 10 — a title-less
+ * entry must never again kill a merge). The entry is named, never
+ * silently dropped. */
 export interface QueueEntrySkip {
   issue: string;
   status: string;
@@ -367,25 +493,30 @@ export interface QueueEntrySkip {
 }
 
 /** Validate one queue entry. Pure — returns the entry (null when
- * the raw value is not an object), its errors, and whether the
- * unknown-status error is its ONLY error (the skip-with-reason
- * shape: an entry with no other defect). `seen` is the set of
+ * the raw value is not an object), its errors, whether the
+ * unknown-status error is its ONLY error, and whether the missing
+ * title error is its ONLY error (the skip-with-reason shape: an
+ * entry with no other defect). `seen` is the set of
  * issue keys already validated — mutated exactly as
  * validateQueueFile always did. */
 function validateQueueEntry(
   raw: unknown,
   i: number,
   seen: Set<string>,
-): { entry: LandQueueEntry | null; errors: string[]; unknownStatusOnly: boolean } {
+): { entry: LandQueueEntry | null; errors: string[]; unknownStatusOnly: boolean; titleOnly: boolean } {
   if (!isPlainObject(raw)) {
-    return { entry: null, errors: ["land-queue: queue item " + i + " is not an object"], unknownStatusOnly: false };
+    return { entry: null, errors: ["land-queue: queue item " + i + " is not an object"], unknownStatusOnly: false, titleOnly: false };
   }
   const e = raw as LandQueueEntry;
   const errors: string[] = [];
   if (!isNonEmptyString(e.issue)) errors.push("land-queue: queue item " + i + " has no issue string");
   else if (seen.has(e.issue)) errors.push("land-queue: queue has two entries for issue " + e.issue);
   else seen.add(e.issue);
-  if (!isNonEmptyString(e.title)) errors.push("land-queue: queue item " + (e.issue ?? i) + " has no title string");
+  let missingTitle = false;
+  if (!isNonEmptyString(e.title)) {
+    errors.push("land-queue: queue item " + (e.issue ?? i) + " has no title string");
+    missingTitle = true;
+  }
   let unknownStatus = false;
   if (!isNonEmptyString(e.status)) {
     errors.push("land-queue: queue item " + (e.issue ?? i) + " has no status string");
@@ -409,7 +540,7 @@ function validateQueueEntry(
     const err = validateMergeAuthorization(e.authorization);
     if (err !== null) errors.push("land-queue: queue item " + (e.issue ?? i) + ".authorization is malformed");
   }
-  return { entry: e, errors, unknownStatusOnly: unknownStatus && errors.length === 1 };
+  return { entry: e, errors, unknownStatusOnly: unknownStatus && errors.length === 1, titleOnly: missingTitle && errors.length === 1 };
 }
 
 /** Validate the parsed queue file. Pure — returns the items plus
@@ -421,7 +552,8 @@ function validateQueueEntry(
  * are preserved, never an error. The readers (247/248) use the
  * lenient sibling validateQueueFileForRead instead — same
  * validation, except an entry whose only defect is an unknown
- * status is skipped-with-reason rather than a refusal. */
+ * status or a missing title is skipped-with-reason rather than a
+ * refusal. */
 export function validateQueueFile(value: unknown): { items: LandQueueEntry[]; errors: string[] } {
   const errors: string[] = [];
   if (!isPlainObject(value)) return { items: [], errors: ["land-queue: queue file is not a JSON object"] };
@@ -436,19 +568,23 @@ export function validateQueueFile(value: unknown): { items: LandQueueEntry[]; er
   return { items, errors };
 }
 
-/** The lenient read (BRA-247/248 fix round, Nov 22): the same
- * validation as validateQueueFile, except an entry whose ONLY
- * defect is an out-of-vocabulary status is SKIPPED-WITH-REASON —
- * excluded from items, named in `skipped`, and contributes no
- * error — while every structural error (no issue string,
- * duplicate issue, no title, no status string, bad copies/copy,
- * malformed verification/authorization, non-object entry, no
- * items array) still refuses. The land queue itself keeps the
- * strict read: its writer contract stands, and a status the queue
- * actually uses ("pending_qa" included, Landing ruling Nov 22
- * ~03:38 PST) is handled explicitly, never skipped. The readers
- * (247/248) use this read so a typo or a future status never
- * fails the whole run — the skip is named in the report. */
+/** The lenient read (BRA-247/248 fix round, Nov 22; extended
+ * for defect 10, Nov 26): the same validation as
+ * validateQueueFile, except an entry whose ONLY defect is an
+ * out-of-vocabulary status or a missing title is SKIPPED-WITH-
+ * REASON — excluded from items, named in `skipped`, and
+ * contributes no error — while every structural error (no issue
+ * string, duplicate issue, no title PLUS another defect, no
+ * status string, bad copies/copy, malformed verification/
+ * authorization, non-object entry, no items array) still refuses.
+ * A title-less entry with a second defect is NOT skipped: the
+ * skip is title-only, never a blanket skip of malformed entries.
+ * The land queue itself keeps the strict read: its writer
+ * contract stands, and a status the queue actually uses
+ * ("pending_qa" included, Landing ruling Nov 22 ~03:38 PST) is
+ * handled explicitly, never skipped. The readers (247/248) use
+ * this read so a typo, a future status, or a title-less entry
+ * never fails the whole run — the skip is named in the report. */
 export function validateQueueFileForRead(value: unknown): { items: LandQueueEntry[]; skipped: QueueEntrySkip[]; errors: string[] } {
   const errors: string[] = [];
   if (!isPlainObject(value)) return { items: [], skipped: [], errors: ["land-queue: queue file is not a JSON object"] };
@@ -457,8 +593,8 @@ export function validateQueueFileForRead(value: unknown): { items: LandQueueEntr
   const skipped: QueueEntrySkip[] = [];
   const seen = new Set<string>();
   value.items.forEach((raw, i) => {
-    const { entry, errors: entryErrors, unknownStatusOnly } = validateQueueEntry(raw, i, seen);
-    if (entry !== null && unknownStatusOnly) {
+    const { entry, errors: entryErrors, unknownStatusOnly, titleOnly } = validateQueueEntry(raw, i, seen);
+    if (entry !== null && (unknownStatusOnly || titleOnly)) {
       skipped.push({ issue: entry.issue, status: entry.status, reason: entryErrors[0] });
       return;
     }
@@ -512,6 +648,46 @@ export function applyQueueUpdates(
       const notes = typeof entry.notes === "string" ? entry.notes : "";
       entry.notes = notes === "" ? u.notesAppend : notes + " " + u.notesAppend;
       applied.push(u.issue + ": note appended");
+    }
+  }
+  return { applied, errors };
+}
+
+/** Apply the run's additions to the items (defect 23): each
+ * addition is a NEW entry, validated with validateQueueEntry
+ * against the issues already in the queue before it is appended.
+ * Pure — returns the errors (empty when all applied). An entry
+ * without an issue (or title, or a known status, or with a
+ * malformed verification/authorization) is refused at creation —
+ * the defect-23 fix: the creation path enforces what
+ * validateQueueFile enforces on the file, so an entry without an
+ * issue can never be written. A duplicate issue is refused too
+ * (the uniqueness rule holds at creation, within the run as
+ * well as against the existing queue). A title-less addition is
+ * refused here as well (validateQueueEntry requires a title);
+ * the defect-10 reader-side skip-with-reason is for entries
+ * already in the file, not for new ones — the two fixes touch
+ * different functions and fix different fields. */
+export function applyQueueAdditions(
+  items: LandQueueEntry[],
+  additions: LandQueueEntryAdd[],
+): { applied: string[]; errors: string[] } {
+  const applied: string[] = [];
+  const errors: string[] = [];
+  const seen = new Set(items.map((e) => e.issue));
+  for (const raw of additions) {
+    // The index names the position the entry would occupy in the
+    // combined file (items grows as valid additions append; a
+    // refused addition appends nothing, so its position stays
+    // free for the next one).
+    const { entry, errors: entryErrors } = validateQueueEntry(raw, items.length, seen);
+    if (entryErrors.length > 0) {
+      errors.push(...entryErrors);
+      continue;
+    }
+    if (entry !== null) {
+      items.push(entry);
+      applied.push(entry.issue + ": entry created");
     }
   }
   return { applied, errors };
@@ -651,6 +827,22 @@ export function rotationHistoryPath(queuePath: string, now: string): string {
   return dir + "/" + rotationHistoryFileName(now);
 }
 
+/** Recency order for landed records, shared by the queue-item
+ * plan and the throughput plan: `landed_at` descending, then
+ * previous `order` descending — an entry with no `landed_at`
+ * sorts as oldest. Pure. */
+export function compareLandedRecency(
+  a: { landed_at?: string | null; order?: number },
+  b: { landed_at?: string | null; order?: number },
+): number {
+  const atA = typeof a.landed_at === "string" ? a.landed_at : "";
+  const atB = typeof b.landed_at === "string" ? b.landed_at : "";
+  if (atA !== atB) return atA < atB ? 1 : -1;
+  const oA = typeof a.order === "number" ? a.order : 0;
+  const oB = typeof b.order === "number" ? b.order : 0;
+  return oB - oA;
+}
+
 /** Split the landed entries into the ones a rotation moves and
  * the ones it keeps: the `keepMostRecentLanded` most recent
  * (landed_at descending, then previous order descending — an
@@ -661,15 +853,24 @@ export function planRotation(
   keepMostRecentLanded: number = LAND_QUEUE_KEEP_RECENT_LANDED,
 ): { moved: LandQueueEntry[]; kept: LandQueueEntry[] } {
   const landed = items.filter((e) => e.status === "landed");
-  const byRecency = (a: LandQueueEntry, b: LandQueueEntry): number => {
-    const atA = typeof a.landed_at === "string" ? a.landed_at : "";
-    const atB = typeof b.landed_at === "string" ? b.landed_at : "";
-    if (atA !== atB) return atA < atB ? 1 : -1;
-    const oA = typeof a.order === "number" ? a.order : 0;
-    const oB = typeof b.order === "number" ? b.order : 0;
-    return oB - oA;
-  };
-  const sorted = [...landed].sort(byRecency);
+  const sorted = [...landed].sort(compareLandedRecency);
+  const kept = sorted.slice(0, keepMostRecentLanded);
+  const keptSet = new Set(kept);
+  const moved = sorted.filter((e) => !keptSet.has(e)).reverse();
+  return { moved, kept };
+}
+
+/** The throughput twin of `planRotation`: split a
+ * `throughput.landed` list into the ones a rotation moves and
+ * the ones it keeps, by the same recency rule and the same keep
+ * count. Every entry under `throughput.landed` is landed by
+ * construction, so there is no status filter — the list is the
+ * pool. Pure. */
+export function planThroughputRotation(
+  landed: ThroughputLandedEntry[],
+  keepMostRecentLanded: number = LAND_QUEUE_KEEP_RECENT_LANDED,
+): { moved: ThroughputLandedEntry[]; kept: ThroughputLandedEntry[] } {
+  const sorted = [...landed].sort(compareLandedRecency);
   const kept = sorted.slice(0, keepMostRecentLanded);
   const keptSet = new Set(kept);
   const moved = sorted.filter((e) => !keptSet.has(e)).reverse();
@@ -712,6 +913,219 @@ export function applyRotationRecord(
   }
   rotations.push(record);
   return { ...top, rotations, rotation: record };
+}
+
+/** The number of Unicode code points in a string — the unit the
+ * read trap's `total` counts (Python len() on the decoded text).
+ * JS `.length` counts UTF-16 units, which overcounts astral
+ * characters (an emoji is 2 units, 1 code point); a low surrogate
+ * is the second half of a pair, so it is not counted again. Pure. */
+export function codePointLength(s: string): number {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const cp = s.charCodeAt(i);
+    if (cp < 0xdc00 || cp > 0xdfff) n++;
+  }
+  return n;
+}
+
+/** The rotation record's note, in the workflow's wording. The
+ * projected size and the written record must agree, so the note
+ * is built here once and used by both the planner and the
+ * workflow. Pure. */
+export function rotationRecordNote(args: {
+  movedCount: number;
+  keptCount: number;
+  historyName: string;
+  readTotal: number;
+  /** `throughput.landed` entries this rotation archives (0 when
+   * the rotation touches the throughput pool not at all). */
+  movedThroughputCount?: number;
+  /** `throughput.landed` entries the live file keeps. */
+  keptThroughputCount?: number;
+}): string {
+  const movedTp = args.movedThroughputCount ?? 0;
+  const keptTp = args.keptThroughputCount ?? 0;
+  if (movedTp === 0 && keptTp === 0) {
+    return (
+      "Rotation: " +
+      args.movedCount +
+      " landed entries archived in full to " +
+      args.historyName +
+      " (nothing deleted); live file keeps " +
+      args.keptCount +
+      " most recent landed entries. Queue file at " +
+      args.readTotal +
+      " bytes approached the " +
+      LAND_QUEUE_READ_MAX_BYTES +
+      "-byte read bound."
+    );
+  }
+  return (
+    "Rotation: " +
+    args.movedCount +
+    " landed entries and " +
+    movedTp +
+    " throughput.landed entries archived in full to " +
+    args.historyName +
+    " (nothing deleted); live file keeps " +
+    args.keptCount +
+    " most recent landed entries and " +
+    keptTp +
+    " most recent throughput.landed entries. Queue file at " +
+    args.readTotal +
+    " bytes approached the " +
+    LAND_QUEUE_READ_MAX_BYTES +
+    "-byte read bound."
+  );
+}
+
+/** The size of the queue file as the workflow would write it
+ * after a rotation (pure — serializes exactly as the persist
+ * step does: JSON.stringify(out, null, 1) + "\n", counted in
+ * the read trap's unit). `rotationRecord` is null when nothing
+ * moves (no record is written). */
+export function projectedQueueLength(args: {
+  top: JsonObject;
+  items: LandQueueEntry[];
+  now: string;
+  rotationRecord: QueueRotationRecord | null;
+}): number {
+  const out =
+    args.rotationRecord !== null
+      ? applyRotationRecord({ ...args.top, items: args.items, updated: args.now }, args.rotationRecord)
+      : { ...args.top, items: args.items, updated: args.now };
+  return codePointLength(JSON.stringify(out, null, 1) + "\n");
+}
+
+/** The size-aware rotation plan (pure). Two pools, one pass:
+ * the queue's landed `items` and the file's `throughput.landed`
+ * entries are each split by the count-based plan (keep the
+ * `keepMostRecentLanded` most recent in each pool); if the
+ * projected live-file size is still at or above the target, the
+ * size-aware step archives further entries — the oldest kept
+ * entry across BOTH pools first, so each kept set stays its most
+ * recent entries — until the projection lands below the target.
+ * The target defaults to the trigger (the defect-9 behavior is
+ * preserved for callers that do not specify one); the workflow
+ * passes `LAND_QUEUE_ROTATION_TARGET_BYTES`, so a real rotation
+ * archives until the file sits below the trigger by one
+ * landing's growth instead of stopping at the trigger. The
+ * count-based path is unchanged when it already moves enough
+ * (the size-aware step does not fire). When even archiving ALL
+ * landed entries in both pools cannot get below the trigger
+ * (the bloat is in non-landed entries, the rotation record, or
+ * the file's top level), `cannotHelp` is true — the caller
+ * refuses loudly instead of writing the file back unrotated.
+ * `targetMet` is false when the projection lands below the
+ * trigger but not below the target: the rotation still proceeds
+ * (the trigger is the refusal bar, the target is the goal) and
+ * the caller names the miss. `sizeAwareExtra` counts the
+ * entries the size-aware step moved beyond the count-based plan,
+ * across both pools. */
+export function planSizeAwareRotation(args: {
+  items: LandQueueEntry[];
+  top: JsonObject;
+  now: string;
+  historyName: string;
+  readTotal: number;
+  triggerBytes?: number;
+  keepMostRecentLanded?: number;
+  /** The file's `throughput.landed` entries (the second pool).
+   * Absent when the caller has no throughput pool — the plan
+   * then covers the queue items only, exactly as before. */
+  throughputLanded?: ThroughputLandedEntry[];
+  /** Archive until the projection lands below this size.
+   * Defaults to the trigger. */
+  targetBytes?: number;
+}): {
+  moved: LandQueueEntry[];
+  kept: LandQueueEntry[];
+  movedThroughput: ThroughputLandedEntry[];
+  keptThroughput: ThroughputLandedEntry[];
+  projectedLength: number;
+  cannotHelp: boolean;
+  sizeAwareExtra: number;
+  targetBytes: number;
+  targetMet: boolean;
+} {
+  const trigger = args.triggerBytes ?? LAND_QUEUE_ROTATION_THRESHOLD_BYTES;
+  const target = args.targetBytes ?? trigger;
+  const keep = args.keepMostRecentLanded ?? LAND_QUEUE_KEEP_RECENT_LANDED;
+  const countPlan = planRotation(args.items, keep);
+  const throughputPlan =
+    args.throughputLanded !== undefined ? planThroughputRotation(args.throughputLanded, keep) : { moved: [] as ThroughputLandedEntry[], kept: [] as ThroughputLandedEntry[] };
+  const moved: LandQueueEntry[] = [...countPlan.moved];
+  const kept: LandQueueEntry[] = [...countPlan.kept];
+  const movedThroughput: ThroughputLandedEntry[] = [...throughputPlan.moved];
+  const keptThroughput: ThroughputLandedEntry[] = [...throughputPlan.kept];
+  const hasThroughput = isPlainObject(args.top.throughput);
+  const remaining = (): LandQueueEntry[] => {
+    const movedSet = new Set(moved);
+    return args.items.filter((e) => !movedSet.has(e));
+  };
+  const remainingThroughput = (): ThroughputLandedEntry[] => {
+    if (args.throughputLanded === undefined) return [];
+    const movedSet = new Set(movedThroughput);
+    return args.throughputLanded.filter((e) => !movedSet.has(e));
+  };
+  const projectTop = (): JsonObject => {
+    if (args.throughputLanded === undefined || !hasThroughput) return args.top;
+    return {
+      ...args.top,
+      throughput: { ...(args.top.throughput as JsonObject), landed: remainingThroughput() },
+    };
+  };
+  const totalMoved = (): number => moved.length + movedThroughput.length;
+  const project = (): number => {
+    if (totalMoved() === 0) {
+      return projectedQueueLength({ top: projectTop(), items: remaining(), now: args.now, rotationRecord: null });
+    }
+    const record = buildRotationRecord({
+      now: args.now,
+      rotatedBy: "land-queue workflow",
+      archivedTo: args.historyName,
+      archivedIssues: [...moved.map((e) => e.issue), ...movedThroughput.map((e) => e.issue)],
+      note: rotationRecordNote({
+        movedCount: moved.length,
+        keptCount: kept.length,
+        historyName: args.historyName,
+        readTotal: args.readTotal,
+        movedThroughputCount: movedThroughput.length,
+        keptThroughputCount: keptThroughput.length,
+      }),
+    });
+    return projectedQueueLength({ top: projectTop(), items: remaining(), now: args.now, rotationRecord: record });
+  };
+  let projectedLength = project();
+  let sizeAwareExtra = 0;
+  // The kept sets are most-recent-first; archive from the end of
+  // the older pool's kept set (the oldest kept entry across both
+  // pools) so each kept set stays its most recent entries. On an
+  // exact recency tie the queue entry goes first (deterministic).
+  while (projectedLength >= target && (kept.length > 0 || keptThroughput.length > 0)) {
+    const oldestQueue = kept.length > 0 ? kept[kept.length - 1] : undefined;
+    const oldestThroughput = keptThroughput.length > 0 ? keptThroughput[keptThroughput.length - 1] : undefined;
+    if (oldestQueue !== undefined && (oldestThroughput === undefined || compareLandedRecency(oldestQueue, oldestThroughput) >= 0)) {
+      moved.push(kept.pop() as LandQueueEntry);
+    } else {
+      movedThroughput.push(keptThroughput.pop() as ThroughputLandedEntry);
+    }
+    sizeAwareExtra++;
+    projectedLength = project();
+  }
+  const cannotHelp = projectedLength >= trigger;
+  return {
+    moved,
+    kept,
+    movedThroughput,
+    keptThroughput,
+    projectedLength,
+    cannotHelp,
+    sizeAwareExtra,
+    targetBytes: target,
+    targetMet: projectedLength < target,
+  };
 }
 
 /** The mid-rotation stability check: true when the live file's
@@ -977,56 +1391,149 @@ export default function landQueue(input: LandQueueInput): LandQueueReport {
     return refusedReport(updateErrors, run.queueId);
   }
 
+  // Apply the run's additions (defect 23), then order. An
+  // addition without an issue — or a duplicate issue, a missing
+  // title, an unknown status — refuses the run before any write:
+  // the creation path enforces what the file validation
+  // enforces, so an entry without an issue can never be written.
+  const additions = run.add ?? [];
+  const { applied: added, errors: addErrors } = applyQueueAdditions(items, additions);
+  if (addErrors.length > 0) {
+    return refusedReport(addErrors, run.queueId);
+  }
+
   // Rotation: when the file approaches the read bound, move all
   // but the most recent landed entries into a dated history file
-  // (decision 4). The history write happens before the live
+  // (decision 4). Two pools, one pass: the queue's landed `items`
+  // and the file's `throughput.landed` entries — the bloat lives
+  // in `throughput.landed` when the queue holds no landed items
+  // (the live file's shape: 3 paused items, 5 throughput
+  // entries). The history write happens before the live
   // write; the live file is re-read immediately before it is
   // written and the run refuses when it changed — an entry
   // written mid-rotation is never lost and never duplicated.
   const rotationNotes: string[] = [];
   let rotationRecord: QueueRotationRecord | null = null;
+  // A rotation this run trimmed from `throughput.landed` — the
+  // persist step writes this top instead of the read top, so the
+  // trimmed pool (and nothing else) changes.
+  let rotatedTop: JsonObject | null = null;
   if (queueRead.total >= LAND_QUEUE_ROTATION_THRESHOLD_BYTES) {
-    const plan = planRotation(items);
-    if (plan.moved.length === 0) {
+    // Size-aware rotation (defect 9), extended to the throughput
+    // pool: the count-based plan alone cannot help when the file
+    // holds ≤5 landed entries whose notes carry the bloat — the
+    // plan also considers the projected live-file size, and
+    // refuses loudly when even archiving all landed entries in
+    // both pools cannot get below the trigger. A rotation that
+    // cannot help never writes the file back unrotated (the old
+    // "nothing moved" note is gone). The plan archives to the
+    // rotation target (trigger minus one landing's growth), not
+    // to the trigger — a rotation that lands just below the
+    // trigger is re-crossed by the next landing.
+    const top = queueJson as JsonObject;
+    // The throughput pool: the file's `throughput.landed`
+    // entries, read fail-closed — a present-but-not-an-array pool
+    // refuses the run (the rotation is the pool's only consumer,
+    // so a file that never rotates is unaffected). An absent
+    // `throughput` (or an absent `landed`) is an empty pool.
+    let throughputLanded: ThroughputLandedEntry[] = [];
+    if (isPlainObject(top.throughput)) {
+      const landed = (top.throughput as JsonObject).landed;
+      if (landed !== undefined) {
+        if (!Array.isArray(landed)) {
+          return refusedReport(["land-queue: queue file has a throughput.landed that is not an array — refusing, nothing written"], run.queueId);
+        }
+        throughputLanded = landed as ThroughputLandedEntry[];
+      }
+    }
+    const historyName = rotationHistoryFileName(now);
+    const plan = planSizeAwareRotation({
+      items,
+      top,
+      now,
+      historyName,
+      readTotal: queueRead.total,
+      throughputLanded,
+      targetBytes: LAND_QUEUE_ROTATION_TARGET_BYTES,
+    });
+    if (plan.cannotHelp && !dryRun) {
+      return refusedReport(
+        [
+          "land-queue: queue file at " +
+            queueRead.total +
+            " bytes cannot be rotated below the " +
+            LAND_QUEUE_ROTATION_THRESHOLD_BYTES +
+            "-byte trigger even after archiving all landed entries and throughput.landed entries — the bloat is in non-landed entries, the rotation record, or the file's top level — refusing, nothing written",
+        ],
+        run.queueId,
+      );
+    }
+    if (plan.cannotHelp) {
       rotationNotes.push(
-        "rotation: file at " +
+        "rotation cannot help: file at " +
           queueRead.total +
-          " bytes approaches the " +
-          LAND_QUEUE_READ_MAX_BYTES +
-          "-byte bound but holds no landed entries to rotate — nothing moved",
+          " bytes cannot be rotated below the " +
+          LAND_QUEUE_ROTATION_THRESHOLD_BYTES +
+          "-byte trigger even after archiving all landed entries and throughput.landed entries — a real run would refuse, nothing written",
       );
     } else if (dryRun) {
       rotationNotes.push(
         "rotation would fire: " +
           plan.moved.length +
-          " landed entries would move to " +
-          rotationHistoryFileName(now) +
+          " landed entries" +
+          (plan.movedThroughput.length > 0 ? " and " + plan.movedThroughput.length + " throughput.landed entries" : "") +
+          " would move to " +
+          historyName +
           " (kept " +
           plan.kept.length +
-          " most recent landed)",
+          " most recent landed" +
+          (plan.movedThroughput.length > 0 || plan.keptThroughput.length > 0 ? " and " + plan.keptThroughput.length + " most recent throughput.landed" : "") +
+          "; projected " +
+          plan.projectedLength +
+          " bytes, below the " +
+          LAND_QUEUE_ROTATION_THRESHOLD_BYTES +
+          "-byte trigger" +
+          (plan.targetMet ? " and below the " + plan.targetBytes + "-byte rotation target" : " but above the " + plan.targetBytes + "-byte rotation target") +
+          (plan.sizeAwareExtra > 0
+            ? "; size-aware: " + plan.sizeAwareExtra + " additional landed entries archived to get below the target"
+            : "") +
+          ")",
       );
     } else {
-      const historyName = rotationHistoryFileName(now);
       const historyPath = rotationHistoryPath(run.queuePath, now);
       rotationRecord = buildRotationRecord({
         now,
         rotatedBy: "land-queue workflow",
         archivedTo: historyName,
-        archivedIssues: plan.moved.map((e) => e.issue),
-        note:
-          "Rotation: " +
-          plan.moved.length +
-          " landed entries archived in full to " +
-          historyName +
-          " (nothing deleted); live file keeps " +
-          plan.kept.length +
-          " most recent landed entries. Queue file at " +
-          queueRead.total +
-          " bytes approached the " +
-          LAND_QUEUE_READ_MAX_BYTES +
-          "-byte read bound.",
+        archivedIssues: [...plan.moved.map((e) => e.issue), ...plan.movedThroughput.map((e) => e.issue)],
+        note: rotationRecordNote({
+          movedCount: plan.moved.length,
+          keptCount: plan.kept.length,
+          historyName,
+          readTotal: queueRead.total,
+          movedThroughputCount: plan.movedThroughput.length,
+          keptThroughputCount: plan.keptThroughput.length,
+        }),
       });
-      const historyContent = JSON.stringify({ items: plan.moved, rotation: rotationRecord }, null, 1) + "\n";
+      // The history file carries the two pools under separate
+      // keys so they never mix: queue entries under `items` (the
+      // long-standing format), throughput entries under
+      // `throughputLanded` (their shape differs — no `status`,
+      // `mergeId`/`sections`/`ok` — and they restore into
+      // `throughput.landed`, not `items`). The hand rotations 17
+      // and 18 archived throughput entries under `items`; the
+      // mechanism's own format keeps them separate from here on.
+      // The key is omitted when nothing moved from that pool.
+      const historyContent =
+        JSON.stringify(
+          {
+            items: plan.moved,
+            ...(plan.movedThroughput.length > 0 ? { throughputLanded: plan.movedThroughput } : {}),
+            rotation: rotationRecord,
+          },
+          null,
+          1,
+        ) + "\n";
       const workTmp = (input as LandQueueInput).project.workDir + "/tmp";
       const mkHist = exec({ cmd: "mkdir", args: ["-p", workTmp] });
       if (mkHist.exitCode !== 0) {
@@ -1051,16 +1558,31 @@ export default function landQueue(input: LandQueueInput): LandQueueReport {
       }
       const movedSet = new Set(plan.moved);
       items.splice(0, items.length, ...items.filter((e) => !movedSet.has(e)));
+      if (plan.movedThroughput.length > 0) {
+        rotatedTop = {
+          ...top,
+          throughput: { ...(top.throughput as JsonObject), landed: plan.keptThroughput },
+        };
+      }
       rotationNotes.push(
         "rotation: " +
           plan.moved.length +
-          " landed entries archived to " +
+          " landed entries" +
+          (plan.movedThroughput.length > 0 ? " and " + plan.movedThroughput.length + " throughput.landed entries" : "") +
+          " archived to " +
           historyName +
           " (kept " +
           plan.kept.length +
           " most recent landed: " +
           plan.kept.map((e) => e.issue).join(", ") +
-          ")",
+          (plan.movedThroughput.length > 0 || plan.keptThroughput.length > 0
+            ? "; kept " + plan.keptThroughput.length + " most recent throughput.landed: " + plan.keptThroughput.map((e) => e.issue).join(", ")
+            : "") +
+          ")" +
+          (plan.sizeAwareExtra > 0
+            ? " [size-aware: " + plan.sizeAwareExtra + " additional landed entries archived to get below the target]"
+            : "") +
+          (!plan.targetMet ? " [target missed: projected " + plan.projectedLength + " bytes, above the " + plan.targetBytes + "-byte rotation target]" : ""),
       );
     }
   }
@@ -1087,6 +1609,7 @@ export default function landQueue(input: LandQueueInput): LandQueueReport {
       extraNotes: [
         "dry-run: " + ready.length + " ready, " + blocked.length + " blocked, " + paused.length + " paused, " + pendingQa.length + " pending_qa, " + landed.length + " landed — nothing written",
         ...(applied.length > 0 ? ["dry-run: updates planned, not applied: " + applied.join("; ")] : []),
+        ...(added.length > 0 ? ["dry-run: additions planned, not applied: " + added.join("; ")] : []),
         ...rotationNotes,
       ],
     });
@@ -1095,9 +1618,11 @@ export default function landQueue(input: LandQueueInput): LandQueueReport {
   // Persist: the top level is preserved whole, `items` replaced
   // by the ordered entries, `updated` set to now, and a rotation
   // this run recorded (`rotations` array + latest `rotation`).
-  // The write is chunked base64 + rename + read-back (the
-  // dispatch pattern).
-  const top = queueJson as JsonObject;
+  // When a rotation trimmed `throughput.landed`, the persist
+  // writes the rotated top (the trimmed pool); otherwise the
+  // read top. The write is chunked base64 + rename + read-back
+  // (the dispatch pattern).
+  const top = rotatedTop ?? (queueJson as JsonObject);
   const out =
     rotationRecord !== null
       ? applyRotationRecord({ ...top, items: ordered, updated: now }, rotationRecord)
@@ -1126,6 +1651,6 @@ export default function landQueue(input: LandQueueInput): LandQueueReport {
     items: ordered.length,
     updated: true,
     transitions,
-    extraNotes: [...(applied.length > 0 ? ["updates applied: " + applied.join("; ")] : []), ...rotationNotes],
+    extraNotes: [...(applied.length > 0 ? ["updates applied: " + applied.join("; ")] : []), ...(added.length > 0 ? ["additions applied: " + added.join("; ")] : []), ...rotationNotes],
   });
 }

@@ -36,7 +36,16 @@ static uint8_t *load_file(const char *filename, size_t *plen)
     fseek(f, 0, SEEK_END);
     long len = ftell(f);
     fseek(f, 0, SEEK_SET);
-    uint8_t *buf = malloc(len ? len : 1);
+    /* The engine requires a zero-terminated input (quickjs.c
+       __JS_EvalInternal: 'input' must be zero terminated, i.e.
+       input[input_len] = '\0'; the host's durablets.c complies —
+       malloc(len + 1) + buf[len] = '\0'). The lexer reads one byte
+       past the end of the source at EOF and relies on that NUL to
+       return TOK_EOF; without it, the byte it reads is heap content
+       whose value depends on the allocation size — which is why a
+       valid file failed at exact sizes (7,816 and 9,000 bytes) and
+       passed at +-1 byte (defect 15). Allocate len+1 and terminate. */
+    uint8_t *buf = malloc(len + 1);
     if (!buf) {
         fclose(f);
         return NULL;
@@ -49,6 +58,7 @@ static uint8_t *load_file(const char *filename, size_t *plen)
     }
     fclose(f);
     *plen = (size_t)len;
+    buf[len] = '\0';
     return buf;
 }
 

@@ -278,11 +278,19 @@ export const ROUTABLE_WORKFLOWS = [
   "breakdown",
   "dependency-mapping",
   "daily-feed",
+  "daily-brief",
+  "rebase",
+  "test-batching",
+  "land-queue",
+  "push",
+  "throughput-report",
+  "bottleneck-detect",
   "scheduler",
   "worker-lifecycle",
   "merge",
   "verify-fix",
   "gc",
+  "message-check",
 ] as const;
 
 /** Resolve a triage tag to the bare workflow name it names. The tag
@@ -457,12 +465,23 @@ export function buildRouting(
     }
     case "triage": {
       const run: Record<string, unknown> = {
+        // TriageRunInput requires triageId — it defaults to the
+        // sub-run id, like mappingId. linearBin passes through
+        // when the job's fields carry it (the test passes a stub;
+        // absent, the workflow's default — the real Linear CLI —
+        // applies). Fixed by the PM loop build (Nov 26, 2026):
+        // the loop is the first consumer that submits a routed
+        // triage run, and the submit was refused until triageId
+        // was supplied. Same cause as the mappingId fix (Nov 21,
+        // 2026).
+        triageId: optString(f, "triageId") ?? baseRunId,
         goalDir: reqString(f, "goalDir", "triage"),
         queuePath: reqString(f, "queuePath", "triage"),
         driftNotePath: reqString(f, "driftNotePath", "triage"),
         stableQueuePath: reqString(f, "stableQueuePath", "triage"),
         runId: optString(f, "runId") ?? baseRunId,
         workDir: optString(f, "workDir") ?? taskWorkDir,
+        linearBin: optString(f, "linearBin"),
         dryRun: optBoolean(f, "dryRun"),
       };
       const limit = optNumber(f, "limit");
@@ -501,22 +520,247 @@ export function buildRouting(
         dryRun: optBoolean(f, "dryRun"),
       };
       // Mapping's project config requires workDir + resumeDir —
-      // the only two-layer target that does — so its case picks
-      // the full project; every other case uses the base pick.
+      // so its case picks the full project; every other case
+      // uses the base pick, except daily-brief, whose project
+      // config requires the same two.
       return { taskId: task.taskId, tag: task.tag, bucket: "ready", workflow: file("dependency-mapping"), input: spec(run, pickProject(["workDir", "resumeDir"])), owner };
     }
     case "daily-feed": {
       const run: Record<string, unknown> = {
+        // DailyFeedRunInput requires feedId — it defaults to the
+        // sub-run id, like mappingId. workDir is NOT a
+        // DailyFeedRunInput field (the workflow reads
+        // project.workDir) — a routed input carrying it is
+        // refused at the CLI schema gate. Fixed by the PM loop
+        // build (Nov 26, 2026): the loop is the first consumer
+        // that submits a routed daily-feed run, and the submit
+        // was refused until feedId was supplied and workDir
+        // dropped. Same cause as the mappingId fix (Nov 21,
+        // 2026).
+        feedId: optString(f, "feedId") ?? baseRunId,
         queuePath: reqString(f, "queuePath", "daily-feed"),
         graphPath: reqString(f, "graphPath", "daily-feed"),
         goalPath: reqString(f, "goalPath", "daily-feed"),
         feedPath: reqString(f, "feedPath", "daily-feed"),
         datedFeedPath: reqString(f, "datedFeedPath", "daily-feed"),
         runId: optString(f, "runId") ?? baseRunId,
-        workDir: optString(f, "workDir") ?? taskWorkDir,
         dryRun: optBoolean(f, "dryRun"),
       };
       return { taskId: task.taskId, tag: task.tag, bucket: "ready", workflow: file("daily-feed"), input: spec(run), owner };
+    }
+    case "daily-brief": {
+      // Added by the PM loop build (Nov 26, 2026): the
+      // daily-brief workflow existed and was landed, but no
+      // kind routed to it — the 274 thread could never fire.
+      // Same shape as the daily-feed case, but
+      // DailyBriefProjectConfig requires workDir + resumeDir,
+      // so this case picks the full project, like mapping.
+      const phase = reqString(f, "phase", "daily-brief");
+      if (phase !== "prompt" && phase !== "aggregate" && phase !== "brief") {
+        throw new Error("needs-workflow: daily-brief needs phase prompt|aggregate|brief, got " + JSON.stringify(phase));
+      }
+      const run: Record<string, unknown> = {
+        phase,
+        date: reqString(f, "date", "daily-brief"),
+        reportsDir: reqString(f, "reportsDir", "daily-brief"),
+        rosterPath: reqString(f, "rosterPath", "daily-brief"),
+        goalNotesPath: reqString(f, "goalNotesPath", "daily-brief"),
+        ledgerPath: reqString(f, "ledgerPath", "daily-brief"),
+        predictorRecordPath: reqString(f, "predictorRecordPath", "daily-brief"),
+        backlogPath: reqString(f, "backlogPath", "daily-brief"),
+        briefPath: reqString(f, "briefPath", "daily-brief"),
+        aggregationPath: reqString(f, "aggregationPath", "daily-brief"),
+        logPath: reqString(f, "logPath", "daily-brief"),
+        deadlines: reqObject(f, "deadlines", "daily-brief"),
+        throughputReportPath: optString(f, "throughputReportPath"),
+        mustKnow: optString(f, "mustKnow"),
+        dryRun: optBoolean(f, "dryRun"),
+        runId: optString(f, "runId") ?? baseRunId,
+        now: optString(f, "now"),
+      };
+      return { taskId: task.taskId, tag: task.tag, bucket: "ready", workflow: file("daily-brief"), input: spec(run, pickProject(["workDir", "resumeDir"])), owner };
+    }
+    case "rebase": {
+      // Added by the Landing loop build (Nov 26, 2026): the
+      // rebase workflow existed and was landed, but no kind
+      // routed to it — the 262 thread could never fire. Same
+      // shape as the triage case: the id defaults to the
+      // sub-run id (like triageId/mappingId/feedId), the run's
+      // workDir defaults to the task work dir, and the run's
+      // resumeDir defaults to the fields', then the project's,
+      // then the task work dir's resume subdir (the rebase run
+      // input requires both). RebaseProjectConfig requires
+      // workDir, so this case picks the full project, like
+      // mapping and daily-brief.
+      const run: Record<string, unknown> = {
+        rebaseId: optString(f, "rebaseId") ?? baseRunId,
+        copyRoot: reqString(f, "copyRoot", "rebase"),
+        liveRoot: reqString(f, "liveRoot", "rebase"),
+        workDir: optString(f, "workDir") ?? taskWorkDir,
+        resumeDir:
+          optString(f, "resumeDir") ??
+          (typeof (project as unknown as Record<string, unknown>).resumeDir === "string"
+            ? ((project as unknown as Record<string, unknown>).resumeDir as string)
+            : taskWorkDir + "/resume"),
+        dryRun: optBoolean(f, "dryRun"),
+        runId: optString(f, "runId") ?? baseRunId,
+        bunPath: optString(f, "bunPath"),
+      };
+      return { taskId: task.taskId, tag: task.tag, bucket: "ready", workflow: file("rebase"), input: spec(run, pickProject(["workDir", "resumeDir"])), owner };
+    }
+    case "test-batching": {
+      // Added by the Landing loop build (Nov 26, 2026): the
+      // test-batching workflow existed and was landed, but no
+      // kind routed to it — the 263 thread could never fire.
+      // The changes array passes through as-is (each change's
+      // shape — changeId, copyRoot, a non-empty suites array —
+      // is the workflow's to validate at submit time, like
+      // breakdown's plannedTasks). The id, workDir, and
+      // resumeDir defaults are the rebase case's.
+      const run: Record<string, unknown> = {
+        batchId: optString(f, "batchId") ?? baseRunId,
+        changes: reqArray(f, "changes", "test-batching"),
+        workDir: optString(f, "workDir") ?? taskWorkDir,
+        resumeDir:
+          optString(f, "resumeDir") ??
+          (typeof (project as unknown as Record<string, unknown>).resumeDir === "string"
+            ? ((project as unknown as Record<string, unknown>).resumeDir as string)
+            : taskWorkDir + "/resume"),
+        dryRun: optBoolean(f, "dryRun"),
+        runId: optString(f, "runId") ?? baseRunId,
+        bunPath: optString(f, "bunPath"),
+        dquicktsPath: optString(f, "dquicktsPath"),
+      };
+      return { taskId: task.taskId, tag: task.tag, bucket: "ready", workflow: file("test-batching"), input: spec(run, pickProject(["workDir", "resumeDir"])), owner };
+    }
+    case "land-queue": {
+      // Added by the Landing loop build (Nov 26, 2026): the
+      // land-queue workflow existed and was landed, but no
+      // kind routed to it — the 261 thread could never fire.
+      // LandQueueRunInput has no workDir field (the workflow
+      // reads project.workDir) — a routed input carrying it is
+      // refused at the CLI schema gate, so this case sets none
+      // (the mapping/daily-feed fix, Nov 21/26, 2026).
+      // LandQueueProjectConfig requires workDir, so this case
+      // picks the full project, like mapping and daily-brief.
+      const run: Record<string, unknown> = {
+        queueId: optString(f, "queueId") ?? baseRunId,
+        queuePath: reqString(f, "queuePath", "land-queue"),
+        dryRun: optBoolean(f, "dryRun"),
+        runId: optString(f, "runId") ?? baseRunId,
+        now: optString(f, "now"),
+        bunPath: optString(f, "bunPath"),
+      };
+      if (Array.isArray(f.updates)) run.updates = f.updates;
+      return { taskId: task.taskId, tag: task.tag, bucket: "ready", workflow: file("land-queue"), input: spec(run, pickProject(["workDir", "resumeDir"])), owner };
+    }
+    case "push": {
+      // Added by the Landing loop build (Nov 26, 2026): the
+      // push workflow existed and was landed, but no kind
+      // routed to it — the 260 thread could never fire. The
+      // run's workDir defaults to the task work dir (the push
+      // run input requires it — it is the run's scratch dir,
+      // distinct from the project's). The authorization and
+      // commitAuthor pass through only when the fields carry
+      // an object (the workflow validates their shape).
+      // PushProjectConfig requires workDir, so this case picks
+      // the full project, like mapping and daily-brief.
+      const run: Record<string, unknown> = {
+        pushId: optString(f, "pushId") ?? baseRunId,
+        queuePath: reqString(f, "queuePath", "push"),
+        queueIssue: reqString(f, "queueIssue", "push"),
+        mergeReportPath: reqString(f, "mergeReportPath", "push"),
+        liveRoot: reqString(f, "liveRoot", "push"),
+        checkoutPath: reqString(f, "checkoutPath", "push"),
+        branch: optString(f, "branch"),
+        workDir: optString(f, "workDir") ?? taskWorkDir,
+        holdPush: optBoolean(f, "holdPush"),
+        verifyViaRefs: optBoolean(f, "verifyViaRefs"),
+        remoteUrl: optString(f, "remoteUrl"),
+        dryRun: optBoolean(f, "dryRun"),
+        runId: optString(f, "runId") ?? baseRunId,
+        now: optString(f, "now"),
+        bunPath: optString(f, "bunPath"),
+      };
+      if (typeof f.authorization === "object" && f.authorization !== null && !Array.isArray(f.authorization)) {
+        run.authorization = f.authorization;
+      }
+      if (typeof f.commitAuthor === "object" && f.commitAuthor !== null && !Array.isArray(f.commitAuthor)) {
+        run.commitAuthor = f.commitAuthor;
+      }
+      return { taskId: task.taskId, tag: task.tag, bucket: "ready", workflow: file("push"), input: spec(run, pickProject(["workDir", "resumeDir"])), owner };
+    }
+    case "throughput-report": {
+      // Added by the Fleet Ops loop build (Nov 26, 2026): the
+      // throughput-report workflow existed and was landed, but no
+      // kind routed to it — the 247 thread could never fire.
+      // ThroughputReportProjectConfig requires workDir, so this
+      // case picks the full project, like mapping and daily-brief.
+      // The run input has no workDir field (the workflow reads
+      // project.workDir) — a routed input carrying it is refused
+      // at the CLI schema gate, so this case sets none (the
+      // mapping/daily-feed fix, Nov 21/26, 2026). The date must
+      // be a valid YYYY-MM-DD — reqString checks presence, the
+      // workflow validates the format at submit time (the
+      // daily-brief pattern).
+      const run: Record<string, unknown> = {
+        reportId: optString(f, "reportId") ?? baseRunId,
+        date: reqString(f, "date", "throughput-report"),
+        reportPath: reqString(f, "reportPath", "throughput-report"),
+        queuePath: reqString(f, "queuePath", "throughput-report"),
+        dryRun: optBoolean(f, "dryRun"),
+        runId: optString(f, "runId") ?? baseRunId,
+        now: optString(f, "now"),
+        bunPath: optString(f, "bunPath"),
+      };
+      const windowDays = optNumber(f, "windowDays");
+      if (windowDays !== undefined) run.windowDays = windowDays;
+      const ledgerTailLines = optNumber(f, "ledgerTailLines");
+      if (ledgerTailLines !== undefined) run.ledgerTailLines = ledgerTailLines;
+      const stalledAfterMs = optNumber(f, "stalledAfterMs");
+      if (stalledAfterMs !== undefined) run.stalledAfterMs = stalledAfterMs;
+      const serverUrl = optString(f, "serverUrl");
+      if (serverUrl !== undefined) run.serverUrl = serverUrl;
+      if (Array.isArray(f.mergeReportPaths)) run.mergeReportPaths = f.mergeReportPaths;
+      return { taskId: task.taskId, tag: task.tag, bucket: "ready", workflow: file("throughput-report"), input: spec(run, pickProject(["workDir", "resumeDir"])), owner };
+    }
+    case "bottleneck-detect": {
+      // Added by the Fleet Ops loop build (Nov 26, 2026): the
+      // bottleneck-detect workflow existed and was landed, but no
+      // kind routed to it — the 248 thread could never fire.
+      // Same shape as the throughput-report case (full project
+      // pick, no run workDir). The bottleneck run files a P0
+      // only when the bar passes AND the finding is fileable —
+      // backlogPath is required only then, so it passes through
+      // when the fields carry it (the workflow refuses loudly at
+      // filing time when it is absent).
+      const run: Record<string, unknown> = {
+        bottleneckId: optString(f, "bottleneckId") ?? baseRunId,
+        date: reqString(f, "date", "bottleneck-detect"),
+        queuePath: reqString(f, "queuePath", "bottleneck-detect"),
+        dryRun: optBoolean(f, "dryRun"),
+        runId: optString(f, "runId") ?? baseRunId,
+        now: optString(f, "now"),
+        bunPath: optString(f, "bunPath"),
+      };
+      const windowDays = optNumber(f, "windowDays");
+      if (windowDays !== undefined) run.windowDays = windowDays;
+      const ledgerTailLines = optNumber(f, "ledgerTailLines");
+      if (ledgerTailLines !== undefined) run.ledgerTailLines = ledgerTailLines;
+      const stalledAfterMs = optNumber(f, "stalledAfterMs");
+      if (stalledAfterMs !== undefined) run.stalledAfterMs = stalledAfterMs;
+      const fixCostMs = optNumber(f, "fixCostMs");
+      if (fixCostMs !== undefined) run.fixCostMs = fixCostMs;
+      const fixProbability = optNumber(f, "fixProbability");
+      if (fixProbability !== undefined) run.fixProbability = fixProbability;
+      const throughputReportPath = optString(f, "throughputReportPath");
+      if (throughputReportPath !== undefined) run.throughputReportPath = throughputReportPath;
+      const backlogPath = optString(f, "backlogPath");
+      if (backlogPath !== undefined) run.backlogPath = backlogPath;
+      const serverUrl = optString(f, "serverUrl");
+      if (serverUrl !== undefined) run.serverUrl = serverUrl;
+      if (Array.isArray(f.mergeReportPaths)) run.mergeReportPaths = f.mergeReportPaths;
+      return { taskId: task.taskId, tag: task.tag, bucket: "ready", workflow: file("bottleneck-detect"), input: spec(run, pickProject(["workDir", "resumeDir"])), owner };
     }
     case "scheduler": {
       const run: Record<string, unknown> = {
@@ -589,6 +833,21 @@ export function buildRouting(
         dryRun: optBoolean(f, "dryRun"),
       };
       return { taskId: task.taskId, tag: task.tag, bucket: "ready", workflow: file("gc"), input: spec(run), owner };
+    }
+    case "message-check": {
+      // Added by the file-based message queue build (BACKLOG.md
+      // line 3208): the poll step each role's loop dispatches
+      // on its @hourly periodic. recipient is required (the
+      // polling lead's role — the workflow refuses an unknown
+      // one loudly); queueDir is optional (absent: the module
+      // default — tests always supply it).
+      const run: Record<string, unknown> = {
+        recipient: reqString(f, "recipient", "message-check"),
+        queueDir: optString(f, "queueDir"),
+        runId: optString(f, "runId") ?? baseRunId,
+        dryRun: optBoolean(f, "dryRun"),
+      };
+      return { taskId: task.taskId, tag: task.tag, bucket: "ready", workflow: file("message-check"), input: spec(run), owner };
     }
     default:
       throw new Error("needs-workflow: no routable workflow " + JSON.stringify(name));

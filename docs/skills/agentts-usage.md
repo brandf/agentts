@@ -538,16 +538,23 @@ paths + bytes without writing files).
 
 **What it does.** A real edition end to end through the real engine:
 arXiv discovery (reads arxiv.org/list past-week pages — the API 429s
-on the shared egress IP), parallel full-text reads (`all`), dedupe
-against a copy of the seen list, computed prior-work relations, a
-must-read selection by `decide` trap, rendered markdown + meta.json,
-a JudgeFixLoop structural polish over the draft, and the weekly HTML
-page via the existing builder — all into scratch.
+on the shared egress IP), an LLM consequence-judge pass over the
+discovery pool (step 2b, BRA-124 — each pool paper's abstract is
+scored 0–10 for consequence per
+`plugins/muse/jobspecs/briefing-judge-consequence.md`; the pool is
+re-ranked consequence-led and cut to the candidate count), parallel
+full-text reads (`all`), dedupe against a copy of the seen list,
+computed prior-work relations, a deterministic must-read selection
+(top of the consequence-led ranking, BRA-130), rendered markdown +
+meta.json, a JudgeFixLoop structural polish over the draft, and the
+weekly HTML page via the existing builder — all into scratch.
 
 **When to use it.** As the worked example of a full production-style
-workflow: fan-out reads, computed ranking, a decide trap that
-ratifies a score-ordered leader (the ranking is the real decision;
-the v0 decision model cannot reason over paper IDs), and library
+workflow: fan-out reads, computed ranking, a deterministic
+must-read pick — the top of the consequence-led ranking (BRA-130:
+the decide trap that used to ratify the leader was removed — the
+v0 decision model cannot judge consequence, so the trap was a fake
+step; the ranking IS the decision), and library
 reuse (JudgeFixLoop as a structural check, not a semantic judge —
 its fix step can only append revision markers).
 
@@ -581,6 +588,25 @@ scratch server; the live briefing stays on the 06:15 cron until
 parity is shown and Brandon decides the switch. The mechanism is
 proven by `tests/test-bra111.ts` (direct fails loudly without a
 config, drives briefing jobs with one, bad configs fail loudly).
+
+**The judge pass is a required step — a bare run does not judge.**
+Under the direct adapter the judge handler only carries recorded
+LLM verdicts and fails loudly with no `judgmentsPath` (never a
+keyword fallback). The production path is probe → judge → run:
+(1) run with no `judgmentsPath` — it fails loudly at the judge
+step as designed — and extract the pool (discovery candidates +
+abstract-pass supplement) from the run journal's
+`briefing-discover` trap-result; (2) an LLM scores each pool
+paper 0–10 per
+`plugins/muse/jobspecs/briefing-judge-consequence.md` and writes
+`verdicts.json` (one verdict per pool paper; never fixture
+verdicts on a real run) — or submit
+`tests/workflows/workflow-bra124-pooljudge.ts` under `--adapter
+muse` and a pool worker judges live; (3) run again with
+`judgmentsPath` in the input. Full steps: `workflows/README.md`
+§1.3. `tests/test-bra124.ts` proves the handler; the probe →
+judge → run trial in `~/workspace/bra111-judge-path-trial/`
+proves the documented path end to end.
 
 ### 7.4 `workflow-bugfix-bra54.ts` — the bug-fix workflow (BRA-54)
 

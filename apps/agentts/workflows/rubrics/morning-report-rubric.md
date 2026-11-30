@@ -1,9 +1,10 @@
-# Morning Report Rubric (v0.2)
+# Morning Report Rubric (v0.3)
 
-**Status:** v0.2, reviewed Nov 18, 2026 through `rubricReview`
-(round-1 0.49, converged 1.0). The loop's appended sentences were
-NOT adopted — they assert compliance rather than guiding the drafter.
-The genuine improvements from the review are in the change log below.
+**Status:** v0.3, recalibrated Nov 25, 2026 from Brandon's blind verdicts
+(trial wins 3 of 3, Nov 24, 2026 — concise preferred, verbose rejected).
+The loop's appended sentences were NOT adopted — they assert compliance
+rather than guiding the drafter. The genuine improvements from the review
+are in the change log below.
 
 **How it is used:** the drafter and the judges read the same text.
 Threshold is a separate numeric input to the workflow (default 0.8),
@@ -33,15 +34,18 @@ that is not a research paper (announcements, blog posts, tweets).
 **What "good" means, in one line:** every paper's key claims carry real
 numbers with baselines, the mechanism is explained well enough to
 reproduce the idea, relations name specific prior papers Brandon has
-read with the actual connection, insights go beyond the abstract, and
-limitations are honest and specific. Reference standard: the Nov 18,
-2026 cron edition — ~1,400 words per paper, ~5 number-bearing bullets
-per paper.
+read with the actual connection and link to them, insights go beyond the
+abstract, and limitations are honest and specific — all in concise form,
+~300–500 words per paper, because the edition is a morning briefing, not
+a report. Reference standard: the Nov 20–22, 2026 trial editions —
+~350–420 words per paper, ~1.6–1.9 number-bearing bullets per paper.
 
-**Calibration:** the Nov 18 cron edition (~1,440 words/paper, ~5.2
-number-bullets/paper) passes this rubric; the Nov 18 trial edition
-(~360 words/paper, ~1.5 number-bullets/paper) fails it — the 0.8
-threshold sits between them.
+**Calibration:** the Nov 20–22 trial editions (~350–420 words/paper,
+~1.6–1.9 number-bullets/paper) pass this rubric; the Nov 18–22 cron
+editions (~1,300–2,000 words/paper, ~5.3–7.0 number-bullets/paper) fail
+it on verbosity — the 0.8 threshold sits between them. Length is not
+depth: more words per paper scores lower, not higher, past the concise
+band.
 
 **Generality:** this rubric generalizes across days' editions of the
 same report; it does not claim to judge other kinds of morning report.
@@ -114,14 +118,17 @@ topical ones.**
   could reproduce the idea. Reference: the Nov 18 "How it works"
   sections.
 
-**D3. Depth is analysis, not extraction.**
+**D3. Depth is analysis, not extraction — in concise form.**
 - **0:** Sections are extracted sentences from the fetched text —
-  abstract sentences repeated as findings, insights, or limitations.
+  abstract sentences repeated as findings, insights, or limitations —
+  or the section is long without adding evaluation (restatement in
+  more words).
 - **5:** Some analysis, but findings read as a summary of the paper
   rather than an evaluation of it.
-- **10:** ~1,400 words per paper, ~5 number-bearing bullets, with
-  evaluation throughout: what is surprising, what is load-bearing,
-  what would change the conclusion.
+- **10:** Concise — ~300–500 words per paper, ~1–3 number-bearing
+  bullets — with evaluation throughout: what is surprising, what is
+  load-bearing, what would change the conclusion. No sentence that
+  only restates the abstract or repeats a finding in more words.
 
 ### Open-ended questions
 
@@ -135,16 +142,18 @@ topical ones.**
 ### Graded questions
 
 **R1. Relations name specific prior papers Brandon has read, with the
-actual connection.**
+actual connection — and link to them.**
 - **0:** Relations are keyword overlap ("related to attention") or name
   no prior paper at all.
 - **5:** Some relations name real papers, but the connection is generic
   ("builds on prior work") or the named paper is not one Brandon has
-  read.
+  read, or the relation is named but not linked.
 - **10:** Every relation names a specific paper (with arXiv ID where
   it is one Brandon has read — e.g. "Yesterday's Latent Lattice
   (2611.21608)") and states the actual connection: what it shares,
-  what it changes, what it implies for the earlier paper.
+  what it changes, what it implies for the earlier paper — and links
+  to it: a clickable link to the past briefing where the paper was
+  summarized and/or to the arXiv page.
 
 **R2. The edition is threaded, not a list.**
 - **0:** Papers are unrelated entries; no scope-note synthesis, no
@@ -240,6 +249,18 @@ actual connection.**
   named exclusions), the day's spines, the must-read with its
   justification, and the cut list with one-line reasons.
 
+**P3. Concision — the edition reads as a morning briefing, not a report.**
+- **0:** ~1,300+ words per paper; sections padded with restatement of
+  the abstract or repetition of findings in more words. Too verbose
+  for a briefing.
+- **5:** Readable, but padded in places — a section that could lose a
+  paragraph without losing signal, or a paper that runs long without
+  adding evaluation.
+- **10:** ~300–500 words per paper; every sentence carries signal —
+  a number with a baseline, a mechanism step, a connection, an
+  insight, a limitation. Nothing restated from the abstract, nothing
+  repeated in more words.
+
 ### Open-ended questions
 
 - What would make this edition easier to skim on a walk — what is
@@ -249,33 +270,41 @@ actual connection.**
 
 - Abstract restated as insights, findings, or limitations.
 - Keyword-overlap relations (no named paper, no actual connection).
+- Relations named but not linked (no clickable link to the past
+  briefing or the arXiv page).
 - Numbers without baselines; headline percentages that appear only in
   the abstract.
 - Must-read chosen by topic fit rather than consequence.
 - A consequential paper silently absent (not selected, not in the cut
   list).
 - Scope note that states the window but synthesizes nothing.
+- Verbosity as depth — long sections that restate the abstract or
+  repeat findings in more words.
 
 ## Version
 
-v0.2 (Nov 18, 2026). Change log: v0.1 created from the Nov 18, 2026
-cron edition as reference standard; trial edition (Nov 18) as the
-mediocre reference. v0.2 reviewed through `rubricReview` (round-1
-0.49, converged 1.0; record:
-`~/workspace/rubric-validation/VALIDATION.md` and the briefing-review
-run in `~/workspace/rubric-validation/state/briefing-review/`):
-- "How it is used" trimmed to contract facts — the step sequencing
-  ("draft and read steps read it first... judges score afterward") was
-  process in the prose (meta-rubric criterion 12); the workflow owns
-  sequencing, the rubric carries data only.
-- Calibration stated explicitly (criterion 7): cron passes, trial
-  fails, threshold sits between them.
-- Generality claim stated explicitly (criterion 14): across days'
-  editions of this report, not other kinds.
-- The loop's appended sentences were NOT adopted: they assert the
-  rubric satisfies the meta-criteria rather than improving it, and
-  would make the rubric worse as a working document. Criteria the
-  draft already satisfies in substance (coverage, discrimination,
-  actionability, drafter-shared) were left as written — the v0
-  stem-matching judge cannot see them, which is a known v0
-  limitation, not a rubric defect.
+v0.3 (Nov 25, 2026 — deployed, Director-verified). Change log:
+v0.2 reviewed through `rubricReview` (round-1 0.49, converged 1.0;
+record: `~/workspace/rubric-validation/VALIDATION.md` and the
+briefing-review run in
+`~/workspace/rubric-validation/state/briefing-review/`). v0.3
+recalibrated from Brandon's blind verdicts, Nov 24, 2026 (trial wins
+3 of 3; concise preferred, verbose rejected):
+- Reference standard flipped: Nov 20–22 trial editions pass, Nov 18–22
+  cron editions fail on verbosity; "What 'good' means" and Calibration
+  rewritten to the concise standard.
+- D3's 10-anchor: "~1,400 words per paper, ~5 number-bearing bullets"
+  replaced with the concise band (~300–500 wpp, ~1–3 nbpp); 0-anchor
+  now also fails verbosity without added evaluation.
+- New graded question P3 (concision); 15 graded questions, not 14.
+- R1's 10-anchor now requires clickable links to the past briefing
+  and/or the arXiv page (Brandon's Nov 24 finding).
+- Anti-patterns gained "verbosity as depth" and "relations named but
+  not linked".
+- Recorded rubric score: the stem-presence mean (v0 keyword score) is
+  retired as the gate's rubric leg; the replacement is the deterministic
+  concision score (length + number density + coverage, mean, threshold
+  0.8) computed from the calibration metrics the trial runner already
+  produces. The runner's calibration reference line is updated to the
+  new standard at deploy time. Applies to mornings after deployment,
+  never retroactively.

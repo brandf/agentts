@@ -88,9 +88,13 @@ export interface ConsequenceVerdict {
 
 export interface JudgeInput {
   papers: PaperCandidate[];
-  /** Trial-only: path to a JSON file of recorded LLM verdicts.
-   * Production runs omit it — the pool worker judges live. Under
-   * the direct adapter the script fails loudly without verdicts. */
+  /** Path to a JSON file of recorded LLM verdicts: trial fixtures,
+   * or the production judge pass (see workflows/README.md §1.3).
+   * A production run under the direct adapter MUST carry it — the
+   * pool worker judges live only when the run goes through the
+   * worker pool (--adapter muse). Under the direct adapter the
+   * script fails loudly without verdicts; omit it only for the
+   * probe step, which fails at the judge step as designed. */
   judgmentsPath?: string;
   judgments?: ConsequenceVerdict[];
 }
@@ -249,8 +253,11 @@ export interface BriefingInput {
   selectCount: number;
   venvPython: string;
   mock: boolean;
-  /** Trial-only: path to recorded LLM consequence verdicts (see
-   * JudgeInput). Production runs omit it — the pool judges live. */
+  /** Path to recorded LLM consequence verdicts (see JudgeInput):
+   * the trial fixture, or the production judge pass's
+   * verdicts.json (see workflows/README.md §1.3). Under the direct
+   * adapter a production run MUST carry it — omit it only for the
+   * probe step, which fails at the judge step as designed. */
   judgmentsPath?: string;
   /** Trial-only: path to the seen list the trial dedupes against.
    * Production runs omit it — prep defaults to the live seen list.

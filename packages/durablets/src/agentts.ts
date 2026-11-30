@@ -467,8 +467,18 @@ export function toJsonValue(value: unknown, what = "value"): unknown {
  * inference site for it — so omitting it leaves `Output = unknown` and
  * the host has no output contract to extract. A single type argument
  * fills `Input`, not `Output`. Extra per-job parameters belong inside
- * `input`, not as extra fields here: the spec shape is exactly
- * `{ spec, input }`, which is also exactly the trap arg.
+ * `input`, not as extra fields here — with ONE sanctioned exception:
+ * `target` (BRA-211). The spec shape is `{ spec, input, target? }`,
+ * which is also exactly the trap arg.
+ *
+ * `target: "owner"` is a pseudo-name: at dispatch the host resolves
+ * it to the run's `owner` field (the session that executes and drives
+ * the run — NOT the launcher; see the BRA-211 addendum) and stamps
+ * the resolved session on the job record as `targetSession`, so the
+ * scheduler (BRA-160) can route it. A run with no owner recorded
+ * refuses an owner-targeted job loudly, and any other target value
+ * is refused loudly too (named targets belong to BRA-50). An absent
+ * target means untargeted: today's behavior, unchanged.
  *
  * The arg is checked by toJsonValue() before trap() is called: a dirty
  * arg (undefined, function, Map, class instance, circular, ...) throws
@@ -478,6 +488,10 @@ export function toJsonValue(value: unknown, what = "value"): unknown {
 export interface JobSpec<Input> {
   spec: string;
   input: Input;
+  /** Dispatch target (BRA-211): `"owner"` resolves at dispatch to
+   * the run's `owner` field. Any other value is refused loudly by
+   * the host (named targets belong to BRA-50). Absent = untargeted. */
+  target?: string;
 }
 
 export function job<Input, Output>(spec: JobSpec<Input>): Output {

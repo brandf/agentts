@@ -208,6 +208,7 @@ import {
   parseTier1Aggregation,
   checkDiffConfinement,
   compareBaseline,
+  compareSectionBaseline,
   tier1AggregationScript,
   type SuiteResult,
   type BaselineResult,
@@ -215,10 +216,213 @@ import {
   type TypecheckResult,
   type SuiteBaseline,
   type ExpectedAddition,
+  type ExpectedSectionAddition,
 } from "./verify-fix";
 
 /** The baselines file is never merged from a copy. */
 export const MERGE_BASELINES_PATH = "apps/agentts/bench/baselines.json";
+/** The per-section tier-1 baseline record is never merged from a
+ * copy either (BRA-155): the merge workflow reads it from live and
+ * writes it into live after a successful tier-1. */
+export const TIER1_SECTION_BASELINES_PATH = "apps/agentts/bench/tier1-section-baselines.json";
+/** The recently-failed tier-1 sections record (two-phase tier-1,
+ * D3(c)): the merge workflow writes it into live after every merge
+ * tier-1, and the next merge's Phase 1 computation reads it. Lives
+ * in live only (never in a copy, never merged) — like the
+ * per-section baseline record, a copy that carried one would trip
+ * the baselines-refusal logic as an unclaimed new file, so it
+ * materializes in live on the first post-tier-1 write. */
+export const RECENT_FAILURES_PATH = "apps/agentts/bench/recent-failures.json";
+
+/** The per-section tier-1 baseline record (BRA-155). Lives in live
+ * only (never in a copy, never merged). One entry per tier-1 section
+ * that has run: the ok count from the last passing tier-1 that ran
+ * it, with the run that produced it. */
+export interface Tier1SectionBaselineRecord {
+  version: 1;
+  label: string;
+  updatedAt: string;
+  runId: string;
+  sections: Record<string, { ok: number; updatedAt: string; runId: string }>;
+}
+
+/** Parse a per-section baseline record from its JSON text. Returns
+ * null when the text is missing, unparseable, or the wrong shape
+ * (the caller treats that as "no record" and skips the per-section
+ * comparison). Pure — unit-tested directly. */
+export function parseSectionBaselineRecord(text: string): Tier1SectionBaselineRecord | null {
+  try {
+    const r = JSON.parse(text) as Partial<Tier1SectionBaselineRecord>;
+    if (r.version !== 1 || typeof r.sections !== "object" || r.sections === null) return null;
+    for (const [slug, entry] of Object.entries(r.sections)) {
+      if (typeof slug !== "string" || !slug) return null;
+      if (typeof entry !== "object" || entry === null || typeof entry.ok !== "number") return null;
+    }
+    return {
+      version: 1,
+      label: typeof r.label === "string" ? r.label : "live tier-1 per-section baseline",
+      updatedAt: typeof r.updatedAt === "string" ? r.updatedAt : "",
+      runId: typeof r.runId === "string" ? r.runId : "",
+      sections: r.sections as Tier1SectionBaselineRecord["sections"],
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Merge measured per-section ok counts into a baseline record
+ * (BRA-155): the sections that ran get their new ok counts (with
+ * this run's id and timestamp); sections that did not run keep
+ * their old entries. A null existing record starts a fresh one.
+ * Pure — unit-tested directly. */
+export function mergeSectionBaselineRecord(
+  existing: Tier1SectionBaselineRecord | null,
+  measured: { slug: string; ok: number }[],
+  runId: string,
+  updatedAt: string,
+): Tier1SectionBaselineRecord {
+  const sections: Tier1SectionBaselineRecord["sections"] = { ...(existing?.sections ?? {}) };
+  for (const m of measured) {
+    sections[m.slug] = { ok: m.ok, updatedAt, runId };
+  }
+  return {
+    version: 1,
+    label: "live tier-1 per-section baseline",
+    updatedAt,
+    runId,
+    sections,
+  };
+}
+
+/** The recently-failed tier-1 sections record (two-phase tier-1,
+ * D3(c)). Lives in live only (never in a copy, never merged). One
+ * entry per tier-1 section that failed in a merge tier-1, with the
+ * run that failed it — the next merge's Phase 1 computation
+ * (scripts/phase1-sections.ts) reads the entries inside the
+ * 7-day window. */
+export interface RecentFailuresRecord {
+  version: 1;
+  updatedAt: string;
+  runId: string;
+  failures: Record<string, { failedAt: string; runId: string }>;
+}
+
+/** Parse a recently-failed record from its JSON text. Returns null
+ * when the text is missing, unparseable, or the wrong shape (the
+ * caller treats that as "no record" and starts fresh). Pure —
+ * unit-tested directly. */
+export function parseRecentFailuresRecord(text: string): RecentFailuresRecord | null {
+  try {
+    const r = JSON.parse(text) as Partial<RecentFailuresRecord>;
+    if (r.version !== 1 || typeof r.failures !== "object" || r.failures === null) return null;
+    for (const [slug, entry] of Object.entries(r.failures)) {
+      if (typeof slug !== "string" || !slug) return null;
+      if (typeof entry !== "object" || entry === null || typeof entry.failedAt !== "string") return null;
+    }
+    return {
+      version: 1,
+      updatedAt: typeof r.updatedAt === "string" ? r.updatedAt : "",
+      runId: typeof r.runId === "string" ? r.runId : "",
+      failures: r.failures as RecentFailuresRecord["failures"],
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Merge failed slugs into a recently-failed record: the slugs that
+ * failed in this run get fresh entries (this run's id and
+ * timestamp); slugs that failed earlier keep their old entries
+ * (their failedAt ages out of the 7-day window on its own). A null
+ * existing record starts a fresh one. Pure — unit-tested
+ * directly. */
+export function mergeRecentFailuresRecord(
+  existing: RecentFailuresRecord | null,
+  failedSlugs: string[],
+  runId: string,
+  failedAt: string,
+): RecentFailuresRecord {
+  const failures: RecentFailuresRecord["failures"] = { ...(existing?.failures ?? {}) };
+  for (const slug of failedSlugs) {
+    failures[slug] = { failedAt, runId };
+  }
+  return { version: 1, updatedAt: failedAt, runId, failures };
+}
+
+/** The atomic-write script for the recently-failed record: write
+ * the given record JSON to a temp file next to the record, then
+ * rename it over the record. Prints "updated" on success. Pure —
+ * the script's shape is unit-tested. Mirrors
+ * writeSectionBaselineRecordScript exactly (same temp+rename). */
+export function writeRecentFailuresRecordScript(args: {
+  recordPath: string;
+  recordJson: string;
+}): string {
+  return [
+    "RECORD=" + shellQuote(args.recordPath),
+    "TMP=\"$RECORD.tmp.$$\"",
+    "printf '%s' " + shellQuote(args.recordJson) + " > \"$TMP\" || exit 1",
+    "mv \"$TMP\" \"$RECORD\" || exit 1",
+    "echo updated",
+  ].join("\n");
+}
+
+/** Parse report-tier1.json's phase fields (two-phase tier-1, D5):
+ * `phase` and `phase2.status`. Returns null when the text is
+ * missing, unparseable, or the wrong shape — the caller treats
+ * that as "no phase information" (an old-format report, or a run
+ * that never wrote one) and leaves the suite's phase fields
+ * absent. Pure — unit-tested directly. */
+export function parseTier1PhaseReport(text: string): {
+  phase: "stopped-phase1" | "complete";
+  phase2Status: "not-started" | "complete";
+} | null {
+  try {
+    const r = JSON.parse(text) as { phase?: unknown; phase2?: { status?: unknown } };
+    if (r.phase !== "stopped-phase1" && r.phase !== "complete") return null;
+    const status = r.phase2?.status;
+    if (status !== "not-started" && status !== "complete") return null;
+    return { phase: r.phase, phase2Status: status };
+  } catch {
+    return null;
+  }
+}
+
+/** The atomic-write script for the per-section baseline record
+ * (BRA-155): write the given record JSON to a temp file next to the
+ * record, then rename it over the record. Prints "updated" on
+ * success. Pure — the script's shape is unit-tested. */
+export function writeSectionBaselineRecordScript(args: {
+  recordPath: string;
+  recordJson: string;
+}): string {
+  return [
+    "RECORD=" + shellQuote(args.recordPath),
+    "TMP=\"$RECORD.tmp.$$\"",
+    "printf '%s' " + shellQuote(args.recordJson) + " > \"$TMP\" || exit 1",
+    "mv \"$TMP\" \"$RECORD\" || exit 1",
+    "echo updated",
+  ].join("\n");
+}
+
+/** Step 10b gate (defect 24): the per-section record is written
+ * only when the tier-1 passed AND the baseline comparison is
+ * explained. A failed comparison writes nothing, so its growth is
+ * not laundered into the record — a re-drive of the same change
+ * still measures the delta and still requires the declaration. A
+ * skipped comparison is explained by construction
+ * (uncomparedBaseline returns explained: true), so the bootstrap
+ * path — no baseline given, or a missing/incomplete record —
+ * still writes. Called after a tier-1 ran; a failed tier-1 writes
+ * nothing (its counts would hide the regression). Pure —
+ * unit-tested directly. */
+export function shouldWriteSectionBaselineRecord(args: {
+  allPassed: boolean;
+  explained: boolean;
+}): boolean {
+  return args.allPassed && args.explained;
+}
+
 /** The god-file: conflicts on it need a human at merge time. */
 export const MERGE_HOST_PATH = "apps/agentts/src/host.ts";
 /** The copy-time manifest, at the copy root. */
@@ -272,6 +476,30 @@ export interface MergeCopyInput {
   /** Growth the merge itself is expected to add (the merged fix's
    * own new section and checks). Absent means no growth expected. */
   expectedAdditions?: ExpectedAddition[];
+  /** Per-section growth the merge itself is expected to add (the
+   * merged fix's own checks added to an existing section, defect
+   * 22). Only the change-selected branch uses it: the per-section
+   * comparison treats the declared growth as expected. Absent
+   * means no per-section growth expected. */
+  expectedSectionAdditions?: ExpectedSectionAddition[];
+  /** Changed files for a change-selected tier-1 (BRA-155): when
+   * present, the tier-1 runs the always-run set plus the area tests
+   * for the code areas these files map to (via
+   * scripts/suite-inventory.ts), and the baseline comparison is
+   * per-section against the tier-1 section-baselines record in live.
+   * Absent means the full tier-1, as today. The files are
+   * repo-relative paths (e.g. "apps/agentts/src/host.ts"). */
+  tier1ChangedFiles?: string[];
+  /** The Phase 1 section list for a two-phase tier-1 (D3): when
+   * present, the tier-1 runs in two phases — Phase 1 first, and a
+   * Phase 1 failure stops the run before Phase 2 starts. The list
+   * is computed by the merge driver before the merge
+   * (scripts/phase1-sections.ts) from the changed files, the
+   * overlap readers, and the recently-failed set, preflight first.
+   * Mutually exclusive with tier1ChangedFiles: a two-phase tier-1
+   * IS the full tier-1, not a change-selected one. Absent means
+   * the tier-1 runs complete in one phase, as today. */
+  tier1Phase1?: string[];
   /** The Landing authorization for this landing (optional in the input
    * — a dry-run plans without one; a real merge without one is
    * refused loudly before the diff step, brief decision 1). The
@@ -384,6 +612,30 @@ export interface MergeReport {
   typecheck: TypecheckResult;
   suite: SuiteResult;
   baseline: BaselineResult;
+  /** The areas the change-selected tier-1 ran for (BRA-155), each
+   * with its description — present only when the tier-1 was
+   * change-selected. Absent on a full tier-1. */
+  tier1Areas?: { area: string; description: string }[];
+  /** The changed files the change-selected tier-1 was selected from
+   * (BRA-155) — present only when the tier-1 was change-selected.
+   * Absent on a full tier-1. */
+  tier1ChangedFiles?: string[];
+  /** The Phase 1 section list the two-phase tier-1 ran with (D3)
+   * — present only when the tier-1 was two-phase. Absent on a
+   * single-phase tier-1. */
+  tier1Phase1?: string[];
+  /** Whether the merge updated live's recently-failed record from
+   * this tier-1 run. True when the record was written; false when
+   * the tier-1 had no failures (so nothing was written) or the
+   * write failed. Absent when the tier-1 did not run. A failed
+   * write is data, never a note. */
+  tier1RecentFailuresUpdated?: boolean;
+  /** Whether the merge updated the per-section tier-1 baseline
+   * record in live from this tier-1 run (BRA-155). True when the
+   * record was written; false when the tier-1 did not pass (so no
+   * record was written) or the write failed. Absent when the tier-1
+   * did not run. A failed write is data, never a note. */
+  tier1BaselineRecordUpdated?: boolean;
   /** Sections verified as resumed from the carried-forward resume
    * dir's journal (a progress.jsonl row + a .done marker each),
    * counted before the tier-1 run. 0 on a fresh run and on a
@@ -799,6 +1051,12 @@ export function buildMergePlan(args: {
   const baselinesRefused: string[] = [];
   if ((args.copy[MERGE_BASELINES_PATH] ?? undefined) !== (args.live[MERGE_BASELINES_PATH] ?? undefined)) {
     baselinesRefused.push(MERGE_BASELINES_PATH);
+  }
+  if (
+    (args.copy[TIER1_SECTION_BASELINES_PATH] ?? undefined) !==
+    (args.live[TIER1_SECTION_BASELINES_PATH] ?? undefined)
+  ) {
+    baselinesRefused.push(TIER1_SECTION_BASELINES_PATH);
   }
   const classified: FileClassification[] = [];
   const plannedApply: string[] = [];
@@ -1315,13 +1573,33 @@ export function reconcileResumeCounts(args: {
  * even though the skips are verified) — it fired on a genuine resume
  * and failed a clean tier-1. A summary that claims skips with an
  * INVALID journal still fails here (the journal check below), so the
- * genuinely-unverified shape is still caught. */
+ * genuinely-unverified shape is still caught.
+ * Two-phase tier-1 (D5): on a run with a failed section the
+ * summary's OK total NEVER equals the aggregation's — the chunk
+ * reports (which the summary sums) exclude a failed section's
+ * partial OK lines, while the aggregation counts every log's OK
+ * lines — and the journal counts only passing sections while the
+ * aggregation counts every log. The caller passes the failed
+ * sections' counts (from the aggregation's per-section lines +
+ * the FAILED-line slugs) as `failed`, and the checks account for
+ * them: summary.ok + failed.ok == aggTotalOk, and
+ * resumedPost + failed.count == sectionsRan. Without this a stopped
+ * run — which ALWAYS has a failed section — would always trip the
+ * mismatch note. A section with BOTH a passing journal row and a
+ * failing log (passed in one drive, failed in a later drive of the
+ * same chunk in the same resume dir) is double-counted by the fix
+ * and correctly fails the summary check — a genuine evidence
+ * conflict. */
 export function reconcileTier1Summary(args: {
   effectiveSummary: { sectionsRan: number; skippedViaResume: number; ok: number } | null;
   aggSectionsRan: number;
   aggTotalOk: number;
   journalAfter: ResumeJournalResult;
   resumedPre: number;
+  /** The failed sections' counts (D5): how many sections failed,
+   * and the OK lines their logs carry. Optional — absent means no
+   * failed section (a passing run), and the checks are unchanged. */
+  failed?: { count: number; ok: number };
 }): { summaryMatchesIndependent: boolean; skippedViaResume: number } {
   let summaryMatchesIndependent = true;
   let skippedViaResume = 0;
@@ -1331,10 +1609,10 @@ export function reconcileTier1Summary(args: {
     skippedViaResume = args.effectiveSummary.skippedViaResume;
     // Fresh (driven chunks) + resumed (reused chunks) == total markers.
     if (args.effectiveSummary.sectionsRan + args.effectiveSummary.skippedViaResume !== args.aggSectionsRan) summaryMatchesIndependent = false;
-    if (args.effectiveSummary.ok !== args.aggTotalOk) summaryMatchesIndependent = false;
+    if (args.effectiveSummary.ok + (args.failed?.ok ?? 0) !== args.aggTotalOk) summaryMatchesIndependent = false;
   }
   if (args.journalAfter.status !== "valid") summaryMatchesIndependent = false;
-  else if (!reconcileResumeCounts({ resumedPre: args.resumedPre, resumedPost: args.journalAfter.resumed, sectionsRan: args.aggSectionsRan })) summaryMatchesIndependent = false;
+  else if (!reconcileResumeCounts({ resumedPre: args.resumedPre, resumedPost: args.journalAfter.resumed + (args.failed?.count ?? 0), sectionsRan: args.aggSectionsRan })) summaryMatchesIndependent = false;
   return { summaryMatchesIndependent, skippedViaResume };
 }
 
@@ -1395,6 +1673,15 @@ export function parseFailedSectionsOutput(stdout: string): string[] {
   return out;
 }
 
+/** Strip the run-kind suffix a failed-section label carries
+ * ("bra176 (fresh run)" -> "bra176"). The merge workflow labels
+ * failed sections with the run kind for the report note; the
+ * reconciliation and the recently-failed record need the bare slug.
+ * Pure — unit-tested directly. */
+export function failedSectionSlug(label: string): string {
+  return label.replace(/ \((fresh|resumed) run\)$/, "");
+}
+
 /** The typecheck script: run tsc in the live apps dir, its output
  * redirected to a file, and return only the first 4000 bytes. A
  * failing tsc can print thousands of error lines — returning the
@@ -1418,14 +1705,31 @@ export function typecheckScript(bunPath: string, liveApps: string, outPath: stri
  * would crash the host. The exit code is run.sh's; when there is no
  * PASS line (the run died before the summary) the trap returns
  * empty stdout, parseTierSummaryLine finds nothing, and the verdict
- * fails loudly. Pure — the script's shape is unit-tested. */
+ * fails loudly. Two-phase tier-1: `phase1` passes the Phase 1
+ * section list to run.sh as --phase1 (a stopped run's STOPPED line
+ * is returned the same way — the grep accepts PASS or STOPPED).
+ * Pure — the script's shape is unit-tested. */
 export function tier1RunScript(args: {
   dquickts: string;
   tmpdir: string;
   runSh: string;
   resumeDir: string;
   outPath: string;
+  /** Changed files for a change-selected tier-1 (BRA-155): passed
+   * to run.sh as --change-files. Absent means the full tier-1. */
+  changeFiles?: string;
+  /** Phase 1 section list for a two-phase tier-1 (D3): passed to
+   * run.sh as --phase1. Absent means the tier-1 runs complete in
+   * one phase. Mutually exclusive with changeFiles (the merge
+   * workflow refuses the combination before the tier-1 runs). */
+  phase1?: string;
 }): string {
+  const selection =
+    args.changeFiles !== undefined
+      ? " --change-files " + shellQuote(args.changeFiles)
+      : args.phase1 !== undefined
+        ? " --phase1 " + shellQuote(args.phase1)
+        : "";
   return [
     "env DQUICKTS=" +
       shellQuote(args.dquickts) +
@@ -1435,10 +1739,11 @@ export function tier1RunScript(args: {
       shellQuote(args.runSh) +
       " --resume-dir " +
       shellQuote(args.resumeDir) +
+      selection +
       " > " +
       shellQuote(args.outPath) +
       " 2>&1; rc=$?",
-    "grep -E '^PASS tier [0-9]+ \\(' " + shellQuote(args.outPath) + " 2>/dev/null | tail -1 || true",
+    "grep -E '^(PASS|STOPPED) tier [0-9]+ \\(' " + shellQuote(args.outPath) + " 2>/dev/null | tail -1 || true",
     "exit $rc",
   ].join("\n");
 }
@@ -1467,6 +1772,16 @@ export function buildMergeReport(args: {
   suite: SuiteResult;
   baseline: BaselineResult;
   manifestCopiedAt: string;
+  /** The areas the change-selected tier-1 ran for (BRA-155).
+   * Optional; absent means a full tier-1 (no areas recorded). */
+  tier1Areas?: { area: string; description: string }[];
+  /** The changed files the change-selected tier-1 was selected from
+   * (BRA-155). Optional; absent means a full tier-1. */
+  tier1ChangedFiles?: string[];
+  /** Whether the merge updated the per-section tier-1 baseline
+   * record in live (BRA-155). Optional; absent means the tier-1
+   * did not run. */
+  tier1BaselineRecordUpdated?: boolean;
   /** Sections verified as resumed from the carried-forward journal
    * (0 on a fresh run or a fallback to fresh). Optional; absent
    * means 0. Data, never a note — see the resumedSections report
@@ -1531,6 +1846,7 @@ export function buildMergeReport(args: {
         " sections ran, " +
         args.suite.totalOk +
         " OK, allPassed=false" +
+        (args.suite.phase === "stopped-phase1" ? " — stopped in Phase 1" : "") +
         (failed.length > 0 ? " — failed sections: " + failed.join(", ") : "") +
         " — the tree was already merged",
     );
@@ -1574,6 +1890,11 @@ export function buildMergeReport(args: {
     typecheck: args.typecheck,
     suite: args.suite,
     baseline: args.baseline,
+    ...(args.tier1Areas !== undefined ? { tier1Areas: args.tier1Areas } : {}),
+    ...(args.tier1ChangedFiles !== undefined ? { tier1ChangedFiles: args.tier1ChangedFiles } : {}),
+    ...(args.tier1BaselineRecordUpdated !== undefined
+      ? { tier1BaselineRecordUpdated: args.tier1BaselineRecordUpdated }
+      : {}),
     resumedSections: args.resumedSections ?? 0,
     resumeFallback: args.resumeFallback ?? null,
     manifestCopiedAt: args.manifestCopiedAt,
@@ -1602,7 +1923,7 @@ function skippedSuite(tier: number): SuiteResult {
 }
 
 /** An uncompared baseline — no baseline given, or the suite skipped. */
-function uncomparedBaseline(baseline: SuiteBaseline | undefined, reason: string): BaselineResult {
+export function uncomparedBaseline(baseline: SuiteBaseline | undefined, reason: string): BaselineResult {
   return {
     compared: false,
     baselineLabel: baseline === undefined ? "" : baseline.label,
@@ -1678,6 +1999,16 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
     if (authError !== null) {
       return refused([authError], false, null);
     }
+  }
+
+  // 0c. Two-phase / change-selected guard: tier1Phase1 and
+  // tier1ChangedFiles are mutually exclusive — a two-phase tier-1
+  // IS the full tier-1, not a change-selected one. Refused the
+  // same way, before the diff step, before anything is written.
+  if (input.tier1Phase1 !== undefined && input.tier1ChangedFiles !== undefined) {
+    return refused([
+      "merge: tier1Phase1 and tier1ChangedFiles are mutually exclusive — a two-phase tier-1 is the full tier-1, not a change-selected one",
+    ]);
   }
 
   // 1. Tier-1-in-flight guard: a run.sh process running against the
@@ -1997,6 +2328,48 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
   // The slugs run.sh reported as failed, each labeled with the run
   // kind — [] when the tier-1 run passed.
   let failedSectionLabels: string[] = [];
+  // Change-selected tier-1 (BRA-155): when the input names changed
+  // files, the tier-1 runs the always-run set plus the area tests
+  // for the areas those files map to, and the baseline comparison
+  // is per-section. The areas (for the report) come from the
+  // merged tree's inventory script; the changed-files list is
+  // written to the work dir as evidence, and run.sh gets the same
+  // list as --change-files. Absent means the full tier-1, as today.
+  const changeSelected = input.tier1ChangedFiles !== undefined;
+  const changeFilesArg = changeSelected ? input.tier1ChangedFiles!.join(",") : undefined;
+  // Two-phase tier-1 (D3): the Phase 1 list, computed by the merge
+  // driver (scripts/phase1-sections.ts) and passed to run.sh as
+  // --phase1. Absent means the tier-1 runs complete in one phase.
+  const phase1Arg = input.tier1Phase1 !== undefined ? input.tier1Phase1.join(",") : undefined;
+  let tier1Areas: { area: string; description: string }[] | undefined;
+  if (runTier1 && changeSelected) {
+    const changedFilesPath = input.workDir + "/tier1-changed-files.txt";
+    const writeChanged = exec({
+      cmd: "/bin/sh",
+      args: ["-c", "printf '%s' " + shellQuote(input.tier1ChangedFiles!.join("\n")) + " > " + shellQuote(changedFilesPath) + " || exit 1"],
+    });
+    if (writeChanged.exitCode !== 0) {
+      throw new Error("merge: could not write the changed-files list to " + changedFilesPath);
+    }
+    const areasOut = exec({
+      cmd: bun,
+      args: [liveApps + "/scripts/suite-inventory.ts", "areas", "--change-files", changeFilesArg!],
+    });
+    if (areasOut.exitCode !== 0) {
+      throw new Error(
+        "merge: could not compute the areas for the changed files (suite-inventory.ts areas --change-files failed, rc " +
+          areasOut.exitCode +
+          "): " +
+          (areasOut.stderr ?? areasOut.stdout ?? "").slice(0, 500),
+      );
+    }
+    try {
+      const parsed = JSON.parse(areasOut.stdout ?? "[]") as { area: string; description: string }[];
+      tier1Areas = parsed;
+    } catch {
+      throw new Error("merge: the areas output from suite-inventory.ts did not parse as JSON");
+    }
+  }
   if (runTier1) {
     const suiteStarted = Date.now();
     let suiteAllPassed = true;
@@ -2016,6 +2389,8 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
           runSh,
           resumeDir: runDir,
           outPath: input.workDir + "/tier1.out",
+          changeFiles: changeFilesArg,
+          phase1: phase1Arg,
         }),
       ],
       cwd: liveApps,
@@ -2043,6 +2418,8 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
               runSh,
               resumeDir: runDir,
               outPath: input.workDir + "/tier1.out",
+              changeFiles: changeFilesArg,
+              phase1: phase1Arg,
             }),
           ],
           cwd: liveApps,
@@ -2119,15 +2496,37 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
         effectiveSummaryLine = summaryPin.summary.summaryLine;
       }
     }
+    // D5: the failed sections' log OK lines. A failed section's log
+    // carries partial OK that the chunk reports (which the summary
+    // sums) exclude — the reconciliation accounts for them, so a
+    // run with a failed section does not always trip the mismatch
+    // note. The labels carry the run-kind suffix (" (fresh run)" /
+    // " (resumed run)"); the bare slugs match the aggregation's
+    // per-section lines.
+    const failedSlugsBare = failedSectionLabels.map(failedSectionSlug);
+    const failedOk = aggParsed.perSection
+      .filter((s) => failedSlugsBare.includes(s.slug))
+      .reduce((n, s) => n + s.ok, 0);
+    const failed = failedSlugsBare.length > 0 ? { count: failedSlugsBare.length, ok: failedOk } : undefined;
     const reconciled = reconcileTier1Summary({
       effectiveSummary,
       aggSectionsRan: aggParsed.sectionsRan,
       aggTotalOk: aggParsed.totalOk,
       journalAfter,
       resumedPre,
+      failed,
     });
     skippedViaResume = reconciled.skippedViaResume;
     summaryMatchesIndependent = reconciled.summaryMatchesIndependent;
+    // Two-phase tier-1 (D5): the phase the run ended in, from the
+    // report the combiner wrote. Missing/malformed = absent (an
+    // old-format report, or a run that never wrote one).
+    const phaseReportText =
+      exec({
+        cmd: "/bin/sh",
+        args: ["-c", "cat " + shellQuote(runDir + "/workflow/tier" + tier + "/report-tier" + tier + ".json") + " 2>/dev/null || true"],
+      }).stdout ?? "";
+    const phaseReport = parseTier1PhaseReport(phaseReportText);
     suite = {
       mode: "full",
       tier,
@@ -2139,14 +2538,100 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
       skippedViaResume,
       summaryLine: effectiveSummaryLine,
       summaryMatchesIndependent,
+      ...(phaseReport !== null ? { phase: phaseReport.phase, phase2Status: phaseReport.phase2Status } : {}),
       elapsedMs: Date.now() - suiteStarted,
     };
   }
 
-  // 10. Baseline comparison (only when the full tier ran).
+  // 10a. Recently-failed record (two-phase tier-1, D3(c)): after
+  // every merge tier-1, write the failed sections into live's
+  // recently-failed record (merging with the existing record — a
+  // section that failed earlier keeps its old entry and ages out
+  // of the 7-day window on its own). A passing tier-1 has no
+  // failures and writes nothing. Unlike the step-10b gate, a
+  // failed tier-1 is exactly when failures must be recorded — the
+  // record is what the next merge's Phase 1 reads. A failed write
+  // is data (tier1RecentFailuresUpdated false), never a note.
+  let tier1RecentFailuresUpdated: boolean | undefined;
+  if (runTier1) {
+    tier1RecentFailuresUpdated = false;
+    if (failedSectionLabels.length > 0) {
+      const now = new Date().toISOString();
+      const existingText =
+        exec({
+          cmd: "/bin/sh",
+          args: ["-c", "cat " + shellQuote(input.liveRoot + "/" + RECENT_FAILURES_PATH) + " 2>/dev/null || true"],
+        }).stdout ?? "";
+      const updated = mergeRecentFailuresRecord(
+        parseRecentFailuresRecord(existingText),
+        failedSectionLabels.map(failedSectionSlug),
+        input.mergeId,
+        now,
+      );
+      const writeOut = exec({
+        cmd: "/bin/sh",
+        args: [
+          "-c",
+          writeRecentFailuresRecordScript({
+            recordPath: input.liveRoot + "/" + RECENT_FAILURES_PATH,
+            recordJson: JSON.stringify(updated, null, 2),
+          }),
+        ],
+      });
+      if (writeOut.exitCode === 0 && (writeOut.stdout ?? "").trim() === "updated") {
+        tier1RecentFailuresUpdated = true;
+      }
+    }
+  }
+
+  // 10. Baseline comparison. A change-selected tier-1 (BRA-155)
+  // compares per-section against the tier-1 section-baselines
+  // record in live; a full tier-1 compares the aggregate against
+  // the baseline as today. The record is read from live whenever
+  // the tier-1 ran (it is needed for the write in 10b even on a
+  // full tier-1). A missing or incomplete record skips the
+  // per-section comparison — uncompared, never a note — and the
+  // merge bootstraps the record from its own tier-1 in 10b.
   let baseline: BaselineResult;
+  let sectionBaselineRecord: Tier1SectionBaselineRecord | null = null;
+  if (runTier1) {
+    const recordText =
+      exec({
+        cmd: "/bin/sh",
+        args: ["-c", "cat " + shellQuote(input.liveRoot + "/" + TIER1_SECTION_BASELINES_PATH) + " 2>/dev/null || true"],
+      }).stdout ?? "";
+    sectionBaselineRecord = parseSectionBaselineRecord(recordText);
+  }
   if (!runTier1) {
     baseline = uncomparedBaseline(input.baseline, "suite skipped — baseline comparison not applicable");
+  } else if (changeSelected) {
+    const measured = suite.sections.map((s) => ({ slug: s.slug, ok: s.ok }));
+    const covered =
+      sectionBaselineRecord !== null &&
+      measured.every((m) => sectionBaselineRecord!.sections[m.slug] !== undefined);
+    if (sectionBaselineRecord === null) {
+      baseline = uncomparedBaseline(
+        input.baseline,
+        "no per-section tier-1 baseline record in live — comparison skipped (this merge writes the record from its own tier-1)",
+      );
+    } else if (!covered) {
+      const missing = measured
+        .filter((m) => sectionBaselineRecord!.sections[m.slug] === undefined)
+        .map((m) => m.slug);
+      baseline = uncomparedBaseline(
+        input.baseline,
+        "per-section tier-1 baseline record does not cover all selected sections (missing: " +
+          missing.join(", ") +
+          ") — comparison skipped",
+      );
+    } else {
+      baseline = compareSectionBaseline(
+        measured,
+        sectionBaselineRecord.sections,
+        sectionBaselineRecord.label,
+        input.expectedSectionAdditions ?? [],
+      );
+    }
   } else if (input.baseline === undefined) {
     baseline = uncomparedBaseline(undefined, "no baseline given — comparison skipped");
   } else {
@@ -2155,6 +2640,43 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
       input.baseline,
       input.expectedAdditions ?? [],
     );
+  }
+
+  // 10b. Per-section baseline record (BRA-155): after a tier-1 that
+  // passed AND a baseline comparison that is explained, write the
+  // measured per-section ok counts into live's record (merging with
+  // the existing record — sections that did not run keep their old
+  // entries). A failed tier-1 writes nothing: its counts would hide
+  // the regression. A failed comparison writes nothing either
+  // (defect 24): its growth is not laundered into the record, so a
+  // re-drive of the same change still measures the delta and still
+  // requires the declaration. A failed write is data
+  // (tier1BaselineRecordUpdated false), never a note.
+  let tier1BaselineRecordUpdated: boolean | undefined;
+  if (runTier1) {
+    tier1BaselineRecordUpdated = false;
+    if (shouldWriteSectionBaselineRecord({ allPassed: suite.allPassed, explained: baseline.explained })) {
+      const now = new Date().toISOString();
+      const updated = mergeSectionBaselineRecord(
+        sectionBaselineRecord,
+        suite.sections.map((s) => ({ slug: s.slug, ok: s.ok })),
+        input.mergeId,
+        now,
+      );
+      const writeOut = exec({
+        cmd: "/bin/sh",
+        args: [
+          "-c",
+          writeSectionBaselineRecordScript({
+            recordPath: input.liveRoot + "/" + TIER1_SECTION_BASELINES_PATH,
+            recordJson: JSON.stringify(updated, null, 2),
+          }),
+        ],
+      });
+      if (writeOut.exitCode === 0 && (writeOut.stdout ?? "").trim() === "updated") {
+        tier1BaselineRecordUpdated = true;
+      }
+    }
   }
 
   // 11. Report. The verdict is evidence, not acceptance.
@@ -2175,6 +2697,14 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
     typecheck,
     suite,
     baseline,
+    ...(changeSelected ? { tier1Areas, tier1ChangedFiles: input.tier1ChangedFiles } : {}),
+    ...(input.tier1Phase1 !== undefined ? { tier1Phase1: input.tier1Phase1 } : {}),
+    ...(tier1BaselineRecordUpdated !== undefined
+      ? { tier1BaselineRecordUpdated }
+      : {}),
+    ...(tier1RecentFailuresUpdated !== undefined
+      ? { tier1RecentFailuresUpdated }
+      : {}),
     // Shape A as amended (defect 7, M3): resumedSections is
     // max(pin, skippedViaResume) when the full tier-1 ran — see
     // resumedSectionsForReport for why the two numbers measure

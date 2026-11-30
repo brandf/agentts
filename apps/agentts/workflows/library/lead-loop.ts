@@ -53,18 +53,43 @@
 //       BACKLOG.md entry per item, idempotent on re-run); when
 //       backlogPath is absent the items are recorded unfiled
 //       with the reason named, never dropped silently.
-//    d. Claim (pure): the next job in input order whose owner
-//       is this loop's owner, whose bucket is ready, and whose
-//       kind is not waiting on a sequential sub-run (a
-//       parallel=false kind with a submitted-but-uncollected
-//       sub-run waits). Jobs for other owners are counted, not
-//       listed; owned jobs that cannot be claimed are recorded
-//       with the reason named.
-//    e. Periodic: entries whose cron is due at this
+//    d. Interrupt check (at the job boundary): after the
+//       collect, before the claim — the previous job's result
+//       is collected, the next job has not been claimed. The
+//       loop reads the interrupt queue file
+//       (`<stateDir>/interrupts/<loopId>.jsonl`, append-only,
+//       one interrupt per line; missing means none) and acts
+//       on each pending interrupt in file order. A `queued`
+//       interrupt is recorded + acked at this boundary and the
+//       loop continues to the claim. An `interrupt` interrupt
+//       finishes the current trap (the collect just ran) and
+//       stops: the loop acks it and exits with verdict
+//       "interrupted" — never mid-step, never mid-job. A
+//       `kill` interrupt is acked and the loop exits the same
+//       way, naming that the job re-queues on its lease (the
+//       scheduler's lease-expiry machinery — existing, not
+//       rebuilt here). Every interrupt names the order it
+//       countermands; the ack carries the stop point and the
+//       job's state. The count appears in the report
+//       (`interruptCount`) for the hourly report. An invalid
+//       interrupt is recorded in notes and NOT acked.
+//    e. Claim (pure): the next job in input order whose owner
+//       is this loop's owner, whose bucket is ready, whose
+//       waitsOn predecessors (when the job names any) have
+//       all been collected, and whose kind is not waiting on
+//       a sequential sub-run (a parallel=false kind with a
+//       submitted-but-uncollected sub-run waits). Jobs for
+//       other owners are counted, not listed; owned jobs that
+//       cannot be claimed are recorded with the reason named.
+//    f. Periodic: entries whose cron is due at this
 //       iteration's `now` and not yet run this loop run become
 //       synthetic jobs (kind = the workflow name) through the
-//       same dispatch + submit path.
-//    f. Dispatch: for each work item, call dispatchTasks
+//       same dispatch + submit path. An entry flagged
+//       `leadJob` is a lead job, not a sub-run: at its cron
+//       due time the loop records it as due (in the report's
+//       `leadJobsDue`) and never dispatches it — the lead
+//       does it. A lead job needs no dispatch-table entry.
+//    g. Dispatch: for each work item, call dispatchTasks
 //       IN-RUN (import + call) with one task (kind = the job's
 //       kind, fields built by the table entry's inputBuilder).
 //       Dispatch's switch is the single source of truth for
@@ -73,7 +98,7 @@
 //       the JOB loudly on a mismatch, so the two can never
 //       drift silently — the loop never invokes a workflow from
 //       the table directly.
-//    g. Submit: the loop submits each routed run through the
+//    h. Submit: the loop submits each routed run through the
 //       scheduler — one exec trap invoking the CLI (`agentts
 //       run <workflow> --adapter direct --run-id <id>
 //       --input-file <routed input> --state-dir <stateDir>
@@ -95,14 +120,14 @@
 //       progress check can find them across shifts by scanning
 //       queue.json; the true provenance rides on the loop run's
 //       own launchedBy.
-//    h. Parked: when an iteration claims nothing and nothing
+//    i. Parked: when an iteration claims nothing and nothing
 //       periodic is due, the loop runs cheap reads (ledger
 //       tail, queue depth from the progress check, /health
 //       against serverUrl when supplied) instead of
 //       idle-spinning, then sleeps `parkSeconds` (default 60)
 //       before the next iteration — only when another
 //       iteration will follow.
-//    i. Liveness: after each iteration's work, the loop writes
+//    j. Liveness: after each iteration's work, the loop writes
 //       `<stateDir>/liveness/<loopId>.json` atomically (chunked
 //       base64 write + rename + read-back), carrying the
 //       heartbeat, last-claim timestamp, last report summary,
@@ -127,8 +152,14 @@
 //    ended idle); "dry-run" means the plan is clean and nothing
 //    was written; "failed" means the run was refused
 //    (validation, cancel, or a guard failure) or every claimed
-//    job failed. Per-job failures are recorded per job + in
-//    notes; the loop never dies for one bad job.
+//    job failed; "interrupted" means the loop stopped at a job
+//    boundary on an `interrupt`- or `kill`-level interrupt
+//    (a controlled stop, not a failure — the ack carries the
+//    stop point and the job's state; an interrupted dry-run
+//    reports "interrupted" with dryRun true, so the plan shows
+//    the stop). Per-job failures are
+//    recorded per job + in notes; the loop never dies for one
+//    bad job.
 //
 // Decisions settled by the builder (brief's decisions 1–4):
 //
@@ -241,6 +272,59 @@
 //   is boot validation, not this build: the loop emits the
 //   liveness the drill reads; the Director performs the
 //   reassignment.
+//
+// Interrupt protocol (one protocol, both directions —
+// Director→lead and lead→worker; built with the PM loop,
+// the first loop built; every later loop wires it in).
+// The Director's messages go on the lead's queue — the
+// interrupt queue file `<stateDir>/interrupts/<loopId>.jsonl`
+// (append-only, one interrupt per line; a missing file means
+// no interrupts) — and the loop picks them up at job
+// boundaries (step 1d), never mid-job. The chat message is
+// the human-readable copy, not the mechanism: a message that
+// never reaches the queue is never received. Three levels:
+// `queued` (waits for a job boundary; the loop finishes the
+// current job, then handles it and continues), `interrupt`
+// (finish the current trap, then stop — the loop acks and
+// exits with verdict "interrupted", never mid-step), `kill`
+// (emergency only — the loop acks and exits; the job
+// re-queues on its lease, the scheduler's lease-expiry
+// machinery). Every interrupt names the order it
+// countermands (an interrupt without one is refused, never
+// applied silently); the ack carries the stop point and the
+// job's state. Interrupts are counted in the report
+// (`interruptCount`) — the hourly report carries the count,
+// and a high count means the planning failed, not the
+// interrupt. Acks are appended to
+// `<stateDir>/interrupts/<loopId>.acks.jsonl` (append-only).
+// The protocol lives here, once, in the shared machinery —
+// never per role, never in a focused workflow. Each loop
+// wires it in by declaring its job boundaries (where a
+// queued interrupt is picked up) and its trap boundaries
+// (where an interrupt stops); this skeleton's boundary is
+// the collect→claim seam (step 1d).
+//
+// Chain serialization (per-role thread tables): a job may
+// name `waitsOn` (job ids that must have SUCCEEDED before it
+// is claimable — a cancelled predecessor is terminal but its
+// output does not exist, so the chain stalls for the lead
+// instead of running the next step on missing input; a
+// failed predecessor is never collected, so it stalls the
+// same way). A chain step consumes the previous step's
+// output through launcher-supplied file paths (triage writes
+// the ranked queue; mapping reads it; the feed reads the
+// graph) — the loop serializes the ORDER, not the data. A
+// job whose waitsOn is not fully succeeded is skipped with
+// the reason named. A `waitsOn` naming a job outside the
+// list is a validation error (a broken table, not a runtime
+// surprise).
+//
+// Lead jobs (periodic entries flagged `leadJob`): a thread
+// the lead does itself (the hourly self-review — no worker).
+// At its cron due time the loop records it as due (in the
+// report's `leadJobsDue`) and never dispatches it; the lead
+// does it. A lead job needs no dispatch-table entry, and a
+// due lead job never becomes a synthetic job.
 
 import { exec, sleep } from "../../src/agentts";
 import dispatchTasks, {
@@ -280,6 +364,12 @@ export interface LoopJob {
   /** Readiness bucket, as triaged. Only "ready" jobs claim. */
   bucket: "ready" | "gated" | "blocked" | "parked";
   fields: Record<string, JsonValue>;
+  /** Chain serialization (per-role thread tables): job ids
+   * that must be collected before this job is claimable. A
+   * chain step consumes the previous step's output through
+   * launcher-supplied file paths — the loop serializes the
+   * ORDER, not the data. Absent means no predecessor. */
+  waitsOn?: string[];
 }
 
 /** One dispatch-table entry: the lead's declared expectation
@@ -299,11 +389,61 @@ export interface DispatchTableEntry {
 }
 
 /** One periodic entry: a workflow (kind, bare name) run on
- * cron, with optional fields for its job. */
+ * cron, with optional fields for its job. `leadJob` marks a
+ * lead job, not a sub-run (the hourly self-review): at its
+ * cron due time the loop records it as due and never
+ * dispatches it — the lead does it. A lead job needs no
+ * dispatch-table entry. */
 export interface PeriodicEntry {
   workflow: string;
   cron: string;
   fields?: Record<string, JsonValue>;
+  leadJob?: boolean;
+}
+
+/** One interrupt (the interrupt protocol, one protocol both
+ * directions). `countermandsOrder` is required and non-empty:
+ * every interrupt names the order it countermands (orders
+ * stand until countermanded by name). `level` is the
+ * handling: `queued` waits for a job boundary, `interrupt`
+ * finishes the current trap then stops, `kill` is emergency
+ * only (the job re-queues on its lease). `targetLoopId` /
+ * `targetRunId` / `targetJobId` name what the interrupt is
+ * aimed at, when it is aimed at one thing. */
+export interface Interrupt {
+  interruptId: string;
+  level: "queued" | "interrupt" | "kill";
+  countermandsOrder: string;
+  message: string;
+  from: string;
+  targetLoopId?: string;
+  targetRunId?: string;
+  targetJobId?: string;
+  createdAt: string;
+}
+
+/** One interrupt ack: the interrupted side's record of where
+ * it stopped and the job's state, so the run can resume or
+ * be re-driven from a known point. `stopPoint` names the
+ * boundary (e.g. "job-boundary:iteration 3" or
+ * "trap-boundary:collect"); `jobState` names the job's state
+ * at the ack (e.g. "idle" or "job pm-210 (triage)
+ * submitted"). */
+export interface InterruptAck {
+  interruptId: string;
+  level: "queued" | "interrupt" | "kill";
+  countermandsOrder: string;
+  stopPoint: string;
+  jobState: string;
+  ackedAt: string;
+}
+
+/** One received interrupt with its ack (null while unacked —
+ * an interrupt that fails validation is recorded unacked in
+ * the report's notes, never silently applied). */
+export interface InterruptRecord {
+  interrupt: Interrupt;
+  ack: InterruptAck | null;
 }
 
 /** Per-project config (mechanics §3 — the same shape for every
@@ -517,7 +657,12 @@ export interface LeadLoopReport {
   /** "completed" means the loop ran its iterations and exited
    * cleanly; "dry-run" means the plan is clean and nothing was
    * written; "failed" means the run was refused or every
-   * claimed job failed. None of these is acceptance. */
+   * claimed job failed; "interrupted" means the loop stopped
+   * at a job boundary on an `interrupt`- or `kill`-level
+   * interrupt (a controlled stop, not a failure — an
+   * interrupted dry-run reports "interrupted" with dryRun
+   * true, so the plan shows the stop). None of
+   * these is acceptance. */
   verdict: string;
   dryRun: boolean;
   owner: string;
@@ -546,6 +691,18 @@ export interface LeadLoopReport {
   pendingDecides: PendingDecide[];
   /** Periodic workflows run this loop run. */
   periodicRunsDone: string[];
+  /** Periodic lead jobs that fired this loop run (the
+   * workflow names, e.g. "self-review") — recorded as due,
+   * never dispatched; the lead does them. */
+  leadJobsDue: string[];
+  /** Interrupts received this loop run, each with its ack
+   * (null while unacked — an interrupt that fails validation
+   * is recorded unacked, never silently applied). */
+  interrupts: InterruptRecord[];
+  /** Interrupts received this loop run (the count the hourly
+   * report carries — a high count means the planning failed,
+   * not the interrupt). */
+  interruptCount: number;
   /** Latest parked-steps summary (null when no parked
    * iteration ran). */
   parked: ParkedSummary | null;
@@ -561,7 +718,7 @@ export interface LeadLoopReport {
 }
 
 export const LEAD_LOOP_KNOWN_LIMIT =
-  "v0 limit: the loop claims from the launcher-supplied job list - it does not read the shared queue for claimable jobs (the shared run queue is where its submissions land and where its progress check reads); a sub-run result over 48KB is recorded as truncated with a pointer rather than collected; file-first files to BACKLOG.md in the complete form while the Linear limit holds (the Linear filing path is a follow-up for when the limit lifts); a filing entry over 100KB is recorded unfiled rather than written; the loop's parallel flag is carried through and enforced for sequential gating, and the loop's own iteration is always in input order; the liveness file grows with every submitted sub-run (one record each) - a loop that submits hundreds of sub-runs without rotation will fail loudly at the seeding read, and rotation is a follow-up; periodic entries run once per loop run when due (a due periodic whose synthetic job was already collected is skipped, a pending one re-submits idempotently); the dead-owner drill's Director-side half (reassignment via liveness + lease expiry) is boot validation, not this build.";
+  "v0 limit: the loop claims from the launcher-supplied job list - it does not read the shared queue for claimable jobs (the shared run queue is where its submissions land and where its progress check reads); a sub-run result over 48KB is recorded as truncated with a pointer rather than collected; file-first files to BACKLOG.md in the complete form while the Linear limit holds (the Linear filing path is a follow-up for when the limit lifts); a filing entry over 100KB is recorded unfiled rather than written; the loop's parallel flag is carried through and enforced for sequential gating, and the loop's own iteration is always in input order; the liveness file grows with every submitted sub-run (one record each) - a loop that submits hundreds of sub-runs without rotation will fail loudly at the seeding read, and rotation is a follow-up; periodic entries run once per loop run when due (a due periodic whose synthetic job was already collected is skipped, a pending one re-submits idempotently); the dead-owner drill's Director-side half (reassignment via liveness + lease expiry) is boot validation, not this build; a chain step whose sub-run FAILS (not cancelled) is never collected, so its waitsOn successor waits until the lead re-issues the chain - the loop records the failure, it does not re-drive the step; an interrupt is only seen at a job boundary (the loop never polls mid-trap), so a kill landing mid-trap finishes that trap first; the interrupt queue file is append-only and a malformed line fails the loop loudly rather than being skipped.";
 
 /** Validate the loop input (pure). Returns the error strings;
  * empty means valid. The workflow refuses the run with these
@@ -628,6 +785,21 @@ export function validateLeadLoopInput(input: LeadLoopInput): string[] {
       if (!job.fields || typeof job.fields !== "object" || Array.isArray(job.fields)) {
         errors.push("lead-loop: job " + job.jobId + " needs a fields object");
       }
+      if (job.waitsOn !== undefined) {
+        if (!Array.isArray(job.waitsOn) || job.waitsOn.some((w) => typeof w !== "string" || w === "")) {
+          errors.push("lead-loop: job " + job.jobId + " has a non-string waitsOn entry");
+        }
+      }
+    }
+    // A waitsOn must name a job in the list — a dangling
+    // waitsOn is a broken table, not a runtime surprise.
+    for (const job of run.jobs) {
+      if (!job || typeof job !== "object" || !Array.isArray(job.waitsOn)) continue;
+      for (const w of job.waitsOn as unknown[]) {
+        if (typeof w === "string" && w !== "" && !seen.has(w)) {
+          errors.push("lead-loop: job " + job.jobId + " waitsOn " + w + ", which is not a job in the list");
+        }
+      }
     }
   }
   if (!run.dispatchTable || typeof run.dispatchTable !== "object" || Array.isArray(run.dispatchTable)) {
@@ -666,6 +838,18 @@ export function validateLeadLoopInput(input: LeadLoopInput): string[] {
         }
         if (p.fields !== undefined && (typeof p.fields !== "object" || Array.isArray(p.fields))) {
           errors.push("lead-loop: periodic entry for workflow " + String(p.workflow) + " has non-object fields");
+        }
+        if (p.leadJob !== undefined && typeof p.leadJob !== "boolean") {
+          errors.push("lead-loop: periodic entry for workflow " + String(p.workflow) + " has a non-boolean leadJob");
+        }
+        if (typeof p.workflow === "string" && p.workflow !== "" && run.dispatchTable && typeof run.dispatchTable === "object" && !Array.isArray(run.dispatchTable)) {
+          if (p.leadJob === true) {
+            if (run.dispatchTable[p.workflow] !== undefined) {
+              errors.push("lead-loop: periodic lead job " + p.workflow + " has a dispatch-table entry — a lead job needs none");
+            }
+          } else if (run.dispatchTable[p.workflow] === undefined) {
+            errors.push("lead-loop: periodic entry " + p.workflow + " has no dispatch-table entry");
+          }
         }
       }
     }
@@ -727,22 +911,29 @@ export function buildTaskFields(
 
 /** Claim the next job (pure). In input order: the first job
  * whose owner is this loop's owner, whose bucket is ready,
- * that has not been claimed yet, whose result has not already
- * been collected in a prior loop run (a re-issued jobs list
- * never re-claims a collected job — the idempotent re-run
- * rule), and whose kind is not waiting on a sequential
- * sub-run (a parallel=false kind with a submitted-but-
- * uncollected sub-run waits). Returns the claimed job (or
- * null) plus the owned jobs that could not be claimed this
- * iteration, each with its reason, and the count of jobs for
- * other owners (counted, not listed). Pure — unit-tested
- * directly. */
+ * whose waitsOn predecessors (when the job names any) have
+ * all SUCCEEDED, that has not been claimed yet, whose
+ * result has not already been collected in a prior loop run
+ * (a re-issued jobs list never re-claims a collected job —
+ * the idempotent re-run rule), and whose kind is not waiting
+ * on a sequential sub-run (a parallel=false kind with a
+ * submitted-but-uncollected sub-run waits). A waitsOn
+ * predecessor must have SUCCEEDED, not merely terminated:
+ * a cancelled predecessor is terminal but its output does
+ * not exist, so the chain stalls for the lead instead of
+ * running the next step on missing input (the lead re-issues
+ * the dead thread or files it — the loop records, the lead
+ * acts). Returns the claimed job (or null) plus the owned
+ * jobs that could not be claimed this iteration, each with
+ * its reason, and the count of jobs for other owners
+ * (counted, not listed). Pure — unit-tested directly. */
 export function claimJob(
   jobs: LoopJob[],
   owner: string,
   claimedIds: Set<string>,
   waitingKinds: Set<string>,
   collectedJobIds: Set<string>,
+  succeededJobIds: Set<string>,
 ): { claimed: LoopJob | null; skipped: SkippedJob[]; otherOwnerCount: number } {
   const skipped: SkippedJob[] = [];
   let otherOwnerCount = 0;
@@ -760,6 +951,23 @@ export function claimJob(
     if (job.bucket !== "ready") {
       skipped.push({ jobId: job.jobId, kind: job.kind, reason: job.bucket + " — not claimed as ready" });
       continue;
+    }
+    if (job.waitsOn !== undefined && job.waitsOn.length > 0) {
+      const pending = job.waitsOn.filter((id) => !succeededJobIds.has(id));
+      if (pending.length > 0) {
+        // Name each pending predecessor's state: collected but
+        // refused (its output does not exist — the lead
+        // re-issues it) vs not collected at all.
+        const detail = pending
+          .map((id) => (collectedJobIds.has(id) ? id + " (collected, refused)" : id + " (not collected)"))
+          .join(", ");
+        skipped.push({
+          jobId: job.jobId,
+          kind: job.kind,
+          reason: "waiting-on " + detail + " — predecessor(s) not succeeded",
+        });
+        continue;
+      }
     }
     if (waitingKinds.has(job.kind)) {
       skipped.push({ jobId: job.jobId, kind: job.kind, reason: "waiting-sequential — a sub-run for kind " + job.kind + " is still pending" });
@@ -1553,17 +1761,262 @@ export function buildDispatchInput(args: {
   };
 }
 
+/** The interrupt queue file for a loop (append-only JSONL,
+ * one interrupt per line; a missing file means no
+ * interrupts). The Director's messages go on the lead's
+ * queue — this file is the queue. Pure. */
+export function interruptQueuePath(stateDir: string, loopId: string): string {
+  return stateDir + "/interrupts/" + loopId + ".jsonl";
+}
+
+/** The interrupt ack file for a loop (append-only JSONL, one
+ * ack per line). Pure. */
+export function interruptAckPath(stateDir: string, loopId: string): string {
+  return stateDir + "/interrupts/" + loopId + ".acks.jsonl";
+}
+
+/** Validate an interrupt (pure). Returns the error strings;
+ * empty means valid. Every interrupt names the order it
+ * countermands — a missing or empty countermandsOrder is an
+ * error, never silently accepted. */
+export function validateInterrupt(interrupt: unknown): string[] {
+  const errors: string[] = [];
+  if (!interrupt || typeof interrupt !== "object" || Array.isArray(interrupt)) {
+    return ["interrupt: not an object"];
+  }
+  const o = interrupt as Record<string, unknown>;
+  if (typeof o.interruptId !== "string" || o.interruptId === "") {
+    errors.push("interrupt: needs a non-empty interruptId string");
+  }
+  if (o.level !== "queued" && o.level !== "interrupt" && o.level !== "kill") {
+    errors.push("interrupt: level must be queued, interrupt, or kill");
+  }
+  if (typeof o.countermandsOrder !== "string" || o.countermandsOrder === "") {
+    errors.push("interrupt: every interrupt names the order it countermands — countermandsOrder must be a non-empty string");
+  }
+  if (typeof o.message !== "string" || o.message === "") {
+    errors.push("interrupt: needs a non-empty message string");
+  }
+  if (typeof o.from !== "string" || o.from === "") {
+    errors.push("interrupt: needs a non-empty from string");
+  }
+  if (typeof o.createdAt !== "string" || o.createdAt === "") {
+    errors.push("interrupt: needs a non-empty createdAt string");
+  }
+  for (const f of ["targetLoopId", "targetRunId", "targetJobId"] as const) {
+    if (o[f] !== undefined && (typeof o[f] !== "string" || o[f] === "")) {
+      errors.push("interrupt: " + f + " must be a non-empty string when present");
+    }
+  }
+  return errors;
+}
+
+/** Validate an interrupt ack (pure). Returns the error
+ * strings; empty means valid. */
+export function validateInterruptAck(ack: unknown): string[] {
+  const errors: string[] = [];
+  if (!ack || typeof ack !== "object" || Array.isArray(ack)) {
+    return ["interrupt-ack: not an object"];
+  }
+  const o = ack as Record<string, unknown>;
+  if (typeof o.interruptId !== "string" || o.interruptId === "") {
+    errors.push("interrupt-ack: needs a non-empty interruptId string");
+  }
+  if (o.level !== "queued" && o.level !== "interrupt" && o.level !== "kill") {
+    errors.push("interrupt-ack: level must be queued, interrupt, or kill");
+  }
+  if (typeof o.countermandsOrder !== "string" || o.countermandsOrder === "") {
+    errors.push("interrupt-ack: needs a non-empty countermandsOrder string");
+  }
+  if (typeof o.stopPoint !== "string" || o.stopPoint === "") {
+    errors.push("interrupt-ack: needs a non-empty stopPoint string");
+  }
+  if (typeof o.jobState !== "string" || o.jobState === "") {
+    errors.push("interrupt-ack: needs a non-empty jobState string");
+  }
+  if (typeof o.ackedAt !== "string" || o.ackedAt === "") {
+    errors.push("interrupt-ack: needs a non-empty ackedAt string");
+  }
+  return errors;
+}
+
+/** The interrupt-queue read script: prints the queue file's
+ * lines, or NO-INTERRUPTS when the file is missing (a
+ * missing file means no interrupts, not an error). Pure —
+ * the script's shape is unit-tested. */
+export function interruptQueueReadScript(stateDir: string, loopId: string): string {
+  return (
+    "if [ -f " +
+    shellQuote(interruptQueuePath(stateDir, loopId)) +
+    " ]; then cat " +
+    shellQuote(interruptQueuePath(stateDir, loopId)) +
+    "; else echo 'NO-INTERRUPTS'; fi"
+  );
+}
+
+/** Parse the interrupt-queue read output into interrupts.
+ * Pure — throws on a malformed line (a line that is not
+ * valid JSON, or not an object: a corrupt queue fails loudly
+ * rather than being skipped). A line that parses but fails
+ * validateInterrupt is NOT thrown here — it is returned, and
+ * processInterrupts records it unacked (an invalid interrupt
+ * is a protocol refusal, not file corruption). The returned
+ * objects may therefore fail validateInterrupt; the caller
+ * validates them through processInterrupts. */
+export function parseInterrupts(text: string): Interrupt[] {
+  const out: Interrupt[] = [];
+  for (const line of text.split("\n")) {
+    const t = line.trim();
+    if (t === "" || t === "NO-INTERRUPTS") continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(t);
+    } catch (e) {
+      throw new Error("interrupt queue line is not valid JSON: " + JSON.stringify(t.slice(0, 200)));
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("interrupt queue line is not an object: " + JSON.stringify(t.slice(0, 200)));
+    }
+    out.push(parsed as Interrupt);
+  }
+  return out;
+}
+
+/** The interrupt-ack read script: prints the ack file's
+ * lines, or NO-ACKS when the file is missing. Pure. */
+export function interruptAckReadScript(stateDir: string, loopId: string): string {
+  return (
+    "if [ -f " +
+    shellQuote(interruptAckPath(stateDir, loopId)) +
+    " ]; then cat " +
+    shellQuote(interruptAckPath(stateDir, loopId)) +
+    "; else echo 'NO-ACKS'; fi"
+  );
+}
+
+/** Parse the ack-file read output into acks. Pure — throws
+ * on a malformed line. */
+export function parseInterruptAcks(text: string): InterruptAck[] {
+  const out: InterruptAck[] = [];
+  for (const line of text.split("\n")) {
+    const t = line.trim();
+    if (t === "" || t === "NO-ACKS") continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(t);
+    } catch (e) {
+      throw new Error("interrupt ack line is not valid JSON: " + JSON.stringify(t.slice(0, 200)));
+    }
+    const errors = validateInterruptAck(parsed);
+    if (errors.length > 0) {
+      throw new Error("interrupt ack line fails validation: " + errors.join("; "));
+    }
+    out.push(parsed as InterruptAck);
+  }
+  return out;
+}
+
+/** The ack-append script: appends one ack line to the ack
+ * file (creating the interrupts dir first). Pure — the
+ * script's shape is unit-tested. */
+export function interruptAckAppendScript(stateDir: string, loopId: string, ackJson: string): string {
+  return (
+    "mkdir -p " +
+    shellQuote(stateDir + "/interrupts") +
+    " && printf '%s\\n' " +
+    shellQuote(ackJson) +
+    " >> " +
+    shellQuote(interruptAckPath(stateDir, loopId)) +
+    " && echo ACKED"
+  );
+}
+
+/** Process pending interrupts at a job boundary (pure). The
+ * loop calls this after the collect, before the claim. In
+ * file order: a `queued` interrupt is acked at the boundary
+ * and the loop continues; an `interrupt` interrupt is acked
+ * and the loop stops (action "stop", stopLevel
+ * "interrupt"); a `kill` interrupt is acked and the loop
+ * stops (stopLevel "kill"). An interrupt that fails
+ * validation is recorded unacked (in `invalid`, with its
+ * errors) and never applied — the loop continues past it.
+ * Processing stops at the first stop-level interrupt; later
+ * interrupts stay pending for the next loop run. The ack's
+ * stopPoint names the boundary; jobState is the caller's
+ * description of the job in flight ("idle" when none). */
+export function processInterrupts(args: {
+  interrupts: Interrupt[];
+  iteration: number;
+  jobState: string;
+  now: string;
+}): {
+  action: "continue" | "stop";
+  stopLevel: "interrupt" | "kill" | null;
+  records: InterruptRecord[];
+  invalid: string[];
+} {
+  const records: InterruptRecord[] = [];
+  const invalid: string[] = [];
+  let action: "continue" | "stop" = "continue";
+  let stopLevel: "interrupt" | "kill" | null = null;
+  for (const interrupt of args.interrupts) {
+    const errors = validateInterrupt(interrupt);
+    if (errors.length > 0) {
+      invalid.push("interrupt " + String((interrupt as unknown as Record<string, unknown>).interruptId ?? "?") + " refused: " + errors.join("; "));
+      records.push({ interrupt, ack: null });
+      continue;
+    }
+    if (interrupt.level === "queued") {
+      records.push({
+        interrupt,
+        ack: {
+          interruptId: interrupt.interruptId,
+          level: "queued",
+          countermandsOrder: interrupt.countermandsOrder,
+          stopPoint: "job-boundary:iteration " + args.iteration,
+          jobState: args.jobState,
+          ackedAt: args.now,
+        },
+      });
+      continue;
+    }
+    const stopPoint =
+      interrupt.level === "interrupt"
+        ? "trap-boundary:iteration " + args.iteration
+        : "kill:iteration " + args.iteration;
+    records.push({
+      interrupt,
+      ack: {
+        interruptId: interrupt.interruptId,
+        level: interrupt.level,
+        countermandsOrder: interrupt.countermandsOrder,
+        stopPoint,
+        jobState: args.jobState,
+        ackedAt: args.now,
+      },
+    });
+    action = "stop";
+    stopLevel = interrupt.level;
+    break;
+  }
+  return { action, stopLevel, records, invalid };
+}
+
 /** Assemble the loop report and its verdict from the step
  * results. Pure — unit-tested directly. The verdict is
  * "completed" when the loop ran its iterations and exited
  * cleanly; "dry-run" when the plan is clean and nothing was
  * written; "failed" when the run was refused (validation,
- * cancel, guard) or every claimed job failed. Per-job
+ * cancel, guard) or every claimed job failed;
+ * "interrupted" when the loop stopped at a job boundary on
+ * an `interrupt`- or `kill`-level interrupt (an interrupted
+ * dry-run reports "interrupted" with dryRun true, so the plan
+ * shows the stop). Per-job
  * failures are recorded per job + in notes. */
 export function buildLeadLoopReport(args: {
   loopId: string;
   role: string;
-  verdict: "completed" | "failed" | "dry-run";
+  verdict: "completed" | "failed" | "dry-run" | "interrupted";
   dryRun: boolean;
   owner: string;
   launchedBy?: string;
@@ -1577,6 +2030,9 @@ export function buildLeadLoopReport(args: {
   skipped: SkippedJob[];
   pendingDecides: PendingDecide[];
   periodicRunsDone: string[];
+  leadJobsDue: string[];
+  interrupts: InterruptRecord[];
+  interruptCount: number;
   parked: ParkedSummary | null;
   livenessPath: string;
   queueDepth: number;
@@ -1593,6 +2049,15 @@ export function buildLeadLoopReport(args: {
   }
   for (const p of args.pendingDecides) {
     notes.push("pending decide on " + p.runId + " (job " + p.jobId + ", trap " + p.trapId + ") — decide is owner-only, the loop never answers it");
+  }
+  for (const r of args.interrupts) {
+    if (r.ack === null) {
+      notes.push("interrupt " + r.interrupt.interruptId + " failed validation — recorded unacked, never applied");
+    } else if (r.ack.level === "kill") {
+      notes.push("kill interrupt " + r.interrupt.interruptId + " (" + r.interrupt.countermandsOrder + ") — the loop stopped at " + r.ack.stopPoint + "; the job re-queues on its lease");
+    } else if (r.ack.level === "interrupt") {
+      notes.push("interrupt " + r.interrupt.interruptId + " (" + r.interrupt.countermandsOrder + ") — the loop stopped at " + r.ack.stopPoint);
+    }
   }
   return {
     loopId: args.loopId,
@@ -1611,6 +2076,9 @@ export function buildLeadLoopReport(args: {
     skipped: args.skipped,
     pendingDecides: args.pendingDecides,
     periodicRunsDone: args.periodicRunsDone,
+    leadJobsDue: args.leadJobsDue,
+    interrupts: args.interrupts,
+    interruptCount: args.interruptCount,
     parked: args.parked,
     livenessPath: args.livenessPath,
     queueDepth: args.queueDepth,
@@ -1659,6 +2127,19 @@ export default function leadLoop(input: LeadLoopInput): LeadLoopReport {
   const skippedByJobId = new Map<string, SkippedJob>();
   const pendingDecides: PendingDecide[] = [];
   const periodicDone = new Set<string>();
+  // Periodic lead jobs that fired this run (workflow names).
+  const leadJobsDueSet = new Set<string>();
+  // Interrupts received this run, each with its ack.
+  const interruptRecords: InterruptRecord[] = [];
+  // Interrupt ids already processed this run (an invalid
+  // interrupt is never acked, so without this it would be
+  // re-recorded on every iteration).
+  const processedInterruptIds = new Set<string>();
+  // Invalid interrupts, recorded in notes (never applied).
+  const interruptNotes: string[] = [];
+  // Set when an interrupt- or kill-level interrupt stops the
+  // loop at a job boundary.
+  let interrupted: { level: "interrupt" | "kill"; stopPoint: string } | null = null;
   let parked: ParkedSummary | null = null;
   let parkedIterations = 0;
   let queueDepth = 0;
@@ -1689,10 +2170,13 @@ export default function leadLoop(input: LeadLoopInput): LeadLoopReport {
       skipped: [...skippedByJobId.values()],
       pendingDecides,
       periodicRunsDone: [...periodicDone],
+      leadJobsDue: [...leadJobsDueSet],
+      interrupts: interruptRecords,
+      interruptCount: interruptRecords.length,
       parked,
       livenessPath: "",
       queueDepth,
-      extraNotes: [...notes, ...unfiledNotes],
+      extraNotes: [...notes, ...unfiledNotes, ...interruptNotes],
     });
 
   // Step 0: mkdir the work dir (exec trap), then validate. A
@@ -1890,11 +2374,31 @@ export default function leadLoop(input: LeadLoopInput): LeadLoopReport {
     }
     return ids;
   };
+  // Jobs whose sub-run SUCCEEDED (status done in the latest
+  // progress facts) and was collected. A waitsOn predecessor
+  // must have succeeded — a cancelled predecessor is terminal
+  // but its output does not exist, so the chain stalls for
+  // the lead instead of running the next step on missing
+  // input. A sub-run collected in a prior shift whose queue
+  // entry is gone from the facts has an unknown status — it
+  // counts as not succeeded (the chain stalls; the lead
+  // investigates). Built per iteration from that iteration's
+  // facts (the claim step is the only caller).
+  const succeededJobIds = (facts: ProgressFacts & { collectedRunIds: string[] }): Set<string> => {
+    const ids = new Set<string>();
+    for (const s of submittedByRunId.values()) {
+      if (!collectedRunIds.has(s.runId)) continue;
+      const fact = facts.subRuns.find((f) => f.runId === s.runId);
+      if (fact !== undefined && fact.status === "done") ids.add(s.jobId);
+    }
+    return ids;
+  };
 
   // The main loop: cancel check → progress check → collect →
-  // claim → periodic → dispatch + submit → liveness, until
-  // maxIterations or cancel. A dry-run plans (claim +
-  // dispatch with dryRun propagated) and writes nothing.
+  // interrupt check → claim → periodic → dispatch + submit →
+  // liveness, until maxIterations or cancel. A dry-run plans
+  // (claim + dispatch with dryRun propagated) and writes
+  // nothing.
   while (maxIterations === undefined || iterations < maxIterations) {
     // 1a. Cancel check before advancing (when runId present).
     if (typeof run.runId === "string" && run.runId !== "") {
@@ -2120,20 +2624,109 @@ export default function leadLoop(input: LeadLoopInput): LeadLoopReport {
       }
     }
 
-    // 1e. Claim (pure).
-    const claim = claimJob(run.jobs, input.owner, claimedIds, waitingKinds(), collectedJobIds());
+    // 1e. Interrupt check (at the job boundary): after the
+    // collect, before the claim — the previous job's result
+    // is collected, the next job has not been claimed. A
+    // `queued` interrupt is recorded + acked and the loop
+    // continues; an `interrupt` or `kill` interrupt is acked
+    // and the loop stops (verdict "interrupted") after
+    // writing liveness, so the cross-shift state is
+    // consistent. A dry-run reads + processes the interrupts
+    // (the plan shows the stop) but appends no ack lines.
+    {
+      const read = exec({ cmd: "/bin/sh", args: ["-c", interruptQueueReadScript(stateDir, run.loopId)] });
+      if (read.exitCode !== 0) {
+        throw new Error("lead-loop: interrupt queue read failed (rc " + read.exitCode + ")");
+      }
+      let pending: Interrupt[];
+      try {
+        pending = parseInterrupts(read.stdout);
+      } catch (e) {
+        throw new Error("lead-loop: interrupt queue is malformed: " + (e as Error).message);
+      }
+      // Acks already written (the ack file is the record):
+      // only unacked interrupts are pending.
+      const ackedIds = new Set<string>();
+      const ackRead = exec({ cmd: "/bin/sh", args: ["-c", interruptAckReadScript(stateDir, run.loopId)] });
+      if (ackRead.exitCode !== 0) {
+        throw new Error("lead-loop: interrupt ack read failed (rc " + ackRead.exitCode + ")");
+      }
+      let writtenAcks: InterruptAck[];
+      try {
+        writtenAcks = parseInterruptAcks(ackRead.stdout);
+      } catch (e) {
+        throw new Error("lead-loop: interrupt ack file is malformed: " + (e as Error).message);
+      }
+      for (const a of writtenAcks) ackedIds.add(a.interruptId);
+      const unacked = pending.filter((i) => !ackedIds.has(i.interruptId) && !processedInterruptIds.has(i.interruptId));
+      if (unacked.length > 0) {
+        // The job's state at the ack: the last claimed job
+        // with its outcome, or "idle" when none is in flight.
+        let jobState = "idle";
+        if (lastClaimJobId !== null) {
+          const o = jobOutcomes.get(lastClaimJobId);
+          jobState =
+            o !== undefined
+              ? "job " + o.jobId + " (" + o.kind + ") " + o.outcome
+              : "job " + lastClaimJobId + " (unknown) claimed";
+        }
+        const processed = processInterrupts({
+          interrupts: unacked,
+          iteration: iterations + 1,
+          jobState,
+          now,
+        });
+        for (const rec of processed.records) {
+          interruptRecords.push(rec);
+          processedInterruptIds.add(rec.interrupt.interruptId);
+          if (rec.ack !== null && !dryRun) {
+            const app = exec({
+              cmd: "/bin/sh",
+              args: ["-c", interruptAckAppendScript(stateDir, run.loopId, JSON.stringify(rec.ack))],
+            });
+            if (app.exitCode !== 0 || (app.stdout ?? "").trim() !== "ACKED") {
+              throw new Error("lead-loop: interrupt ack append failed for " + rec.ack.interruptId);
+            }
+          }
+        }
+        for (const inv of processed.invalid) interruptNotes.push(inv);
+        if (processed.action === "stop" && processed.stopLevel !== null) {
+          const last = processed.records[processed.records.length - 1];
+          interrupted = {
+            level: processed.stopLevel,
+            stopPoint: last !== undefined && last.ack !== null ? last.ack.stopPoint : "job-boundary:iteration " + (iterations + 1),
+          };
+          // Write liveness before exiting, so the collected
+          // results from this iteration survive the stop and
+          // the next loop run resumes from them.
+          writeLiveness(now);
+          break;
+        }
+      }
+    }
+
+    // 1f. Claim (pure).
+    const claim = claimJob(run.jobs, input.owner, claimedIds, waitingKinds(), collectedJobIds(), succeededJobIds(facts));
     otherOwnerCount += claim.otherOwnerCount;
     for (const s of claim.skipped) {
       if (!skippedByJobId.has(s.jobId)) skippedByJobId.set(s.jobId, s);
     }
 
-    // 1f. Periodic due this iteration (pure, using now).
+    // 1g. Periodic due this iteration (pure, using now).
     const duePeriodic: Array<{ job: LoopJob; tableEntry: DispatchTableEntry }> = [];
     const alreadyCollected = collectedJobIds();
     for (const p of run.periodic ?? []) {
       if (periodicDone.has(p.workflow)) continue;
+      if (leadJobsDueSet.has(p.workflow)) continue;
       if (alreadyCollected.has("periodic-" + p.workflow)) continue;
       if (!isCronDue(p.cron, now)) continue;
+      if (p.leadJob === true) {
+        // A lead job fires from the loop; the lead does it.
+        // It is recorded as due (once per loop run) and never
+        // dispatched — it needs no dispatch-table entry.
+        leadJobsDueSet.add(p.workflow);
+        continue;
+      }
       const entry = run.dispatchTable[p.workflow];
       if (entry === undefined) {
         skippedByJobId.set("periodic-" + p.workflow, {
@@ -2153,7 +2746,7 @@ export default function leadLoop(input: LeadLoopInput): LeadLoopReport {
       duePeriodic.push({ job, tableEntry: entry });
     }
 
-    // 1g. Parked iteration: nothing claimed, nothing periodic
+    // 1h. Parked iteration: nothing claimed, nothing periodic
     // due. Cheap reads + liveness + sleep when another
     // iteration will follow.
     if (claim.claimed === null && duePeriodic.length === 0) {
@@ -2182,7 +2775,7 @@ export default function leadLoop(input: LeadLoopInput): LeadLoopReport {
       continue;
     }
 
-    // 1h. Dispatch + submit each work item (claimed job first,
+    // 1i. Dispatch + submit each work item (claimed job first,
     // then due periodic as synthetic jobs).
     const workItems: Array<{ job: LoopJob; tableEntry: DispatchTableEntry }> = [];
     if (claim.claimed !== null) {
@@ -2336,7 +2929,7 @@ export default function leadLoop(input: LeadLoopInput): LeadLoopReport {
       if (job.jobId.startsWith("periodic-")) periodicDone.add(job.kind);
     }
 
-    // 1i. Liveness after this iteration's work.
+    // 1j. Liveness after this iteration's work.
     writeLiveness(now);
     iterations++;
   }
@@ -2356,14 +2949,25 @@ export default function leadLoop(input: LeadLoopInput): LeadLoopReport {
   }
   const claimedCount = [...jobOutcomes.values()].filter((o) => o.outcome !== "skipped").length;
   const failedCount = [...jobOutcomes.values()].filter((o) => o.outcome === "refused").length;
-  let verdict: "completed" | "failed" | "dry-run" = "completed";
-  if (dryRun) verdict = "dry-run";
+  let verdict: "completed" | "failed" | "dry-run" | "interrupted" = "completed";
+  if (interrupted !== null) verdict = "interrupted";
+  else if (dryRun) verdict = "dry-run";
   else if (claimedCount > 0 && failedCount === claimedCount) verdict = "failed";
   const extraNotes: string[] = [];
   if (otherOwnerCount > 0) {
     extraNotes.push(otherOwnerCount + " job(s) in the input belonged to other owners — counted, not claimed");
   }
+  if (interrupted !== null) {
+    extraNotes.push(
+      "loop stopped on a " +
+        interrupted.level +
+        "-level interrupt at " +
+        interrupted.stopPoint +
+        (interrupted.level === "kill" ? " — the job re-queues on its lease" : ""),
+    );
+  }
   extraNotes.push(...unfiledNotes);
+  extraNotes.push(...interruptNotes);
   return buildLeadLoopReport({
     loopId: run.loopId,
     role: run.role,
@@ -2381,6 +2985,9 @@ export default function leadLoop(input: LeadLoopInput): LeadLoopReport {
     skipped: [...skippedByJobId.values()],
     pendingDecides,
     periodicRunsDone: [...periodicDone],
+    leadJobsDue: [...leadJobsDueSet],
+    interrupts: interruptRecords,
+    interruptCount: interruptRecords.length,
     parked,
     livenessPath: dryRun ? "" : livenessPath,
     queueDepth,
