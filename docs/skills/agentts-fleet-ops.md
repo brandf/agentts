@@ -20,6 +20,39 @@ way a modern CPU runs work: out-of-order, superscalar, multi-core, with
 speculative branch prediction — and a fleet coordinator keeping the pipeline
 fed. One skill, every session.
 
+## Objectives — what the fleet is for
+
+The fleet exists to ship the release, not to run the process. The
+objectives are the bar the fleet is judged against — not the report
+cadence, not the origination count, not the process. The formal
+objectives for this fleet (weights, measurable done-conditions,
+deadlines, current progress) live in the project's objectives file
+(this fleet: `~/workspace/goals/agentts-r2-milestone/OBJECTIVES.md`).
+The weights sum to 100; the Exec sets the weights, the Director sets
+the measurable results and the deadlines from the backlog, and the
+Exec can move any of them. This fleet, Dec 5, 2026: ship r2 60%,
+pace 15%, reliability 10%, correctness 10%, loop workflows 5%.
+
+Two rules follow from the objectives, and they bind every report and
+every judgment:
+
+- **Every report carries per-objective progress.** Each lead report and
+  each Director report to the Exec carries an Objectives section: for
+  each objective the lead touched, the progress made this window (the
+  percentage-point move toward the done-condition) and the cumulative
+  percentage toward complete. A report that cannot state a percentage
+  for an objective it touched says so plainly and says what measurement
+  is missing. The Director's report to the Exec grades the fleet
+  against the objectives first, the leads' conduct second.
+- **A lead that does not contribute to objective progress does not get
+  a good rating.** TOP GRADE requires: core duty met, objective
+  progress made (the lead's work this window moved an objective
+  forward, or, for off-hot-path roles, measurably enabled it), an
+  originated improvement, and no repeat of a corrected error. A lead
+  spinning its wheels on work that touches no objective gets feedback
+  in the judgment directing it to the objective it should be working
+  on — not a good rating for busywork.
+
 ## Topology — federated, not central
 
 Each project runs its own AgentTS instance: its own state dir, its own
@@ -198,7 +231,7 @@ The pipeline defines the roles. The working unit is the batch, and three batches
 
 ### Performance reviews
 
-Every lead reports to the Director on the cadence — a short status: what it did in the last hour, what it completed, what is blocked and who it is waiting on, what is next, and why the Director should not fire it (the evidence it is doing its job at a professional level). A lead with nothing done says so plainly and says why.
+Every lead reports to the Director on the cadence — a short status: what it did in the last hour, what it completed, what is blocked and who it is waiting on, what is next, the progress it made on each objective it touched (the percentage-point move toward the done-condition this window, and the cumulative percentage toward complete — see Objectives), and why the Director should not fire it (the evidence it is doing its job at a professional level). A lead with nothing done says so plainly and says why.
 
 **Read the land queue first, every report, no exceptions.** The land-queue read is the first step of every regular report, before any other verification. Canonical path: `<goal>/hidden_files/land-queue.json`.
 
@@ -208,7 +241,7 @@ Every lead reports to the Director on the cadence — a short status: what it di
 
 **Justify your existence.** The regular report is not only why the lead should not be fired — it is why the job itself is worth keeping. Each lead must be able to justify in its regular reports why its job is worth keeping: what value the role adds that no other lead adds, and why the work would be worse without it. If a lead cannot justify its own existence, the Director does not just get rid of it — the Director works with the lead to understand what the problem is and why it is not providing value. Is it twiddling its thumbs when it should be doing proactive work? Doing work that does not need to be done? Creating busy work? Becoming a bottleneck? Could it provide value with other responsibilities it is currently not doing? The Director manages these leads like a good manager: diagnose the problem, coach, and re-scope the job to something more useful where that fixes it. The role is eliminated only when the problem cannot be fixed that way. A role that cannot earn its keep does not survive on habit, but elimination is the last resort, not the first move.
 
-A scheduled prompt (on the cadence, owned by the project goal) prompts each lead on the roster; the daily report is the deep review, this is the regular one. The Director judges each report: doing the job (no action), feedback (specific, what to change), warning (if you do not change, you will be fired), fired (the Director dissolves the session, archives its memory, and stands up a replacement lead for the role). A lead that sits idle without escalating, or that lets the pipeline empty without an alarm, is failing its review — an idle fleet with no alarms is the failure mode the reviews exist to prevent.
+A scheduled prompt (on the cadence, owned by the project goal) prompts each lead on the roster; the daily report is the deep review, this is the regular one. The Director judges each report: doing the job (no action), feedback (specific, what to change), warning (if you do not change, you will be fired), fired (the Director dissolves the session, archives its memory, and stands up a replacement lead for the role). A lead that sits idle without escalating, or that lets the pipeline empty without an alarm, is failing its review — an idle fleet with no alarms is the failure mode the reviews exist to prevent. **The judgment grades objective progress, not just conduct.** TOP GRADE requires core duty met, objective progress made (the lead's work this window moved an objective forward, or, for off-hot-path roles, measurably enabled it), an originated improvement, and no repeat of a corrected error. A lead whose work touches no objective gets feedback directing it to the objective it should be working on — busywork is not a good rating, however well done.
 
 **The Director asks the hard questions.** The Director does not wait for the Exec to ask them. Each report, in the judgment and in the exec report, the Director asks hard questions derived FRESH from that report's evidence — what the leads reported, the work completed, the gaps, the timing, the decisions — never a fixed set. Questions like "why a full suite run", "are we converging or diverging", "root cause or workaround", and "how long did the reporting take" are examples of the kind of question, to be asked only when the hour's evidence raises them and reframed with the hour's numbers. A question the Director cannot answer itself goes to the Exec with pros, cons, and a recommendation — never a bare question.
 
