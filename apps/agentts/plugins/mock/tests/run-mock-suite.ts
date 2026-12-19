@@ -40,6 +40,16 @@ function check(cond: boolean, msg: string): void {
   else fail(msg);
 }
 
+// Virtual-time wall bound (BACKLOG 5636): 2h of virtual sleeps must
+// complete far faster than real waiting, but the old fixed 10s bound
+// failed under drive load three times (10,393 / 16,465 / 28,381ms).
+// 120s is >4x the worst load reading and 60x below the 2h real-wait
+// floor, so a genuinely real-waiting regression still fails loudly.
+const VIRTUAL_TIME_WALL_BOUND_MS = 120_000;
+function virtualTimeWithinBound(wallMs: number, boundMs: number = VIRTUAL_TIME_WALL_BOUND_MS): boolean {
+  return Number.isFinite(wallMs) && wallMs >= 0 && wallMs < boundMs;
+}
+
 function parseOutLines(outPath: string): Record<string, string> {
   const lines: Record<string, string> = {};
   if (!fs.existsSync(outPath)) return lines;
@@ -1153,7 +1163,9 @@ async function testVirtualClock(): Promise<void> {
     return;
   }
   // Two 1-hour sleeps + cron jumps of months: all instant in real time.
-  check(wallMs < 10000, `VIRTUAL TIME OK: 2h of sleeps + months of cron jumps completed in ${wallMs}ms wall time (no real waiting)`);
+  check(virtualTimeWithinBound(wallMs), `VIRTUAL TIME OK: 2h of sleeps + months of cron jumps completed in ${wallMs}ms wall time within bound ${VIRTUAL_TIME_WALL_BOUND_MS}ms (no real waiting)`);
+  check(Number.isFinite(VIRTUAL_TIME_WALL_BOUND_MS) && VIRTUAL_TIME_WALL_BOUND_MS > 4 * 28_381 && !virtualTimeWithinBound(VIRTUAL_TIME_WALL_BOUND_MS), `MARGIN HOSTILE OK: bound finite, >4x worst load reading 28381ms, at-bound reading rejected (bound ${VIRTUAL_TIME_WALL_BOUND_MS}ms)`);
+  check(virtualTimeWithinBound(28_381) && !virtualTimeWithinBound(7_200_000), "MARGIN CROSS-SHIFT OK: worst historical load reading passes, 2h real-wait reading fails");
   const out = plugin.output(runId);
   const lines = parseOutLines(outPathFor(runId));
   check(lines["after sleep 1"] === "2027-01-01T01:00:00.000Z", `CLOCK OK: first sleep advanced the clock 1h (got ${lines["after sleep 1"]})`);

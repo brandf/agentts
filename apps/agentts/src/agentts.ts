@@ -467,9 +467,10 @@ export function toJsonValue(value: unknown, what = "value"): unknown {
  * inference site for it — so omitting it leaves `Output = unknown` and
  * the host has no output contract to extract. A single type argument
  * fills `Input`, not `Output`. Extra per-job parameters belong inside
- * `input`, not as extra fields here — with ONE sanctioned exception:
- * `target` (BRA-211). The spec shape is `{ spec, input, target? }`,
- * which is also exactly the trap arg.
+ * `input`, not as extra fields here — with TWO sanctioned exceptions:
+ * `target` (BRA-211) and `targetName` (BRA-50). The spec shape is
+ * `{ spec, input, target?, targetName? }`, which is also exactly
+ * the trap arg.
  *
  * `target: "owner"` is a pseudo-name: at dispatch the host resolves
  * it to the run's `owner` field (the session that executes and drives
@@ -477,8 +478,22 @@ export function toJsonValue(value: unknown, what = "value"): unknown {
  * the resolved session on the job record as `targetSession`, so the
  * scheduler (BRA-160) can route it. A run with no owner recorded
  * refuses an owner-targeted job loudly, and any other target value
- * is refused loudly too (named targets belong to BRA-50). An absent
- * target means untargeted: today's behavior, unchanged.
+ * is refused loudly too (a named agent is `targetName`, never a
+ * `target` value). An absent target means untargeted: today's
+ * behavior, unchanged.
+ *
+ * `targetName` names a registered agent (BRA-50, Design 1): at
+ * dispatch the host resolves it through the worker registry to
+ * the session that currently holds the agent and stamps that
+ * session on the job record as `targetSession`, so the scheduler
+ * can route it. An unknown name — or a closed name — is refused
+ * loudly at dispatch and enqueues nothing. After resolution the
+ * job is an ordinary owner-tagged job: every downstream rule
+ * applies unchanged. A dark name still resolves to its last-seen
+ * session (the job waits tagged to it, not silently re-routed);
+ * the name report (GET /names/:name) is where the silence is
+ * named. `target` and `targetName` together are refused — one
+ * dispatch target per job.
  *
  * The arg is checked by toJsonValue() before trap() is called: a dirty
  * arg (undefined, function, Map, class instance, circular, ...) throws
@@ -490,8 +505,16 @@ export interface JobSpec<Input> {
   input: Input;
   /** Dispatch target (BRA-211): `"owner"` resolves at dispatch to
    * the run's `owner` field. Any other value is refused loudly by
-   * the host (named targets belong to BRA-50). Absent = untargeted. */
+   * the host (a named agent is `targetName`, never a `target`
+   * value). Absent = untargeted. */
   target?: string;
+  /** Named agent (BRA-50, Design 1): the registry name the host
+   * resolves at dispatch to the session that currently holds the
+   * agent, stamped on the job record as `targetSession`. Unknown
+   * or closed names are refused loudly at dispatch. Never
+   * together with `target` — one dispatch target per job. Absent
+   * = untargeted. */
+  targetName?: string;
 }
 
 export function job<Input, Output>(spec: JobSpec<Input>): Output {

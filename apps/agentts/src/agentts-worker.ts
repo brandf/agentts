@@ -132,7 +132,28 @@ import { DEFAULT_DISPATCH_AGING_MS, DEFAULT_DEAD_OWNER_SILENCE_MS, DispatchSched
 import { CostModel } from "./cost-model";
 import { QuotaTracker } from "./quotas";
 import { WaitHub } from "./wait-hub";
-import { buildRegistry, validateRegistration, type RegistryEntry } from "./worker-registry";
+import {
+  buildNameRegistry,
+  buildRegistry,
+  describeNamedAgent,
+  NameBindingConflictError,
+  prepareNameBinding,
+  presentedNameUpdates,
+  resolveNamedAgent,
+  validateNameBinding,
+  validateRegistration,
+  type NamedAgentRecord,
+  type RegistryEntry,
+} from "./worker-registry";
+import {
+  isPlainObject,
+  liveSessionsFromRegistry,
+  readRoster,
+  resolveSlotToSession,
+  slotCallerError,
+  SLOT_TRAP_DEFAULT_PRIORITY,
+  validateSlotBindings,
+} from "./slot-resolution";
 import {
   DEFAULT_AFFINITY_HOLD_MS,
   DEFAULT_AFFINITY_TTL_MS,
@@ -164,6 +185,11 @@ const BUN = "/opt/hatch-image/bin/bun";
 interface Store {
   jobs: Record<string, Job>;
   workers: Record<string, WorkerInfo>;
+  /** Named agents (BRA-50, Design 1): name → record. The record
+   * binds a name to one worker id and resolves to the session
+   * that currently holds the agent; it persists after close as
+   * history, like a closed worker. */
+  names: Record<string, NamedAgentRecord>;
   gates: GateNotice[];
   seq: number;
 }
@@ -463,6 +489,7 @@ export class WorkerServer {
     }
     if (!Array.isArray(s.gates)) s.gates = [];
     if (typeof s.seq !== "number") s.seq = 0;
+    if (!s.names || typeof s.names !== "object" || Array.isArray(s.names)) s.names = {};
     return { store: s, reason: null };
   }
   /** Backfill dispatch/lease fields on jobs written by an older
@@ -500,6 +527,17 @@ export class WorkerServer {
       if (typeof w.closed !== "boolean") w.closed = false;
       if (typeof w.closedAt !== "number" && w.closedAt !== null) w.closedAt = null;
     }
+    for (const n of Object.values(s.names ?? {})) {
+      // BRA-50: name records written by an older server carry no
+      // names map at all (backfilled to {} in parseStoreFile), and
+      // a record with a missing field must not crash a lookup.
+      if (typeof n.workerId !== "string") n.workerId = "";
+      if (typeof n.ownerSession !== "string") n.ownerSession = "";
+      if (typeof n.registeredAt !== "number") n.registeredAt = 0;
+      if (typeof n.lastSeenAt !== "number") n.lastSeenAt = 0;
+      if (typeof n.closed !== "boolean") n.closed = false;
+      if (typeof n.closedAt !== "number" && n.closedAt !== null) n.closedAt = null;
+    }
   }
   private loadStore(): Store {
     const p = this.storePath();
@@ -509,7 +547,7 @@ export class WorkerServer {
       return store;
     }
     // No store file yet: first boot — an empty store is correct.
-    if (reason === "missing") return { jobs: {}, workers: {}, gates: [], seq: 0 };
+    if (reason === "missing") return { jobs: {}, workers: {}, names: {}, gates: [], seq: 0 };
     // Corrupt store.json (BRA-76 G7): recover from the backup when
     // it parses, and say so loudly — the recovery is reported
     // (console + corruption.log), never silent. A backup is at most
@@ -559,6 +597,17 @@ export class WorkerServer {
       atomicWriteFile(this.storeBackupPath(), JSON.stringify(current.store, null, 2));
     }
     atomicWriteFile(this.storePath(), JSON.stringify(this.store, null, 2));
+  }
+  /** Append one JSON line to the jobs log for a server-side event
+   * with no job (a slot-trap refusal — the refusal is returned to
+   * the caller AND logged, never silent). */
+  private logEvent(event: string, extra: Record<string, unknown> = {}): void {
+    const line = JSON.stringify({
+      ts: new Date().toISOString(),
+      event,
+      ...extra,
+    });
+    fs.appendFileSync(this.jobsLogPath(), line + "\n");
   }
   private logJob(event: string, job: Job, extra: Record<string, unknown> = {}): void {
     const line = JSON.stringify({
@@ -666,6 +715,17 @@ export class WorkerServer {
     }
     w.lastSeenAt = now;
     if (ownerSession) w.ownerSession = ownerSession;
+    // BRA-50: the name pointer moves with the worker — any name
+    // bound to this worker id gets its lastSeenAt refreshed on
+    // every sight, and its session pointer moved when a new owner
+    // is presented (last presentation wins). Presenting nothing
+    // leaves the recorded session alone.
+    for (const u of presentedNameUpdates(this.store.names, workerId, ownerSession ?? null, now)) {
+      const record = this.store.names[u.name];
+      if (!record) continue;
+      record.ownerSession = u.ownerSession;
+      record.lastSeenAt = u.lastSeenAt;
+    }
     return w;
   }
   /** The warm affinity worker for a spec: most recent completer
@@ -813,6 +873,58 @@ export class WorkerServer {
         this.logJob("job-enqueue-trapId-collision", existing, { requestedSpec: spec });
       }
     }
+    // Role-targeted traps (slot → role → session, two hops): a
+    // trap that names a handler slot (`targetSlot`) is resolved by
+    // the enqueue path BEFORE the job is created — an unbound slot,
+    // a missing roster entry, or a dead session refuses at launch
+    // (fail fast), never queued into the void. The refusal is
+    // returned to the caller and logged (logEvent below + the
+    // coordinator records it in the incident record). A slot
+    // resolution overrides an explicit `targetSession` — the slot's
+    // session is authoritative, and the two must never disagree
+    // silently. Non-slot enqueues are untouched by this block.
+    let slotResolution: { slot: string; role: string; session: string } | null = null;
+    if (body?.targetSlot !== undefined) {
+      const slot = body.targetSlot;
+      if (typeof slot !== "string" || !slot) {
+        const error = "role-targeted-traps: targetSlot must be a non-empty slot name string";
+        this.logEvent("slot-trap-refused", { targetSlot: slot ?? null, error });
+        return { status: 400, body: { error } };
+      }
+      // Authority (Option A, ruled Director Nov 22): only the
+      // coordinator and Director-launched workflows enqueue
+      // slot-targeted traps.
+      const authorityError = slotCallerError(body?.slotCaller);
+      if (authorityError !== null) {
+        this.logEvent("slot-trap-refused", { targetSlot: slot, slotCaller: body?.slotCaller ?? null, error: authorityError });
+        return { status: 400, body: { error: authorityError } };
+      }
+      const bindingErrors = validateSlotBindings(body?.slotBindings);
+      if (bindingErrors.length > 0) {
+        const error = bindingErrors[0];
+        this.logEvent("slot-trap-refused", { targetSlot: slot, error });
+        return { status: 400, body: { error } };
+      }
+      const { roster, errors: rosterErrors } = readRoster(this.config.stateDir);
+      if (rosterErrors.length > 0) {
+        const error = rosterErrors[0];
+        this.logEvent("slot-trap-refused", { targetSlot: slot, error });
+        return { status: 400, body: { error } };
+      }
+      const registry = buildRegistry(this.store.workers, this.store.jobs, Date.now());
+      const live = liveSessionsFromRegistry(registry);
+      const resolved = resolveSlotToSession(
+        slot,
+        isPlainObject(body?.slotBindings) ? (body.slotBindings as Record<string, string>) : undefined,
+        roster,
+        live,
+      );
+      if ("error" in resolved) {
+        this.logEvent("slot-trap-refused", { targetSlot: slot, error: resolved.error });
+        return { status: 400, body: { error: resolved.error } };
+      }
+      slotResolution = { slot, role: resolved.role, session: resolved.session };
+    }
     const now = Date.now();
     this.store.seq += 1;
     const jobId = `job-${this.store.seq}-${now.toString(36)}`;
@@ -823,10 +935,15 @@ export class WorkerServer {
     // pin refuses LATER dispatches when the prose changes; the
     // snapshot covers the job ALREADY dispatched.
     if (specPath && specHash) this.snapshotJobspec(specPath, specHash);
+    // A slot-targeted trap defaults to high priority (2) when the
+    // caller supplies none — incident traps outrank the role's loop
+    // work (default 3); a caller-supplied priority (1–4) wins.
     const priority =
       typeof body?.priority === "number" && body.priority >= 1 && body.priority <= 4
         ? Math.floor(body.priority)
-        : 3;
+        : slotResolution !== null
+          ? SLOT_TRAP_DEFAULT_PRIORITY
+          : 3;
     const est = this.costModel.estimate(`job:${spec}`);
     // Cost-derived lease (BRA-61): an explicit per-enqueue lease
     // wins; otherwise the lease is the cost-model p90 for this spec
@@ -870,8 +987,22 @@ export class WorkerServer {
       // adopted job carries the NEW owner (BRA-160, comment
       // 2611dee1: reassignment explicitly rewrites deduped jobs'
       // tags; the proof is §D case R in tests/test-bra160.ts).
-      target: typeof body?.target === "string" ? body.target : null,
-      targetSession: typeof body?.targetSession === "string" ? body.targetSession : null,
+      // Role-targeted trap: `target` records the slot as requested
+      // and `targetSession` the session the two hops resolved it
+      // to (the slot's session is authoritative over an explicit
+      // targetSession). A non-slot enqueue keeps the caller's tag.
+      target: slotResolution !== null ? slotResolution.slot : typeof body?.target === "string" ? body.target : null,
+      targetSession:
+        slotResolution !== null
+          ? slotResolution.session
+          : typeof body?.targetSession === "string"
+            ? body.targetSession
+            : null,
+      // BRA-50: the named agent as requested — the host resolved
+      // it to targetSession at dispatch; the name is recorded
+      // here so the reassign rewrite can re-resolve it (the tag
+      // moves with the name, not with the run's new owner).
+      targetName: typeof body?.targetName === "string" ? body.targetName : null,
       priority,
       cpuHeavy: body?.cpuHeavy === true,
       isDecision: body?.isDecision === true,
@@ -902,10 +1033,26 @@ export class WorkerServer {
     };
     this.store.jobs[jobId] = job;
     this.saveStore();
-    this.logJob("job-enqueued", job);
+    this.logJob(
+      "job-enqueued",
+      job,
+      slotResolution !== null ? { targetSlot: slotResolution.slot, slotRole: slotResolution.role } : {},
+    );
     // A new job may satisfy a worker parked in a long-poll get-job.
     this.hub.notify();
-    return { status: 200, body: { jobId, status: "queued" as JobStatus } };
+    return {
+      status: 200,
+      body:
+        slotResolution !== null
+          ? {
+              jobId,
+              status: "queued" as JobStatus,
+              targetSlot: slotResolution.slot,
+              role: slotResolution.role,
+              targetSession: slotResolution.session,
+            }
+          : { jobId, status: "queued" as JobStatus },
+    };
   }
 
   /**
@@ -992,15 +1139,45 @@ export class WorkerServer {
     }
     let retaggedQueued = 0;
     let retaggedRunning = 0;
+    // BRA-50: named jobs re-resolve their name at reassign — the
+    // tag moves with the name, not with the run's new owner. A
+    // named job whose name still resolves is re-stamped to the
+    // session the name resolves to NOW (counted in `reresolved`,
+    // not in the newOwner counts); a named job whose name no
+    // longer resolves falls back to the Director's newOwner tag
+    // (the run still has exactly one owner) and the name is
+    // listed in `namesUnresolved` so the failure is named, not
+    // silent. Unnamed jobs retag to newOwner exactly as before
+    // (BRA-160).
+    let reresolved = 0;
+    const namesUnresolved: string[] = [];
     let pendingDecideJobId: string | null = null;
     for (const job of Object.values(this.store.jobs)) {
       if (job.runId !== runId) continue;
       if (job.status !== "queued" && job.status !== "running") continue;
-      if (job.targetSession !== newOwner) {
-        job.targetSession = newOwner;
-        if (job.status === "queued") retaggedQueued += 1;
-        else retaggedRunning += 1;
-        this.logJob("job-retagged", job, { oldOwner, newOwner });
+      const named = typeof job.targetName === "string" && job.targetName !== "";
+      const resolved = named ? resolveNamedAgent(this.store.names, job.targetName as string) : null;
+      if (named && resolved) {
+        if (job.targetSession !== resolved.ownerSession) {
+          const oldSession = job.targetSession;
+          job.targetSession = resolved.ownerSession;
+          reresolved += 1;
+          this.logJob("job-name-reresolved", job, {
+            targetName: job.targetName,
+            oldSession,
+            newSession: resolved.ownerSession,
+          });
+        }
+      } else {
+        if (named && !namesUnresolved.includes(job.targetName as string)) {
+          namesUnresolved.push(job.targetName as string);
+        }
+        if (job.targetSession !== newOwner) {
+          job.targetSession = newOwner;
+          if (job.status === "queued") retaggedQueued += 1;
+          else retaggedRunning += 1;
+          this.logJob("job-retagged", job, { oldOwner, newOwner });
+        }
       }
       if (job.isDecision && job.status === "queued" && pendingDecideJobId === null) {
         pendingDecideJobId = job.jobId;
@@ -1009,7 +1186,7 @@ export class WorkerServer {
     this.saveStore();
     this.emitEvent("run-reassigned", {
       runId,
-      detail: { oldOwner, newOwner, retaggedQueued, retaggedRunning },
+      detail: { oldOwner, newOwner, retaggedQueued, retaggedRunning, reresolved, namesUnresolved },
     });
     // A retagged job may satisfy a worker parked in a long-poll
     // get-job (the new owner's workers are waiting for exactly this).
@@ -1024,6 +1201,11 @@ export class WorkerServer {
         retaggedRunning,
         decideRetagged: pendingDecideJobId !== null,
         pendingDecideJobId,
+        // BRA-50: named jobs re-resolved to their name's current
+        // session (reresolved), and any name that no longer
+        // resolves (its jobs fell back to newOwner).
+        reresolved,
+        namesUnresolved,
       },
     };
   }
@@ -1050,6 +1232,15 @@ export class WorkerServer {
    * Re-registering a live worker re-asserts its owner (last
    * presentation wins, same rule as touchWorker) and refreshes
    * lastSeenAt; it never resets spawnedAt.
+   *
+   * BRA-50: an optional `name` binds the worker id to a named
+   * agent in the same call — the registration binding. The
+   * binding is validated before anything is written (an unowned
+   * binding is refused 400, a name held by a live worker or a
+   * closed name is refused 409, both via the pure check in
+   * worker-registry.ts); the response carries the bound name
+   * record as an additive `name` field (null when no name was
+   * given).
    */
   private registerWorker(body: any): { status: number; body: unknown } {
     let v: { workerId: string; ownerSession: string };
@@ -1059,14 +1250,97 @@ export class WorkerServer {
       return { status: 400, body: { error: e instanceof Error ? e.message : String(e) } };
     }
     const now = Date.now();
+    // BRA-50: validate the name binding BEFORE anything is
+    // written, so a refused binding never leaves a half-written
+    // registration behind.
+    let nameRecord: NamedAgentRecord | null = null;
+    if (body?.name !== undefined && body?.name !== null) {
+      try {
+        const nv = validateNameBinding(body.name, v.workerId, v.ownerSession);
+        nameRecord = prepareNameBinding(this.store.names, this.store.workers, nv.name, nv.workerId, nv.ownerSession, now);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (e instanceof NameBindingConflictError) {
+          return { status: 409, body: { error: msg } };
+        }
+        return { status: 400, body: { error: msg } };
+      }
+    }
     const existing = this.store.workers[v.workerId];
     if (existing?.closed) {
       return { status: 409, body: { error: `worker ${v.workerId} is closed — closed is terminal, spawn a new worker id` } };
     }
     const w = this.touchWorker(v.workerId, now, v.ownerSession);
+    if (nameRecord) this.store.names[nameRecord.name] = nameRecord;
     this.saveStore();
     const [entry] = buildRegistry({ [w.id]: w }, this.store.jobs, now);
-    return { status: 200, body: { worker: entry } };
+    return {
+      status: 200,
+      body: {
+        worker: entry,
+        name: nameRecord ? describeNamedAgent(nameRecord, w, now) : null,
+      },
+    };
+  }
+
+  /**
+   * The name registry (BRA-50) — GET /names. One described entry
+   * per name record (name + worker id + last-seen session +
+   * silence + status), sorted by name. Closed names stay listed
+   * with status "closed" — the record is history, not a live
+   * name.
+   */
+  private listNames(): { status: number; body: unknown } {
+    const names = buildNameRegistry(this.store.names, this.store.workers, Date.now());
+    return { status: 200, body: { names } };
+  }
+
+  /**
+   * One name (BRA-50) — GET /names/:name. The dark-name report:
+   * the name, the last-seen session, and the silence duration —
+   * the failure is named here, never silently re-routed. A dark
+   * name (bound worker closed or silent) still returns 200 with
+   * status "dead"; only a name that was never registered — or was
+   * closed — is a 404 (a closed name never resolves, so the host
+   * refuses it loudly at enqueue on this 404).
+   */
+  private getName(name: string): { status: number; body: unknown } {
+    const record = this.store.names[name];
+    if (!record) return { status: 404, body: { error: `no named agent "${name}"` } };
+    if (record.closed) {
+      return { status: 404, body: { error: `named agent "${name}" is closed — a closed name never resolves` } };
+    }
+    const worker = this.store.workers[record.workerId] ?? null;
+    return { status: 200, body: { name: describeNamedAgent(record, worker, Date.now()) } };
+  }
+
+  /**
+   * Close a name (BRA-50) — POST /close-name. The only release:
+   * the record is marked closed (closedAt = now) and never
+   * resolves or re-binds again — closed is terminal, register a
+   * new name. The record persists as history, like a closed
+   * worker. Unknown name is a 404; closing an already-closed
+   * name is a 200 with alreadyClosed true (idempotent). Close
+   * never touches a job's tag: jobs already stamped to the name's
+   * session keep it, and the reassign rewrite lists the name as
+   * unresolved rather than inventing a new session.
+   */
+  private closeName(body: any): { status: number; body: unknown } {
+    const name = body?.name;
+    if (typeof name !== "string" || !name) {
+      return { status: 400, body: { error: "close-name requires a name string" } };
+    }
+    const record = this.store.names[name];
+    if (!record) return { status: 404, body: { error: `no named agent "${name}"` } };
+    const now = Date.now();
+    const alreadyClosed = record.closed;
+    if (!alreadyClosed) {
+      record.closed = true;
+      record.closedAt = now;
+      this.saveStore();
+    }
+    const worker = this.store.workers[record.workerId] ?? null;
+    return { status: 200, body: { name: describeNamedAgent(record, worker, now), alreadyClosed } };
   }
 
   /**
@@ -1938,6 +2212,21 @@ export class WorkerServer {
           const body = await this.readJson(req);
           if (body === null) return json({ error: "close-worker body must be JSON" }, 400);
           const r = this.closeWorker(body);
+          return json(r.body, r.status);
+        }
+        if (req.method === "GET" && url.pathname === "/names") {
+          const r = this.listNames();
+          return json(r.body, r.status);
+        }
+        if (req.method === "GET" && url.pathname.startsWith("/names/")) {
+          const name = decodeURIComponent(url.pathname.slice("/names/".length));
+          const r = this.getName(name);
+          return json(r.body, r.status);
+        }
+        if (req.method === "POST" && url.pathname === "/close-name") {
+          const body = await this.readJson(req);
+          if (body === null) return json({ error: "close-name body must be JSON" }, 400);
+          const r = this.closeName(body);
           return json(r.body, r.status);
         }
         if (req.method === "GET" && url.pathname === "/get-job") {

@@ -436,12 +436,15 @@ export class MuseAdapter implements Adapter {
   // ------------------------------------------------------- sync queue calls
   private enqueueJob(spec: string, input: unknown, ctx: TrapContext, workspace?: string, jobArg?: any): string {
     this.ensureServer();
-    // BRA-211: forward the dispatch target as requested and the
-    // resolved session, when the host resolved one — the host is
-    // the only layer that knows the run's owner, so it stamps the
-    // resolved session on the trap arg as `targetSession` (see
-    // Host.resolveJobTarget) and this enqueue is what carries it
-    // onto the Job record as the owner tag. The server records the
+    // BRA-211 + BRA-50: forward the dispatch target as requested
+    // and the resolved session, when the host resolved one — the
+    // host is the only layer that knows the run's owner, so it
+    // stamps the resolved session on the trap arg as
+    // `targetSession` (see Host.resolveJobTarget) and this enqueue
+    // is what carries it onto the Job record as the owner tag.
+    // A named job (BRA-50) also forwards the name as requested
+    // (`targetName`), so the Job record carries it for the
+    // reassign rewrite to re-resolve. The server records the
     // tag; it does not enforce routing (BRA-160).
     const r = httpPostSync(`${this.serverUrl}/enqueue`, {
       spec,
@@ -451,6 +454,7 @@ export class MuseAdapter implements Adapter {
       ...(workspace ? { workspace } : {}),
       ...(typeof jobArg?.target === "string" ? { target: jobArg.target } : {}),
       ...(typeof jobArg?.targetSession === "string" ? { targetSession: jobArg.targetSession } : {}),
+      ...(typeof jobArg?.targetName === "string" ? { targetName: jobArg.targetName } : {}),
     });
     if (r.status !== 200 || typeof r.body?.jobId !== "string") {
       throw new Error(

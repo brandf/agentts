@@ -63,6 +63,14 @@
 // touchWorker on creation). Records written before BRA-213 carry
 // no spawnedAt — the registry reports null for them (unknown,
 // never invented).
+//
+// Names (BRA-50, Design 1 — the `prepareNameBinding` /
+// `resolveNamedAgent` / `describeNamedAgent` section below):
+// a name binds to one worker id and resolves to whatever session
+// currently holds the agent; a live holder keeps the name, a dead
+// holder's incarnation re-binds it, and a closed name is terminal.
+// A name is released only by an explicit close (POST /close-name);
+// the record persists as history, like a closed worker.
 
 /** A worker is dead after this long without a sight (no get-job,
 // heartbeat, or completion). Aligned with the dead-owner silence
@@ -187,4 +195,233 @@ export function validateRegistration(
     );
   }
   return { workerId, ownerSession };
+}
+
+// ------------------------------------------------------------ named agents
+//
+// BRA-50, Design 1 (registry-resolved names): a name is a persistent
+// identity bound to one worker id, resolving to whatever session
+// currently holds the agent. The record lives in the server store
+// alongside the worker records (store.names) and is derived the
+// same way — never self-reported beyond the registration that
+// created the binding. The session pointer moves on last
+// presentation (the registry's existing rule for `ownerSession`):
+// when the bound worker presents a new owner session, the name
+// resolves to the new session with no filing, no edit, no re-proof.
+//
+// Binding rules (the §6 hard questions, as code):
+//   Q1 — a name binds to ONE worker id. A second registration of
+//     the same name to a different worker id is refused loudly
+//     (409, the same shape as closed-worker re-registration) while
+//     the current holder is live. A name is never silently stolen.
+//   Q3 — a new incarnation (shift ends, restart with a new worker
+//     id) registers under the same name once the old holder is
+//     dead or closed; last presentation wins moves the pointer.
+//     The old worker id's record persists as history.
+//   Close — a name is released only by an explicit close
+//     (POST /close-name). A closed name never resolves and is
+//     never re-bound (409, closed is terminal — register a new
+//     name). The record persists as history, like a closed worker.
+//
+// Everything below is pure: the functions take the name records,
+// the worker records, and `now`, and return records or throw.
+// The server endpoint maps the throws to HTTP statuses (400 for a
+// malformed binding, 409 for a conflict); it never invents a
+// binding the pure check refused.
+
+/** One named-agent record (BRA-50): the name, the worker id it is
+ * bound to, the session that currently holds the agent, and the
+ * audit trail. `ownerSession` is the session the name resolves to
+ * right now; it moves when the bound worker presents a new owner
+ * (last presentation wins). */
+export interface NamedAgentRecord {
+  name: string;
+  workerId: string;
+  /** The session the name resolves to — the bound worker's current
+   * owner session, or the last session it presented. */
+  ownerSession: string;
+  registeredAt: number;
+  lastSeenAt: number;
+  /** True once the name was explicitly closed (terminal). */
+  closed: boolean;
+  closedAt: number | null;
+}
+
+/** Registry status of one name. */
+export type NameStatus = "live" | "dead" | "closed";
+
+/** Thrown by prepareNameBinding when the binding conflicts with
+ * an existing record (a live holder keeps the name, or the name
+ * is closed). The server maps this to HTTP 409; every other
+ * binding throw is a 400. */
+export class NameBindingConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NameBindingConflictError";
+  }
+}
+
+/** Validate a name binding (name + workerId + owner). Pure —
+ * throws loudly on any refusal, so a bad binding can never be
+ * recorded: an unowned binding must never resolve to a session,
+ * and registration is where the binding is asserted. Returns the
+ * validated triple. */
+export function validateNameBinding(
+  name: unknown,
+  workerId: unknown,
+  ownerSession: unknown,
+): { name: string; workerId: string; ownerSession: string } {
+  if (typeof name !== "string" || name === "") {
+    throw new Error("register-name requires a name string");
+  }
+  if (typeof workerId !== "string" || workerId === "") {
+    throw new Error("register-name requires a workerId string");
+  }
+  if (typeof ownerSession !== "string" || ownerSession === "") {
+    throw new Error(
+      "register-name requires an ownerSession string — a name bound to a worker with no owner resolves nowhere, so an unowned binding is refused at registration",
+    );
+  }
+  return { name, workerId, ownerSession };
+}
+
+/** Compute the record a name registration would write (BRA-50).
+ * Pure — validates the binding and the conflict rules, then
+ * returns the record the server stores; throws on any refusal.
+ * A new name creates its record; the same worker id re-registering
+ * the same name re-asserts it (refreshes lastSeenAt, moves the
+ * session pointer); a different worker id takes the name only
+ * once the current holder is dead or closed (Q3) — while the
+ * holder is live the binding is refused (Q1, 409). A closed name
+ * is never re-bound (409). */
+export function prepareNameBinding(
+  names: Record<string, NamedAgentRecord>,
+  workers: Record<string, RegistryWorkerRecord> | RegistryWorkerRecord[],
+  name: string,
+  workerId: string,
+  ownerSession: string,
+  nowMs: number,
+  opts: { deadAfterMs?: number } = {},
+): NamedAgentRecord {
+  const existing = names[name];
+  if (existing?.closed) {
+    throw new NameBindingConflictError(
+      `named agent "${name}" is closed — a closed name is never re-bound, register a new name`,
+    );
+  }
+  if (existing && existing.workerId !== workerId) {
+    const workerList = Array.isArray(workers) ? workers : Object.values(workers);
+    const holder = workerList.find((w) => w.id === existing.workerId);
+    const deadAfterMs = opts.deadAfterMs ?? WORKER_DEAD_AFTER_MS;
+    const holderLive =
+      holder !== undefined && !holder.closed && nowMs - holder.lastSeenAt <= deadAfterMs;
+    if (holderLive) {
+      throw new NameBindingConflictError(
+        `named agent "${name}" is bound to worker ${existing.workerId} — a live holder keeps the name (register under a new name, or wait for the holder to go dark)`,
+      );
+    }
+    // Q3: the old holder is dead or gone — the new incarnation
+    // takes the name; last presentation wins moves the pointer.
+    return { ...existing, workerId, ownerSession, lastSeenAt: nowMs, closed: false, closedAt: null };
+  }
+  if (existing) {
+    return { ...existing, ownerSession, lastSeenAt: nowMs };
+  }
+  return { name, workerId, ownerSession, registeredAt: nowMs, lastSeenAt: nowMs, closed: false, closedAt: null };
+}
+
+/** Resolve a name to its record, or null when it names nothing:
+ * never registered, or closed (a closed name never resolves —
+ * the host refuses it loudly at enqueue, the same shape as an
+ * unknown name). A dark name still resolves — the record is the
+ * last-seen session, and the job waits tagged to it until the
+ * dead-owner trigger fires (§2). */
+export function resolveNamedAgent(
+  names: Record<string, NamedAgentRecord>,
+  name: string,
+): NamedAgentRecord | null {
+  const record = names[name];
+  if (!record || record.closed) return null;
+  return record;
+}
+
+/** Derive one name's status. Closed first (terminal); then dead
+ * on silence (the bound worker closed, or no sight for a full
+ * WORKER_DEAD_AFTER_MS — silence is the signal, the same measure
+ * as a dead worker); otherwise live. */
+export function deriveNameStatus(
+  record: Pick<NamedAgentRecord, "closed" | "lastSeenAt">,
+  worker: Pick<RegistryWorkerRecord, "closed" | "lastSeenAt"> | null | undefined,
+  nowMs: number,
+  opts: { deadAfterMs?: number } = {},
+): NameStatus {
+  if (record.closed) return "closed";
+  const deadAfterMs = opts.deadAfterMs ?? WORKER_DEAD_AFTER_MS;
+  if (worker?.closed) return "dead";
+  if (nowMs - record.lastSeenAt > deadAfterMs) return "dead";
+  return "live";
+}
+
+/** Describe a name for the report (BRA-50 §2 dark-name report):
+ * the name, the last-seen session, and the silence duration — the
+ * failure is named, never silently re-routed. */
+export function describeNamedAgent(
+  record: NamedAgentRecord,
+  worker: Pick<RegistryWorkerRecord, "closed" | "lastSeenAt"> | null | undefined,
+  nowMs: number,
+  opts: { deadAfterMs?: number } = {},
+): {
+  name: string;
+  workerId: string;
+  ownerSession: string;
+  registeredAt: number;
+  lastSeenAt: number;
+  silenceMs: number;
+  status: NameStatus;
+} {
+  return {
+    name: record.name,
+    workerId: record.workerId,
+    ownerSession: record.ownerSession,
+    registeredAt: record.registeredAt,
+    lastSeenAt: record.lastSeenAt,
+    silenceMs: Math.max(0, nowMs - record.lastSeenAt),
+    status: deriveNameStatus(record, worker, nowMs, opts),
+  };
+}
+
+/** Build the name registry listing: one described entry per name,
+ * sorted by name for a deterministic listing. */
+export function buildNameRegistry(
+  names: Record<string, NamedAgentRecord>,
+  workers: Record<string, RegistryWorkerRecord> | RegistryWorkerRecord[],
+  nowMs: number,
+  opts: { deadAfterMs?: number } = {},
+): Array<ReturnType<typeof describeNamedAgent>> {
+  const workerList = Array.isArray(workers) ? workers : Object.values(workers);
+  const byId = new Map(workerList.map((w) => [w.id, w]));
+  return Object.values(names)
+    .map((n) => describeNamedAgent(n, byId.get(n.workerId) ?? null, nowMs, opts))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/** Presentation updates for names bound to a worker (BRA-50).
+ * Pure computation — returns the name records a presentation
+ * moves, so the caller can assign them into the store. Last
+ * presentation wins moves the pointer: when the bound worker
+ * presents a new owner session, the name resolves to the new
+ * session; presenting nothing leaves the recorded session alone
+ * (same rule as touchWorker). A closed name never moves. */
+export function presentedNameUpdates(
+  names: Record<string, NamedAgentRecord>,
+  workerId: string,
+  ownerSession: string | null | undefined,
+  nowMs: number,
+): Array<{ name: string; ownerSession: string; lastSeenAt: number }> {
+  const updates: Array<{ name: string; ownerSession: string; lastSeenAt: number }> = [];
+  for (const record of Object.values(names)) {
+    if (record.workerId !== workerId || record.closed) continue;
+    updates.push({ name: record.name, ownerSession: ownerSession ?? record.ownerSession, lastSeenAt: nowMs });
+  }
+  return updates;
 }

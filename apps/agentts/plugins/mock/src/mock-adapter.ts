@@ -950,7 +950,7 @@ function mockImproveFix(arg: any): any {
 function mockImproveWrite(arg: any): any {
   const input = arg?.input ?? {};
   const item = input.item ?? { kind: "", description: "", content: "" };
-  const report = input.report ?? { rounds: 0, converged: false, changes: [], outstanding: [], finalMeanScore: 0, summary: "" };
+  const report = input.report ?? { rounds: 0, converged: false, changes: [], outstanding: [], deferred: [], finalMeanScore: 0, summary: "" };
   const outDir: string = typeof input.outDir === "string" && input.outDir ? input.outDir : ".agentts-scratch/improve-loop-out";
   const improvedPath = `${outDir}/improved.md`;
   const reportPath = `${outDir}/change-report.json`;

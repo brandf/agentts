@@ -68,8 +68,10 @@ import { MockAdapter } from "../plugins/mock/src/mock-adapter";
 import { decideLocal } from "./decision-model";
 import { appendTrapActual } from "./cost-model";
 import { recordRunLedger } from "./run-ledger";
+import { checkDispatchBudget } from "./token-budgets";
 import { QuotaTracker } from "./quotas";
 import { workerServerUrl, type SystemEvent, type SystemEventType } from "./worker-protocol";
+import { httpGetSync } from "./worker-http";
 import { atomicWriteFile, CorruptionLog, type CorruptionRecord } from "./corruption";
 
 /** Re-exported for callers that report on corrupt state (the shape
@@ -281,6 +283,21 @@ export interface QueueEntry {
   trapPin?: TrapPin;
   enqueuedAt: string;
   error?: string;
+  /** Token-budget hold (BRA-169): present when the entry was
+   * enqueued held because the dispatch budget check held it (or
+   * could not verify its cost). The numbers the lead decides on;
+   * releaseBudgetHold clears it when the run fits. Absent for
+   * gate-held entries and for entries enqueued before BRA-169. */
+  budgetHold?: {
+    workflow: string;
+    budget: number;
+    expected: number | null;
+    expectedSource: "estimate" | "ledger-median" | null;
+    verdict: "held" | "unknown-cost";
+    reason: string;
+    detail: string;
+    heldAt: string;
+  };
 }
 
 /** Driver lock (BRA-72, BRA-62 G13): one driver per state dir.
@@ -2261,7 +2278,7 @@ export class Host {
    * (latestQueueEntry) — a cancelled entry kept first no longer
    * shadows the re-queued entry, which dispatches and reports as
    * the live run. */
-  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin } = {}): QueueEntry {
+  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean } = {}): QueueEntry {
     return this.withQueueLock(() => {
     const q = this.readQueue();
     if (q.some((e) => e.runId === runId && (e.status === "queued" || e.status === "running" || e.status === "held"))) {
@@ -2282,11 +2299,53 @@ export class Host {
         `run ${runId} already ${terminal.status} — cannot re-submit a completed runId (the completed run's report is settled — a re-submit would make the report ambiguous). Re-drive with carryForwardResume, or submit a fresh runId.`,
       );
     }
+    // BRA-169: per-workflow token budget, enforced at dispatch.
+    // The check runs here, inside the enqueue lock, after the
+    // duplicate / defect-20 guards and before anything is written:
+    // a refusal throws and no entry is ever created; a hold
+    // enqueues the entry with status "held" and the numbers on
+    // it. The workflow key is the workflowPath as submitted,
+    // resolved — the same key the ledger and the audit use, so
+    // the entry, the ledger, and the budgets agree. A garbage
+    // caller estimate throws out of the check (loud, before
+    // anything is written) — never silently substituted.
+    const budgetCheck = checkDispatchBudget(this.stateDir, {
+      workflow: path.resolve(workflowPath),
+      ...(opts.tokensEst !== undefined ? { estimatedTokens: opts.tokensEst } : {}),
+      splittable: opts.splittable ?? false,
+    });
+    if (
+      budgetCheck.verdict === "refused-no-budget" ||
+      budgetCheck.verdict === "split" ||
+      budgetCheck.verdict === "escalated"
+    ) {
+      throw new HostRefusalError(`token-budget: ${budgetCheck.detail}`);
+    }
+    const holdVerdict =
+      budgetCheck.verdict === "held"
+        ? ("held" as const)
+        : budgetCheck.verdict === "unknown-cost"
+          ? ("unknown-cost" as const)
+          : null;
+    const holdBudget = budgetCheck.budget;
+    const budgetHold =
+      holdVerdict !== null && holdBudget !== null
+        ? {
+            workflow: budgetCheck.workflow,
+            budget: holdBudget,
+            expected: budgetCheck.expected,
+            expectedSource: budgetCheck.expectedSource,
+            verdict: holdVerdict,
+            reason: budgetCheck.reason,
+            detail: budgetCheck.detail,
+            heldAt: new Date().toISOString(),
+          }
+        : undefined;
     const entry: QueueEntry = {
       runId,
       workflowPath: path.resolve(workflowPath),
       adapter: opts.adapter ?? this.adapter.name,
-      status: "queued",
+      status: holdVerdict !== null ? "held" : "queued",
       ...(opts.taskId ? { taskId: opts.taskId } : {}),
       ...(opts.launchedBy ? { launchedBy: opts.launchedBy } : {}),
       ...(opts.owner ? { owner: opts.owner } : {}),
@@ -2297,11 +2356,51 @@ export class Host {
       ...(opts.frozenPath ? { frozenPath: opts.frozenPath } : {}),
       ...(opts.engineVersion ? { engineVersion: opts.engineVersion } : {}),
       ...(opts.trapPin ? { trapPin: opts.trapPin } : {}),
+      ...(budgetHold ? { budgetHold } : {}),
       enqueuedAt: new Date().toISOString(),
     };
     q.push(entry);
     this.writeQueue(q);
     return entry;
+    });
+  }
+
+  /** Release a token-budget-held queue entry (BRA-169): re-check
+   * the workflow's budget fresh (ledger + budgets as they stand
+   * now) and flip held -> queued only when the run now fits. The
+   * release is the answer to "a held run is not a failed run, and
+   * it must not starve" — without it a held entry could never run
+   * again. Throws loudly (HostRefusalError) when the entry is not
+   * budget-held, or when the re-check still does not allow it
+   * (still over budget, still unknown cost, or still no budget) —
+   * the numbers name what is still blocking. Clearing the hold is
+   * part of the flip: a released entry carries no budgetHold, so
+   * a later hold is a fresh decision, not a stale one. A budget
+   * recorded or raised after the hold, token reporting arriving
+   * for the workflow, or the budgets file removed (disarming
+   * enforcement) are the ways a hold clears. An estimate helps
+   * only a NEW runId: releaseBudgetHold takes no estimate, and
+   * the duplicate guard refuses re-submit of a held runId. */
+  releaseBudgetHold(runId: string): QueueEntry {
+    return this.withQueueLock(() => {
+      const q = this.readQueue();
+      const entry = this.latestQueueEntry(q, runId);
+      if (!entry) {
+        throw new HostRefusalError(`token-budget: no queue entry for run ${runId} — nothing to release`);
+      }
+      if (entry.status !== "held" || !entry.budgetHold) {
+        throw new HostRefusalError(
+          `token-budget: run ${runId} is not budget-held (status ${entry.status}) — only a budget-held entry can be released`,
+        );
+      }
+      const recheck = checkDispatchBudget(this.stateDir, { workflow: entry.budgetHold.workflow });
+      if (recheck.verdict !== "allow") {
+        throw new HostRefusalError(`token-budget: run ${runId} still does not fit — ${recheck.detail}`);
+      }
+      entry.status = "queued";
+      delete entry.budgetHold;
+      this.writeQueue(q);
+      return entry;
     });
   }
 
@@ -4473,6 +4572,15 @@ export class Host {
        * entry at submit via `agentts run --keep`. Absent/false =
        * not kept (the default). */
       keep?: boolean;
+      /** Caller-supplied expected tokens for this run (BRA-169):
+       * overrides the ledger median in the dispatch budget check.
+       * Absent = the check reads the ledger. A CLI flag for this
+       * is a follow-up, not v0. */
+      tokensEst?: number;
+      /** The caller can cut this run into budget-sized pieces
+       * (BRA-169): an over-budget run then splits instead of
+       * holding. Absent/false = not splittable. */
+      splittable?: boolean;
     } = {},
   ): { runId: string } {
     const runId = opts.runId ?? `run-${path.basename(workflowPath, ".ts")}-${Date.now()}`;
@@ -4498,6 +4606,8 @@ export class Host {
       launchedBy: opts.launchedBy,
       owner: opts.owner,
       keep: opts.keep,
+      tokensEst: opts.tokensEst,
+      splittable: opts.splittable,
       input: this.inputs.get(runId),
       frozenHash: frozen.hash,
       frozenPath: frozen.entryPath,
@@ -4535,6 +4645,12 @@ export class Host {
       // was cancelled mid-drive and its slice wrote more afterwards.
       if (queued.status === "cancelled") {
         return { runId, status: "cancelled", error: queued.cancelReason ?? `run ${runId} was cancelled` };
+      }
+      // BRA-169: a budget-held run's result is unavailable because
+      // of the budget hold — the hold's detail is the why (gate
+      // holds carry no error; the CLI tells them apart by it).
+      if (queued.status === "held" && queued.budgetHold) {
+        return { runId, status: "held", error: queued.budgetHold.detail };
       }
       return { runId, status: queued.status === "held" ? "held" : queued.status === "running" ? "running" : "pending" };
     }
@@ -5171,11 +5287,13 @@ export class Host {
         return this.adapter.answer(type, arg, { runId, trapId, ordinal });
       }
       default: {
-        // BRA-211: resolve an owner-targeted job trap before the
+        // BRA-211 + BRA-50: resolve a targeted job trap before the
         // adapter sees it (see resolveJobTarget) — the host is the
-        // only layer that knows the run's owner, and the resolved
-        // session rides the trap arg as `targetSession` so the
-        // enqueueing adapter can stamp it on the Job record.
+        // only layer that knows the run's owner (and the only
+        // layer that resolves a name through the registry), and
+        // the resolved session rides the trap arg as
+        // `targetSession` so the enqueueing adapter can stamp it
+        // on the Job record.
         const jobArg = type === "job" ? this.resolveJobTarget(runId, trapId, arg) : arg;
         return this.adapter.answer(type, jobArg, { runId, trapId, ordinal });
       }
@@ -5183,14 +5301,24 @@ export class Host {
   }
 
   /**
-   * BRA-211: resolve a job trap's dispatch target. The host is the
-   * only layer that knows the run's owner (the registry entry,
-   * stamped at start, or the queue entry via runAttribution), so
-   * resolution lives here, in the job-trap path, before the adapter
-   * enqueues — never in the adapter, never on the server.
+   * BRA-211 + BRA-50: resolve a job trap's dispatch target. The
+   * host is the only layer that knows the run's owner (the
+   * registry entry, stamped at start, or the queue entry via
+   * runAttribution), so resolution lives here, in the job-trap
+   * path, before the adapter enqueues — never in the adapter,
+   * never on the server as a decision. The one exception to
+   * "never on the server": a NAME resolves through the server's
+   * registry (GET /names/:name) because the registry is
+   * server-owned state — the host still makes the decision (the
+   * lookup, the refusal, the journal event) at enqueue; the
+   * server only serves the record. The lookup is synchronous
+   * (httpGetSync, spawnSync curl — the same sync mechanism
+   * MuseAdapter.answer() already uses) because resolveAnswer
+   * runs inside the sync drive loop and cannot await.
    *
-   * - No `target` on the arg: untargeted, today's behavior — the arg
-   *   passes through unchanged, no event, no tag.
+   * - No `target` and no `targetName` on the arg: untargeted,
+   *   today's behavior — the arg passes through unchanged, no
+   *   event, no tag.
    * - `target: "owner"`: the pseudo-name resolves to the run's
    *   `owner` field — the session that executes and drives the run,
    *   NOT `launchedBy` (owner and launcher are different fields;
@@ -5205,8 +5333,21 @@ export class Host {
    *   recorded refuses loudly: an owner-targeted job from it has
    *   nowhere to go, and there is NO fallback to `launchedBy` (a
    *   fallback would let the Director own by accident).
-   * - Any other `target` value: a named target, refused loudly —
-   *   named targets belong to BRA-50.
+   * - `targetName: <name>` (BRA-50, Design 1): the name resolves
+   *   through the registry to the session that currently holds
+   *   the agent, journaled as `job-name-resolved` (runId, trapId,
+   *   targetName, targetSession) and carried on the trap arg as
+   *   `targetSession`. After resolution the job is an ordinary
+   *   owner-tagged job — every downstream rule applies unchanged.
+   *   An unknown name — or a closed name — is refused loudly at
+   *   enqueue and enqueues nothing; a dark name still resolves
+   *   to its last-seen session (the job waits tagged to it, not
+   *   silently re-routed — the dead-owner trigger covers it, and
+   *   GET /names/:name is where the silence is named). A
+   *   malformed targetName, or `target` and `targetName`
+   *   together, are refused loudly — one dispatch target per job.
+   * - Any other `target` value: refused loudly — a named agent
+   *   is `targetName`, never a `target` value.
    *
    * The direct adapter runs the job in-process and ignores the tag,
    * and the mock adapter canned-answers it — in both cases the
@@ -5216,10 +5357,32 @@ export class Host {
    */
   private resolveJobTarget(runId: string, trapId: string, arg: any): any {
     const target = arg?.target;
+    const targetName = arg?.targetName;
+    if (targetName !== undefined && targetName !== null) {
+      if (typeof targetName !== "string" || targetName === "") {
+        throw new Error(
+          `job trap ${trapId} for run ${runId} has a malformed targetName — it must be a non-empty name string`,
+        );
+      }
+      if (target !== undefined && target !== null) {
+        throw new Error(
+          `job trap ${trapId} for run ${runId} names both target "${target}" and targetName "${targetName}" — one dispatch target per job`,
+        );
+      }
+      const session = this.resolveNamedAgentSession(runId, trapId, targetName);
+      this.journalEvent(runId, {
+        event: "job-name-resolved",
+        runId,
+        trapId,
+        targetName,
+        targetSession: session,
+      });
+      return { ...arg, targetSession: session };
+    }
     if (target === undefined || target === null) return arg;
     if (target !== "owner") {
       throw new Error(
-        `job trap ${trapId} for run ${runId} targets "${target}" — only "owner" is a target today (named targets belong to BRA-50)`,
+        `job trap ${trapId} for run ${runId} targets "${target}" — only "owner" is a target (a named agent is targetName, BRA-50 — never a target value)`,
       );
     }
     const owner = this.runAttribution(runId)?.owner;
@@ -5236,6 +5399,39 @@ export class Host {
       targetSession: owner,
     });
     return { ...arg, targetSession: owner };
+  }
+
+  /**
+   * BRA-50: resolve one registry name to its current session.
+   * The host reads the server's name registry (GET /names/:name)
+   * and returns the session the name resolves to right now. An
+   * unknown name (404) or a closed name (404, named as closed)
+   * is refused loudly — the run fails at the job trap and
+   * enqueues nothing. A transport failure throws loudly too
+   * (httpGetSync names the server); there is no fallback
+   * session — a name that cannot be read cannot be routed.
+   */
+  private resolveNamedAgentSession(runId: string, trapId: string, name: string): string {
+    const url = `${workerServerUrl()}/names/${encodeURIComponent(name)}`;
+    let res;
+    try {
+      res = httpGetSync(url);
+    } catch (e) {
+      throw new Error(
+        `job trap ${trapId} for run ${runId} names agent "${name}" but the name registry could not be read (${e instanceof Error ? e.message : String(e)})`,
+      );
+    }
+    if (res.status === 200) {
+      const session = (res.body as any)?.name?.ownerSession;
+      if (typeof session !== "string" || session === "") {
+        throw new Error(
+          `job trap ${trapId} for run ${runId} names agent "${name}" but the registry returned no session`,
+        );
+      }
+      return session;
+    }
+    const detail = (res.body as any)?.error ?? `HTTP ${res.status}`;
+    throw new Error(`job trap ${trapId} for run ${runId} names agent "${name}" — ${detail}`);
   }
 
   // ------------------------------------------------- run/call (BRA-105)

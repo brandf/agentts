@@ -196,10 +196,30 @@ never invent a result, never deliver a run that is not terminal
 
 ## How Meroki spawns you (production)
 
-The coordinator spawns this session at system start with these
-instructions (this file), the server URL, and the state dir. If
-the session dies, the watchdog cron restarts it (see below). You
-are the only tick agent: exactly one session, one driver.
+The tick agent is the tick-loop daemon (`tick-loop.py` in the state dir),
+launched DETACHED by the watchdog cron — not a subagent session (defect
+heading 6624, Director-routed Nov 30 ~15:37 PST: the watchdog-spawned
+subagent died when the watchdog cron run's session ended, so the self-heal
+was a short-lived patch, not a restore). The daemon ticks, drives the queue,
+delivers results, and escalates held gates per this file, does a catch-up
+sweep on startup, and self-relaunches a detached successor on budget
+exhaustion — the chain is self-perpetuating and survives the watchdog run's
+completion or 1-hour execution timeout. If the daemon dies, the watchdog
+cron restarts it (see below). You are the only tick agent: exactly one
+daemon, one driver. (A subagent session may still be spawned for judgment
+on an escalated item — it is not the tick agent and does not tick.)
+
+**Limitation (Director-accepted, Dec 1, 2026 — dead period #10):** the 900s
+successor rotation is normal rollover only. A successor is spawned ONLY on
+normal batch end (budget exhausted); a mid-batch kill — e.g. a VM
+replacement killing the daemon before its batch ends — breaks the chain,
+because the killed batch never reaches its normal end and never spawns a
+successor. Dead period #10 (Dec 1, 2026): the successor spawned 08:08:57Z
+was killed by VM #132 at ~08:12:48Z, ~3.5 min into its batch, before its
+batch end (~08:23:57Z); no next successor was spawned. The watchdog
+staleness restart is the VM-replacement recovery — it revived the agent at
+~00:54 PST (pid 111238). Do NOT cite the 900s rotation as a VM-replacement
+revival mechanism; it handles normal rollover only.
 
 ## Watchdog cron — LIVE (`agentts-watchdog`, every 30 min)
 
@@ -211,9 +231,12 @@ created after the tick driver was verified and is live now:
 - **Command:** `bun src/cli.ts watchdog --state-dir <ABS STATE DIR> --json`
   (exit 0 healthy / nothing pending; exit 2 tick agent dead AND
   pending work — restart it; exit 1 error).
-- **On exit 2:** spawn a new tick-agent subagent with these
-  instructions (this file), the server URL, and the state dir.
-  The new session's catch-up sweep recovers the pending work.
+- **On exit 2:** launch the tick-loop daemon DETACHED
+  (`setsid nohup python3 <STATE DIR>/tick/tick-loop.py 900 >> <STATE DIR>/tick/tick-agent.log 2>&1 &`).
+  The daemon is the tick agent — do NOT spawn a subagent session for
+  ticking. The daemon self-relaunches a detached successor on budget
+  exhaustion, so it survives the watchdog run's completion or 1-hour
+  execution timeout (defect heading 6624).
 - **On exit 0:** do nothing (a live tick agent is already on it,
   or there is nothing pending).
 - **Detection latency:** up to ~30 min (one cron interval) before

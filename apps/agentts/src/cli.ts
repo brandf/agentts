@@ -389,6 +389,14 @@ async function cmdRun(args: string[]): Promise<number> {
     const q = await host.runQueue();
     const entry = [...q].reverse().find((e) => e.runId === submitted);
     if (entry && entry.status === "held") {
+      // BRA-169: a budget-held run is not gate-held — a deliver-gate
+      // answer would not release it. Name the hold and the ways
+      // out; the CLI release verb is a follow-up.
+      if (entry.budgetHold) {
+        console.log(`BUDGET HELD ${submitted} — ${entry.budgetHold.detail}`);
+        console.log(`  held for a budget decision: raise the budget, or wait for token reporting, then release (CLI release verb is a follow-up)`);
+        return 2;
+      }
       console.log(`GATE PENDING ${submitted} — deliver an answer with:`);
       console.log(`  agentts deliver-gate ${submitted} '{"answer":"yes"}' --state-dir ${host.stateDir}`);
       return 2;
@@ -416,6 +424,14 @@ function printResult(host: Host, runId: string): number {
     return 1;
   }
   if (res.status === "held") {
+    // BRA-169: host.result attaches the hold detail as `error`
+    // only for budget holds — gate holds carry none. A budget-held
+    // run must not be pointed at deliver-gate.
+    if (res.error) {
+      console.log(`BUDGET HELD ${runId} — ${res.error}`);
+      console.log(`  held for a budget decision: raise the budget, or wait for token reporting, then release (CLI release verb is a follow-up)`);
+      return 2;
+    }
     console.log(`GATE PENDING ${runId} — deliver an answer with:`);
     console.log(`  agentts deliver-gate ${runId} '{"answer":"yes"}' --state-dir ${host.stateDir}`);
     return 2;

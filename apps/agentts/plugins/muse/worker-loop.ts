@@ -106,6 +106,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { DEFAULT_WORKER_IDLE_TIMEOUT_MS } from "../../src/worker-registry";
+import { heartbeatIntervalMs } from "../../src/heartbeat-interval";
 
 const BUN = "/opt/hatch-image/bin/bun";
 
@@ -257,7 +258,7 @@ async function runOneJob(job: any): Promise<boolean> {
   let cancelled = false;
   let procRef: ReturnType<typeof Bun.spawn> | null = null;
   const leaseMs: number = job.leaseMs ?? 300_000;
-  const beatEvery = Math.min(30_000, Math.max(1000, Math.floor(leaseMs / 3)));
+  const beatEvery = heartbeatIntervalMs(leaseMs);
   const timer = setInterval(async () => {
     try {
       const r = await api("POST", "/heartbeat", { jobId, workerId: WORKER_ID });

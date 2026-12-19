@@ -11,16 +11,21 @@
 // Model (deliberately the bench model, applied to ledger data):
 //   - One metric per workflow per dimension: `<workflow>::wallMs`
 //     (latency, ms) and `<workflow>::tokens` (tokens per run).
-//     Threshold = baseline x multiple; multiples are latency 3.0 and
-//     tokens 3.0. The latency 3.0 is the bench justification verbatim
-//     (run-to-run medians swing ~2.2x under load, so 2x would
-//     false-positive; 3x sits above demonstrated noise). Tokens get
-//     3.0 for the same reason: token totals vary with input size (how
-//     many papers were judged, how long the abstracts were), so a
-//     tight bound would false-positive on input alone; 3x catches a
-//     genuine blowup (a workflow suddenly judging 3x the papers, or
-//     looping). A multiple is stored per metric so a human can change
-//     it with a recorded reason, like a loosen.
+//     Threshold = baseline x multiple; multiples are latency 4.0 and
+//     tokens 3.0. The latency 4.0 is the re-fix calibration (defect
+//     21): run-to-run medians swing ~3.6x under tier-1 load — the
+//     re-prime drive's recovery runs hit 307ms against an 85ms seed
+//     baseline, breaching the old 3.0 threshold (255ms) by 3ms — so
+//     3.0 sits AT the demonstrated noise, not above it; 4.0 covers
+//     the observed swing with margin. The Nov 25 "2.2x swing"
+//     justification is refuted by that drive's data (observed
+//     ~3.0x, 4.4x between runs). Tokens get 3.0 for the same reason:
+//     token totals vary with input size (how many papers were
+//     judged, how long the abstracts were), so a tight bound would
+//     false-positive on input alone; 3x catches a genuine blowup
+//     (a workflow suddenly judging 3x the papers, or looping). A
+//     multiple is stored per metric so a human can change it with a
+//     recorded reason, like a loosen.
 //   - Observation window: the median of the last 5 done runs (bench
 //     reps = 5). Only DONE runs feed a median — a failed run's wall
 //     time is failure behavior, not efficiency, and is reported but
@@ -109,7 +114,7 @@ export const AUDIT_DECISIVE = 0.8;
 export const AUDIT_HISTORY_KEEP = 10;
 
 export const AUDIT_MULTIPLES: Record<"latency" | "tokens", number> = {
-  latency: 3.0,
+  latency: 4.0,
   tokens: 3.0,
 };
 

@@ -10,8 +10,22 @@
 // Endpoints (all JSON; server is the sole writer of the store):
 //   GET  /health                          { ok: true, ... }
 //   POST /enqueue   { spec, input, runId, trapId, workspace?, leaseMs?, maxAttempts?,
-//                       priority?, cpuHeavy?, isDecision?, tokensEst?, target?, targetSession? }
+//                       priority?, cpuHeavy?, isDecision?, tokensEst?, target?, targetSession?,
+//                       targetSlot?, slotCaller?, slotBindings? }
 //                                              -> { jobId, status: "queued" }
+//         A slot-targeted trap (role-targeted traps): `targetSlot`
+//         names a handler slot, resolved by the enqueue path in
+//         two hops (slot → role via run-input `slotBindings` or
+//         the fleet's standard slot→role map, then role → session
+//         via the roster `<stateDir>/lead-roster.json`, live-checked
+//         against the worker registry) — an unbound slot, a missing
+//         roster entry, or a dead session refuses 400 at launch.
+//         `slotCaller` must be "coordinator" or
+//         "director-launched" (Option A, Director Nov 22); anything
+//         else refuses 400 naming the rule. A resolved trap is
+//         tagged target=<slot>, targetSession=<session>, defaults
+//         to priority 2 (high) when the caller supplies none, and
+//         the response carries targetSlot + role + targetSession.
 //   POST /reassign-run { runId, newOwner, requestedBy? }
 //                                              -> { runId, oldOwner, newOwner, retaggedQueued,
 //                                                   retaggedRunning, decideRetagged,
@@ -148,15 +162,23 @@ export interface Job {
   /** Dispatch target as requested (BRA-211): `"owner"` is the
    * pseudo-name, resolved by the host at dispatch to the run's
    * `owner` field; any other value is refused by the host before
-   * enqueue (named targets belong to BRA-50). Null when the job
-   * was enqueued untargeted. The tag is recorded here, not
-   * enforced — owner-routed dispatch is the scheduler's job
-   * (BRA-160), which reads `targetSession`. */
+   * enqueue (a named agent is `targetName`, BRA-50 — never a
+   * `target` value). Null when the job was enqueued untargeted.
+   * The tag is recorded here, not enforced — owner-routed
+   * dispatch is the scheduler's job (BRA-160), which reads
+   * `targetSession`. */
   target?: string | null;
   /** The resolved dispatch target (BRA-211): the session the job
    * is tagged for — the run's `owner` when `target` is `"owner"`.
    * The owner tag on the shared queue. Null when untargeted. */
   targetSession?: string | null;
+  /** The named agent as requested (BRA-50): the registry name the
+   * host resolved to `targetSession` at enqueue (Design 1). The
+   * name as requested; `targetSession` is the resolved session.
+   * Null when the job was enqueued without a name. The name is
+   * recorded here so the reassign rewrite can re-resolve it —
+   * the tag moves with the name, not with the run's new owner. */
+  targetName?: string | null;
   /** Run/task priority, Linear scale: 1 urgent, 2 high, 3 medium,
    * 4 low. Default 3. Dispatch orders by effective priority first. */
   priority: number;
