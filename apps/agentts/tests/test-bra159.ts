@@ -1662,6 +1662,83 @@ async function main(): Promise<number> {
         fs.rmSync(glDir, { recursive: true, force: true });
       }
 
+      // Git landing lock end-to-end against a bare origin:
+      // success commits exactly the allowed paths and pushes
+      // (remote head == proof commit); unrelated dirt refuses
+      // before push and is never swept into the commit; a
+      // failed push refuses; an unborn HEAD (missing commit)
+      // refuses.
+      {
+        const mkRepo = (label: string) => {
+          const root = fs.mkdtempSync(path.join(os.tmpdir(), "bra159-gitlock-" + label + "-"));
+          const bare = path.join(root, "origin.git");
+          const work = path.join(root, "work");
+          spawnSync("git", ["init", "-q", "--bare", "-b", "main", bare], { encoding: "utf8" });
+          spawnSync("git", ["init", "-q", "-b", "main", work], { encoding: "utf8" });
+          spawnSync("git", ["-C", work, "config", "user.email", "t@t"], { encoding: "utf8" });
+          spawnSync("git", ["-C", work, "config", "user.name", "t"], { encoding: "utf8" });
+          spawnSync("git", ["-C", work, "remote", "add", "origin", bare], { encoding: "utf8" });
+          fs.writeFileSync(path.join(work, "seed.txt"), "seed\n");
+          spawnSync("git", ["-C", work, "add", "-A"], { encoding: "utf8" });
+          spawnSync("git", ["-C", work, "commit", "-qm", "seed"], { encoding: "utf8" });
+          spawnSync("git", ["-C", work, "push", "-q", "origin", "main"], { encoding: "utf8" });
+          return { root, bare, work };
+        };
+        const headOf = (dir: string) =>
+          (spawnSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout ?? "").trim();
+        const remoteHeadOf = (bare: string) =>
+          (spawnSync("git", ["-C", bare, "rev-parse", "refs/heads/main"], { encoding: "utf8" }).stdout ?? "").trim();
+
+        // Success: dirty allowed path commits + pushes, proof exact.
+        {
+          const { root, bare, work } = mkRepo("ok");
+          fs.writeFileSync(path.join(work, "landed.txt"), "landed\n");
+          const r = spawnSync("sh", ["-c", gitLandingScript({ liveRoot: work, branch: "main", remote: "origin", mergeId: "HOSTILE-OK", allowedPaths: ["landed.txt"] })], { encoding: "utf8" });
+          const proof = parseGitLandingOutput(r.stdout ?? "");
+          check(r.status === 0 && proof !== null && proof.commit === headOf(work) && proof.commit === remoteHeadOf(bare),
+            `GITLOCK OK: allowed path committed to main and pushed, remote head == proof commit (rc ${r.status})`);
+          check((spawnSync("git", ["-C", work, "status", "--porcelain"], { encoding: "utf8" }).stdout ?? "") === "",
+            `GITLOCK OK: tree clean after landing`);
+          fs.rmSync(root, { recursive: true, force: true });
+        }
+
+        // Unrelated dirt: refuses, junk not committed, not pushed.
+        {
+          const { root, bare, work } = mkRepo("dirty");
+          const before = remoteHeadOf(bare);
+          fs.writeFileSync(path.join(work, "landed.txt"), "landed\n");
+          fs.writeFileSync(path.join(work, "junk.txt"), "junk\n");
+          const r = spawnSync("sh", ["-c", gitLandingScript({ liveRoot: work, branch: "main", remote: "origin", mergeId: "HOSTILE-DIRTY", allowedPaths: ["landed.txt"] })], { encoding: "utf8" });
+          const committed = spawnSync("git", ["-C", work, "show", "--name-only", "--format=", "HEAD"], { encoding: "utf8" }).stdout ?? "";
+          check(r.status !== 0 && (r.stderr ?? "").includes("tree dirty after commit"),
+            `GITLOCK OK: unrelated dirty tree refused (rc ${r.status})`);
+          check(!committed.includes("junk.txt") && remoteHeadOf(bare) === before,
+            `GITLOCK OK: junk never swept into commit and nothing pushed on refusal`);
+          fs.rmSync(root, { recursive: true, force: true });
+        }
+
+        // Failed push: refuses, no proof line.
+        {
+          const { root, work } = mkRepo("pushfail");
+          spawnSync("git", ["-C", work, "remote", "set-url", "origin", path.join(root, "no-such-remote.git")], { encoding: "utf8" });
+          fs.writeFileSync(path.join(work, "landed.txt"), "landed\n");
+          const r = spawnSync("sh", ["-c", gitLandingScript({ liveRoot: work, branch: "main", remote: "origin", mergeId: "HOSTILE-PUSH", allowedPaths: ["landed.txt"] })], { encoding: "utf8" });
+          check(r.status !== 0 && (r.stderr ?? "").includes("push failed") && parseGitLandingOutput(r.stdout ?? "") === null,
+            `GITLOCK OK: failed push refused with no proof (rc ${r.status})`);
+          fs.rmSync(root, { recursive: true, force: true });
+        }
+
+        // Missing commit: unborn HEAD refuses.
+        {
+          const root = fs.mkdtempSync(path.join(os.tmpdir(), "bra159-gitlock-unborn-"));
+          spawnSync("git", ["init", "-q", "-b", "main", root], { encoding: "utf8" });
+          const r = spawnSync("sh", ["-c", gitLandingScript({ liveRoot: root, branch: "main", remote: "origin", mergeId: "HOSTILE-UNBORN", allowedPaths: [] })], { encoding: "utf8" });
+          check(r.status !== 0 && (r.stderr ?? "").includes("no commit at HEAD"),
+            `GITLOCK OK: missing commit (unborn HEAD) refused (rc ${r.status})`);
+          fs.rmSync(root, { recursive: true, force: true });
+        }
+      }
+
       // parseAppliedLines / shellQuote / hashScript / applyScript.
       check(JSON.stringify(parseAppliedLines("APPLIED a.ts\nsome noise\nAPPLIED b.ts\n")) === JSON.stringify(["a.ts", "b.ts"]),
         `SCRIPT OK: parseAppliedLines extracts APPLIED lines (got ${JSON.stringify(parseAppliedLines("APPLIED a.ts\nnoise\nAPPLIED b.ts\n"))})`);

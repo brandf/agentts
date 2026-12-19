@@ -745,21 +745,31 @@ export function validateTier1Selection(input: {
 /** Single-quote a string for /bin/sh. Pure. */
 
 /** Git landing lock (Brandon, Dec 19 2026): script that commits
- * the applied tree to main and pushes, or exits non-zero naming
- * why. Refuses when liveRoot is not a git repo, HEAD is not the
- * landing branch, commit fails, push fails, the tree is still
- * dirty after commit, or the remote branch does not equal HEAD.
+ * exactly the landing's own paths (allowedPaths: applied + deleted
+ * + records the merge itself wrote) to main and pushes, or exits
+ * non-zero naming why. Refuses when liveRoot is not a git repo,
+ * HEAD is not the landing branch, there is no commit at HEAD,
+ * commit fails, push fails, the tree is still dirty after commit
+ * (unrelated dirt is never swept into the landing commit — it
+ * refuses), or the remote branch does not equal HEAD.
  * Prints GITLANDING branch=<b> commit=<sha> pushed=1 on success. */
-export function gitLandingScript(args: { liveRoot: string; branch: string; remote: string; mergeId: string }): string {
+export function gitLandingScript(args: { liveRoot: string; branch: string; remote: string; mergeId: string; allowedPaths?: string[] }): string {
   const q = shellQuote;
+  const allowed = [...new Set(args.allowedPaths ?? [])];
+  const pathspec = allowed.length > 0 ? " -- " + allowed.map(q).join(" ") : "";
   return [
     "cd " + q(args.liveRoot) + " || { echo 'git-landing: liveRoot not a directory' >&2; exit 1; }",
     "git rev-parse --git-dir >/dev/null 2>&1 || { echo 'git-landing: liveRoot is not a git repository — landing incomplete' >&2; exit 1; }",
+    "git rev-parse --verify -q HEAD >/dev/null 2>&1 || { echo 'git-landing: no commit at HEAD — landing incomplete' >&2; exit 1; }",
     "cur=$(git rev-parse --abbrev-ref HEAD) || exit 1",
     '[ "$cur" = ' + q(args.branch) + ' ] || { echo "git-landing: HEAD is $cur, not ' + args.branch + ' — landing incomplete" >&2; exit 1; }',
-    "git add -A || { echo 'git-landing: git add failed' >&2; exit 1; }",
-    "if ! git diff --cached --quiet; then git commit -m " + q("Landing " + args.mergeId) + " >/dev/null || { echo 'git-landing: commit failed — landing incomplete' >&2; exit 1; }; fi",
-    '[ -z "$(git status --porcelain)" ] || { echo "git-landing: tree dirty after commit — landing incomplete" >&2; git status --porcelain >&2; exit 1; }',
+    ...(allowed.length > 0
+      ? [
+          "git add -A" + pathspec + " || { echo 'git-landing: git add failed' >&2; exit 1; }",
+          "if ! git diff --cached --quiet" + pathspec + "; then git commit -m " + q("Landing " + args.mergeId) + " --only" + pathspec + " >/dev/null || { echo 'git-landing: commit failed — landing incomplete' >&2; exit 1; }; fi",
+        ]
+      : []),
+    '[ -z "$(git status --porcelain --untracked-files=all)" ] || { echo "git-landing: tree dirty after commit — landing incomplete" >&2; git status --porcelain --untracked-files=all >&2; exit 1; }',
     "git push " + q(args.remote) + " " + q(args.branch) + " || { echo 'git-landing: push failed — landing incomplete' >&2; exit 1; }",
     "head=$(git rev-parse HEAD) || exit 1",
     "remote_head=$(git ls-remote " + q(args.remote) + " " + q("refs/heads/" + args.branch) + " | cut -f1)",
@@ -2895,12 +2905,25 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
   let gitLanding: { branch: string; commit: string; pushed: boolean } | undefined;
   let gitLandingError: string | undefined;
   if (runTier1 && suite.allPassed && baseline.explained) {
+    // Branch/remote are pinned: an input naming anything but
+    // main/origin is an opt-out attempt and refuses — the lock
+    // has no configuration that lands anywhere else.
     const branch = input.gitLanding?.branch ?? "main";
     const remote = input.gitLanding?.remote ?? "origin";
-    const gl = exec({ cmd: "/bin/sh", args: ["-c", gitLandingScript({ liveRoot: input.liveRoot, branch, remote, mergeId: input.mergeId })] });
-    const parsed = gl.exitCode === 0 ? parseGitLandingOutput(gl.stdout ?? "") : null;
-    if (parsed !== null) gitLanding = parsed;
-    else gitLandingError = ((gl.stderr ?? "") + (gl.stdout ?? "")).trim().slice(0, 500) || ("git landing script exited " + gl.exitCode);
+    if (branch !== "main" || remote !== "origin") {
+      gitLandingError = "git-landing: branch/remote pinned to main/origin, input named " + branch + "/" + remote + " — landing incomplete";
+    } else {
+      const allowedPaths = [
+        ...applied,
+        ...deleted,
+        ...plan.alreadyApplied,
+        ...(tier1BaselineRecordUpdated === true ? [TIER1_SECTION_BASELINES_PATH] : []),
+      ];
+      const gl = exec({ cmd: "/bin/sh", args: ["-c", gitLandingScript({ liveRoot: input.liveRoot, branch, remote, mergeId: input.mergeId, allowedPaths })] });
+      const parsed = gl.exitCode === 0 ? parseGitLandingOutput(gl.stdout ?? "") : null;
+      if (parsed !== null && parsed.branch === "main") gitLanding = parsed;
+      else gitLandingError = ((gl.stderr ?? "") + (gl.stdout ?? "")).trim().slice(0, 500) || ("git landing script exited " + gl.exitCode);
+    }
   }
 
   // 11. Report. The verdict is evidence, not acceptance.
