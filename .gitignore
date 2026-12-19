@@ -16,3 +16,10 @@ experiments/cancellation/host
 # AgentTS scratch (BRA-112 inline one-shot materializations, improve-loop
 # / briefing test outputs) — ephemeral by convention, never committed.
 .agentts-scratch/
+
+# Runtime artifacts — never committed (reset Dec 19).
+apps/agentts/.agentts-state/
+apps/agentts/bench/recent-failures.json
+apps/agentts/bench/results/
+apps/agentts/run.sh.orig-*
+experiments/bra90/results-*.json
