@@ -883,20 +883,24 @@ function runDirectLeg(stateDir: string, runId: string): LegAResult {
   // Hostile: a settled prior attempt (attempt-1 state dirs present
   // under WORKDIR — the rotation-71 retry shape) must force fresh
   // identities, never reuse; two settled attempts force the third.
-  const probe = path.join(WORKDIR, "identity-probe");
+  // Probe dirs are attempt-namespaced like every leg identity:
+  // on section attempt >1 the prior attempt's probe state persists
+  // under WORKDIR, and an un-namespaced probe re-derives from it
+  // (rotation78: attempt 2 derived -a3/-a3 and clean "-a2").
+  const probe = path.join(WORKDIR, `identity-probe${ATTEMPT_SUFFIX}`);
   fs.mkdirSync(path.join(probe, "state-host"), { recursive: true });
   const second = deriveAttemptSuffix(probe);
   fs.mkdirSync(path.join(probe, "state-host-a2"), { recursive: true });
   const third = deriveAttemptSuffix(probe);
   check(
     second === "-a2" && third === "-a3",
-    `E HOSTILE OK: settled prior attempt forces fresh identities (attempt 2 derives ${second || "(base)"}, attempt 3 derives ${third || "(base)"}, never reuse)`,
+    `E HOSTILE OK: settled prior attempt forces fresh identities (attempt 2 derives ${second || "(base)"}, attempt 3 derives ${third || "(base)"}, never reuse; section attempt ${SECTION_ATTEMPT})`,
   );
   // Cross-shift: consecutive derivations differ — a clean WORKDIR
   // derives today's exact base identities, and once this attempt's
   // state exists the next derivation moves on; leg B's result leg
   // reads back this attempt's namespaced identity, not attempt 1's.
-  const clean = path.join(WORKDIR, "identity-probe-clean");
+  const clean = path.join(WORKDIR, `identity-probe-clean${ATTEMPT_SUFFIX}`);
   fs.mkdirSync(clean, { recursive: true });
   const first = deriveAttemptSuffix(clean);
   fs.mkdirSync(path.join(clean, "state-cli"), { recursive: true });
@@ -984,7 +988,7 @@ function runDirectLeg(stateDir: string, runId: string): LegAResult {
     hostRetryPlan(WORKDIR, 1, ""), hostRetryPlan(WORKDIR, 2, ""),
     cliRetryPlan(WORKDIR, 1, "-a2"), hostRetryPlan(WORKDIR, 2, "-a2"),
   ];
-  const probe = path.join(WORKDIR, "budget-probe");
+  const probe = path.join(WORKDIR, `budget-probe${ATTEMPT_SUFFIX}`);
   fs.mkdirSync(path.join(probe, "state-cli-retry2"), { recursive: true });
   check(
     new Set(plans.map((pl) => pl.runId)).size === plans.length &&
