@@ -195,6 +195,8 @@ import {
   MERGE_MISSING_AUTHORIZATION,
   MERGE_MALFORMED_AUTHORIZATION,
   validateTier1Selection,
+  gitLandingScript,
+  parseGitLandingOutput,
   MERGE_MISSING_TIER1_SELECTION,
   parseAppliedLines,
   shellQuote,
@@ -539,6 +541,22 @@ function installFakeRunSh(liveRoot: string): void {
   fs.mkdirSync(path.dirname(p), { recursive: true });
   fs.writeFileSync(p, FAKE_RUN_SH);
   fs.chmodSync(p, 0o755);
+  // Change-selected lock: fake suite-inventory areas -> [].
+  const inv = path.join(liveRoot, "apps", "agentts", "scripts", "suite-inventory.ts");
+  fs.mkdirSync(path.dirname(inv), { recursive: true });
+  fs.writeFileSync(inv, "console.log('[]');\n");
+  // Git landing lock: live is a main-branch repo with a bare remote,
+  // so a merged verdict must commit + push to pass.
+  const bare = liveRoot + "-bare.git";
+  const g = (args: string[]) => spawnSync("git", args, { encoding: "utf8" });
+  g(["init", "-q", "--bare", bare]);
+  g(["init", "-q", "-b", "main", liveRoot]);
+  g(["-C", liveRoot, "config", "user.email", "t@t"]);
+  g(["-C", liveRoot, "config", "user.name", "t"]);
+  g(["-C", liveRoot, "remote", "add", "origin", bare]);
+  g(["-C", liveRoot, "add", "-A"]);
+  g(["-C", liveRoot, "commit", "-qm", "fake live init"]);
+  g(["-C", liveRoot, "push", "-q", "origin", "main"]);
 }
 
 /** The fake tier-1's section list, in order. */
@@ -1620,6 +1638,29 @@ async function main(): Promise<number> {
         `TIER1-SEL OK: all three fields explicitly undefined is undeclared`);
       check(MERGE_MISSING_TIER1_SELECTION === "merge: tier-1 selection must be change-selected — declare non-empty tier1ChangedFiles; full tier-1 runs only in the daily/release workflow, never per merge",
         `TIER1-SEL OK: the missing-selection string is the brief's string, verbatim`);
+
+      // Git landing lock hostile: non-repo and wrong-branch refuse,
+      // malformed proof parses null (landing incomplete = failed).
+      {
+        const glDir = fs.mkdtempSync(path.join(os.tmpdir(), "bra159-gitlock-"));
+        const r1 = spawnSync("sh", ["-c", gitLandingScript({ liveRoot: glDir, branch: "main", remote: "origin", mergeId: "HOSTILE" })], { encoding: "utf8" });
+        check(r1.status !== 0 && (r1.stderr ?? "").includes("not a git repository"),
+          `GITLOCK OK: non-repo liveRoot refused (rc ${r1.status})`);
+        spawnSync("git", ["init", "-q", "-b", "dev", glDir], { encoding: "utf8" });
+        spawnSync("git", ["-C", glDir, "config", "user.email", "t@t"], { encoding: "utf8" });
+        spawnSync("git", ["-C", glDir, "config", "user.name", "t"], { encoding: "utf8" });
+        fs.writeFileSync(path.join(glDir, "f.txt"), "x");
+        spawnSync("git", ["-C", glDir, "add", "-A"], { encoding: "utf8" });
+        spawnSync("git", ["-C", glDir, "commit", "-qm", "init"], { encoding: "utf8" });
+        const r2 = spawnSync("sh", ["-c", gitLandingScript({ liveRoot: glDir, branch: "main", remote: "origin", mergeId: "HOSTILE" })], { encoding: "utf8" });
+        check(r2.status !== 0 && (r2.stderr ?? "").includes("not main"),
+          `GITLOCK OK: wrong-branch HEAD refused (rc ${r2.status})`);
+        check(parseGitLandingOutput("no proof here") === null && parseGitLandingOutput("") === null,
+          `GITLOCK OK: missing proof parses null`);
+        check(parseGitLandingOutput("GITLANDING branch=main commit=" + "a".repeat(40) + " pushed=1")?.pushed === true,
+          `GITLOCK OK: valid proof parses`);
+        fs.rmSync(glDir, { recursive: true, force: true });
+      }
 
       // parseAppliedLines / shellQuote / hashScript / applyScript.
       check(JSON.stringify(parseAppliedLines("APPLIED a.ts\nsome noise\nAPPLIED b.ts\n")) === JSON.stringify(["a.ts", "b.ts"]),

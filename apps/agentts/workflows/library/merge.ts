@@ -520,6 +520,13 @@ export interface MergeCopyInput {
    * landing driver passes the authorization Landing sent it; the
    * report carries it verbatim. */
   authorization?: MergeAuthorization;
+  /** Git landing lock (Brandon, Dec 19 2026): a real landing
+   * (tier-1 ran) is not complete until the applied tree is
+   * committed to main and pushed. Defaults: branch "main",
+   * remote "origin". There is no opt-out field — a landing that
+   * cannot commit/push reports failed. Scratch runs that skip
+   * tier-1 (runTier1 false) are not landings and skip the lock. */
+  gitLanding?: { branch?: string; remote?: string };
 }
 
 /** The Landing authorization for a landing: who authorized it, when,
@@ -655,6 +662,10 @@ export interface MergeReport {
    * counted before the tier-1 run. 0 on a fresh run and on a
    * fallback to fresh. Data, never a note: a verified resumed run
    * merges. */
+  /** Git landing lock result — present when the lock ran (a real
+   * landing). commit is the HEAD hash after commit, pushed true
+   * only when remote branch == HEAD and the tree is clean. */
+  gitLanding?: { branch: string; commit: string; pushed: boolean };
   resumedSections: number;
   /** Why a requested carried-forward resume fell back to a fresh
    * tier-1 run (missing/corrupt journal, fingerprint refusal, the
@@ -732,6 +743,39 @@ export function validateTier1Selection(input: {
 }
 
 /** Single-quote a string for /bin/sh. Pure. */
+
+/** Git landing lock (Brandon, Dec 19 2026): script that commits
+ * the applied tree to main and pushes, or exits non-zero naming
+ * why. Refuses when liveRoot is not a git repo, HEAD is not the
+ * landing branch, commit fails, push fails, the tree is still
+ * dirty after commit, or the remote branch does not equal HEAD.
+ * Prints GITLANDING branch=<b> commit=<sha> pushed=1 on success. */
+export function gitLandingScript(args: { liveRoot: string; branch: string; remote: string; mergeId: string }): string {
+  const q = shellQuote;
+  return [
+    "cd " + q(args.liveRoot) + " || { echo 'git-landing: liveRoot not a directory' >&2; exit 1; }",
+    "git rev-parse --git-dir >/dev/null 2>&1 || { echo 'git-landing: liveRoot is not a git repository — landing incomplete' >&2; exit 1; }",
+    "cur=$(git rev-parse --abbrev-ref HEAD) || exit 1",
+    '[ "$cur" = ' + q(args.branch) + ' ] || { echo "git-landing: HEAD is $cur, not ' + args.branch + ' — landing incomplete" >&2; exit 1; }',
+    "git add -A || { echo 'git-landing: git add failed' >&2; exit 1; }",
+    "if ! git diff --cached --quiet; then git commit -m " + q("Landing " + args.mergeId) + " >/dev/null || { echo 'git-landing: commit failed — landing incomplete' >&2; exit 1; }; fi",
+    '[ -z "$(git status --porcelain)" ] || { echo "git-landing: tree dirty after commit — landing incomplete" >&2; git status --porcelain >&2; exit 1; }',
+    "git push " + q(args.remote) + " " + q(args.branch) + " || { echo 'git-landing: push failed — landing incomplete' >&2; exit 1; }",
+    "head=$(git rev-parse HEAD) || exit 1",
+    "remote_head=$(git ls-remote " + q(args.remote) + " " + q("refs/heads/" + args.branch) + " | cut -f1)",
+    '[ "$head" = "$remote_head" ] || { echo "git-landing: remote ' + args.branch + ' $remote_head != HEAD $head — landing incomplete" >&2; exit 1; }',
+    'echo "GITLANDING branch=' + args.branch + ' commit=$head pushed=1"',
+  ].join("\n");
+}
+
+/** Parse gitLandingScript success output. Pure. Null on any
+ * malformed/missing line — a landing without proof is failed. */
+export function parseGitLandingOutput(stdout: string): { branch: string; commit: string; pushed: boolean } | null {
+  const m = /^GITLANDING branch=(\S+) commit=([0-9a-f]{40}) pushed=1$/m.exec(stdout ?? "");
+  if (!m) return null;
+  return { branch: m[1], commit: m[2], pushed: true };
+}
+
 export function shellQuote(s: string): string {
   return "'" + s.replace(/'/g, "'\\''") + "'";
 }
@@ -1892,6 +1936,10 @@ export function buildMergeReport(args: {
    * a merge refused for a missing or malformed authorization).
    * Optional for callers that predate the field; absent means null. */
   authorization?: MergeAuthorization | null;
+  /** Git lock result; gitLandingError names the refusal when the
+   * lock ran and failed — either makes the verdict failed. */
+  gitLanding?: { branch: string; commit: string; pushed: boolean };
+  gitLandingError?: string;
 }): MergeReport {
   const notes: string[] = [...(args.extraNotes ?? [])];
   if (args.tier1InFlight) {
@@ -1959,6 +2007,9 @@ export function buildMergeReport(args: {
   if (args.suite.mode === "full" && !args.suite.summaryMatchesIndependent) {
     notes.push("suite summary line does not match the independent log counts");
   }
+  if (args.gitLandingError !== undefined) {
+    notes.push("git landing lock failed — landing incomplete (not committed to main + pushed): " + args.gitLandingError);
+  }
   if (args.baseline.compared && !args.baseline.explained) {
     notes.push("baseline: " + args.baseline.explanation);
   }
@@ -1984,6 +2035,7 @@ export function buildMergeReport(args: {
     ...(args.tier1BaselineRecordUpdated !== undefined
       ? { tier1BaselineRecordUpdated: args.tier1BaselineRecordUpdated }
       : {}),
+    ...(args.gitLanding !== undefined ? { gitLanding: args.gitLanding } : {}),
     resumedSections: args.resumedSections ?? 0,
     resumeFallback: args.resumeFallback ?? null,
     manifestCopiedAt: args.manifestCopiedAt,
@@ -2837,6 +2889,20 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
     }
   }
 
+  // 10c. Git landing lock: a real landing (tier-1 ran) is not
+  // complete until committed to main and pushed. Runs only when
+  // the evidence so far is clean; failure is a note -> failed.
+  let gitLanding: { branch: string; commit: string; pushed: boolean } | undefined;
+  let gitLandingError: string | undefined;
+  if (runTier1 && suite.allPassed && baseline.explained) {
+    const branch = input.gitLanding?.branch ?? "main";
+    const remote = input.gitLanding?.remote ?? "origin";
+    const gl = exec({ cmd: "/bin/sh", args: ["-c", gitLandingScript({ liveRoot: input.liveRoot, branch, remote, mergeId: input.mergeId })] });
+    const parsed = gl.exitCode === 0 ? parseGitLandingOutput(gl.stdout ?? "") : null;
+    if (parsed !== null) gitLanding = parsed;
+    else gitLandingError = ((gl.stderr ?? "") + (gl.stdout ?? "")).trim().slice(0, 500) || ("git landing script exited " + gl.exitCode);
+  }
+
   // 11. Report. The verdict is evidence, not acceptance.
   const report = buildMergeReport({
     mergeId: input.mergeId,
@@ -2872,6 +2938,8 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
     resumedSections: resumedSectionsForReport({ resumedPre, skippedViaResume: suite.skippedViaResume, tier1Ran: suite.mode === "full" }),
     resumeFallback,
     failedSectionLabels,
+    ...(gitLanding !== undefined ? { gitLanding } : {}),
+    ...(gitLandingError !== undefined ? { gitLandingError } : {}),
     manifestCopiedAt,
   });
   if (report.notes.length > 0) report.verdict = "failed";
