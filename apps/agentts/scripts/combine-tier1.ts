@@ -76,18 +76,33 @@ type ChunkReport = {
   totalOk: number;
   flaky: string[];
   failedSlugs: string[];
+  /** Sections the chunk skipped by progress-aware dispatch
+   * (already green in the resume dir). Absent on reports written
+   * before that mechanism — treated as 0. */
+  resumed?: number;
 };
 
 let ran = 0;
 let passed = 0;
 let failed = 0;
 let totalOk = 0;
+// Leaf-level resume skips inside chunks driven THIS invocation.
+// A reused chunk's sections are already counted whole in
+// REUSED_SECTIONS, so its report's resumed subset must not be
+// added again; a driven chunk's report is written during this
+// invocation, a reused one predates it — report mtime against
+// RUN_START_S is the discriminator run.sh's env already carries.
+let resumedDriven = 0;
 let flaky: string[] = [];
 let failedSlugs: string[] = [];
 const phase1 = { ran: 0, passed: 0, failed: 0, failedSlugs: [] as string[] };
 const phase2 = { ran: 0, passed: 0, failed: 0, failedSlugs: [] as string[] };
 for (let i = 0; i < DRIVEN_CHUNKS; i++) {
-  const r = JSON.parse(fs.readFileSync(path.join(base, `chunk-${i}/report.json`), "utf8")) as ChunkReport;
+  const reportPath = path.join(base, `chunk-${i}/report.json`);
+  const r = JSON.parse(fs.readFileSync(reportPath, "utf8")) as ChunkReport;
+  const drivenThisTime = fs.statSync(reportPath).mtimeMs >= RUN_START_S * 1000;
+  const resumedHere = drivenThisTime && Number.isInteger(r.resumed) && (r.resumed as number) > 0 ? (r.resumed as number) : 0;
+  resumedDriven += resumedHere;
   ran += r.ran;
   passed += r.passed;
   failed += r.failed;
@@ -95,7 +110,7 @@ for (let i = 0; i < DRIVEN_CHUNKS; i++) {
   flaky = flaky.concat(r.flaky ?? []);
   failedSlugs = failedSlugs.concat(r.failedSlugs);
   const slot = i < PHASE1_CHUNKS ? phase1 : phase2;
-  slot.ran += r.ran;
+  slot.ran += r.ran - resumedHere;
   slot.passed += r.passed;
   slot.failed += r.failed;
   slot.failedSlugs = slot.failedSlugs.concat(r.failedSlugs);
@@ -103,9 +118,17 @@ for (let i = 0; i < DRIVEN_CHUNKS; i++) {
 
 const phase = STOPPED ? "stopped-phase1" : "complete";
 const phase2Status = STOPPED ? "not-started" : "complete";
+// Summary-line accounting: sections skipped inside a driven chunk
+// did not run this invocation — they belong in the skipped-via-
+// resume count, not the ran count. ran + skipped is unchanged, so
+// the merge summary check (sectionsRan + skippedViaResume ==
+// markers) still holds exactly.
+const ranThisTime = RAN_THIS_TIME - resumedDriven;
+const skippedViaResume = REUSED_SECTIONS + resumedDriven;
 const summary = {
   tier: TIER,
   ran,
+  resumed: skippedViaResume,
   passed,
   failed,
   totalOk,
@@ -122,11 +145,11 @@ const elapsed = Math.round(Date.now() / 1000 - RUN_START_S);
 console.log("");
 if (STOPPED) {
   console.log(
-    `STOPPED ${tierName} Phase 1 — ${RAN_THIS_TIME} sections ran, ${totalOk} OK, ${elapsed}s; skipped ${REUSED_SECTIONS} via resume; Phase 2 not started`,
+    `STOPPED ${tierName} Phase 1 — ${ranThisTime} sections ran, ${totalOk} OK, ${elapsed}s; skipped ${skippedViaResume} via resume; Phase 2 not started`,
   );
 } else {
   console.log(
-    `PASS ${tierName} — ${RAN_THIS_TIME} sections ran, ${totalOk} OK, ${elapsed}s; skipped ${REUSED_SECTIONS} via resume, ${SKIPPED_TIER} by tier/selection`,
+    `PASS ${tierName} — ${ranThisTime} sections ran, ${totalOk} OK, ${elapsed}s; skipped ${skippedViaResume} via resume, ${SKIPPED_TIER} by tier/selection`,
   );
 }
 if (flaky.length > 0) {

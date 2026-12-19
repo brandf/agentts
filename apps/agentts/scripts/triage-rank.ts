@@ -5,35 +5,36 @@
  *
  * The workflow's exec traps cannot return large data (the ~60KB
  * trap-stdout cap), so this script does the file I/O around the
- * workflow's pure helpers: it reads the fetched Linear issues JSON
- * + GOAL.md from disk, ranks with rankIssues, renders the drift
- * note, and writes the outputs atomically (temp file + rename — a
+ * workflow's pure helpers: it reads BACKLOG.md from disk, ranks
+ * its open list with rankBacklogIssues, renders the drift note,
+ * and writes the outputs atomically (temp file + rename — a
  * failure never leaves a partial output). Only a one-line JSON
- * summary is printed on stdout.
+ * summary is printed on stdout — counts + top 5 keys + the first
+ * TRIAGE_BACKLOG_DRIFT_MAX drift entries + the truncated total.
+ * The full drift list is in the drift-note file: on the real
+ * BACKLOG.md it is ~140KB, far over the trap cap, so the summary
+ * never carries it whole. There is no Linear call on this path
+ * and GOAL.md is not read here at all.
  *
  * Usage:
- *   bun scripts/triage-rank.ts --issues <issues.json> --goal <GOAL.md>
+ *   bun scripts/triage-rank.ts --backlog <BACKLOG.md>
  *     --queue <ranked-queue-YYYY-MM-DD.json>
  *     --drift <drift-note-YYYY-MM-DD.md>
  *     --stable <ranked-queue.json>
  *     --triage-id <id> --source <source> --wont-fix '<json>' [--dry-run]
  *
- * Exit codes: 0 = ranked (and written, unless --dry-run); 2 = the
- * issues file is missing or unparsable; 3 = GOAL.md is missing or
- * unparsable; 1 = any other failure. On failure one JSON line
- * {"error": ..., "message": ...} is printed on stdout.
+ * Exit codes: 0 = ranked (and written, unless --dry-run); 2 =
+ * BACKLOG.md is missing or has no open filings; 1 = any other
+ * failure. On failure one JSON line {"error": ..., "message": ...}
+ * is printed on stdout.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-  parseLinearIssues,
-  parseGoalOrder,
-  parseParallelWorkMap,
-  rankIssues,
+  parseBacklogFilings,
+  rankBacklogIssues,
   renderDriftNote,
-  type GoalOrder,
-  type CodeAreaEntry,
-  type LinearIssue,
+  TRIAGE_BACKLOG_DRIFT_MAX,
   type RankedQueue,
   type WontFixEntry,
 } from "../workflows/library/triage";
@@ -57,8 +58,7 @@ function writeAtomic(filePath: string, content: string): void {
 
 function main(): number {
   const argv = process.argv.slice(2);
-  const issuesFile = arg("--issues", argv);
-  const goalFile = arg("--goal", argv);
+  const backlogFile = arg("--backlog", argv);
   const queuePath = arg("--queue", argv);
   const driftNotePath = arg("--drift", argv);
   const stableQueuePath = arg("--stable", argv);
@@ -67,8 +67,7 @@ function main(): number {
   const wontFixJson = arg("--wont-fix", argv) ?? "[]";
   const dryRun = argv.includes("--dry-run");
   for (const [name, value] of [
-    ["--issues", issuesFile],
-    ["--goal", goalFile],
+    ["--backlog", backlogFile],
     ["--queue", queuePath],
     ["--drift", driftNotePath],
     ["--stable", stableQueuePath],
@@ -86,34 +85,21 @@ function main(): number {
     fail("bad-args", "wont-fix is not valid JSON: " + (e as Error).message, 1);
   }
 
-  let issuesText: string;
+  let backlogText: string;
   try {
-    issuesText = fs.readFileSync(issuesFile as string, "utf8");
+    backlogText = fs.readFileSync(backlogFile as string, "utf8");
   } catch (e) {
-    fail("issues-missing", "issues file not found: " + issuesFile + " (" + (e as Error).message + ")", 2);
+    fail("backlog-missing", "BACKLOG.md not found: " + backlogFile + " (" + (e as Error).message + ")", 2);
   }
-  let issues: LinearIssue[];
-  try {
-    issues = parseLinearIssues(issuesText as string);
-  } catch (e) {
-    fail("issues-unparsable", (e as Error).message, 2);
+  const filings = parseBacklogFilings(backlogText as string);
+  const ranked = rankBacklogIssues({ filings, wontFix });
+  if (ranked.open === 0) {
+    fail(
+      "empty-open-list",
+      "BACKLOG.md has no open filings (" + ranked.closed + " closed, " + filings.length + " total) — refusing rather than ranking an empty backlog",
+      2,
+    );
   }
-  let goalText: string;
-  try {
-    goalText = fs.readFileSync(goalFile as string, "utf8");
-  } catch (e) {
-    fail("goal-missing", "GOAL.md not found: " + goalFile + " (" + (e as Error).message + ")", 3);
-  }
-  let goal: GoalOrder;
-  let codeMap: Record<string, CodeAreaEntry>;
-  try {
-    goal = parseGoalOrder(goalText as string);
-    codeMap = parseParallelWorkMap(goalText as string);
-  } catch (e) {
-    fail("goal-unparsable", (e as Error).message, 3);
-  }
-
-  const ranked = rankIssues({ issues, goal, codeMap, wontFix });
   const counts = {
     open: ranked.open,
     ready: ranked.items.filter((i) => i.bucket === "ready").length,
@@ -137,6 +123,7 @@ function main(): number {
     generatedAt,
     drift: ranked.drift,
     counts,
+    orderLabel: "the BACKLOG.md order",
   });
 
   let bytesWritten = 0;
@@ -161,13 +148,19 @@ function main(): number {
     }
   }
 
+  // The summary carries at most the first TRIAGE_BACKLOG_DRIFT_MAX
+  // drift entries plus the truncated total — the full list is in
+  // the drift-note file. driftCount is the full total, so the
+  // reader can tell a prefix from the whole list.
+  const driftTruncated = Math.max(0, ranked.drift.length - TRIAGE_BACKLOG_DRIFT_MAX);
   console.log(
     JSON.stringify({
       ok: true,
       open: ranked.open,
       counts,
       driftCount: ranked.drift.length,
-      drift: ranked.drift,
+      drift: ranked.drift.slice(0, TRIAGE_BACKLOG_DRIFT_MAX),
+      driftTruncated,
       duplicates: ranked.duplicates,
       queuePath,
       driftNotePath,

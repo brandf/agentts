@@ -567,7 +567,7 @@
    "file": "tests/test-message-queue.ts",
    "tier": 1,
    "estSeconds": 180,
-   "label": "file-based message queue suite (format, send, poll, workflow, configs, dispatch, drill, down-lead hold, loop run, fallback trigger)",
+   "label": "file-based message queue suite (format, send, poll, workflow, configs, dispatch, drill, down-lead hold, loop run, fallback trigger, send workflow, self-poll notify)",
    "area": "lead-loop",
    "alwaysRun": false
   },
@@ -629,11 +629,44 @@
    "alwaysRun": true
   },
   {
+   "slug": "bra111-concision",
+   "tier": 1,
+   "estSeconds": 5,
+   "label": "deterministic concision score suite (morning-report rubric v0.3)",
+   "area": "briefing",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra166",
    "tier": 1,
    "estSeconds": 120,
    "label": "workflow efficiency audit suite (BRA-166)",
    "area": "verify-fix",
+   "alwaysRun": false
+  },
+  {
+   "slug": "bra50",
+   "file": "tests/test-bra50.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "named-agent routing suite (BRA-50)",
+   "area": "attribution",
+   "alwaysRun": false
+  },
+  {
+   "slug": "bra161",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "self-improving microarchitecture suite (BRA-161)",
+   "area": "ledger",
+   "alwaysRun": false
+  },
+  {
+   "slug": "bra170",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "audit-driven workflow revisions as a standing loop suite (BRA-170)",
+   "area": "ledger",
    "alwaysRun": false
   },
   {
@@ -649,6 +682,14 @@
    "tier": 1,
    "estSeconds": 60,
    "label": "workflow run ledger suite (BRA-165)",
+   "area": "ledger",
+   "alwaysRun": false
+  },
+  {
+   "slug": "bra169",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "per-workflow token budget suite (BRA-169)",
    "area": "ledger",
    "alwaysRun": false
   },
@@ -807,6 +848,15 @@
    "tier": 1,
    "estSeconds": 120,
    "label": "land-queue suite (BRA-261)",
+   "area": "land-queue",
+   "alwaysRun": false
+  },
+  {
+   "slug": "overlap",
+   "file": "tests/test-bra-overlap.ts",
+   "tier": 1,
+   "estSeconds": 180,
+   "label": "overlap suite (r3 speed batch)",
    "area": "land-queue",
    "alwaysRun": false
   },
@@ -980,6 +1030,61 @@
    "label": "alarm-check watchdog (defect 12)",
    "area": "alarm-check",
    "alwaysRun": false
+  },
+  {
+   "slug": "role-targeted-traps",
+   "file": "tests/test-role-targeted-traps.ts",
+   "tier": 1,
+   "estSeconds": 180,
+   "label": "role-targeted traps suite",
+   "area": "role-targeted-traps",
+   "alwaysRun": false
+  },
+  {
+   "slug": "main-breakage",
+   "file": "tests/test-main-breakage.ts",
+   "tier": 1,
+   "estSeconds": 300,
+   "label": "main-breakage suite",
+   "area": "main-breakage",
+   "alwaysRun": false
+  },
+  {
+   "slug": "director-loop",
+   "file": "tests/test-director-loop.ts",
+   "tier": 1,
+   "estSeconds": 300,
+   "label": "director-loop suite",
+   "area": "director-loop",
+   "alwaysRun": false
+  },
+  {
+   "slug": "four-alarm-check",
+   "file": "tests/test-four-alarm-check.ts",
+   "tier": 1,
+   "estSeconds": 300,
+   "label": "four-alarm-check suite",
+   "area": "four-alarm-check",
+   "alwaysRun": false
+  },
+  {
+   "slug": "tmp-hygiene",
+   "file": "tests/test-tmp-hygiene.ts",
+   "tier": 1,
+   "estSeconds": 15,
+   "label": "/tmp hygiene suite (BACKLOG heading 9633)",
+   "area": "suite",
+   "alwaysRun": false
+  },
+  {
+   "slug": "drive-watcher",
+   "file": "tests/test-drive-watcher.ts",
+   "tier": 1,
+   "estSeconds": 60,
+   "label": "drive-watcher suite (BACKLOG heading 9594: unrecorded-delivery trigger + stale running drive alarm, cross-shift no-double-fire)",
+   "area": "drive-watcher",
+   "alwaysRun": false
   }
+
  ]
 }

@@ -68,3 +68,53 @@
 2026-11-17T16:42:29.635Z RATCHET notify_ms.local_server baseline 8.44 -> 11.2 ms, threshold 25.32 -> 33.6 (x3), window [13.19, 12.46, 7.51, 7.51, 11.2]
 2026-11-17T16:42:29.635Z RATCHET notify_ms.dead_port baseline 6.93 -> 7.01 ms, threshold 20.79 -> 21.03 (x3), window [11.29, 6.8, 7.01, 6.76, 7.34]
 2026-11-17T17:23:21.673Z RATCHET slice_spawn_ms baseline 19.61 -> 22.85 ms, threshold 58.83 -> 68.55 (x3), window [22.85, 36.75, 18.87, 24.56, 19.02]
+2026-11-17T20:44:11.385Z RATCHET slice_spawn_ms baseline 43.62 -> 20 ms, threshold 130.86 -> 60 (x3), window [20.1, 19.5, 20.3, 19.8, 20]
+2026-11-17T23:22:54.306Z RATCHET suspend_ms.100kb baseline 57.97 -> 54.98 ms, threshold 173.91 -> 164.94 (x3), window [54.98, 71.29, 53.39, 65.04, 54.22]
+2026-11-17T23:22:54.318Z RATCHET resume_ms.100kb baseline 30.39 -> 29.93 ms, threshold 91.17 -> 89.79 (x3), window [28, 33, 26.06, 29.93, 30.56]
+2026-11-17T23:22:54.318Z RATCHET suspend_ms.500kb baseline 69.22 -> 64.55 ms, threshold 207.66 -> 193.65 (x3), window [59.16, 75.42, 58.5, 64.85, 64.55]
+2026-11-17T23:22:54.318Z RATCHET resume_ms.500kb baseline 35.71 -> 34.79 ms, threshold 107.13 -> 104.37 (x3), window [35.65, 37.17, 31.71, 34.79, 34.1]
+2026-11-17T23:22:54.319Z RATCHET resume_ms.1000kb baseline 40.34 -> 38.07 ms, threshold 121.02 -> 114.21 (x3), window [36.66, 45.2, 37.48, 40.56, 38.07]
+2026-11-17T23:22:54.319Z RATCHET trap_step_ms.last5 baseline 37.3 -> 36.82 ms, threshold 111.9 -> 110.46 (x3), window [35.99, 36.41, 36.82, 36.88, 37.67]
+2026-11-17T23:22:54.319Z RATCHET trap_step_ms.median baseline 38.23 -> 36.76 ms, threshold 114.69 -> 110.28 (x3), window [36.67, 37.68, 36.05, 38.59, 36.76]
+2026-11-17T23:22:54.319Z RATCHET fork_ms.per_branch baseline 42.3 -> 41.32 ms, threshold 126.9 -> 123.96 (x3), window [41.24, 41.32, 41.78, 45.66, 39.35]
+2026-11-17T23:22:54.319Z RATCHET enqueue_ms baseline 0.73 -> 0.62 ms, threshold 2.19 -> 1.86 (x3), window [0.58, 0.72, 0.76, 0.62, 0.58]
+2026-11-17T23:22:54.319Z RATCHET host_construct_ms.journals baseline 1.09 -> 1.04 ms, threshold 3.27 -> 3.12 (x3), window [0.98, 1.05, 1, 1.09, 1.04]
+2026-11-17T23:22:54.319Z RATCHET extract_ms.warm baseline 0.47 -> 0.45 ms, threshold 1.41 -> 1.35 (x3), window [0.45, 0.45, 0.47, 0.65, 0.44]
+2026-11-17T23:22:54.319Z RATCHET fsync_ms.500kb.atomic baseline 21.93 -> 20.95 ms, threshold 65.79 -> 62.85 (x3), window [19.68, 20.95, 21.1, 32.1, 20.86]
+2026-11-17T23:22:54.319Z RATCHET notify_ms.local_server baseline 11.2 -> 9.12 ms, threshold 33.6 -> 27.36 (x3), window [8.06, 10.44, 8.99, 9.12, 11.82]
+2026-11-18T04:50:10.691Z RATCHET host_construct_ms.empty baseline 0.42 -> 0.32 ms, threshold 1.26 -> 0.96 (x3), window [0.35, 0.32, 0.3, 0.39, 0.3]
+2026-11-18T06:23:39.854Z MANUAL-BASELINE prod_tick_ms baseline 12.18 -> 10.74 ms, threshold 36.54 -> 32.22 (x3) — BRA-116: tick moved to curl (was bun tick.ts); run-1 median of three production_path runs (10.74, 12.33, 8.36); tighten, history reset, greenStreak 0
+2026-11-18T06:23:39.854Z MANUAL-BASELINE prod_tick_beat_ms baseline 12.46 -> 9.12 ms, threshold 37.38 -> 27.36 (x3) — BRA-116: tick-beat moved to curl (was bun tick.ts --beat); run-1 median of three runs (9.12, 11.23, 7.24); tighten, history reset, greenStreak 0
+2026-11-18T06:23:39.854Z MANUAL-BASELINE prod_submit_ms baseline 531.74 -> 530.32 ms, threshold 1595.22 -> 1590.96 (x3) — BRA-116: submit stays CLI by design; run-1 median of three runs (530.32, 527.76, 486.91); tighten, history reset, greenStreak 0
+2026-11-18T06:23:39.854Z MANUAL-BASELINE prod_queue_run_ms baseline 532.29 -> 71.24 ms, threshold 1596.87 -> 213.72 (x3) — BRA-116: queue run moved to POST /queue/run (was bun queue run); run-1 median of three runs (71.24, 82.64, 95.23); tighten, history reset, greenStreak 0
+2026-11-18T06:23:39.854Z MANUAL-BASELINE prod_deliver_result_ms baseline 463.07 -> 22.44 ms, threshold 1389.21 -> 67.32 (x3) — BRA-116: deliver moved to POST /deliver-result (was bun deliver-result); run-1 median of three runs (22.44, 23.75, 22.19); tighten, history reset, greenStreak 0
+2026-11-18T06:23:39.854Z MANUAL-BASELINE prod_queue_list_ms baseline 386.81 -> 9.09 ms, threshold 1160.43 -> 27.27 (x3) — BRA-116: list moved to GET /queue/list (was bun queue list); run-1 median of three runs (9.09, 9.10, 7.52); tighten, history reset, greenStreak 0
+2026-11-18T06:23:39.854Z MANUAL-BASELINE prod_deliveries_ms baseline 387.94 -> 8.20 ms, threshold 1163.82 -> 24.60 (x3) — BRA-116: deliveries moved to GET /deliveries (was bun deliveries); run-1 median of three runs (8.20, 9.42, 7.18); tighten, history reset, greenStreak 0
+2026-11-18T06:23:39.854Z MANUAL-BASELINE prod_e2e_ms baseline 2255.37 -> 699.04 ms, threshold 6766.11 -> 2097.12 (x3) — BRA-116: e2e is submit (CLI, ~530ms floor) + 10 HTTP calls; run-1 median of three runs (699.04, 674.21, 676.06); tighten, history reset, greenStreak 0
+2026-11-18T06:23:39.854Z MANUAL-BASELINE prod_invocations_per_run baseline 11 -> 1 invocations, threshold 11 -> 1 (x1) — BRA-116: the submit is the only Bun spawn left; curl calls are not Bun processes; deterministic count; tighten, history reset, greenStreak 0
+2026-11-18T10:47:01.922Z RATCHET bundle_ms baseline 4.54 -> 3.21 ms, threshold 13.62 -> 9.63 (x3), window [4.7, 6.66, 3.21, 2.14, 2.86]
+2026-11-18T18:54:57.139Z MANUAL-LOOSEN journal_event_ms.small baseline 0.01 -> 0.04 ms, threshold 0.03 -> 0.12 (x3), reason: BRA-127: VM-wide slowdown, not a code regression — 6 unrelated metrics ~2x baselines in both rubric paths (enqueue 0.69->1.52, journal small 0.01->0.04, large 0.05->0.10, warm_host 0.03->0.08, fsync plain 0.55->1.34, prod_deliveries 9.02->15.5); slowdown began between BRA-121 copypath 08:20 (fast) and rubric staged 10:08 (slow); rubric change touches no timing path; confirmed on re-measure (BRA-107) on both paths; ratchet re-tightens automatically if the environment recovers; old baseline 0.01 recorded here
+2026-11-18T18:54:57.179Z MANUAL-LOOSEN journal_event_ms.large10kb baseline 0.03 -> 0.1 ms, threshold 0.09 -> 0.3 (x3), reason: BRA-127: same VM-wide slowdown as journal_event_ms.small — see that entry; old baseline 0.03 recorded here
+2026-11-18T22:23:49.797Z RATCHET journal_event_ms.small baseline 0.04 -> 0.01 ms, threshold 0.12 -> 0.03 (x3), window [0.04, 0.01, 0.01, 0.01, 0.01]
+2026-11-18T22:23:49.812Z RATCHET journal_event_ms.large10kb baseline 0.1 -> 0.03 ms, threshold 0.3 -> 0.09 (x3), window [0.11, 0.03, 0.03, 0.03, 0.04]
+2026-11-18T23:45:18.413Z RATCHET run_e2e_ms.trivial.cold baseline 1708.27 -> 1318.16 ms, threshold 5124.81 -> 3954.48 (x3), window [1560.03, 1251.25, 1250.35, 1318.16, 2205.43]
+2026-11-18T23:45:18.415Z RATCHET submit_ms.cold baseline 1601.11 -> 1253.71 ms, threshold 4803.33 -> 3761.13 (x3), window [1455.51, 1158.6, 1165.94, 1253.71, 2080.1]
+2026-11-18T23:45:18.416Z RATCHET enqueue_ms.q200 baseline 1.32 -> 0.98 ms, threshold 3.96 -> 2.94 (x3), window [1.19, 0.95, 0.96, 0.98, 2.78]
+2026-11-18T23:52:12.071Z RATCHET prod_tick_beat_ms baseline 9.12 -> 7.05 ms, threshold 27.36 -> 21.15 (x3), window [7.05, 7.01, 6.82, 14.74, 14.85]
+2026-11-18T23:52:12.077Z RATCHET prod_submit_ms baseline 530.32 -> 411.67 ms, threshold 1590.96 -> 1235.01 (x3), window [411.49, 408.46, 411.67, 836.27, 790.51]
+2026-11-19T00:41:25.124Z MANUAL-LOOSEN journal_event_ms.small baseline 0.01 -> 0.04 ms, threshold 0.03 -> 0.12 (x3), reason: BRA-131 verification: VM-wide journal-append slowdown (same signature as BRA-127) — 0.04ms confirmed on re-measure in 4 independent runs (staged, copy-path, standalone, Meroki fresh); fix adds no journal writes (result() reads only; cancelRun adds one Map.set), so this is environmental, not caused by the change; surgical re-record only, per BRA-127 precedent
+2026-11-19T00:41:25.172Z MANUAL-LOOSEN journal_event_ms.large10kb baseline 0.03 -> 0.1 ms, threshold 0.09 -> 0.3 (x3), reason: BRA-131 verification: same VM-wide journal-append slowdown as small (0.10-0.16ms confirmed on re-measure in 4 independent runs); fix adds no journal writes; surgical re-record only, per BRA-127 precedent
+2026-11-19T04:53:19.797Z RATCHET journal_event_ms.small baseline 0.04 -> 0.01 ms, threshold 0.12 -> 0.03 (x3), window [0.04, 0.01, 0.01, 0.01, 0.01]
+2026-11-19T04:53:19.798Z RATCHET journal_event_ms.large10kb baseline 0.1 -> 0.08 ms, threshold 0.3 -> 0.24 (x3), window [0.1, 0.08, 0.09, 0.03, 0.03]
+2026-11-19T05:54:13.441Z RATCHET host_construct_ms.journals1m baseline 303 -> 0.58 ms, threshold 909 -> 1.74 (x3), window [359.38, 0.42, 0.51, 0.62, 0.58]
+2026-11-19T05:54:13.443Z RATCHET blob_recipe_ms.500kb baseline 9.85 -> 7.71 ms, threshold 29.55 -> 23.13 (x3), window [7.71, 7.48, 7.65, 8.75, 8.77]
+2026-11-19T06:25:41.469Z RATCHET host_construct_ms.journals baseline 1.04 -> 0.28 ms, threshold 3.12 -> 0.84 (x3), window [0.4, 0.28, 0.3, 0.28, 0.27]
+2026-11-19T07:41:11.816Z RATCHET host_construct_ms.journals100k baseline 28.11 -> 0.23 ms, threshold 84.33 -> 0.69 (x3), window [0.22, 0.22, 0.25, 0.23, 0.41]
+2026-11-19T07:41:11.822Z RATCHET prod_e2e_ms baseline 699.04 -> 552.82 ms, threshold 2097.12 -> 1658.46 (x3), window [543.34, 549.28, 552.82, 554.76, 804.51]
+2026-11-19T07:46:42.867Z RATCHET journal_event_ms.large10kb baseline 0.08 -> 0.05 ms, threshold 0.24 -> 0.15 (x3), window [0.03, 0.03, 0.05, 0.1, 0.1]
+2026-11-19T08:27:57.775Z MANUAL-LOOSEN journal_event_ms.small baseline 0.01 -> 0.04 ms, threshold 0.03 -> 0.12 (x3), reason: BRA-95 verification: third occurrence of the same 0.04 reading (BRA-127, BRA-131) — confirmed on three independent runs (staged 0.04, copy-path 0.05, standalone 0.04); history shows 0.04 clustering after a long run at 0.01, the VM's current stable level; the BRA-95 change cannot cause it (journal-event path contains no shaFile calls; change confined to atomicCopyVerified)
+2026-11-19T08:30:40.942Z RATCHET bundle_ms baseline 3.21 -> 0.09 ms, threshold 9.63 -> 0.27 (x3), window [0.09, 0.09, 0.09, 0.1, 0.11]
+2026-11-19T12:10:57.044Z RATCHET notify_ms.local_server baseline 9.12 -> 0.02 ms, threshold 27.36 -> 0.06 (x3), window [13.48, 13.5, 0.02, 0.01, 0.02]
+2026-11-19T12:10:57.053Z RATCHET notify_ms.dead_port baseline 7.01 -> 0.02 ms, threshold 21.03 -> 0.06 (x3), window [13.53, 13.88, 0.01, 0.01, 0.02]
+2026-11-19T14:21:24.300Z RATCHET journal_event_ms.small baseline 0.04 -> 0.01 ms, threshold 0.12 -> 0.03 (x3), window [0.04, 0.01, 0.01, 0.01, 0.01]
+2026-11-19T14:21:24.302Z RATCHET journal_event_ms.large10kb baseline 0.05 -> 0.03 ms, threshold 0.15 -> 0.09 (x3), window [0.1, 0.03, 0.03, 0.03, 0.03]

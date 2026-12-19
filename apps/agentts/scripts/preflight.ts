@@ -26,6 +26,21 @@
  *     apps/agentts/section-reads.json (or --out). Deterministic:
  *     no timestamps in the file, so the preflight section can
  *     byte-compare a re-scan against the checked-in map.
+ *   check [--tree <dir>]
+ *     Verify the checked-in reads map against a fresh re-scan of
+ *     the tree: every inventory section must have a reads entry in
+ *     the map, and every section's reads must match the re-scan.
+ *     Refuses (exit 1) naming the missing or stale sections, with
+ *     the regeneration command. This is the check that fails at
+ *     section-add time: run it after adding a section to
+ *     suite-inventory.json (or let the merge driver / rebase run
+ *     it) — a section added without regenerating the map fails
+ *     here, naming the section. It is a standalone command, not
+ *     a merge.ts step (see above), and nothing calls it
+ *     automatically today: run it by hand after adding a section,
+ *     or from the merge driver / rebase step. The merge-time
+ *     backstop remains the preflight section's §A byte-match /
+ *     coverage, which runs in tier-1 at merge time.
  *   overlap --batch <batch.json> [--tree <dir>] [--reads <map>] [--json]
  *     Print the overlap set for a batch: the files modified by 2+
  *     items, and the sections that read each (tier 1 and tier 2).
@@ -653,6 +668,66 @@ function cmdScanReads(args: string[]): number {
   return 0;
 }
 
+/** The reads-map check (BACKLOG heading: "section-reads.json is
+ * not regenerated when a section is added, and no check fails when
+ * an inventory section has no reads entry"): verify the checked-in
+ * map against a fresh re-scan of the tree. Every inventory section
+ * must have a reads entry in the map, and every section's reads
+ * must match the re-scan. Refuses (exit 1) naming the missing or
+ * stale sections, with the regeneration command — so a section
+ * added without regenerating the map fails this check instead of
+ * failing the preflight section at merge time. The unresolved /
+ * scratch buckets are not compared here: they are scanner
+ * diagnostics, and the preflight section's §A byte-match is the
+ * strict check that catches any map staleness (a check that passes
+ * here and fails byte-match is a scanner-rule change, not a stale
+ * map). A missing or unparsable checked-in map is a clean refusal,
+ * not a crash. */
+function cmdCheck(args: string[]): number {
+  const tree = flag(args, "--tree") ?? defaultTree();
+  const inventory = loadInventory(tree);
+  let map: ReadsMap;
+  try {
+    map = loadReadsMap(tree);
+  } catch {
+    console.log("READS-MAP CHECK FAILED:");
+    console.log("  - the checked-in section-reads.json is missing or does not parse");
+    console.log("regenerate the map with: bun scripts/preflight.ts scan-reads");
+    return 1;
+  }
+  const fresh = scanReads(tree);
+  const failures: string[] = [];
+  if (map.version !== 1) {
+    failures.push(`checked-in map version is ${map.version}, expected 1`);
+  }
+  const invSlugs = inventory.map((s) => s.slug).sort();
+  const mapSlugs = Object.keys(map.sections).sort();
+  const missing = invSlugs.filter((s) => !mapSlugs.includes(s));
+  const extra = mapSlugs.filter((s) => !invSlugs.includes(s));
+  if (missing.length) {
+    failures.push(`inventory sections with no reads entry in the checked-in map: ${missing.join(", ")}`);
+  }
+  if (extra.length) {
+    failures.push(`map sections not in the inventory: ${extra.join(", ")}`);
+  }
+  const stale: string[] = [];
+  for (const slug of invSlugs) {
+    if (!mapSlugs.includes(slug)) continue;
+    if (JSON.stringify(map.sections[slug]) !== JSON.stringify(fresh.sections[slug])) stale.push(slug);
+  }
+  if (stale.length) {
+    failures.push(`sections whose reads differ from a fresh re-scan (the map is stale): ${stale.join(", ")}`);
+  }
+  if (failures.length) {
+    console.log("READS-MAP CHECK FAILED:");
+    for (const f of failures) console.log(`  - ${f}`);
+    console.log("regenerate the map with: bun scripts/preflight.ts scan-reads");
+    return 1;
+  }
+  console.log(`reads-map check passed — ${invSlugs.length} inventory sections, all with reads entries; the checked-in map matches a fresh re-scan`);
+  return 0;
+}
+
 function cmdOverlap(args: string[]): number {
   const batchPath = flag(args, "--batch");
   if (!batchPath) { console.error("overlap: --batch <batch.json> is required"); return 1; }
@@ -1021,6 +1096,7 @@ function usage(): void {
   console.log([
     "usage: bun scripts/preflight.ts <command> [options]",
     "  scan-reads [--tree <dir>] [--out <file>]",
+    "  check [--tree <dir>]",
     "  overlap --batch <batch.json> [--tree <dir>] [--reads <map>] [--json]",
     "  run --batch <batch.json> [--tree <dir>] [--reads <map>] [--resume-dir <dir>]",
     "  diff --tree <dir> --live <dir> [--batch <batch.json>] [--driver-input <merge-input.json>]",
@@ -1032,6 +1108,7 @@ function main(): number {
   const [cmd, ...args] = process.argv.slice(2);
   switch (cmd) {
     case "scan-reads": return cmdScanReads(args);
+    case "check": return cmdCheck(args);
     case "overlap": return cmdOverlap(args);
     case "run": return cmdRun(args);
     case "diff": return cmdDiff(args);

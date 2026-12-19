@@ -30,7 +30,10 @@
 //   bun scripts/suite-inventory.ts check
 //     Validate the JSON (shape + unique slugs + areas) and that
 //     run.sh's `section <slug> <tier>` call sites agree with it on
-//     slug set and tier. Exit 0 on agreement, 1 with the mismatches
+//     slug set and tier. Also validate the change-selected coverage:
+//     every file a section reads (per section-reads.json) maps to an
+//     area (docs excluded by design), and every FILE_AREA_EXACT key
+//     exists on disk. Exit 0 on agreement, 1 with the mismatches
 //     listed. Labels are NOT compared: the JSON carries the short
 //     label for --list, while the section call carries the long label
 //     for the section header — different strings by design.
@@ -59,7 +62,9 @@ import * as path from "node:path";
 
 const DIR = path.dirname(new URL(import.meta.url).pathname);
 const ROOT = path.resolve(DIR, "..");
+const REPO_ROOT = path.resolve(ROOT, "..", "..");
 const INVENTORY = path.join(ROOT, "suite-inventory.json");
+const READS_MAP = path.join(ROOT, "section-reads.json");
 const RUNSH = path.join(ROOT, "run.sh");
 
 interface Section {
@@ -117,6 +122,11 @@ export const AREAS: Record<string, { description: string; excluded?: boolean }> 
   "server-restart": { description: "server auto-restart" },
   "vm-recovery": { description: "VM-replacement recovery" },
   "alarm-check": { description: "the alarm-check watchdog" },
+  "role-targeted-traps": { description: "the role-targeted traps mechanism" },
+  "main-breakage": { description: "the main-breakage incident-response workflow" },
+  "director-loop": { description: "the Director loop workflow" },
+  "four-alarm-check": { description: "the Fleet Ops four-alarm check workflow" },
+  "drive-watcher": { description: "the drive-watcher workflow (unrecorded deliveries + stale running drives)" },
   "test-batching": { description: "the test-batching workflow", excluded: true },
   suite: { description: "the suite runner itself (run.sh / inventory / bench / engine) — selects the full tier-1" },
 };
@@ -125,12 +135,17 @@ export const AREAS: Record<string, { description: string; excluded?: boolean }> 
  * several areas. The runner and the engine map to `suite` (a change
  * there selects the full tier-1). The `test-<slug>.ts` files are NOT
  * listed here — they are resolved from the inventory (the section's
- * `file` field, then the slug) below. */
+ * `file` field, then the slug) below. Workflow implementation files
+ * ARE listed here: the old `workflows/` prefix rule silently skipped
+ * every file under workflows/ as docs, so a change to a workflow's
+ * own implementation selected nothing — every workflow `.ts` file
+ * carries an explicit entry (review-push change-selected fix). */
 const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/run.sh": ["suite"],
   "apps/agentts/suite-inventory.json": ["suite"],
   "apps/agentts/scripts/suite-inventory.ts": ["suite"],
   "apps/agentts/scripts/alarm-check-watchdog.ts": ["alarm-check"],
+  "apps/agentts/scripts/coordinator-trap.ts": ["role-targeted-traps"],
   "apps/agentts/package.json": ["suite"],
   "apps/agentts/tsconfig.json": ["suite"],
   "apps/agentts/bun.lock": ["suite"],
@@ -144,23 +159,35 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/src/decision-model.ts": ["dispatch"],
   "apps/agentts/src/extract.ts": ["core-checker"],
   "apps/agentts/src/gate.ts": ["core-gate"],
+  "apps/agentts/src/heartbeat-interval.ts": ["core-lint", "core-plugin", "workers"],
   "apps/agentts/src/host.ts": ["core-plugin"],
+  "apps/agentts/src/microarchitecture.ts": ["ledger", "core-lint"],
+  "apps/agentts/src/microarchitecture-loop.ts": ["ledger", "core-lint"],
   "apps/agentts/src/profiler.ts": ["core-plugin"],
   "apps/agentts/src/quotas.ts": ["scheduler"],
   "apps/agentts/src/run-ledger.ts": ["ledger"],
   "apps/agentts/src/scheduler.ts": ["scheduler"],
   "apps/agentts/src/snapshot-convert.ts": ["core-snapshot"],
   "apps/agentts/src/task-backend.ts": ["dispatch"],
+  "apps/agentts/src/token-budgets.ts": ["ledger", "core-lint"],
   "apps/agentts/src/validate.ts": ["core-direct"],
   "apps/agentts/src/wait-hub.ts": ["core-exec"],
   "apps/agentts/src/watchdog.ts": ["server-restart"],
   "apps/agentts/src/worker-http.ts": ["workers"],
-  "apps/agentts/src/worker-protocol.ts": ["workers"],
+  "apps/agentts/src/worker-protocol.ts": ["workers", "role-targeted-traps"],
   "apps/agentts/src/worker-registry.ts": ["workers"],
-  "apps/agentts/src/agentts-worker.ts": ["server-restart"],
+  "apps/agentts/src/agentts-worker.ts": ["server-restart", "role-targeted-traps"],
+  "apps/agentts/src/slot-resolution.ts": ["role-targeted-traps"],
   "apps/agentts/src/workflow-audit.ts": ["verify-fix"],
   "apps/agentts/workflows/library/bottleneck-detect.ts": ["bottleneck"],
   "apps/agentts/workflows/library/breakdown.ts": ["breakdown"],
+  "apps/agentts/workflows/library/concision.ts": ["core-lint"],
+  "apps/agentts/workflows/library/coordinator.ts": ["role-targeted-traps"],
+  "apps/agentts/workflows/library/main-breakage.ts": ["main-breakage"],
+  "apps/agentts/workflows/library/director-loop.ts": ["director-loop"],
+  "apps/agentts/workflows/library/four-alarm-check.ts": ["four-alarm-check"],
+  "apps/agentts/workflows/library/drive-watcher.ts": ["drive-watcher"],
+  "apps/agentts/scripts/drive-watcher-poll.ts": ["drive-watcher"],
   "apps/agentts/workflows/library/consequence-rank.ts": ["briefing"],
   "apps/agentts/workflows/library/daily-brief.ts": ["daily-brief"],
   "apps/agentts/workflows/library/daily-feed.ts": ["feed"],
@@ -183,6 +210,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/workflows/library/rebase.ts": ["rebase"],
   "apps/agentts/workflows/library/role-loops.ts": ["lead-loop"],
   "apps/agentts/workflows/library/rubric-review.ts": ["core-cli"],
+  "apps/agentts/workflows/library/rubric-shape.ts": ["core-cli"],
   "apps/agentts/workflows/library/run-tests.ts": ["core-worker"],
   "apps/agentts/workflows/library/scheduler.ts": ["scheduler"],
   "apps/agentts/workflows/library/server-restart.ts": ["server-restart"],
@@ -193,7 +221,62 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/workflows/library/vm-recovery.ts": ["vm-recovery"],
   "apps/agentts/workflows/library/worker-lifecycle.ts": ["workers"],
   "apps/agentts/workflows/library/worker.ts": ["workers"],
-  "apps/agentts/tests/run-mock-suite.ts": ["core-plugin"],
+  // Change-selected fix (review-push): workflow implementation files
+  // the old workflows/ prefix rule swallowed as docs. Each maps to
+  // the area of the section that covers it.
+  "apps/agentts/workflows/library/message-queue.ts": ["lead-loop"],
+  "apps/agentts/workflows/library/message-check.ts": ["lead-loop"],
+  "apps/agentts/workflows/library/message-send.ts": ["lead-loop"],
+  "apps/agentts/workflows/dogfood/daily-ai-briefing.ts": ["briefing"],
+  "apps/agentts/workflows/dogfood/briefing-prep.ts": ["briefing"],
+  "apps/agentts/workflows/dogfood/briefing-prior-work.ts": ["briefing"],
+  "apps/agentts/workflows/dogfood/briefing-worker.ts": ["briefing"],
+  "apps/agentts/workflows/dogfood/bugfix-worker.ts": ["core-worker"],
+  "apps/agentts/workflows/dogfood/workflow-bugfix-bra54.ts": ["core-plugin", "core-worker"],
+  "apps/agentts/workflows/dogfood/briefing-workers.json": ["briefing"],
+  // Change-selected fix (review-push): scripts the reads map shows a
+  // section reading, plus the never-read helper scripts (a change to
+  // one still has to select the workflow it serves).
+  "apps/agentts/scripts/message-queue-poll.ts": ["lead-loop"],
+  "apps/agentts/scripts/message-queue-send.ts": ["lead-loop"],
+  "apps/agentts/scripts/preflight.ts": ["merge"],
+  "apps/agentts/scripts/daily-feed-publish.ts": ["feed"],
+  "apps/agentts/scripts/scheduler-reassign.ts": ["scheduler"],
+  "apps/agentts/scripts/worker-lifecycle.ts": ["workers"],
+  "apps/agentts/scripts/triage-rank.ts": ["triage"],
+  "apps/agentts/scripts/dependency-graph.ts": ["deps"],
+  "apps/agentts/scripts/merge-driver-shape.ts": ["merge"],
+  "apps/agentts/scripts/combine-tier1.ts": ["merge"],
+  "apps/agentts/scripts/phase1-sections.ts": ["merge"],
+  "apps/agentts/scripts/split-tier1-chunks.ts": ["merge"],
+  "apps/agentts/scripts/record-copy-manifest.sh": ["merge"],
+  "apps/agentts/scripts/build-merge-input.ts": ["merge"],
+  // Change-selected fix (review-push): the reads map itself, and the
+  // test-support files + fixtures the reads map shows a section
+  // reading. Multi-area entries are files shared by sections of
+  // different areas (each reading section's area is listed).
+  "apps/agentts/section-reads.json": ["merge"],
+  "apps/agentts/tests/fixtures/bra124-discover.json": ["briefing"],
+  "apps/agentts/tests/fixtures/bra124-pool.json": ["briefing"],
+  "apps/agentts/tests/fixtures/bra214-stale-durablets": ["core-trap"],
+  "apps/agentts/tests/fixtures/judge-fix-loop-input.json": ["core-plugin", "core-gate", "workers"],
+  "apps/agentts/tests/fixtures/never-lands-worker.ts": ["server-restart"],
+  "apps/agentts/tests/fixtures/plan-driven-work/bra110-plan-input.json": ["core-cli"],
+  "apps/agentts/tests/fixtures/plan-driven-work/mock-plan-input.json": ["core-exec", "core-cli"],
+  "apps/agentts/tests/tick-standin.ts": ["core-gate", "briefing", "dispatch"],
+  "apps/agentts/tests/workflows/bra71-lib.ts": ["core-snapshot"],
+  "apps/agentts/tests/workflows/workflow-bra161-propose.ts": ["ledger"],
+  "apps/agentts/tests/workflows/workflow-bra165-ledger.ts": ["ledger"],
+  "apps/agentts/tests/workflows/workflow-bra166-audit.ts": ["verify-fix"],
+  "apps/agentts/tests/workflows/workflow-bra170-loop.ts": ["ledger"],
+  "apps/agentts/tests/workflows/workflow-bra61-slow.ts": ["dispatch"],
+  "apps/agentts/tests/workflows/workflow-bra71.ts": ["core-snapshot"],
+  "apps/agentts/tests/workflows/workflow-bra72-exec.ts": ["dispatch"],
+  "apps/agentts/tests/workflows/workflow-checker-class.ts": ["core-checker"],
+  "apps/agentts/tests/workflows/workflow-checker-wiring-pass.ts": ["core-checker"],
+  "apps/agentts/tests/workflows/workflow-clock.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-gate-hold.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-judge-fix-loop.ts": ["core-gate"],
   "apps/agentts/tests/run-host-suite.ts": ["core-plugin"],
   "apps/agentts/tests/swap-test-host.ts": ["core-plugin"],
   "apps/agentts/tests/run-worker-pool-suite.ts": ["workers"],
@@ -209,7 +292,16 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
  * `test-<slug>.ts` slug (then the slug with hyphens stripped, for
  * test-bra124-pool.ts -> bra124pool); the prefix rules (plugins ->
  * core-plugin, bench -> suite, the engine -> suite); docs (`.md`,
- * workflow docs) map to nothing. Anything else is unmapped. */
+ * `docs/`) map to nothing. Anything else is unmapped.
+ *
+ * The `workflows/` prefix rule used to sit here and skip ALL workflow
+ * files as docs — so a change to a workflow's own implementation
+ * selected nothing. It is gone: the only genuine doc files under
+ * workflows/ are `.md` (covered by the `.md` rule), the two `.json`
+ * data files carry exact entries or are loud when unregistered, and
+ * every workflow `.ts` file resolves through the exact table above.
+ * A workflow file with no entry is unmapped (loud on stderr), never
+ * silently swallowed. */
 export function areasForFiles(
   files: string[],
   sections: Section[],
@@ -266,7 +358,7 @@ export function areasForFiles(
       add("suite");
       continue;
     }
-    if (p.endsWith(".md") || p.startsWith("apps/agentts/workflows/") || p.startsWith("docs/")) {
+    if (p.endsWith(".md") || p.startsWith("docs/")) {
       // Docs do not affect the tests.
       continue;
     }
@@ -374,6 +466,47 @@ function cmdCheck(): number {
   }
   for (const slug of calls.keys()) {
     if (!jsonSlugs.has(slug)) problems.push(`${slug}: section call in run.sh, no inventory row`);
+  }
+  // Change-selected coverage (review-push, filing "change-selected
+  // tier-1 never selects the message-queue section (or several other
+  // sections) for changes to their own implementation files",
+  // acceptance (b)): every file a section reads must map to an area,
+  // or a change to that file selects nothing. Docs (.md, docs/) map
+  // to nothing by design and are skipped; a file mapping only to an
+  // excluded area still counts as mapped (its sections run in the
+  // full tier-1). A reads-map file that no longer exists on disk is
+  // a stale-map note, not a failure — regenerating the map is its
+  // own item, and a file that does not exist cannot be changed.
+  // The exact table must not carry dead entries either: every key
+  // must exist on disk.
+  for (const key of Object.keys(FILE_AREA_EXACT)) {
+    if (!fs.existsSync(path.join(REPO_ROOT, key)))
+      problems.push(`FILE_AREA_EXACT: ${key} does not exist on disk (stale entry)`);
+  }
+  let readsMap: { sections?: Record<string, string[]> };
+  try {
+    readsMap = JSON.parse(fs.readFileSync(READS_MAP, "utf8")) as {
+      sections?: Record<string, string[]>;
+    };
+  } catch (e) {
+    problems.push(
+      `cannot read ${READS_MAP}: ${e instanceof Error ? e.message : String(e)} (regenerate with: bun scripts/preflight.ts scan-reads)`,
+    );
+    readsMap = {};
+  }
+  if (readsMap.sections) {
+    for (const [slug, files] of Object.entries(readsMap.sections)) {
+      for (const f of files) {
+        if (f.endsWith(".md") || f.startsWith("docs/")) continue;
+        if (!fs.existsSync(path.join(REPO_ROOT, f))) {
+          console.error(`note: reads map lists ${f} (read by ${slug}) but it does not exist on disk — regenerate the map`);
+          continue;
+        }
+        const { unmapped } = areasForFiles([f], inv.sections);
+        if (unmapped.includes(f))
+          problems.push(`${f} (read by ${slug}) maps to no area — a change to it selects no section`);
+      }
+    }
   }
   if (problems.length > 0) {
     for (const p of problems) console.error(`inventory check FAILED: ${p}`);

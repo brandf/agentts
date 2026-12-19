@@ -130,6 +130,37 @@ set -u
 cd "$(dirname "$0")"
 SCRIPT_DIR=$(pwd)
 BUN=/opt/hatch-image/bin/bun
+# bra142 PATH defect (order-51 re-drive, BACKLOG heading 6909): tests
+# spawn `bun` by bare name (Bun.spawnSync(["bun", ...]) in
+# test-bra142.ts §E, line 569); the merge workflow's tier-1 environment
+# does not carry bun's dir on PATH, so the lookup fails with ENOENT
+# ("Executable not found in $PATH: bun") even though this script
+# invokes bun by absolute path. Export it here so every subprocess
+# this script spawns — including each `bun test` section process —
+# inherits a PATH that resolves `bun`.
+export PATH="/opt/hatch-image/bin:$PATH"
+
+# --- /tmp hygiene (BACKLOG heading 9633): /tmp is a 512M tmpfs and
+# run scratch (~49M per run) used to accumulate there until a run
+# failed on a full /tmp (Dec 5: a full tier-1 failed with 18 sections
+# never started; a second 98% reading threatened the next driver
+# spawn). The merge driver / verify-fix / test-batching already pass
+# TMPDIR explicitly (workDir/tmp); a direct run.sh invocation has no
+# TMPDIR, so default it to the workspace overlay ($HOME/workspace/tmp
+# — the same dir the resume base already uses) instead of /tmp. An
+# explicitly set TMPDIR is honored unchanged. Exported so every
+# subprocess this script spawns (bun, the C host build — cc writes
+# its temp .s files under TMPDIR — the mock and durablets runners)
+# uses the overlay too. If the overlay cannot be created, fall back
+# to /tmp with a loud warning rather than refusing the run.
+if [ -z "${TMPDIR:-}" ]; then
+  TMPDIR="$HOME/workspace/tmp"
+  if ! mkdir -p "$TMPDIR" 2>/dev/null; then
+    echo "warning: cannot create workspace tmp overlay $TMPDIR — falling back to /tmp" >&2
+    TMPDIR=/tmp
+  fi
+fi
+export TMPDIR
 
 # --- argument parsing ---
 TIER=1
@@ -195,9 +226,14 @@ fi
 # dquickts setting and the bun version. Fast (<1 s for ~600 files).
 # A doc-only change does not alter it (docs are excluded), so a doc
 # edit does not invalidate a resume.
+# bench/recent-failures.json is excluded: it is a drive-conclusion
+# record (the merge rewrites it at every drive's conclusion), not a
+# test-outcome input — including it makes the resume refusal
+# self-perpetuating (every drive's conclusion invalidates the next
+# drive's resume).
 fingerprint_tree() {
   {
-    find "$SCRIPT_DIR/src" "$SCRIPT_DIR/workflows" "$SCRIPT_DIR/tests" "$SCRIPT_DIR/plugins" "$SCRIPT_DIR/scripts" "$SCRIPT_DIR/bench" "$SCRIPT_DIR/run.sh" "$SCRIPT_DIR/package.json" "$SCRIPT_DIR/bun.lock" "$SCRIPT_DIR/tsconfig.json" -type f -print0 2>/dev/null | sort -z | xargs -0 -r sha256sum
+    find "$SCRIPT_DIR/src" "$SCRIPT_DIR/workflows" "$SCRIPT_DIR/tests" "$SCRIPT_DIR/plugins" "$SCRIPT_DIR/scripts" "$SCRIPT_DIR/bench" "$SCRIPT_DIR/run.sh" "$SCRIPT_DIR/package.json" "$SCRIPT_DIR/bun.lock" "$SCRIPT_DIR/tsconfig.json" -type f ! -path "$SCRIPT_DIR/bench/recent-failures.json" -print0 2>/dev/null | sort -z | xargs -0 -r sha256sum
     echo "DQUICKTS=${DQUICKTS:-default}"
     "$BUN" --version
   } | sha256sum | cut -c1-16
@@ -230,6 +266,20 @@ BOOT_ID=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown)
 PROC1_START=$(stat -c %Y /proc/1 2>/dev/null || echo unknown)
 TS_NOW() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 jsonl() { printf '%s\n' "$1" >> "$RESUME_DIR/progress.jsonl"; }
+# [R-failed-section-row] Every section outcome writes its own
+# section row — success (rc 0, cause section-complete), failure
+# (rc nonzero, cause failure, ok-so-far), killed mid-section
+# (rc 143/130, cause interrupted, ok-so-far) — so "zero failed"
+# reads off the journal instead of being inferred from missing
+# rows. CURRENT_* names the in-flight section for the kill trap;
+# empty outside a section, so a kill during build/setup writes
+# no section row. Additive cause field; older rows parse as-is.
+CURRENT_SLUG=""
+CURRENT_LOG=""
+CURRENT_START=0
+record_section_row() { # slug ok elapsed rc cause
+  jsonl "{\"event\":\"section\",\"section\":\"$1\",\"ok\":$2,\"elapsed_s\":$3,\"rc\":$4,\"cause\":\"$5\",\"ts\":\"$(TS_NOW)\"}"
+}
 
 # --- section inventory (slug, tier, measured time) ---
 # Times are wall-clock seconds from the Nov 19 timing run
@@ -306,6 +356,139 @@ SCRATCH=""
 # resume-dir log AND stdout, records a marker + JSONL on success,
 # prints the tail and exits 1 on failure. Exit code is captured via
 # a rc file because POSIX sh has no PIPESTATUS.
+#
+# Section-level rc137 retry (BACKLOG heading 12521, widened Dec 11):
+# the section process itself can be SIGKILLed mid-section under
+# load/memory pressure (bare `Killed` after passing checks, zero
+# FAIL lines) — test-internal retry code never executes, and the
+# workflow driver never retries a section that produced a verdict
+# (OK lines), so the kill landed as an unrecovered failure. The
+# leaf is the one place both drivers share, so the retry lives
+# here: exactly once, only on rc 137 (128+SIGKILL), after a bounded
+# memory-headroom wait. Every other rc — a real test failure (rc 1
+# with FAIL lines), TERM/INT (143/130), any nonzero — is recorded
+# failed and never retried, so wedges and real failures are not
+# masked. The killed attempt writes its own failure row (rc 137,
+# ok-so-far) before the retry and its log is preserved beside the
+# retry log, so the kill stays named in progress; a passing retry
+# writes the usual marker + rc 0 row (latest row governs resume).
+SECTION_RC137_WAIT_BUDGET_S=3600
+SECTION_RC137_RETRY_POLL_S=5
+SECTION_RC137_MAX_ATTEMPTS=3
+SECTION_RC137_RETRY1_STAGE1_FLOOR_KB=2097152
+SECTION_RC137_RETRY1_STAGE1_DEADLINE_S=180
+SECTION_RC137_RETRY1_STAGE2_FLOOR_KB=1048576
+SECTION_RC137_RETRY1_STAGE2_DEADLINE_S=900
+SECTION_RC137_RETRY2_STAGE1_FLOOR_KB=3145728
+SECTION_RC137_RETRY2_STAGE1_DEADLINE_S=600
+SECTION_RC137_RETRY2_STAGE2_FLOOR_KB=2097152
+SECTION_RC137_RETRY2_STAGE2_DEADLINE_S=900
+SECTION_RC137_RETRY2_STAGE3_FLOOR_KB=1048576
+SECTION_RC137_RETRY2_STAGE3_DEADLINE_S=1800
+SECTION_RC137_RETRY1_SUSTAIN_S=60
+SECTION_RC137_RETRY2_SUSTAIN_S=120
+SECTION_RC137_CUMULATIVE_WAIT_S=0
+section_rc137_mem_available() {
+  avail_kb=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null || echo "")
+  case "$avail_kb" in ''|*[!0-9]*) avail_kb=0 ;; esac
+  echo "$avail_kb"
+}
+# One telemetry line per stage-wait termination, appended to the
+# preserved attempt log (never stdout only, never $LOG — the next
+# attempt's tee truncates $LOG and chunk re-runs overwrite stdout).
+section_rc137_telemetry() { # slug attempt retry stage floor deadline wait outcome next preserved mem_start mem_end sustain
+  echo "section $1 rc137 wait telemetry: ts=$(date -u +%Y-%m-%dT%H:%M:%SZ) attempt=$2 retry=$3 stage=$4 floor_kb=$5 stage_deadline_s=$6 wait_s=$7 sustain_s=${13} cumulative_wait_s=$SECTION_RC137_CUMULATIVE_WAIT_S mem_available_start_kb=${11} mem_available_end_kb=${12} outcome=$8 next_attempt=$9" >> "${10}"
+}
+section_rc137_refuse() { # slug attempt retry stage floor avail preserved reason
+  refusal_line="section $1 rc137 retry refused: attempt $2 retry $3 stage $4 floor_kb=$5 mem_available_kb=$6 cumulative_wait_s=$SECTION_RC137_CUMULATIVE_WAIT_S budget_s=$SECTION_RC137_WAIT_BUDGET_S reason=$8 — not re-running below the final floor"
+  echo "$refusal_line" >> "$7"
+  echo "$refusal_line" >&2
+}
+# Staged headroom (Gate 0 Set 1, recurrence-raised bra122): never
+# proceed below the final 1GiB floor. Recurrence raises the early
+# floors (retry1 2GiB, retry2 3GiB->2GiB) and the floor must hold
+# continuously for a sustain window (retry1 60s, retry2 120s; a
+# dip below the floor resets the sustain clock) — floors already
+# met at wait start no longer mean instant same-episode re-entry
+# (bra122 rotation 77: wait_s=0 both retries, death at the
+# identical point). Stage expiry (deadline covers wait+sustain)
+# descends to the next stage; final-stage expiry or cumulative-
+# budget exhaustion is a named refusal (return 137, no re-run)
+# instead of retrying into known-insufficient memory.
+section_rc137_wait() { # slug killed_attempt retry preserved_log
+  wait_slug=$1; wait_attempt=$2; wait_retry=$3; wait_preserved=$4
+  if [ "$wait_retry" -eq 1 ]; then
+    wait_sustain=$SECTION_RC137_RETRY1_SUSTAIN_S
+    wait_stage_count=2
+    wait_stages="$SECTION_RC137_RETRY1_STAGE1_FLOOR_KB:$SECTION_RC137_RETRY1_STAGE1_DEADLINE_S $SECTION_RC137_RETRY1_STAGE2_FLOOR_KB:$SECTION_RC137_RETRY1_STAGE2_DEADLINE_S"
+  else
+    wait_sustain=$SECTION_RC137_RETRY2_SUSTAIN_S
+    wait_stage_count=3
+    wait_stages="$SECTION_RC137_RETRY2_STAGE1_FLOOR_KB:$SECTION_RC137_RETRY2_STAGE1_DEADLINE_S $SECTION_RC137_RETRY2_STAGE2_FLOOR_KB:$SECTION_RC137_RETRY2_STAGE2_DEADLINE_S $SECTION_RC137_RETRY2_STAGE3_FLOOR_KB:$SECTION_RC137_RETRY2_STAGE3_DEADLINE_S"
+  fi
+  wait_stage_i=0
+  for wait_spec in $wait_stages; do
+    wait_stage_i=$((wait_stage_i+1))
+    wait_floor=${wait_spec%%:*}
+    wait_deadline=${wait_spec##*:}
+    wait_budget_remaining=$((SECTION_RC137_WAIT_BUDGET_S - SECTION_RC137_CUMULATIVE_WAIT_S))
+    wait_mem_start=$(section_rc137_mem_available)
+    if [ "$wait_budget_remaining" -le 0 ]; then
+      section_rc137_telemetry "$wait_slug" "$wait_attempt" "$wait_retry" "$wait_stage_i" "$wait_floor" "$wait_deadline" 0 budget-exhaustion-refusal none "$wait_preserved" "$wait_mem_start" "$wait_mem_start" 0
+      section_rc137_refuse "$wait_slug" "$wait_attempt" "$wait_retry" "$wait_stage_i" "$wait_floor" "$wait_mem_start" "$wait_preserved" budget-exhaustion
+      return 137
+    fi
+    wait_effective=$wait_deadline
+    wait_budget_binding=0
+    if [ "$wait_budget_remaining" -lt "$wait_deadline" ]; then
+      wait_effective=$wait_budget_remaining
+      wait_budget_binding=1
+    fi
+    wait_start=$(date +%s)
+    wait_sustain_start=""
+    wait_sustain_elapsed=0
+    while :; do
+      avail_kb=$(section_rc137_mem_available)
+      wait_now=$(date +%s)
+      waited=$(( wait_now - wait_start ))
+      if [ "$avail_kb" -ge "$wait_floor" ]; then
+        if [ -z "$wait_sustain_start" ]; then wait_sustain_start=$wait_now; fi
+        wait_sustain_elapsed=$(( wait_now - wait_sustain_start ))
+      else
+        wait_sustain_start=""
+        wait_sustain_elapsed=0
+      fi
+      if [ "$avail_kb" -ge "$wait_floor" ] && [ "$wait_sustain_elapsed" -ge "$wait_sustain" ]; then
+        SECTION_RC137_CUMULATIVE_WAIT_S=$((SECTION_RC137_CUMULATIVE_WAIT_S + waited))
+        section_rc137_telemetry "$wait_slug" "$wait_attempt" "$wait_retry" "$wait_stage_i" "$wait_floor" "$wait_deadline" "$waited" floor-met "$((wait_attempt+1))" "$wait_preserved" "$wait_mem_start" "$avail_kb" "$wait_sustain_elapsed"
+        echo "section $wait_slug rc137 retry: memory headroom ok (stage $wait_stage_i, MemAvailable ${avail_kb}kB >= ${wait_floor}kB sustained ${wait_sustain_elapsed}s)"
+        return 0
+      fi
+      if [ "$waited" -ge "$wait_effective" ]; then
+        SECTION_RC137_CUMULATIVE_WAIT_S=$((SECTION_RC137_CUMULATIVE_WAIT_S + waited))
+        if [ "$wait_budget_binding" -eq 1 ] || [ "$SECTION_RC137_CUMULATIVE_WAIT_S" -ge "$SECTION_RC137_WAIT_BUDGET_S" ]; then
+          section_rc137_telemetry "$wait_slug" "$wait_attempt" "$wait_retry" "$wait_stage_i" "$wait_floor" "$wait_deadline" "$waited" budget-exhaustion-refusal none "$wait_preserved" "$wait_mem_start" "$avail_kb" "$wait_sustain_elapsed"
+          section_rc137_refuse "$wait_slug" "$wait_attempt" "$wait_retry" "$wait_stage_i" "$wait_floor" "$avail_kb" "$wait_preserved" budget-exhaustion
+          return 137
+        fi
+        if [ "$wait_stage_i" -lt "$wait_stage_count" ]; then
+          section_rc137_telemetry "$wait_slug" "$wait_attempt" "$wait_retry" "$wait_stage_i" "$wait_floor" "$wait_deadline" "$waited" stage-expired-descend "$((wait_attempt+1))" "$wait_preserved" "$wait_mem_start" "$avail_kb" "$wait_sustain_elapsed"
+          echo "section $wait_slug rc137 retry: stage $wait_stage_i wait deadline ${wait_deadline}s expired (MemAvailable ${avail_kb}kB < ${wait_floor}kB) — descending to next stage"
+          break
+        fi
+        section_rc137_telemetry "$wait_slug" "$wait_attempt" "$wait_retry" "$wait_stage_i" "$wait_floor" "$wait_deadline" "$waited" final-expiry-refusal none "$wait_preserved" "$wait_mem_start" "$avail_kb" "$wait_sustain_elapsed"
+        section_rc137_refuse "$wait_slug" "$wait_attempt" "$wait_retry" "$wait_stage_i" "$wait_floor" "$avail_kb" "$wait_preserved" final-expiry
+        return 137
+      fi
+      wait_sleep=$SECTION_RC137_RETRY_POLL_S
+      wait_remaining=$((wait_effective - waited))
+      if [ "$wait_remaining" -lt "$wait_sleep" ]; then wait_sleep=$wait_remaining; fi
+      if [ "$wait_sleep" -lt 1 ]; then wait_sleep=1; fi
+      sleep "$wait_sleep"
+    done
+  done
+  return 137
+}
 section() {
   slug=$1; stier=$2; label=$3; shift 3
   # --only: run exactly the named sections, forcing re-run.
@@ -339,7 +522,10 @@ section() {
   if [ -z "$ONLY" ] && [ -f "$MARK" ]; then
     oks=$(sed -n 's/^ok=//p' "$MARK" | head -1)
     case "$oks" in ''|*[!0-9]*) oks="" ;; esac
-    if [ -n "$oks" ] && grep -q -F "{\"event\":\"section\",\"section\":\"$slug\"" "$RESUME_DIR/progress.jsonl" 2>/dev/null; then
+    # [R-failed-section-row] The journal half must be a SUCCESS
+    # row (rc 0): a failed/killed section now writes its own row,
+    # and that row must never satisfy the completion record.
+    if [ -n "$oks" ] && grep -q -E "\{\"event\":\"section\",\"section\":\"$slug\",\"ok\":[0-9]+,\"elapsed_s\":[0-9]+,\"rc\":0," "$RESUME_DIR/progress.jsonl" 2>/dev/null; then
       echo "--- $label ---"
       echo "SKIP $slug (done, $oks OK)"
       SKIPPED_RESUME=$((SKIPPED_RESUME+1))
@@ -355,23 +541,50 @@ section() {
   fi
   echo "--- $label ---"
   sec_start=$(date +%s)
-  # ref/mock/host feed the swap test, so their workdirs live in the
-  # resume dir (not scratch) and are wiped on re-run: a skipped
-  # section reuses its outputs, a re-run gets fresh state.
-  case "$slug" in
-    ref) rm -rf "$REFDIR"; mkdir -p "$REFDIR" ;;
-    mock) rm -rf "$MOCKDIR"; mkdir -p "$MOCKDIR" ;;
-    host) rm -rf "$HOSTDIR"; mkdir -p "$HOSTDIR" ;;
-  esac
-  RCFILE="$SCRATCH/.rc-$slug"
-  rm -f "$RCFILE"
-  # The command runs in a subshell whose stdout+stderr feed tee;
-  # the subshell records the command's exit code to $RCFILE.
-  { "$@" 2>&1; echo $? >"$RCFILE"; } | tee "$LOG"
-  rc=$(cat "$RCFILE" 2>/dev/null || echo 1)
+  attempt=1
+  SECTION_RC137_CUMULATIVE_WAIT_S=0
+  while :; do
+    # ref/mock/host feed the swap test, so their workdirs live in the
+    # resume dir (not scratch) and are wiped on re-run: a skipped
+    # section reuses its outputs, a re-run gets fresh state. The
+    # rc137 retry is a re-run, so it wipes too.
+    case "$slug" in
+      ref) rm -rf "$REFDIR"; mkdir -p "$REFDIR" ;;
+      mock) rm -rf "$MOCKDIR"; mkdir -p "$MOCKDIR" ;;
+      host) rm -rf "$HOSTDIR"; mkdir -p "$HOSTDIR" ;;
+    esac
+    RCFILE="$SCRATCH/.rc-$slug"
+    rm -f "$RCFILE"
+    # The command runs in a subshell whose stdout+stderr feed tee;
+    # the subshell records the command's exit code to $RCFILE.
+    CURRENT_SLUG="$slug"; CURRENT_LOG="$LOG"; CURRENT_START="$sec_start"
+    AGENTTS_SECTION_ATTEMPT=$attempt; export AGENTTS_SECTION_ATTEMPT
+    { "$@" 2>&1; echo $? >"$RCFILE"; } | tee "$LOG"
+    rc=$(cat "$RCFILE" 2>/dev/null || echo 1)
+    if [ "$rc" -eq 137 ] && [ "$attempt" -lt "$SECTION_RC137_MAX_ATTEMPTS" ]; then
+      oks=$(grep -c ' OK:' "$LOG" || true)
+      record_section_row "$slug" "$oks" "$(( $(date +%s) - sec_start ))" 137 failure
+      if [ "$attempt" -eq 1 ]; then
+        mv "$LOG" "$RESUME_DIR/logs/$slug.rc137-attempt1.log" 2>/dev/null || true
+      else
+        { echo "--- rc137 attempt $attempt log ---"; cat "$LOG"; } >> "$RESUME_DIR/logs/$slug.rc137-attempt1.log" 2>/dev/null || true
+      fi
+      echo "section $slug SIGKILLed (rc=137, ok-so-far $oks, attempt $attempt of $SECTION_RC137_MAX_ATTEMPTS) — retrying after staged memory-headroom wait (retry $attempt, budget ${SECTION_RC137_WAIT_BUDGET_S}s)" >&2
+      CURRENT_LOG="$RESUME_DIR/logs/$slug.rc137-attempt1.log"
+      if ! section_rc137_wait "$slug" "$attempt" "$attempt" "$RESUME_DIR/logs/$slug.rc137-attempt1.log"; then
+        exit 137
+      fi
+      attempt=$((attempt+1))
+      continue
+    fi
+    break
+  done
+  CURRENT_SLUG=""; CURRENT_LOG=""; CURRENT_START=0
   sec_end=$(date +%s)
   elapsed=$((sec_end-sec_start))
   if [ "$rc" -ne 0 ]; then
+    oks=$(grep -c ' OK:' "$LOG" || true)
+    record_section_row "$slug" "$oks" "$elapsed" "$rc" failure
     echo "section $slug FAILED (rc=$rc, ${elapsed}s) — last 40 lines:" >&2
     tail -40 "$LOG" >&2
     exit 1
@@ -383,7 +596,7 @@ section() {
   RAN=$((RAN+1))
   RAN_SLUGS="$RAN_SLUGS $slug"
   printf 'ok=%s\nelapsed_s=%s\nts=%s\n' "$oks" "$elapsed" "$(TS_NOW)" > "$MARK"
-  jsonl "{\"event\":\"section\",\"section\":\"$slug\",\"ok\":$oks,\"elapsed_s\":$elapsed,\"rc\":0,\"ts\":\"$(TS_NOW)\"}"
+  record_section_row "$slug" "$oks" "$elapsed" 0 section-complete
 }
 
 # --- per-attempt record (BRA-137: killed runs must leave evidence) ---
@@ -391,15 +604,24 @@ section() {
 # traps record a kill (rc 143/130) before exiting, because a shell
 # killed by a signal never runs its EXIT trap. A flag prevents a
 # double record when the TERM handler exits through the EXIT trap.
+# [R-run-end-row-names-cause] The row also names its cause at write
+# time — section-chunk-complete (EXIT trap, rc 0), failure (EXIT
+# trap, rc nonzero), interrupted (TERM/INT trap) — so rc counters
+# read directly instead of mixing chunk completions with kills.
+# Additive field: readers of older rows tolerate its absence.
 RECORDED=0
 record_attempt() {
   if [ "$RECORDED" -eq 1 ]; then return 0; fi
   RECORDED=1
-  jsonl "{\"event\":\"run-end\",\"rc\":$1,\"boot\":\"$BOOT_ID\",\"proc1\":$PROC1_START,\"tier\":$TIER,\"ts\":\"$(TS_NOW)\"}"
+  jsonl "{\"event\":\"run-end\",\"rc\":$1,\"cause\":\"$2\",\"boot\":\"$BOOT_ID\",\"proc1\":$PROC1_START,\"tier\":$TIER,\"ts\":\"$(TS_NOW)\"}"
 }
 cleanup() {
   rc=$?
-  record_attempt "$rc"
+  if [ $rc -eq 0 ]; then
+    record_attempt "$rc" section-chunk-complete
+  else
+    record_attempt "$rc" failure
+  fi
   if [ $rc -eq 0 ]; then
     [ -n "$SCRATCH" ] && rm -rf "$SCRATCH"
   else
@@ -410,7 +632,15 @@ cleanup() {
 on_kill() {
   sig_rc=$1
   echo "run.sh killed (signal, rc=$sig_rc) — partial progress is in $RESUME_DIR (re-invoke ./run.sh to resume)" >&2
-  record_attempt "$sig_rc"
+  # [R-failed-section-row] A section in flight at the kill writes
+  # its own row (cause interrupted, distinct from failure) before
+  # the run-end row; no section in flight, no section row.
+  if [ -n "$CURRENT_SLUG" ]; then
+    oks=$(grep -c ' OK:' "$CURRENT_LOG" 2>/dev/null || true)
+    record_section_row "$CURRENT_SLUG" "$oks" "$(( $(date +%s) - CURRENT_START ))" "$sig_rc" interrupted
+    CURRENT_SLUG=""; CURRENT_LOG=""; CURRENT_START=0
+  fi
+  record_attempt "$sig_rc" interrupted
   exit "$sig_rc"
 }
 trap cleanup EXIT
@@ -883,6 +1113,8 @@ section daily-brief 1 "daily-brief suite (BRA-274: the daily brief workflow runs
   env BRA274_WORKDIR="$SCRATCH/daily-brief" "$BUN" "$HOSTSRC/tests/test-bra274.ts"
 section land-queue 1 "land-queue suite (BRA-261: the land queue workflow is the file's single writer — it orders the landing queue from the queue file (ready first by ready_at ascending, then blocked, then paused, then landed as history; order reassigned 1..N), demotes a ready entry whose verification failed or is missing to blocked with the failure named in the notes, never promotes on its own, applies caller updates by issue before ordering (an unknown issue refuses the run), reads/writes via exec traps in the dispatch pattern (base64 chunks + temp + rename + read-back, never trap stdout, never Buffer), and carries the settled MergeAuthorization from merge.ts verbatim; cancel is check-then-act before any read or write; a null/absent run is refused, never dereferenced; dry-run orders and writes nothing, the file byte-identical after)" \
   env BRA261_WORKDIR="$SCRATCH/land-queue" "$BUN" "$HOSTSRC/tests/test-bra261.ts"
+section overlap 1 "overlap suite (r3 speed batch: the land queue's overlap trigger — when a land-queue entry enters Quality/merge (status pending_qa or ready), the next item in the settled order becomes assignable for build when its claimed file list is disjoint from the current item's; the trigger reads the settled order from the run input, never a hardcoded next item; a missing file list is undeterminable and refuses the overlap (refuse-then-wait); overlapping files refuse with the shared files named; the assignment is build-only with the tier-1 running during the overlap (the full form, bounded by the re-tiering in live) and the copy fresh as of the run's now; the landing stays serial and merge.ts is untouched — the merge's conflict check refuses a mid-build landing on the same files; an interrupted Quality/merge item yields no assignment on the next pass)" \
+  env BRAOVERLAP_WORKDIR="$SCRATCH/overlap" "$BUN" "$HOSTSRC/tests/test-bra-overlap.ts"
 section rebase 1 "rebase suite (BRA-262: the rebase workflow brings a copy onto the latest tree before merging — the three-way diff comes from the merge workflow's own sparse-diff script, each copy-changed file is classified with classifyMergeFile, a conflict (both sides changed the file differently) refuses loudly before anything is written with the conflicting files named and the copy's manifest byte-identical, a clean rebase re-records the manifest against current live in-shell (live hashes, temp + rename, the record-copy-manifest.sh format) and verifies it by re-running the sparse diff (every entry must have base == live), a manifest already current reports rebased and writes nothing, a baselines change is not a rebase conflict; the rebase never writes live and never merges; cancel is check-then-act before any read or write; dry-run plans and writes nothing)" \
   env BRA262_WORKDIR="$SCRATCH/rebase" "$BUN" "$HOSTSRC/tests/test-bra262.ts"
 section test-batching 1 "test-batching suite (BRA-263: the test-batching workflow verifies a stack of changes passes together without re-verifying each change from scratch — it runs the named higher-tier suites per change, batched, and reports per change (change, suite, pass/fail, log path) plus the stack verdict (all passed, or the failing change + suite named); a failed change never rides a passing stack; per-suite results are recorded incrementally (atomic write per suite) so a resumed batch skips completed suites; the workflow does not edit the queue file, it returns per-change results for the caller to apply; cancel is check-then-act before any run; dry-run plans and writes nothing)" \
@@ -925,12 +1157,22 @@ section bra174 1 "spawnSync stdout cap suite (BRA-174: Bun/Node spawnSync caps c
   env BRA174_WORKDIR="$SCRATCH/bra174" "$BUN" "$HOSTSRC/tests/test-bra174.ts"
 section bra111-runner 1 "trial-runner seen-state suite (BRA-111: briefing-prep copied the seen list from a hardcoded live path, so a trial could only dedupe against the frozen pre-cron state by swapping the live file out — a crash mid-run would leave the frozen state in place and corrupt every later cron dedupe; prep now takes an optional seen source, threaded through BriefingInput.seenSourcePath, and the cron path omits it and behaves byte-identically)" \
   "$BUN" "$HOSTSRC/tests/test-bra111-runner.ts"
+section bra111-concision 1 "deterministic concision score suite (morning-report rubric v0.3's recorded score — the gate's rubric leg: the mean of length, number-density, and subsection-coverage, threshold 0.8 — was named as the replacement for the retired stem-presence mean but no concisionScore implementation existed; the scorer now lives in workflows/library/concision.ts and this suite pins its band boundaries plus the real Nov 20-22 editions, byte-identical fixtures: trials 1.00 pass, crons 0.58 fail)" \
+  "$BUN" "$HOSTSRC/tests/test-bra111-concision.ts"
 section bra166 1 "workflow efficiency audit suite (BRA-166: the bench had a tighten-only ratchet for the C-host suite, but no equivalent existed for workflows — a workflow could get slower or more token-hungry across releases and nothing flagged it; the audit reads the BRA-165 ledger, keeps per-workflow baselines (median active wall clock + tokens per run) under <stateDir>/ledger/, flags a confirmed regression with numbers, tightens baselines automatically on sustained improvement, and loosens only by a human decision with a recorded reason; tokens stay explicit unknown until an adapter reports them)" \
   env BRA166_WORKDIR="$SCRATCH/bra166" "$BUN" "$HOSTSRC/tests/test-bra166.ts"
+section bra50 1 "named-agent routing suite (BRA-50: a name is a persistent identity bound to one worker id, resolving to whatever session currently holds the agent — the registration binding at POST /register-worker, the targetName trap-arg field resolved by the host at enqueue to targetSession, and the reassign rewrite re-resolving the name in place; an unknown or closed name refuses loudly at enqueue, a dark name still resolves to its last-seen session and is named in the GET /names/:name report, and a decide-by-name is name-only, never stolen)" \
+  env BRA50_WORKDIR="$SCRATCH/bra50" "$BUN" "$HOSTSRC/tests/test-bra50.ts"
+section bra161 1 "self-improving microarchitecture suite (BRA-161: the run ledger (BRA-165) supplies per-run stage times and the efficiency audit (BRA-166) supplies the bottleneck calls, but nothing turned them into microarchitecture revisions — the proposer reads the ledger, runs the audit in-memory, and derives ordered revision proposals (stage-split for a latency FAIL, cache for a tokens FAIL, dispatch-rule for failing runs), each carrying the predicted measured effect and the measurement that closes it; a proposal that removes or weakens a safety check is flagged and stays out of the ready list; the mechanism never self-applies — proposals are written append-only to <stateDir>/ledger/microarchitecture-proposals.jsonl for the lead + Quality gate to dispose of, and the audit's baselines file is read, never saved, by the proposer)" \
+  env BRA161_WORKDIR="$SCRATCH/bra161" "$BUN" "$HOSTSRC/tests/test-bra161.ts"
+section bra170 1 "audit-driven workflow revisions as a standing loop suite (BRA-170: the proposer (BRA-161) derives revision proposals and the audit (BRA-166) measures workflows, but nothing made the cycle routine — the loop runs one data-gated cycle per day (cron invoking the CLI), audits, proposes, and closes each open proposal against the fresh audit (helped when the audit passes, not-helped after 3 consecutive open cycles, unmeasured cycles not counting); the closure is the contract's superseding appended line in the proposals file (same proposalId, status closed, outcome helped/not-helped, plus the closing measurement), applied via the BRA-161 close function (`closeProposal`); `closePending` is only the fallback for a snapshot lacking the close function — the loop never hand-rolls the close line and never self-applies; the loop file holds cycle records only)" \
+  env BRA170_WORKDIR="$SCRATCH/bra170" "$BUN" "$HOSTSRC/tests/test-bra170.ts"
 section bra162 1 "mock-mode briefing without judgmentsPath suite (BRA-162: the workflow passed judgmentsPath into the judge job even when no verdicts file existed, and the trap JSON boundary rejects undefined — a mock run with no judgments file died at the judge step; the judge job now omits the key when absent and the mock adapter's neutral-5 fixture carries the run; the with-judgments trial run selects identically)" \
   env BRA162_WORKDIR="$SCRATCH/bra162" "$BUN" "$HOSTSRC/tests/test-bra162.ts"
 section bra165 1 "workflow run ledger suite (BRA-165: the cost model records per-call-site wall-time actuals and tier timings are recorded per run.sh section, but nothing aggregates per-run totals and nothing records tokens anywhere — a terminal run now leaves one record in <stateDir>/ledger/run-ledger.jsonl with wall clock, trap/job counts, and tokens as reported (explicit null when none report: the complete-job payload carries no token counts and no adapter reports them today); the scheduler can rank queued work by ledger cost via rankQueueByLedgerCost)" \
   env BRA165_WORKDIR="$SCRATCH/bra165" "$BUN" "$HOSTSRC/tests/test-bra165.ts"
+section bra169 1 "per-workflow token budget suite (BRA-169: the global quota caps tokens per hour across the pool, but nothing caps what ONE workflow may spend on a single run — a budget is recorded per workflow (seeded from the BRA-166 audit tokens threshold, or by hand with a reason) in <stateDir>/ledger/workflow-token-budgets.json, and Host.enqueue checks it at dispatch against the expected cost (caller estimate, else the BRA-165 ledger median): over budget the run holds (not splittable), splits (splittable, pieceCount named), or escalates (>3x budget, the audit multiple); a workflow with no recorded budget is refused once enforcement is armed, never defaulted to unlimited; an unknown expected cost holds — unknown is never zero; a held run is released by releaseBudgetHold only when it fits)" \
+  env BRA169_WORKDIR="$SCRATCH/bra169" "$BUN" "$HOSTSRC/tests/test-bra169.ts"
 section bra126 2 "phase-review diagnosis suite (BRA-126: a failing phase review diagnoses its root-cause level itself — work / workflow / rubric, possibly several at once — with a reason and a fix routing per level, carried into the template result; a three-level failure is named as all three; a converged review gets no diagnosis)" \
   env BRA126_WORKDIR="$SCRATCH/bra126" "$BUN" "$HOSTSRC/tests/test-bra126.ts"
 section bra98 1 "lazy journal loading suite (BRA-98: construction loads no journals — a corrupt line is not discovered until the run is first accessed, first access loads + quarantines, append works for loaded and unloaded runs, underscore run ids load correctly)" \
@@ -943,6 +1185,24 @@ section bra153 1 "direct handler tests suite (BRA-153: direct in-process handler
   env BRA153_WORKDIR="$SCRATCH/bra153" "$BUN" "$HOSTSRC/tests/test-bra153.ts"
 section alarm-check-watchdog 1 "alarm-check watchdog suite (defect 12: the fleet-health alarm check writes its verdict to a per-run file, but six checks ran and wrote nothing — 17:22, 18:52, 20:52, 22:52, 23:22 Nov 23 and 19:22 Nov 24 — and a missing file was only caught if someone looked for it; the watchdog script checks, for each run that fired, whether its per-run file exists under either filename pattern the writer uses — alarm-check-* and fleet-ops-alarm-check-* — and fails loudly naming the missing runs; a run is missing only when the cron run history says it fired, so an empty 30-min slot where no run fired is never flagged; the test proves the pure check on fixture dirs, the CLI exit codes, and the real-record probe read-only — the six missing instances detected, the 05:22/05:52 control present)" \
   env ALARMCHECKWATCHDOG_WORKDIR="$SCRATCH/alarm-check-watchdog" "$BUN" "$HOSTSRC/tests/test-alarm-check-watchdog.ts"
+section role-targeted-traps 1 "role-targeted traps suite (no Linear issue exists for this change while the workspace is at its free-plan issue limit; the filing is BACKLOG.md heading 'Unfiled: role-targeted traps — a trap names a role, the runtime resolves it to a session (High)': a trap names a handler slot, the enqueue path resolves it in two hops — slot to role via run-input overrides with the fleet's standard slot-to-role map as the default, then role to session via the roster <stateDir>/lead-roster.json, live-checked against the worker registry — and refuses loudly at launch on an unbound slot, a missing roster entry, or a dead session; only the coordinator or a Director-launched workflow may enqueue a slot-targeted trap (Option A, Director Nov 22); incident traps default to priority 2 (high) and outrank the role's loop work, which is deferred, never dropped; the coordinator is a Director-owned looping sub-agent driving cross-role workflows from the incident record (replaceable — a new coordinator resumes from the record with no step re-run and no step missed); the roster-staleness watch is Fleet Ops' alarm check (30-minute bound, repair is the lead's boot re-write) and the coordinator-death watch is the Director's loop (5-minute bound, the replacement is started as a job); a generic workflow names slots only and runs in a second fleet with zero role names and zero session IDs in the workflow file; owner is required and never assumed from the launcher; cancel is check-then-act before any step; dry-run plans and writes nothing)" \
+  env ROLETRAPS_WORKDIR="$SCRATCH/role-targeted-traps" "$BUN" "$HOSTSRC/tests/test-role-targeted-traps.ts"
+section main-breakage 1 "main-breakage incident-response suite (no Linear issue exists for this change while the workspace is at its free-plan issue limit; the filing is BACKLOG.md heading 'Unfiled: main-breakage incident-response workflow — a broken main is handled by prose, not a workflow (High)': a worker discovers main is broken from a prior change that got through without passing the tests, and the main-breakage workflow orchestrates the nine stages — freeze the land queue (Landing), confirm the breakage (Quality reproduces it), bisect to the offending change (Landing), fix (Implementation, revert by default), verify (Quality, fresh tier-1), land (Landing, normal chain), measure time-to-green (Fleet Ops), post-mortem (Knowledge, follow-ups filed not noted), report to the Exec (Director, the same turn the breakage is confirmed) — with no hand-operated stage and no step missed; each dispatch stage enqueues a slot-targeted trap to the responsible lead's handler slot (the role-targeted-traps mechanism, slot → role → session; the umbrella is a Director-launched workflow, so it enqueues with slotCaller director-launched — Option A, Director Nov 22); the incident record at <stateDir>/incidents/<incidentId>.json is the durable cross-shift state (a re-run resumes at the first unrecorded stage, never restarts); the freeze is applied first at declaration (the safe default) via a marker file <stateDir>/land-queue-frozen.json + frozen: true in the record, lifted when the fix lands or when a false report is refused; the guardrails refuse loudly (no merge while red, no fix lands without a Quality PASS, the post-mortem is not skipped — the verdict is not recovered until its follow-ups are filed); the workflow sends no messages, it returns the Exec-report payload at confirmation and the landing-report payload at landing for the launcher to send; owner is required and never assumed from the launcher; cancel is check-then-act before any step; dry-run plans and writes nothing)" \
+  env MAINBREAKAGE_WORKDIR="$SCRATCH/main-breakage" "$BUN" "$HOSTSRC/tests/test-main-breakage.ts"
+section director-loop 1 "director-loop suite (BACKLOG.md heading 749 'Unfiled: Director loop as a lead workflow — every merge verified, every issue closed, every report read/judged/relayed by hand (High)': a standalone lead workflow encoding the Director's loop — verify the merge report from the delivery file, close the issues in Linear (save_issue to Done; file-first when Linear is unavailable), read and judge the leads' hourly reports (the Director decides in its session and carries the judgment in the input; the workflow never invents a judgment — a report with no judgment is surfaced, never judged here), relay the landing report to four leads and the judgment payloads, and deliver the hourly exec report to Brandon as a full visible message; every handoff arrival it claims is verified from the chat's turns by verifyHandoffArrival, never from a report's prose, never with an invented timestamp (the Nov 25 misread case — Fleet Ops' 07:19 report inventing 'did arrive (07:00:09)' for the 06:52 check handoff — is the replay); the round record persists across a replacement; cancel is check-then-act; dry-run plans and writes nothing)" \
+  env DIRECTORLOOP_WORKDIR="$SCRATCH/director-loop" "$BUN" "$HOSTSRC/tests/test-director-loop.ts"
+section four-alarm-check 1 "four-alarm-check suite (BACKLOG.md heading 616 'Unfiled: Fleet Ops four-alarm check as a lead workflow (Low, re-ranked High within the r3 loop-workflows batch)': a standalone lead workflow encoding the Fleet Ops lead's hand-run four-alarm check — (1) build in flight, (2) next item briefed and ready, (3) any lead idle over 30 minutes waiting on a person, (4) time since the last landing vs the ~7h bar in waking hours, plus the server health check and the PID watch line appended to server-pid-watch.txt; on any trip, message the Director at once with the numbers and who blocks what; on a clean check, stay silent and append the PID watch line; the anti-noise rule — no landing and no build activity for over 12 hours is parked, not stalled; if unsure, alarm; the workflow watches, it never restarts the server, recovers a VM, or files a P0; the launcher carries the lead chats, GOAL.md, and Linear state in the input — the workflow verifies from the carried state, never invents a turn, a landing, or a primed item; a down server is a trip (the server-down exception), not a refusal; a VM replacement that interrupted a build in flight is an exception the Director is messaged about; the check record persists across a replacement and a re-run resumes at the first unrecorded step, never re-appends the PID line; cancel is check-then-act; dry-run plans and writes nothing)" \
+  env FOURALARMCHECK_WORKDIR="$SCRATCH/four-alarm-check" "$BUN" "$HOSTSRC/tests/test-four-alarm-check.ts"
+# No WORKDIR is passed: the test's workdir must live under the
+# workspace overlay ($HOME/workspace/tmp), not under $SCRATCH — its
+# mid-run degrade check mounts a full tmpfs over /tmp in a private
+# namespace, and a $SCRATCH path under an explicit /tmp TMPDIR would
+# be hidden there. The test mkdtemps under the overlay itself and
+# removes its workdir when done.
+section tmp-hygiene 1 "/tmp hygiene suite (BACKLOG.md heading 9633 'Unfiled: /tmp hygiene — the tier-1 runner / merge driver cleans scratch on success, or runs use a workspace overlay (High)': /tmp is a 512M tmpfs and the runner's bra44.* scratch (~49M per run) accumulated there until a full /tmp failed a full tier-1 (Dec 5: 18 sections never started) and a second 98% reading threatened the next driver spawn; a direct run.sh invocation with no TMPDIR now defaults it to the workspace overlay ($HOME/workspace/tmp, the same dir the resume base already uses) instead of /tmp, exported so bun, the C host build, and the mock/durablets runners inherit it — an explicitly set TMPDIR is honored unchanged; the runner already cleans its scratch on success and keeps + names it on failure (its EXIT trap), and the test pins that half too; the mid-run degrade check replays the cascade in a private mount namespace with /tmp 100% full and the run still passes)" \
+  "$BUN" "$HOSTSRC/tests/test-tmp-hygiene.ts"
+section drive-watcher 1 "drive-watcher suite (BACKLOG.md heading 9594 'Unfiled: drive-watcher workflow — alarm the Director when the queue says running but no live process is advancing the drive (High)': one poll names unrecorded deliveries (trigger verification + record + relay in the trigger turn) and stale running drives (queue running, no ps line naming runId/resumeDir, progress.jsonl stale or absent); watcher state is the cross-shift record — a restart never double-fires a delivery; recorded delivery hostile case and dry-run-records-nothing pinned; thin workflow + poll script, cadence is the launcher's)" \
+  env DRIVEWATCHER_WORKDIR="$SCRATCH/drive-watcher" "$BUN" "$HOSTSRC/tests/test-drive-watcher.ts"
 
 # --- bench (tier 3 only; BRA-93) ---
 # Benchmark regression alarms (bench/check.sh runs the suite itself).
