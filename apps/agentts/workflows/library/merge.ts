@@ -706,7 +706,7 @@ export function validateMergeAuthorization(auth: unknown): string | null {
  * non-empty tier1OptOutReason. The exact string is asserted
  * verbatim in the test. */
 export const MERGE_MISSING_TIER1_SELECTION =
-  "merge: no tier-1 selection in the run input — declare tier1ChangedFiles (change-selected), tier1Phase1 (two-phase), or tier1OptOutReason (full tier-1 with a reason)";
+  "merge: tier-1 selection must be change-selected — declare non-empty tier1ChangedFiles; full tier-1 runs only in the daily/release workflow, never per merge";
 
 /** Validate the tier-1 selection on a merge input (lever #2).
  * Pure — unit-tested directly. Returns null when the selection is
@@ -721,9 +721,13 @@ export function validateTier1Selection(input: {
   tier1Phase1?: string[];
   tier1OptOutReason?: string;
 }): string | null {
-  if (input.tier1ChangedFiles !== undefined) return null;
-  if (input.tier1Phase1 !== undefined) return null;
-  if (typeof input.tier1OptOutReason === "string" && input.tier1OptOutReason.length > 0) return null;
+  // Mechanical lock (Brandon, Dec 19 2026): per-merge tier-1 is
+  // change-selected ONLY. tier1Phase1 (two-phase full) and
+  // tier1OptOutReason (full with a reason) are refused, not honored —
+  // the full suite belongs to the daily/release workflow. An empty
+  // changed-files list is also refused: it would select always-run
+  // sections only and silently skip the change's own tests.
+  if (input.tier1ChangedFiles !== undefined && input.tier1ChangedFiles.length > 0) return null;
   return MERGE_MISSING_TIER1_SELECTION;
 }
 

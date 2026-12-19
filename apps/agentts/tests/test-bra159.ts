@@ -1606,19 +1606,19 @@ async function main(): Promise<number> {
       // count as a declaration.
       check(validateTier1Selection({ tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"] }) === null,
         `TIER1-SEL OK: a change-selected input validates`);
-      check(validateTier1Selection({ tier1Phase1: ["preflight"] }) === null,
-        `TIER1-SEL OK: a two-phase input validates`);
-      check(validateTier1Selection({ tier1OptOutReason: "full tier-1: the suite area changed" }) === null,
-        `TIER1-SEL OK: an explicit opt-out reason validates`);
-      check(validateTier1Selection({ tier1ChangedFiles: [] }) === null,
-        `TIER1-SEL OK: an empty changed-files list still counts as declared (change-selected, matching the engine's changeSelected flag)`);
+      check(validateTier1Selection({ tier1Phase1: ["preflight"] }) === MERGE_MISSING_TIER1_SELECTION,
+        `TIER1-SEL OK: a two-phase full input is REFUSED (full tier-1 is daily/release only)`);
+      check(validateTier1Selection({ tier1OptOutReason: "full tier-1: the suite area changed" }) === MERGE_MISSING_TIER1_SELECTION,
+        `TIER1-SEL OK: an opt-out reason is REFUSED (no per-merge full tier-1)`);
+      check(validateTier1Selection({ tier1ChangedFiles: [] }) === MERGE_MISSING_TIER1_SELECTION,
+        `TIER1-SEL OK: an empty changed-files list is REFUSED (would skip the change's own tests)`);
       check(validateTier1Selection({}) === MERGE_MISSING_TIER1_SELECTION,
         `TIER1-SEL OK: an undeclared selection is the missing-selection refusal, verbatim`);
       check(validateTier1Selection({ tier1OptOutReason: "" }) === MERGE_MISSING_TIER1_SELECTION,
         `TIER1-SEL OK: an empty opt-out reason does not count as a declaration`);
       check(validateTier1Selection({ tier1ChangedFiles: undefined, tier1Phase1: undefined, tier1OptOutReason: undefined }) === MERGE_MISSING_TIER1_SELECTION,
         `TIER1-SEL OK: all three fields explicitly undefined is undeclared`);
-      check(MERGE_MISSING_TIER1_SELECTION === "merge: no tier-1 selection in the run input — declare tier1ChangedFiles (change-selected), tier1Phase1 (two-phase), or tier1OptOutReason (full tier-1 with a reason)",
+      check(MERGE_MISSING_TIER1_SELECTION === "merge: tier-1 selection must be change-selected — declare non-empty tier1ChangedFiles; full tier-1 runs only in the daily/release workflow, never per merge",
         `TIER1-SEL OK: the missing-selection string is the brief's string, verbatim`);
 
       // parseAppliedLines / shellQuote / hashScript / applyScript.
@@ -2026,7 +2026,7 @@ async function main(): Promise<number> {
         workDir, resumeDir,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
-        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
+        tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"],
         authorization: FIXTURE_AUTH,
       });
       delete process.env.FAKE_RUN_KILL_AFTER;
@@ -2042,7 +2042,7 @@ async function main(): Promise<number> {
         workDir, resumeDir,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
-        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
+        tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"],
         carryForwardResume: true,
         baseline: { sections: 5, ok: 10, label: "fake tier-1 (5 sections / 10 OK)" },
         authorization: FIXTURE_AUTH,
@@ -2083,7 +2083,7 @@ async function main(): Promise<number> {
         workDir, resumeDir,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
-        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
+        tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"],
         authorization: FIXTURE_AUTH,
       });
       delete process.env.FAKE_RUN_KILL_AFTER;
@@ -2096,7 +2096,7 @@ async function main(): Promise<number> {
         workDir, resumeDir,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
-        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
+        tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"],
         carryForwardResume: true,
         authorization: FIXTURE_AUTH,
       });
@@ -2133,7 +2133,7 @@ async function main(): Promise<number> {
         workDir: workDir1, resumeDir: resumeDir1,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
-        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
+        tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"],
         carryForwardResume: true,
         authorization: FIXTURE_AUTH,
       });
@@ -2159,7 +2159,7 @@ async function main(): Promise<number> {
         workDir: workDir2, resumeDir: resumeDir2,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
-        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
+        tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"],
         authorization: FIXTURE_AUTH,
       });
       delete process.env.FAKE_RUN_KILL_AFTER;
@@ -2174,7 +2174,7 @@ async function main(): Promise<number> {
         workDir: workDir2, resumeDir: resumeDir2,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
-        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
+        tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"],
         carryForwardResume: true,
         authorization: FIXTURE_AUTH,
       });
@@ -2210,7 +2210,7 @@ async function main(): Promise<number> {
         workDir: workDirA, resumeDir,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
-        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
+        tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"],
         authorization: FIXTURE_AUTH,
       });
       delete process.env.FAKE_RUN_KILL_AFTER;
@@ -2229,7 +2229,7 @@ async function main(): Promise<number> {
         workDir: workDirB, resumeDir,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
-        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
+        tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"],
         carryForwardResume: true,
         authorization: FIXTURE_AUTH,
       });
@@ -2268,7 +2268,7 @@ async function main(): Promise<number> {
         workDir: X1_WORK, resumeDir: X1_RESUME,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
-        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
+        tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"],
         authorization: FIXTURE_AUTH,
       });
       delete process.env.FAKE_RUN_KILL_AFTER;
@@ -2283,7 +2283,7 @@ async function main(): Promise<number> {
         workDir: X1_WORK, resumeDir: X1_RESUME,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
-        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
+        tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"],
         carryForwardResume: true,
         authorization: FIXTURE_AUTH,
       });
@@ -2299,7 +2299,7 @@ async function main(): Promise<number> {
         workDir: X1_WORK, resumeDir: X1_RESUME,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
-        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
+        tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"],
         carryForwardResume: true,
         baseline: { sections: 5, ok: 10, label: "fake tier-1 (5 sections / 10 OK)" },
         authorization: FIXTURE_AUTH,
@@ -2361,7 +2361,7 @@ async function main(): Promise<number> {
         workDir, resumeDir,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
-        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
+        tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"],
         authorization: FIXTURE_AUTH,
       });
       delete process.env.FAKE_RUN_KILL_AFTER;
@@ -2378,7 +2378,7 @@ async function main(): Promise<number> {
         workDir, resumeDir,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
-        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
+        tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"],
         carryForwardResume: true,
         baseline: { sections: 5, ok: 10, label: "fake tier-1 (5 sections / 10 OK)" },
         authorization: FIXTURE_AUTH,
@@ -2426,7 +2426,7 @@ async function main(): Promise<number> {
         resumeDir,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
-        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
+        tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"],
         authorization: FIXTURE_AUTH,
       });
       if (out) {
@@ -2467,7 +2467,7 @@ async function main(): Promise<number> {
         resumeDir,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
-        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
+        tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"],
         authorization: FIXTURE_AUTH,
       });
       if (out) {
