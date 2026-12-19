@@ -243,12 +243,20 @@ function topicScore(title: string, abstract: string): { score: number; topics: s
   return { score, topics, reason: hits.join(", ") || "no topic terms" };
 }
 
-function readSeenIds(seenPath: string): Set<string> {
+export function readSeenIds(seenPath: string): Set<string> {
   try {
     const text = fs.readFileSync(seenPath, "utf8");
     return new Set((text.match(/\d{4}\.\d{4,5}/g) ?? []).filter((id) => /^\d{4}\.\d{4,5}$/.test(id)));
-  } catch {
-    return new Set();
+  } catch (e) {
+    // Fail loudly (naming the path) instead of silently returning an
+    // empty set: a read error means the dedupe list is unknown, and
+    // every previously-seen paper would be treated as fresh and could
+    // re-enter the edition. A successful read of an existing-but-empty
+    // file is legitimate (a first-ever run) and never reaches this
+    // branch — only the READ error throws.
+    throw new Error(
+      `readSeenIds: cannot read seen file ${seenPath}: ${e instanceof Error ? e.message : String(e)}`,
+    );
   }
 }
 
@@ -365,10 +373,33 @@ async function discover(): Promise<any> {
   const windowStart = start.toISOString().slice(0, 10);
   const windowEnd = endDate;
 
-  const seen = readSeenIds(seenPath);
+  // A missing/unreadable seen file fails discovery loudly (naming
+  // the path) instead of silently deduping nothing — the same
+  // DiscoveryResult shape as the both-sources-failed branch, so the
+  // workflow's `!discovery.ok` throw fires with the path in it.
+  // (apiStatus is declared here, ahead of the read, because the
+  // early return below carries it.)
+  let apiStatus = 0;
+  let seen: Set<string>;
+  try {
+    seen = readSeenIds(seenPath);
+  } catch (e) {
+    return {
+      ok: false,
+      error: `discover: ${e instanceof Error ? e.message : String(e)}`,
+      candidates: [],
+      excludedSeen: [],
+      scanned: 0,
+      freshCount: 0,
+      windowStart,
+      windowEnd,
+      source: "none",
+      apiStatus,
+      earliestScanned: "",
+    };
+  }
   let scanned: Candidate[] = [];
   let source = "";
-  let apiStatus = 0;
   // Primary: arxiv.org/list past-week pages (fast, ~1s each via curl,
   // and NOT rate-limited the way export.arxiv.org is on this shared
   // egress IP). They carry title/authors/date but no abstract, so

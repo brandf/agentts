@@ -761,6 +761,11 @@ export function tier1AggregationScript(logDir: string, doneDir: string): string 
     '"; ' +
     't=0; p=0; n=0; ' +
     'for f in "$l"/*.log; do [ -f "$f" ] || continue; ' +
+    // Preserved rc137 attempt-1 logs (run.sh section retry,
+    // heading 12521) are evidence, not sections: counting one
+    // double-counts the section and its dotted slug
+    // (<slug>.rc137-attempt1) cannot parse (rotation 71).
+    'case "$f" in *.rc137-attempt1.log) continue;; esac; ' +
     's=$(basename "$f" .log); ' +
     'o=$(grep -c \' OK:\' "$f" || true); ' +
     'q=$(grep -c \'^PASS\' "$f" || true); ' +

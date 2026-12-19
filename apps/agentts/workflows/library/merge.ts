@@ -412,8 +412,11 @@ export function writeSectionBaselineRecordScript(args: {
  * still measures the delta and still requires the declaration. A
  * skipped comparison is explained by construction
  * (uncomparedBaseline returns explained: true), so the bootstrap
- * path — no baseline given, or a missing/incomplete record —
- * still writes. Called after a tier-1 ran; a failed tier-1 writes
+ * path — no baseline given, or a wholly absent record — still
+ * writes. An incomplete record no longer skips the comparison
+ * (sectionBaselineComparison compares the covered subset), so a
+ * covered regression under an incomplete record blocks the write
+ * like any other failed comparison. Called after a tier-1 ran; a failed tier-1 writes
  * nothing (its counts would hide the regression). Pure —
  * unit-tested directly. */
 export function shouldWriteSectionBaselineRecord(args: {
@@ -490,6 +493,17 @@ export interface MergeCopyInput {
    * Absent means the full tier-1, as today. The files are
    * repo-relative paths (e.g. "apps/agentts/src/host.ts"). */
   tier1ChangedFiles?: string[];
+  /** Explicit full-tier-1 opt-out (lever #2): the reason this merge
+   * runs the full tier-1 instead of a change-selected one (e.g. "the
+   * suite area changed" or "the engine/runner changed — both select
+   * the full tier-1 by the existing area rule"). A named field, not
+   * a silent absence: when a tier-1 will run, the input must declare
+   * its selection — tier1ChangedFiles (change-selected), tier1Phase1
+   * (two-phase full), or tier1OptOutReason (explicit full tier-1
+   * with a reason) — or the merge is refused before the diff step
+   * (validateTier1Selection). Must be a non-empty string to count
+   * as a declaration; an empty string does not count. */
+  tier1OptOutReason?: string;
   /** The Phase 1 section list for a two-phase tier-1 (D3): when
    * present, the tier-1 runs in two phases — Phase 1 first, and a
    * Phase 1 failure stops the run before Phase 2 starts. The list
@@ -685,6 +699,32 @@ export function validateMergeAuthorization(auth: unknown): string | null {
   }
   if (a.note !== undefined && typeof a.note !== "string") return MERGE_MALFORMED_AUTHORIZATION;
   return null;
+}
+
+/** Refusal for a merge input that declares no tier-1 selection
+ * (lever #2): no tier1ChangedFiles, no tier1Phase1, and no
+ * non-empty tier1OptOutReason. The exact string is asserted
+ * verbatim in the test. */
+export const MERGE_MISSING_TIER1_SELECTION =
+  "merge: no tier-1 selection in the run input — declare tier1ChangedFiles (change-selected), tier1Phase1 (two-phase), or tier1OptOutReason (full tier-1 with a reason)";
+
+/** Validate the tier-1 selection on a merge input (lever #2).
+ * Pure — unit-tested directly. Returns null when the selection is
+ * declared — tier1ChangedFiles present (change-selected, matching
+ * the engine's changeSelected flag, which is `!== undefined`, so
+ * an empty list still counts), tier1Phase1 present (two-phase
+ * full), or tier1OptOutReason a non-empty string (explicit full
+ * tier-1 with a reason) — and the exact refusal string otherwise.
+ * An empty opt-out reason does not count: a reason must be given. */
+export function validateTier1Selection(input: {
+  tier1ChangedFiles?: string[];
+  tier1Phase1?: string[];
+  tier1OptOutReason?: string;
+}): string | null {
+  if (input.tier1ChangedFiles !== undefined) return null;
+  if (input.tier1Phase1 !== undefined) return null;
+  if (typeof input.tier1OptOutReason === "string" && input.tier1OptOutReason.length > 0) return null;
+  return MERGE_MISSING_TIER1_SELECTION;
 }
 
 /** Single-quote a string for /bin/sh. Pure. */
@@ -1144,16 +1184,22 @@ export function parseAppliedLines(stdout: string): string[] {
 
 /** The result of validating a tier-1 resume journal: the strict
  * row↔marker correspondence at `<resumeDir>/workflow/tier<tier>/resume/`
- * (every `section`-event row with rc=0 has a `.done/<slug>` marker AND
- * every marker has a section row). Pure — parsed from one bounded line. */
+ * under latest-row-per-slug semantics ([R-failed-section-row]: a
+ * slug whose latest `section` row has rc=0 has a `.done/<slug>`
+ * marker AND every marker's slug has a latest rc=0 row; a slug whose
+ * latest row has rc != 0 is a failed/interrupted section — valid,
+ * not resumed, and it must have no marker). Pure — parsed from one
+ * bounded line. */
 export interface ResumeJournalResult {
   /** "valid": the journal proves `resumed` sections; "missing": no
    * progress.jsonl; "invalid": the journal is corrupt, with `reason`. */
   status: "valid" | "missing" | "invalid";
-  /** Unique verified sections (row + marker). 0 unless valid. */
+  /** Unique verified sections (latest row rc=0 + marker). 0 unless valid. */
   resumed: number;
-  /** Unique section-event rows (deduplicated) — equals resumed on a
-   * valid journal. 0 unless valid. */
+  /** Unique section slugs with a section row (deduplicated, latest
+   * row per slug) — resumed plus the latest-failed slugs, so it
+   * exceeds resumed exactly when the journal carries a failed or
+   * interrupted section. 0 unless valid. */
   rows: number;
   /** Why the journal is invalid (null unless status is "invalid"). */
   reason: string | null;
@@ -1161,20 +1207,34 @@ export interface ResumeJournalResult {
 
 /** The resume-journal validation script: one in-shell python, one
  * bounded output line — `valid <resumed> <rows>`, `missing`, or
- * `invalid: <reason>`. Strict row↔marker correspondence: a section
- * row without its marker (a kill between the marker write and the
- * row append) or a marker without its row is corrupt, never
- * silently trusted. Only `section` rows are counted — a skipped
- * section re-encountered on a re-drive appends a `skip` row for a
- * slug that already has its section row, so counting skips would
- * double-count resumed sections. Agreeing duplicate section rows
- * (same slug, same ok, rc=0 — a run-tests lost-result retry re-runs
- * the section, forced by `--only`, and the leaf appends a second
- * row) are deduplicated and counted once (the brief's X1b: no
- * section is counted twice); a conflicting duplicate (a different
- * ok for the same slug, or any row with rc != 0) is corrupt. An
- * empty-but-present journal is valid with 0 resumed (a fresh run
- * through the same dir). Pure — the script's shape is unit-tested. */
+ * `invalid: <reason>`. Latest-row-per-slug semantics
+ * ([R-failed-section-row]): run.sh writes a section row for every
+ * outcome — success (rc=0), failure, killed mid-section — so the
+ * LATEST row for a slug decides its state. A latest rc=0 row
+ * without its marker (a kill between the marker write and the row
+ * append), a marker whose slug has no section row, or a marker
+ * whose slug's latest row failed (passed in one drive, failed in a
+ * later one — an evidence conflict) is corrupt, never silently
+ * trusted. A latest rc != 0 row with no marker is a failed or
+ * interrupted section: the journal is valid, the slug is counted
+ * in `rows` but not in `resumed`, and a carry-forward re-drive
+ * resume-skips the passed sections and re-runs it — declaring it
+ * corrupt would fall back to a fresh tier-1 for exactly the
+ * interrupted-drive case resume exists for. A failed/interrupted
+ * row superseded by a later rc=0 row is valid and resumed at the
+ * success ok (the ok-so-far on the earlier row is superseded with
+ * it). Only `section` rows are counted — a skipped section
+ * re-encountered on a re-drive appends a `skip` row for a slug
+ * that already has its section row, so counting skips would
+ * double-count resumed sections. Agreeing duplicate rc=0 rows
+ * (same slug, same ok — a run-tests lost-result retry re-runs the
+ * section, forced by `--only`, and the leaf appends a second row)
+ * are deduplicated and counted once (the brief's X1b: no section
+ * is counted twice); rc=0 rows for one slug with different ok are
+ * a conflicting duplicate and corrupt. Pre-rule rows (no `rc`, no
+ * `cause`) parse as rc=0 successes. An empty-but-present journal
+ * is valid with 0 resumed (a fresh run through the same dir).
+ * Pure — the script's shape is unit-tested. */
 export function resumeJournalScript(journalDir: string): string {
   return [
     "python3 - " + shellQuote(journalDir) + " <<'PYEOF'",
@@ -1208,25 +1268,33 @@ export function resumeJournalScript(journalDir: string): string {
     "        if not isinstance(slug, str) or not slug:",
     "            print('invalid: section row without slug')",
     "            sys.exit(0)",
-    "        if r.get('rc', 0) != 0:",
-    "            print('invalid: section row with rc != 0: ' + slug)",
-    "            sys.exit(0)",
-    "        if slug in sections:",
-    "            if r.get('ok') != sections[slug]:",
+    "        rc = r.get('rc', 0)",
+    "        entry = sections.get(slug)",
+    "        if entry is None:",
+    "            entry = {'rc': rc, 'passed_ok': None}",
+    "            sections[slug] = entry",
+    "        if rc == 0:",
+    "            if entry['passed_ok'] is not None and r.get('ok') != entry['passed_ok']:",
     "                print('invalid: duplicate section row: ' + slug)",
     "                sys.exit(0)",
-    "            continue",
-    "        sections[slug] = r.get('ok')",
+    "            entry['passed_ok'] = r.get('ok')",
+    "        entry['rc'] = rc",
     "markers = set(os.listdir(done)) if os.path.isdir(done) else set()",
-    "for slug in sections:",
-    "    if slug not in markers:",
-    "        print('invalid: section row without .done marker: ' + slug)",
+    "resumed = 0",
+    "for slug, entry in sections.items():",
+    "    if entry['rc'] == 0:",
+    "        if slug not in markers:",
+    "            print('invalid: section row without .done marker: ' + slug)",
+    "            sys.exit(0)",
+    "        resumed += 1",
+    "    elif slug in markers:",
+    "        print('invalid: latest section row failed after .done marker: ' + slug)",
     "        sys.exit(0)",
     "for m in markers:",
     "    if m not in sections:",
     "        print('invalid: .done marker without section row: ' + m)",
     "        sys.exit(0)",
-    "print('valid %d %d' % (len(sections), len(sections)))",
+    "print('valid %d %d' % (resumed, len(sections)))",
     "PYEOF",
   ].join("\n");
 }
@@ -1578,18 +1646,29 @@ export function reconcileResumeCounts(args: {
  * summary's OK total NEVER equals the aggregation's — the chunk
  * reports (which the summary sums) exclude a failed section's
  * partial OK lines, while the aggregation counts every log's OK
- * lines — and the journal counts only passing sections while the
- * aggregation counts every log. The caller passes the failed
- * sections' counts (from the aggregation's per-section lines +
- * the FAILED-line slugs) as `failed`, and the checks account for
- * them: summary.ok + failed.ok == aggTotalOk, and
- * resumedPost + failed.count == sectionsRan. Without this a stopped
+ * lines. The caller passes the failed sections' counts (from the
+ * aggregation's per-section lines + the FAILED-line slugs) as
+ * `failed`, and the OK check accounts for them:
+ * summary.ok + failed.ok == aggTotalOk. Without this a stopped
  * run — which ALWAYS has a failed section — would always trip the
- * mismatch note. A section with BOTH a passing journal row and a
- * failing log (passed in one drive, failed in a later drive of the
- * same chunk in the same resume dir) is double-counted by the fix
- * and correctly fails the summary check — a genuine evidence
- * conflict. */
+ * mismatch note.
+ * Journal counts ([R-failed-section-row] re-derivation): a failed
+ * or interrupted section now writes its own section row, so the
+ * journal's `rows` (unique slugs, latest row per slug) already
+ * counts it alongside the passed sections — the old
+ * `resumed + failed.count` term assumed failed sections write no
+ * row and would double-count them. The post-run journal count is
+ * therefore `rows`, plus only the failed sections that have NO
+ * row (`failed.count` minus the latest-failed slugs already in
+ * `rows`) — a pre-rule journal's failed section, or one killed
+ * before its row could be written (SIGKILL) — which is
+ * max(rows, resumed + failed.count). A retry-passed landing (an
+ * earlier failure row superseded by a later rc=0 row) validates
+ * and reconciles at rows == sectionsRan with no failed term. A
+ * section whose latest row failed after a `.done` marker (passed
+ * in one drive, failed in a later drive of the same resume dir)
+ * makes the journal invalid in the validator and correctly fails
+ * the summary check — a genuine evidence conflict. */
 export function reconcileTier1Summary(args: {
   effectiveSummary: { sectionsRan: number; skippedViaResume: number; ok: number } | null;
   aggSectionsRan: number;
@@ -1612,7 +1691,13 @@ export function reconcileTier1Summary(args: {
     if (args.effectiveSummary.ok + (args.failed?.ok ?? 0) !== args.aggTotalOk) summaryMatchesIndependent = false;
   }
   if (args.journalAfter.status !== "valid") summaryMatchesIndependent = false;
-  else if (!reconcileResumeCounts({ resumedPre: args.resumedPre, resumedPost: args.journalAfter.resumed + (args.failed?.count ?? 0), sectionsRan: args.aggSectionsRan })) summaryMatchesIndependent = false;
+  else {
+    // Failed sections with a journal row are already in `rows`
+    // (rows - resumed of them); failed.count only adds the ones
+    // with no row (pre-rule / SIGKILL) — never double-counted.
+    const failedWithoutRow = Math.max(0, (args.failed?.count ?? 0) - (args.journalAfter.rows - args.journalAfter.resumed));
+    if (!reconcileResumeCounts({ resumedPre: args.resumedPre, resumedPost: args.journalAfter.rows + failedWithoutRow, sectionsRan: args.aggSectionsRan })) summaryMatchesIndependent = false;
+  }
   return { summaryMatchesIndependent, skippedViaResume };
 }
 
@@ -1938,6 +2023,41 @@ export function uncomparedBaseline(baseline: SuiteBaseline | undefined, reason: 
   };
 }
 
+/** Per-section baseline comparison for a change-selected tier-1
+ * (BRA-155), tolerating sections the record does not cover yet.
+ * A measured section with no record entry is a named addition
+ * (compareSectionBaseline counts its full ok as expected growth);
+ * the covered subset is still compared exactly, so a covered
+ * regression stays a REGRESSION and step 10b writes nothing. The
+ * previous shape skipped the comparison wholesale when any
+ * selected section was missing from the record — and because a
+ * skipped comparison is explained by construction, that laundered
+ * covered regressions into the record write and left the delta
+ * unmeasured (tmp-hygiene missing from the record skipped the
+ * comparison on three consecutive full runs). Only a wholly
+ * absent record still skips: the bootstrap path, where this merge
+ * writes the record from its own tier-1 in step 10b. Pure —
+ * unit-tested directly. */
+export function sectionBaselineComparison(args: {
+  measured: { slug: string; ok: number }[];
+  record: Tier1SectionBaselineRecord | null;
+  expectedSectionAdditions?: ExpectedSectionAddition[];
+  fallbackBaseline?: SuiteBaseline;
+}): BaselineResult {
+  if (args.record === null) {
+    return uncomparedBaseline(
+      args.fallbackBaseline,
+      "no per-section tier-1 baseline record in live — comparison skipped (this merge writes the record from its own tier-1)",
+    );
+  }
+  return compareSectionBaseline(
+    args.measured,
+    args.record.sections,
+    args.record.label,
+    args.expectedSectionAdditions ?? [],
+  );
+}
+
 export default function mergeCopy(input: MergeCopyInput): MergeReport {
   const bun = input.bunPath ?? "/opt/hatch-image/bin/bun";
   const dquickts = input.dquicktsPath ?? "/home/hatch/workspace/dquickts-build-minimal";
@@ -2009,6 +2129,26 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
     return refused([
       "merge: tier1Phase1 and tier1ChangedFiles are mutually exclusive — a two-phase tier-1 is the full tier-1, not a change-selected one",
     ]);
+  }
+
+  // 0d. Tier-1 selection guard (lever #2): when a tier-1 will run,
+  // the input must declare its selection — tier1ChangedFiles
+  // (change-selected), tier1Phase1 (two-phase full), or
+  // tier1OptOutReason (explicit full tier-1 with a reason). An
+  // input with none is refused before the diff step, before
+  // anything is written. This fires on dry-run as well as real:
+  // the selection is declared at input-build time, so it is
+  // present (or absent) at dry-run time too, and refusing early
+  // catches the omission before Quality / Landing spend
+  // verification effort on it — unlike the authorization, which
+  // is inherently absent at dry-run time (guard 0b). When
+  // runTier1 is false there is no tier-1 to select, so no
+  // selection is needed.
+  if (runTier1) {
+    const selectionError = validateTier1Selection(input);
+    if (selectionError !== null) {
+      return refused([selectionError]);
+    }
   }
 
   // 1. Tier-1-in-flight guard: a run.sh process running against the
@@ -2152,7 +2292,38 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
   //   (section rows, markers, or a corrupt journal) refuses loudly
   //   before anything is written — the contract says the dir "must
   //   be fresh", and a stale journal would silently resume sections
-  //   this merge did not ask to resume.
+  //   this merge did not ask to resume. The refusal is a failed
+  //   MergeReport, not a throw (recipes A finding 6): a throw
+  //   produces no report artifact, so the driver/engine sees an
+  //   exception instead of a verdict. The report carries the plan
+  //   (step 4 ran before this pre-check and was clean), so the
+  //   refusal names what was planned and what was not applied.
+  // A post-plan refusal: the plan was computed (step 4) and was
+  // clean — the refusal is about the resume dir, not the plan — so
+  // the report carries the plan's lists and manifestCopiedAt, like
+  // the step-4 plan refusal. (The pre-plan `refused()` helper
+  // carries empty lists because no plan exists yet at steps 0–3.)
+  const refusedPostPlan = (reason: string): MergeReport =>
+    buildMergeReport({
+      mergeId: input.mergeId,
+      authorization: input.authorization,
+      verdict: "failed",
+      dryRun,
+      tier1InFlight: false,
+      applied: [],
+      deleted: [],
+      planned: [...plan.plannedApply, ...plan.plannedDelete],
+      alreadyApplied: plan.alreadyApplied,
+      liveOnlyPreserved,
+      conflicts: plan.conflicts,
+      baselinesRefused: plan.baselinesRefused,
+      confinement: plan.confinement,
+      typecheck: noTypecheck,
+      suite: skippedSuite(tier),
+      baseline: uncomparedBaseline(input.baseline, "merge refused before the suite step"),
+      manifestCopiedAt,
+      extraNotes: [reason],
+    });
   let effectiveResumeDir = input.resumeDir;
   let resumedPre = 0;
   let resumeFallback: string | null = null;
@@ -2191,12 +2362,12 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
     } else if (journal.status === "missing" || (journal.status === "valid" && journal.resumed === 0)) {
       // Fresh (or empty) dir — run.sh starts from section 1.
     } else if (journal.status === "valid") {
-      throw new Error(
+      return refusedPostPlan(
         "merge: resume dir " + input.resumeDir + " is not fresh (" + journal.resumed +
           " sections already in its journal) — a merge that did not ask to carry a resume forward refuses a stale dir; pass carryForwardResume to resume it",
       );
     } else {
-      throw new Error(
+      return refusedPostPlan(
         "merge: resume dir " + input.resumeDir + " is not fresh (journal corrupt: " +
           (journal.reason ?? "unknown reason") +
           ") — refusing before anything is written",
@@ -2466,8 +2637,9 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
     }
     // Post-run journal reconciliation: the journal after the run
     // must still be valid, and resumed + fresh == total — the
-    // journal's section rows after the run must equal the
-    // aggregation's marker count, with the pre-run count as the
+    // journal's unique section slugs after the run (passed plus
+    // latest-failed, [R-failed-section-row]) must equal the
+    // aggregation's log count, with the pre-run count as the
     // resumed part. A kill between a marker write and its row
     // append, or a dropped row, fails this check loudly.
     const journalAfter = parseResumeJournalOutput(
@@ -2589,9 +2761,12 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
   // record in live; a full tier-1 compares the aggregate against
   // the baseline as today. The record is read from live whenever
   // the tier-1 ran (it is needed for the write in 10b even on a
-  // full tier-1). A missing or incomplete record skips the
-  // per-section comparison — uncompared, never a note — and the
-  // merge bootstraps the record from its own tier-1 in 10b.
+  // full tier-1). A wholly absent record skips the per-section
+  // comparison — uncompared, never a note — and the merge
+  // bootstraps the record from its own tier-1 in 10b. An
+  // incomplete record does not skip: the covered subset is
+  // compared and uncovered sections are named additions
+  // (sectionBaselineComparison).
   let baseline: BaselineResult;
   let sectionBaselineRecord: Tier1SectionBaselineRecord | null = null;
   if (runTier1) {
@@ -2605,33 +2780,12 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
   if (!runTier1) {
     baseline = uncomparedBaseline(input.baseline, "suite skipped — baseline comparison not applicable");
   } else if (changeSelected) {
-    const measured = suite.sections.map((s) => ({ slug: s.slug, ok: s.ok }));
-    const covered =
-      sectionBaselineRecord !== null &&
-      measured.every((m) => sectionBaselineRecord!.sections[m.slug] !== undefined);
-    if (sectionBaselineRecord === null) {
-      baseline = uncomparedBaseline(
-        input.baseline,
-        "no per-section tier-1 baseline record in live — comparison skipped (this merge writes the record from its own tier-1)",
-      );
-    } else if (!covered) {
-      const missing = measured
-        .filter((m) => sectionBaselineRecord!.sections[m.slug] === undefined)
-        .map((m) => m.slug);
-      baseline = uncomparedBaseline(
-        input.baseline,
-        "per-section tier-1 baseline record does not cover all selected sections (missing: " +
-          missing.join(", ") +
-          ") — comparison skipped",
-      );
-    } else {
-      baseline = compareSectionBaseline(
-        measured,
-        sectionBaselineRecord.sections,
-        sectionBaselineRecord.label,
-        input.expectedSectionAdditions ?? [],
-      );
-    }
+    baseline = sectionBaselineComparison({
+      measured: suite.sections.map((s) => ({ slug: s.slug, ok: s.ok })),
+      record: sectionBaselineRecord,
+      expectedSectionAdditions: input.expectedSectionAdditions ?? [],
+      fallbackBaseline: input.baseline,
+    });
   } else if (input.baseline === undefined) {
     baseline = uncomparedBaseline(undefined, "no baseline given — comparison skipped");
   } else {

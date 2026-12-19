@@ -48,6 +48,22 @@
 //    The driver re-drives the SAME run (deterministic runId, state
 //    dir under the resume dir); it never submits a fresh run over a
 //    suspended one.
+//    Progress-aware dispatch ([R-progress-aware-resume]): engine
+//    replay only covers a suspended run re-driven in place. When a
+//    chunk is re-dispatched whole (failed-chunk report discarded,
+//    chunk state lost with the VM, a fresh run over an existing
+//    resume dir), replay has nothing and every leaf re-ran —
+//    measured Dec 9: 92 duplicate section rows, ~217 min of
+//    re-proof, on one drive. So before dispatching any leaf the
+//    workflow reads the resume dir's completion records once (one
+//    exec per chunk): a section whose latest progress.jsonl
+//    section row is rc 0 with ok > 0 AND whose .done marker agrees
+//    (same ok) is already green and is not dispatched again; its
+//    recorded ok stands. Anything less — no row, no marker, a torn
+//    marker, row/marker disagreement — dispatches the leaf: doubt
+//    always re-runs, never skips. Forcing a re-run stays available
+//    via the bash leaf (`run.sh --bash --only <slug>`), which never
+//    consults this check.
 // 3. Retry must not hide flakiness. A section is retried ONLY when
 //    it did not execute — the runner itself failed (no test verdict
 //    in its output: no " OK:" line, no PASS line, no FAIL line).
@@ -145,6 +161,10 @@ export interface SectionResult {
   elapsedMs: number;
   /** Passed only after a retry — a flaky test, a real defect to file, not a clean pass. */
   flaky: boolean;
+  /** Already green in the resume dir (progress row + marker agree);
+   * the leaf was not dispatched this drive. attempts is empty and
+   * ok is the recorded count. */
+  resumed: boolean;
 }
 
 /** The run-tests report: the workflow's output, and the input to the
@@ -160,6 +180,11 @@ export interface RunTestsResult {
   totalOk: number;
   /** Slugs that passed only after a retry — flaky, file them. */
   flaky: string[];
+  /** Sections skipped by progress-aware dispatch (already green in
+   * the resume dir) and their slugs. ran still counts every section
+   * in the chunk; resumed is the subset not dispatched. */
+  resumed: number;
+  resumedSlugs: string[];
   failedSlugs: string[];
   elapsedMs: number;
 }
@@ -187,6 +212,65 @@ export function parseSectionOutput(stdout: string, exitCode: number): {
     /FAILURE\(S\)/.test(stdout);
   return { ok, executed, passed: exitCode === 0 };
 }
+
+/** Parse the resume-green probe's stdout: a JSON object mapping
+ * slug -> recorded ok for sections already green in the resume
+ * dir. Pure — unit-tested directly. Anything unparsable, non-object,
+ * or with a non-positive/non-integer ok is dropped: doubt never
+ * skips a section. */
+export function parseResumeGreen(stdout: string): Record<string, number> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return {};
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+  const green: Record<string, number> = {};
+  for (const slug of Object.keys(parsed as Record<string, unknown>)) {
+    const ok = (parsed as Record<string, unknown>)[slug];
+    if (typeof ok === "number" && Number.isInteger(ok) && ok > 0) green[slug] = ok;
+  }
+  return green;
+}
+
+// The resume-green probe: one exec per chunk reads the resume
+// dir's completion records for the chunk's slugs. A slug is green
+// iff its LATEST progress.jsonl section row is rc 0 with ok > 0
+// and its .done marker carries the same ok (the defect-18
+// invariant: both halves, agreeing). Prints {slug: ok} JSON.
+const RESUME_GREEN_SCRIPT = [
+  "import json, os, sys",
+  "d = sys.argv[1]",
+  "slugs = sys.argv[2:]",
+  "latest = {}",
+  "try:",
+  "    with open(os.path.join(d, 'progress.jsonl')) as f:",
+  "        for line in f:",
+  "            try: r = json.loads(line)",
+  "            except Exception: continue",
+  "            if r.get('event') == 'section' and r.get('section') in slugs:",
+  "                latest[r['section']] = r",
+  "except OSError:",
+  "    pass",
+  "green = {}",
+  "for slug in slugs:",
+  "    r = latest.get(slug)",
+  "    if not r or r.get('rc') != 0: continue",
+  "    ok = r.get('ok')",
+  "    if not isinstance(ok, int) or ok <= 0: continue",
+  "    try:",
+  "        mark = open(os.path.join(d, '.done', slug)).read()",
+  "    except OSError:",
+  "        continue",
+  "    mok = None",
+  "    for line in mark.splitlines():",
+  "        if line.startswith('ok='):",
+  "            try: mok = int(line[3:])",
+  "            except ValueError: mok = None",
+  "    if mok == ok: green[slug] = ok",
+  "print(json.dumps(green))",
+].join("\n");
 
 export default function runTests(input: RunTestsInput): RunTestsResult {
   const tier = input.tier;
@@ -221,11 +305,38 @@ export default function runTests(input: RunTestsInput): RunTestsResult {
     }
   }
 
+  // Progress-aware dispatch: one probe exec for the whole chunk
+  // (+1 suspension; worst case 32 sections + 10 retries + 1
+  // inventory read + 1 probe = 44, under the 50 drive cap). A
+  // failed probe means no section is skipped — doubt re-runs.
+  let green: Record<string, number> = {};
+  if (sections.length > 0) {
+    const probe = exec({
+      cmd: "python3",
+      args: ["-c", RESUME_GREEN_SCRIPT, resumeDir, ...sections.map((s) => s.slug)],
+    });
+    if (probe.exitCode === 0) green = parseResumeGreen(probe.stdout);
+  }
+
   const results: SectionResult[] = [];
   let retriesUsed = 0;
   const started = Date.now();
   for (let i = 0; i < sections.length; i++) {
     const sec = sections[i];
+    const recordedOk = green[sec.slug];
+    if (recordedOk !== undefined) {
+      results.push({
+        slug: sec.slug,
+        label: sec.label,
+        passed: true,
+        ok: recordedOk,
+        attempts: [],
+        elapsedMs: 0,
+        flaky: false,
+        resumed: true,
+      });
+      continue;
+    }
     const attempts: SectionAttempt[] = [];
     let passed = false;
     let ok = 0;
@@ -274,6 +385,7 @@ export default function runTests(input: RunTestsInput): RunTestsResult {
       attempts,
       elapsedMs,
       flaky: passed && attempts.length > 1,
+      resumed: false,
     });
   }
 
@@ -281,12 +393,14 @@ export default function runTests(input: RunTestsInput): RunTestsResult {
   let totalOk = 0;
   const flaky: string[] = [];
   const failedSlugs: string[] = [];
+  const resumedSlugs: string[] = [];
   for (let i = 0; i < results.length; i++) {
     const s = results[i];
     if (s.passed) {
       passedCount++;
       totalOk += s.ok;
       if (s.flaky) flaky.push(s.slug);
+      if (s.resumed) resumedSlugs.push(s.slug);
     } else {
       failedSlugs.push(s.slug);
     }
@@ -302,6 +416,8 @@ export default function runTests(input: RunTestsInput): RunTestsResult {
     totalOk,
     flaky,
     failedSlugs,
+    resumed: resumedSlugs.length,
+    resumedSlugs,
     elapsedMs: Date.now() - started,
   };
 }

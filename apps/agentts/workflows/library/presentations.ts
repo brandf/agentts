@@ -48,6 +48,7 @@
 
 import { job, exec } from "../../src/agentts";
 import { judgeFixLoop, type JudgeFixLoopResult } from "./judge-fix-loop";
+import { rubricShapeDefect } from "./rubric-shape";
 
 declare function print(...args: unknown[]): void;
 
@@ -150,16 +151,25 @@ export const DEFAULT_PRESENTATION_RUBRIC: PresentationRubric = {
 export const MAX_LOOPS = 3;
 
 // ------------------------------------------------------- rubric resolve
-/** Resolve a rubric input: inline rubrics pass through; a file
- * reference is read with an exec trap (`cat`) and parsed as JSON.
- * A malformed file (unreadable, bad JSON, wrong shape) throws a
- * clear error — the run fails loudly rather than judging against
- * a rubric that is not there. */
+/** Resolve a rubric input: an inline rubric is validated with the
+ * same shape checks as a file rubric (a `criteria` array and a
+ * numeric `threshold` — the shared `rubricShapeDefect` check) and
+ * throws naming the defect; a file reference is read with an exec
+ * trap (`cat`) and parsed as JSON. A malformed rubric (inline or
+ * file: unreadable, bad JSON, wrong shape) throws a clear error —
+ * the run fails loudly rather than judging against a rubric that
+ * is not there. */
 export function resolveRubric(rubric: PresentationRubricInput | undefined): PresentationRubric {
   if (rubric === undefined) {
     return DEFAULT_PRESENTATION_RUBRIC;
   }
   if (!("file" in rubric)) {
+    const defect = rubricShapeDefect(rubric);
+    if (defect) {
+      throw new Error(
+        `presentations: inline rubric ${defect} — must be an object with a criteria array and a numeric threshold`,
+      );
+    }
     return rubric;
   }
   const read = exec({ cmd: "cat", args: [rubric.file] });
@@ -174,12 +184,7 @@ export function resolveRubric(rubric: PresentationRubricInput | undefined): Pres
   } catch {
     throw new Error(`presentations: rubric file ${rubric.file} is not valid JSON`);
   }
-  if (
-    !parsed ||
-    typeof parsed !== "object" ||
-    !Array.isArray((parsed as { criteria?: unknown }).criteria) ||
-    typeof (parsed as { threshold?: unknown }).threshold !== "number"
-  ) {
+  if (rubricShapeDefect(parsed) !== null) {
     throw new Error(
       `presentations: rubric file ${rubric.file} must be a JSON object with a criteria array and a numeric threshold`,
     );

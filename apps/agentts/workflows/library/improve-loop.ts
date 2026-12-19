@@ -31,7 +31,8 @@
 //
 // Result (ImproveLoopResult): the improved item, the change report
 // (rounds, converged, every change + why, outstanding findings,
-// final mean score), and the paths of the two written files.
+// minor/nit findings deferred at the cap, final mean score), and the
+// paths of the two written files.
 //
 // v1 limits, stated plainly: the v0 judge/fix workers are
 // deterministic keyword/coverage workers (see plugins/muse/jobspecs
@@ -44,6 +45,7 @@
 // is files + stdout + journal) is the Q12 follow-on, not this file.
 
 import { job, exec, all, type Outcome } from "../../src/agentts";
+import { rubricShapeDefect } from "./rubric-shape";
 
 declare function print(...args: unknown[]): void;
 
@@ -146,6 +148,18 @@ export interface ChangeReport {
   converged: boolean;
   changes: Change[];
   outstanding: Finding[];
+  /** Minor/nit findings from the last aggregate on a capped run, not
+   * carried as outstanding (below the fix bar — the fix path only
+   * pursues blocking/major). The aggregator filters nits into
+   * `dropped` when severe findings exist, so on a capped run the
+   * minors live in the aggregate's `dropped` list, not in its
+   * `findings` — this field surfaces them so the report no longer
+   * claims N findings outstanding while more existed. Empty on
+   * converged runs: there the report's "no fixes needed" is true as
+   * stated, and nothing was cut off by the cap. The report is
+   * terminal output — nothing in this field is fed back to the fix
+   * worker, so carrying minors here wastes no rounds. */
+  deferred: Finding[];
   finalMeanScore: number;
   summary: string;
 }
@@ -209,13 +223,22 @@ export interface ImproveLoopSteps {
 }
 
 // ------------------------------------------------------- rubric resolve
-/** Resolve a rubric input: inline rubrics pass through; a file
- * reference is read with an exec trap (`cat`) and parsed as JSON.
- * A malformed file (unreadable, bad JSON, wrong shape) throws a
- * clear error — the run fails loudly rather than judging against
- * a rubric that is not there. */
+/** Resolve a rubric input: an inline rubric is validated with the
+ * same shape checks as a file rubric (a `criteria` array and a
+ * numeric `threshold` — the shared `rubricShapeDefect` check) and
+ * throws naming the defect; a file reference is read with an exec
+ * trap (`cat`) and parsed as JSON. A malformed rubric (inline or
+ * file: unreadable, bad JSON, wrong shape) throws a clear error —
+ * the run fails loudly rather than judging against a rubric that
+ * is not there. */
 export function resolveRubric(rubric: RubricInput): Rubric {
   if (!("file" in rubric)) {
+    const defect = rubricShapeDefect(rubric);
+    if (defect) {
+      throw new Error(
+        `improve-loop: inline rubric ${defect} — must be an object with a criteria array and a numeric threshold`,
+      );
+    }
     return rubric;
   }
   const read = exec({ cmd: "cat", args: [rubric.file] });
@@ -230,12 +253,7 @@ export function resolveRubric(rubric: RubricInput): Rubric {
   } catch {
     throw new Error(`improve-loop: rubric file ${rubric.file} is not valid JSON`);
   }
-  if (
-    !parsed ||
-    typeof parsed !== "object" ||
-    !Array.isArray((parsed as { criteria?: unknown }).criteria) ||
-    typeof (parsed as { threshold?: unknown }).threshold !== "number"
-  ) {
+  if (rubricShapeDefect(parsed) !== null) {
     throw new Error(
       `improve-loop: rubric file ${rubric.file} must be a JSON object with a criteria array and a numeric threshold`,
     );
@@ -245,6 +263,27 @@ export function resolveRubric(rubric: RubricInput): Rubric {
 
 // ------------------------------------------------------------------ core
 export const MAX_ROUNDS = 3;
+
+/** Minor/nit findings from an aggregate: the ones the aggregate kept
+ * in `findings`, plus the ones it filtered into `dropped` as nits
+ * when severe findings were present (reason "nit filtered:
+ * higher-severity findings present"). Duplicate drops are the same
+ * finding already counted, so only the nit-filter drops contribute
+ * from `dropped`. Deduped by finding id, in first-seen order. */
+function collectDeferred(agg: AggregatedFeedback | null): Finding[] {
+  if (!agg) return [];
+  const byId = new Map<string, Finding>();
+  for (const f of agg.findings) {
+    if (f.severity === "minor" || f.severity === "nit") byId.set(f.id, f);
+  }
+  for (const d of agg.dropped) {
+    const f = d.finding;
+    if (!f || (f.severity !== "minor" && f.severity !== "nit")) continue;
+    if (!d.reason.startsWith("nit filtered")) continue;
+    if (!byId.has(f.id)) byId.set(f.id, f);
+  }
+  return [...byId.values()];
+}
 
 /** The loop. Generic over nothing — WorkItem/Rubric are the
  * contracts — but the trap-calling steps are injected, so the core
@@ -298,17 +337,30 @@ export function improveLoopCore(
     converged || !lastAgg
       ? []
       : lastAgg.findings.filter((f) => f.severity === "blocking" || f.severity === "major");
+  // Minor/nit findings from the last aggregate, carried in the report
+  // instead of dropped silently. Only on a capped run: convergence
+  // means the loop ended because nothing needed fixing, not because
+  // it ran out of rounds, so there is nothing cut off to surface.
+  const deferred: Finding[] = converged ? [] : collectDeferred(lastAgg);
   const finalMeanScore = lastAgg?.meanScore ?? 0;
+  // The summary says the minors are deferred instead of silently
+  // filtering them: on a capped run the reader sees both the
+  // outstanding count and the deferred count + ids.
+  const deferredNote =
+    deferred.length === 0
+      ? ""
+      : `; ${deferred.length} minor/nit finding(s) deferred (${deferred.map((f) => f.id).join(", ")})`;
   const summary = converged
     ? changes.length === 0
       ? `no fixes needed after ${rounds} round(s); final mean score ${finalMeanScore}`
       : `converged after ${rounds} round(s) with ${changes.length} change(s); final mean score ${finalMeanScore}`
-    : `stopped at the ${MAX_ROUNDS}-round cap with ${outstanding.length} finding(s) still outstanding (${outstanding.map((f) => f.id).join(", ")}); ${changes.length} change(s) applied; final mean score ${finalMeanScore}`;
+    : `stopped at the ${MAX_ROUNDS}-round cap with ${outstanding.length} finding(s) still outstanding (${outstanding.map((f) => f.id).join(", ")}); ${changes.length} change(s) applied; final mean score ${finalMeanScore}${deferredNote}`;
   const report: ChangeReport = {
     rounds,
     converged,
     changes,
     outstanding,
+    deferred,
     finalMeanScore,
     summary,
   };

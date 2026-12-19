@@ -96,6 +96,30 @@ function contentWords(text: string): string[] {
   return words(text).filter((w) => w.length > 3 && !STOPWORDS.has(w));
 }
 
+/** The acceptance's subject words for the workflow check: its long
+ * content words when it has any. A short-only acceptance ("Fix the
+ * API") has none, so without a fallback the workflow level could
+ * never fire for it — there would be no subject to compare the
+ * evidence against. The fallback is the acceptance's short
+ * non-stopwords — but only when its key term (first word, the same
+ * term the work branch uses) is itself meaningful: a stopword-first
+ * acceptance ("the fix") has no meaningful key term, so it gets no
+ * fallback and keeps its pinned behavior (the rubric level already
+ * covers it). The fallback is floored at 3 letters: 1–2-letter words
+ * are excluded, because the workflow check is a substring match and
+ * a 2-letter fallback word suppresses the signal whenever it appears
+ * inside any longer word ("go" is a substring of "good", so "Go to
+ * bed" against evidence about a good report would never fire
+ * workflow). The floor keeps the fallback's target — 3-letter
+ * acronyms like "api" — while removing the promiscuous matches. */
+function acceptanceSubjectWords(acceptance: string): string[] {
+  const long = contentWords(acceptance);
+  if (long.length > 0) return long;
+  const first = firstWord(acceptance);
+  if (!first || STOPWORDS.has(first)) return [];
+  return words(acceptance).filter((w) => w.length >= 3 && !STOPWORDS.has(w));
+}
+
 /** Diagnose a phase review's outcome. Returns null when the review
  * converged — there is no failure to diagnose. Otherwise returns a
  * diagnosis naming at least one level (work is always named: a
@@ -142,7 +166,7 @@ export function diagnosePhaseReview(input: {
   // acceptance — the step that produced it ran against the wrong
   // input. Only when the evidence is non-empty (empty evidence is
   // a work failure, not a wrong-subject failure).
-  const accContent = contentWords(acceptance);
+  const accContent = acceptanceSubjectWords(acceptance);
   const evLower = evidence.toLowerCase();
   if (evWords.length > 0 && accContent.length > 0 && !accContent.some((w) => evLower.includes(w))) {
     levels.push("workflow");

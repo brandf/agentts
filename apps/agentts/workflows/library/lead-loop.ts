@@ -145,7 +145,19 @@
 //       role, and a replacement loopId for the same role must
 //       not inherit (and be blocked by) the dead loop's
 //       record. The file grows with every submitted sub-run
-//       (one record each); rotation is a follow-up.
+//       (one record each); rotation is a loop step, at write
+//       time: when the projected file reaches the rotation
+//       threshold (75% of the ~60KB trap cap), the oldest
+//       collected runs rotate to one archive file per rotation
+//       (`<stateDir>/liveness/<loopId>.archive.<n>.json`,
+//       recorded in the file's `rotations` array and the
+//       report's notes), pending runs are always retained, and
+//       the collected-run and collected-job sets stay complete
+//       in the live file — so the claim skip and the
+//       re-collection guard survive rotation. A file already
+//       over the trap cap when the loop starts needs a manual
+//       reset (archive the file; the loop re-seeds fresh —
+//       already-collected jobs may re-submit once).
 // 2. Produce a loop report. The verdict is evidence, NOT
 //    acceptance: "completed" means the loop ran its iterations
 //    and exited cleanly (maxIterations reached, or the loop
@@ -353,6 +365,22 @@ export const LEAD_LOOP_FILING_MAX_BYTES = 100 * 1024;
 /** The progress-check facts line over this many bytes refuses
  * loudly rather than truncating (the gc sweep pattern). */
 export const LEAD_LOOP_PROGRESS_MAX_BYTES = 48 * 1024;
+
+/** Submitted-run records retained in the live liveness file.
+ * Older COLLECTED runs rotate to a dated archive file (one
+ * per rotation); pending runs are always retained. At ~256
+ * bytes per record pretty-printed, 100 retained records keep
+ * the file far under the ~60KB exec-trap cap the seeding read
+ * travels through (Quality probe: 59,561 B passes, 64,111 B
+ * crashes — an unrotated file crashes the seed read at ~240
+ * submitted runs). */
+export const LEAD_LOOP_LIVENESS_RETAINED_RUNS = 100;
+
+/** Rotation threshold: when the projected live liveness file
+ * reaches 75% of the ~60KB trap cap, the oldest collected runs
+ * rotate out (land-queue precedent: threshold at 75% of the
+ * bound — the headroom covers one iteration's growth). */
+export const LEAD_LOOP_LIVENESS_ROTATE_BYTES = 45 * 1024;
 
 /** One job the loop may claim: its id, its kind (the dispatch
  * table key), its owning session, its readiness bucket, and
@@ -565,6 +593,17 @@ export interface SubRunRecord {
   alreadySubmitted: boolean;
 }
 
+/** One collected run's durable job attribution: the run→job
+ * map for collected runs, persisted in the liveness file so a
+ * collected run whose submitted record rotated out keeps its
+ * real jobId (and kind) — its placeholder never carries the
+ * runId as a jobId. */
+export interface CollectedJob {
+  runId: string;
+  jobId: string;
+  kind: string;
+}
+
 /** One collected sub-run result. */
 export interface CollectedResult {
   jobId: string;
@@ -623,14 +662,41 @@ export interface ParkedSummary {
   healthNote: string;
 }
 
+/** One liveness rotation: the archive file holding the
+ * submitted runs rotated out of the live file in a single
+ * rotation, recorded in the live file so the rotation is
+ * auditable from the file itself. */
+export interface LivenessRotation {
+  rotatedAt: string;
+  count: number;
+  archive: string;
+}
+
+/** One liveness archive file: the submitted runs rotated out
+ * of the live file in a single rotation, in submit order.
+ * One file per rotation, never a single appended file (which
+ * would itself grow past the trap read cap — land-queue
+ * precedent). Never read by the loop's hot path. */
+export interface LivenessArchive {
+  loopId: string;
+  rotatedAt: string;
+  runs: SubRunRecord[];
+}
+
 /** The loop's liveness file content (also the durable
  * collected-run record). The loop seeds its submitted-run
- * map + collected-run set + collected-run map (as
- * placeholders — the result lives in the run that collected
- * it) from this file at start, so a later loop run attributes
- * a sub-run's result to the right job and never re-collects
- * it — the file is the loop's cross-shift state, not just a
- * heartbeat. */
+ * map + collected-run set + collected-job set + collected-run
+ * map (as placeholders — the result lives in the run that
+ * collected it) from this file at start, so a later loop run
+ * attributes a sub-run's result to the right job and never
+ * re-collects it — the file is the loop's cross-shift state,
+ * not just a heartbeat. Rotation keeps the live file under
+ * the rotation threshold: `submittedRuns` holds the most
+ * recent retained runs (pending runs always retained), older
+ * collected runs live in the archive files named by
+ * `rotations`, and the collected-run / collected-job sets
+ * stay complete — so the claim skip and the re-collection
+ * guard survive rotation. */
 export interface LoopLiveness {
   role: string;
   owner: string;
@@ -645,9 +711,25 @@ export interface LoopLiveness {
   periodicRunsDone: string[];
   queueDepth: number;
   collectedRunIds: string[];
+  /** Job ids of all collected sub-runs, complete across loop
+   * runs — the claim-skip set. Kept separate from
+   * `submittedRuns` so an archived run's job is still skipped
+   * when the launcher re-issues it. */
+  collectedJobIds: string[];
+  /** The durable run→job map for collected runs, in runId
+   * order — one entry per collected run. A collected run
+   * whose submitted record rotated out keeps its real jobId
+   * here, so its placeholder never carries the runId as a
+   * jobId. Absent in files written before this field existed
+   * (parseLiveness reads those as an empty map). */
+  collectedJobs: CollectedJob[];
   /** Sub-runs this loop (across runs) submitted, in submit
-   * order — the cross-shift job mapping. */
+   * order — the cross-shift job mapping, within the
+   * retention window (see rotateLiveness). */
   submittedRuns: SubRunRecord[];
+  /** Rotations this loop has performed, in order — the audit
+   * trail for the archive files. */
+  rotations: LivenessRotation[];
 }
 
 /** The loop report — the workflow's output. */
@@ -675,13 +757,14 @@ export interface LeadLoopReport {
   iterations: number;
   /** Latest outcome per job, in input order. */
   jobs: JobOutcome[];
-  /** Sub-runs submitted by this loop, cumulative across loop
-   * runs (seeded from the liveness file). */
+  /** Sub-runs submitted by this loop, within the liveness
+   * retention window (seeded from the liveness file; older
+   * collected runs live in the archive files named by the
+   * file's `rotations` array). */
   submitted: SubRunRecord[];
-  /** Sub-runs collected by this loop, cumulative across loop
-   * runs (seeded from the liveness file); entries collected in
-   * a prior run carry result null — the result lives in the
-   * run that collected it. */
+  /** Sub-runs collected by this loop, cumulative across loop runs
+   * (seeded from the liveness file); entries collected in a prior run
+   * carry result null — the result lives in the run that collected it. */
   collected: CollectedResult[];
   /** Items filed by the file-first step this loop run. */
   filed: FiledItem[];
@@ -718,7 +801,7 @@ export interface LeadLoopReport {
 }
 
 export const LEAD_LOOP_KNOWN_LIMIT =
-  "v0 limit: the loop claims from the launcher-supplied job list - it does not read the shared queue for claimable jobs (the shared run queue is where its submissions land and where its progress check reads); a sub-run result over 48KB is recorded as truncated with a pointer rather than collected; file-first files to BACKLOG.md in the complete form while the Linear limit holds (the Linear filing path is a follow-up for when the limit lifts); a filing entry over 100KB is recorded unfiled rather than written; the loop's parallel flag is carried through and enforced for sequential gating, and the loop's own iteration is always in input order; the liveness file grows with every submitted sub-run (one record each) - a loop that submits hundreds of sub-runs without rotation will fail loudly at the seeding read, and rotation is a follow-up; periodic entries run once per loop run when due (a due periodic whose synthetic job was already collected is skipped, a pending one re-submits idempotently); the dead-owner drill's Director-side half (reassignment via liveness + lease expiry) is boot validation, not this build; a chain step whose sub-run FAILS (not cancelled) is never collected, so its waitsOn successor waits until the lead re-issues the chain - the loop records the failure, it does not re-drive the step; an interrupt is only seen at a job boundary (the loop never polls mid-trap), so a kill landing mid-trap finishes that trap first; the interrupt queue file is append-only and a malformed line fails the loop loudly rather than being skipped.";
+  "v0 limit: the loop claims from the launcher-supplied job list - it does not read the shared queue for claimable jobs (the shared run queue is where its submissions land and where its progress check reads); a sub-run result over 48KB is recorded as truncated with a pointer rather than collected; file-first files to BACKLOG.md in the complete form while the Linear limit holds (the Linear filing path is a follow-up for when the limit lifts); a filing entry over 100KB is recorded unfiled rather than written; the loop's parallel flag is carried through and enforced for sequential gating, and the loop's own iteration is always in input order; the liveness file retains the most recent 100 submitted sub-runs (pending runs always retained) plus the complete collected-run and collected-job sets - older collected runs rotate at write time to one archive file per rotation (`<stateDir>/liveness/<loopId>.archive.<n>.json`, recorded in the file's `rotations` array and the report's notes), so a loop that submitted hundreds of sub-runs seeds cleanly; a file already over the ~60KB trap cap when the loop starts needs a manual reset (archive the file, the loop re-seeds fresh); periodic entries run once per loop run when due (a due periodic whose synthetic job was already collected is skipped, a pending one re-submits idempotently); the dead-owner drill's Director-side half (reassignment via liveness + lease expiry) is boot validation, not this build; a chain step whose sub-run FAILS (not cancelled) is never collected, so its waitsOn successor waits until the lead re-issues the chain - the loop records the failure, it does not re-drive the step; an interrupt is only seen at a job boundary (the loop never polls mid-trap), so a kill landing mid-trap finishes that trap first; the interrupt queue file is append-only and a malformed line fails the loop loudly rather than being skipped.";
 
 /** Validate the loop input (pure). Returns the error strings;
  * empty means valid. The workflow refuses the run with these
@@ -1471,7 +1554,10 @@ export function buildLiveness(args: {
   periodicRunsDone: string[];
   queueDepth: number;
   collectedRunIds: string[];
+  collectedJobIds: string[];
+  collectedJobs: CollectedJob[];
   submittedRuns: SubRunRecord[];
+  rotations: LivenessRotation[];
 }): LoopLiveness {
   return {
     role: args.role,
@@ -1487,8 +1573,164 @@ export function buildLiveness(args: {
     periodicRunsDone: [...args.periodicRunsDone],
     queueDepth: args.queueDepth,
     collectedRunIds: [...args.collectedRunIds].sort(),
+    collectedJobIds: [...new Set(args.collectedJobIds)].sort(),
+    collectedJobs: [...args.collectedJobs].sort((a, b) => (a.runId < b.runId ? -1 : a.runId > b.runId ? 1 : 0)),
     submittedRuns: [...args.submittedRuns],
+    rotations: [...args.rotations],
   };
+}
+
+/** Plan a liveness rotation (pure): split the live file's
+ * submitted runs into retained and rotated. The count-based
+ * plan keeps all pending runs plus the most recent
+ * `retained` collected runs; the size-aware plan then
+ * archives more collected runs, oldest first, until the
+ * projected live file is under the threshold. Pending runs
+ * are never rotated — a pending run's record is the only
+ * attribution the collect step has for it. Returns the
+ * retained runs in submit order, the rotated runs in submit
+ * order, and whether the floor is breached: the collected
+ * sets alone exceed the threshold even with every collected
+ * run archived (a later bound — the loop notes it and keeps
+ * running, it never refuses a run it could advance). The
+ * projection counts the rotation entry the caller appends
+ * when the plan rotates anything (pendingRotation: its
+ * rotatedAt + archive — the count is the plan's own rotated
+ * count, filled in per iteration), so the plan's promise —
+ * the rotated live file lands under the threshold — holds
+ * for the file as written, not just the file as projected.
+ * Omitting the entry under-states the file by exactly one
+ * entry; the collectedJobs map exposed that omission (the
+ * map's ~30KB pushed the projected file close enough to the
+ * threshold that the uncounted entry tipped the rotated
+ * file 87 bytes over). pendingRotation is required: a
+ * projection without it silently reproduces the omission. */
+export function rotateLiveness(args: {
+  liveness: LoopLiveness;
+  retainedRuns?: number;
+  thresholdBytes?: number;
+  pendingRotation: { rotatedAt: string; archive: string };
+}): { retained: SubRunRecord[]; rotated: SubRunRecord[]; floorBreached: boolean } {
+  const retainedCount = args.retainedRuns ?? LEAD_LOOP_LIVENESS_RETAINED_RUNS;
+  const threshold = args.thresholdBytes ?? LEAD_LOOP_LIVENESS_ROTATE_BYTES;
+  const collected = new Set(args.liveness.collectedRunIds);
+  const pending = args.liveness.submittedRuns.filter((s) => !collected.has(s.runId));
+  const collectedRuns = args.liveness.submittedRuns.filter((s) => collected.has(s.runId));
+  let keptCollected = collectedRuns.slice(-retainedCount);
+  const rotated: SubRunRecord[] = collectedRuns.slice(0, Math.max(0, collectedRuns.length - retainedCount));
+  const projectedBytes = (kept: SubRunRecord[]): number => {
+    // The entry the plan appends when it rotates anything:
+    // count it, or the projection under-states the file as
+    // written by exactly one entry. The count at this
+    // iteration is the runs rotated so far (collected minus
+    // kept); the entry is counted exactly when a rotation is
+    // happening (count > 0), and never when the plan retains
+    // everything — no entry is appended then.
+    const rotatedCount = collectedRuns.length - kept.length;
+    const rotations =
+      rotatedCount > 0
+        ? [
+            ...args.liveness.rotations,
+            { rotatedAt: args.pendingRotation.rotatedAt, count: rotatedCount, archive: args.pendingRotation.archive },
+          ]
+        : args.liveness.rotations;
+    return JSON.stringify(
+      buildLiveness({
+        role: args.liveness.role,
+        owner: args.liveness.owner,
+        loopId: args.liveness.loopId,
+        heartbeatAt: args.liveness.heartbeatAt,
+        lastClaimAt: args.liveness.lastClaimAt,
+        lastClaimJobId: args.liveness.lastClaimJobId,
+        lastReportAt: args.liveness.lastReportAt,
+        jobsClaimed: args.liveness.jobsClaimed,
+        jobsCompleted: args.liveness.jobsCompleted,
+        jobsPending: args.liveness.jobsPending,
+        periodicRunsDone: args.liveness.periodicRunsDone,
+        queueDepth: args.liveness.queueDepth,
+        collectedRunIds: args.liveness.collectedRunIds,
+        collectedJobIds: args.liveness.collectedJobIds,
+        // The projected file carries the same collectedJobs map:
+        // rotation changes only submittedRuns, never the
+        // collected set the map is keyed by.
+        collectedJobs: args.liveness.collectedJobs,
+        submittedRuns: [...pending, ...kept],
+        rotations,
+      }),
+      null,
+      2,
+    ).length;
+  };
+  while (keptCollected.length > 0 && projectedBytes(keptCollected) >= threshold) {
+    const oldest = keptCollected[0] as SubRunRecord;
+    keptCollected = keptCollected.slice(1);
+    rotated.push(oldest);
+  }
+  const keptSet = new Set(keptCollected.map((s) => s.runId));
+  const retained = args.liveness.submittedRuns.filter((s) => !collected.has(s.runId) || keptSet.has(s.runId));
+  return { retained, rotated, floorBreached: projectedBytes(keptCollected) >= threshold };
+}
+
+/** The liveness-archive finalize script: rename the temp
+ * archive file onto the archive path (atomic), then read it
+ * back and verify it parses, names this loopId, and holds the
+ * expected run count. Prints one `WROTE <bytes> <path>` line.
+ * Pure. Exit codes: 0 = wrote + verified; 1 = rename failed;
+ * 2 = read-back failed. */
+export function finalizeLivenessArchiveScript(tmpPath: string, archivePath: string, loopId: string, count: number): string {
+  return (
+    "mkdir -p \"$(dirname " +
+    shellQuote(archivePath) +
+    ")\" || exit 1\n" +
+    "mv " +
+    shellQuote(tmpPath) +
+    " " +
+    shellQuote(archivePath) +
+    " || exit 1\n" +
+    "python3 -c '\n" +
+    "import json, sys\n" +
+    "d = json.load(open(sys.argv[1]))\n" +
+    "assert d[\"loopId\"] == sys.argv[2], \"loopId mismatch\"\n" +
+    "assert len(d[\"runs\"]) == int(sys.argv[3]), \"run count mismatch\"\n" +
+    "print(\"OK\")\n" +
+    "' " +
+    shellQuote(archivePath) +
+    " " +
+    shellQuote(loopId) +
+    " " +
+    String(count) +
+    " > /dev/null || exit 2\n" +
+    "bytes=$(wc -c < " +
+    shellQuote(archivePath) +
+    ")\n" +
+    "printf 'WROTE %s %s\\n' \"$bytes\" " +
+    shellQuote(archivePath) +
+    "\n"
+  );
+}
+
+/** The next liveness-archive number for a loop: one past the
+ * highest archive already on disk for this loopId. Pure.
+ * The archive number must come from disk, not from the
+ * liveness file's rotations record: after a manual reset
+ * (the named recovery for an already-over-cap file) the
+ * record restarts at [], and reusing 1 would silently
+ * overwrite the old archive 1. Names that are not this
+ * loop's archives — another loop's files, the live file,
+ * a non-numeric suffix — are ignored; gaps number after
+ * the max (archives 1 and 3 → 4); no archives → 1. */
+export function nextArchiveNumber(existing: string[], loopId: string): number {
+  let max = 0;
+  const prefix = loopId + ".archive.";
+  const suffix = ".json";
+  for (const name of existing) {
+    if (!name.startsWith(prefix) || !name.endsWith(suffix)) continue;
+    const middle = name.slice(prefix.length, name.length - suffix.length);
+    if (middle === "" || !/^[0-9]+$/.test(middle)) continue;
+    const n = parseInt(middle, 10);
+    if (n > max) max = n;
+  }
+  return max + 1;
 }
 
 /** Parse a liveness file's content (pure). Throws on any
@@ -1496,7 +1738,11 @@ export function buildLiveness(args: {
  * broken cross-shift record, and the loop must fail loudly
  * rather than collect blind. A file written before
  * submittedRuns existed (no such files exist in v0) is
- * accepted with an empty submittedRuns list. */
+ * accepted with an empty submittedRuns list. A file written
+ * before rotation existed carries no collectedJobIds or
+ * rotations: collectedJobIds is derived from its (complete)
+ * submittedRuns, rotations defaults empty — a pre-rotation
+ * file has never rotated, so both fallbacks are exact. */
 export function parseLiveness(text: string): LoopLiveness {
   let parsed: unknown;
   try {
@@ -1515,6 +1761,31 @@ export function parseLiveness(text: string): LoopLiveness {
   }
   if (!Array.isArray(o.collectedRunIds) || !o.collectedRunIds.every((x) => typeof x === "string")) {
     throw new Error("lead-loop: liveness file has no collectedRunIds string array");
+  }
+  const collectedRunIds = o.collectedRunIds as string[];
+  // The run→job map is absent in files written before it
+  // existed — those read as an empty map, and a placeholder
+  // for a rotated-out run then carries an absent jobId (see
+  // the seed), never the runId. A present map must be well
+  // formed; a malformed one fails loudly like the rest of
+  // the file.
+  const collectedJobs: CollectedJob[] = [];
+  if (o.collectedJobs !== undefined) {
+    if (!Array.isArray(o.collectedJobs)) {
+      throw new Error("lead-loop: liveness file has a non-array collectedJobs");
+    }
+    for (const j of o.collectedJobs as unknown[]) {
+      if (
+        typeof j !== "object" ||
+        j === null ||
+        typeof (j as Record<string, unknown>).runId !== "string" ||
+        typeof (j as Record<string, unknown>).jobId !== "string" ||
+        typeof (j as Record<string, unknown>).kind !== "string"
+      ) {
+        throw new Error("lead-loop: liveness file carries a malformed collected job");
+      }
+      collectedJobs.push(j as CollectedJob);
+    }
   }
   const submittedRuns: SubRunRecord[] = [];
   if (o.submittedRuns !== undefined) {
@@ -1536,6 +1807,32 @@ export function parseLiveness(text: string): LoopLiveness {
       submittedRuns.push(s as SubRunRecord);
     }
   }
+  let collectedJobIds: string[];
+  if (o.collectedJobIds === undefined) {
+    const collected = new Set(collectedRunIds);
+    collectedJobIds = [...new Set(submittedRuns.filter((s) => collected.has(s.runId)).map((s) => s.jobId))].sort();
+  } else if (Array.isArray(o.collectedJobIds) && o.collectedJobIds.every((x) => typeof x === "string")) {
+    collectedJobIds = [...new Set(o.collectedJobIds as string[])].sort();
+  } else {
+    throw new Error("lead-loop: liveness file has no collectedJobIds string array");
+  }
+  let rotations: LivenessRotation[] = [];
+  if (o.rotations !== undefined) {
+    if (
+      !Array.isArray(o.rotations) ||
+      !o.rotations.every(
+        (r) =>
+          typeof r === "object" &&
+          r !== null &&
+          typeof (r as Record<string, unknown>).rotatedAt === "string" &&
+          typeof (r as Record<string, unknown>).count === "number" &&
+          typeof (r as Record<string, unknown>).archive === "string",
+      )
+    ) {
+      throw new Error("lead-loop: liveness file carries a malformed rotations entry");
+    }
+    rotations = o.rotations as LivenessRotation[];
+  }
   return {
     role: o.role as string,
     owner: o.owner as string,
@@ -1549,8 +1846,11 @@ export function parseLiveness(text: string): LoopLiveness {
     jobsPending: typeof o.jobsPending === "number" ? o.jobsPending : 0,
     periodicRunsDone: Array.isArray(o.periodicRunsDone) ? (o.periodicRunsDone as string[]) : [],
     queueDepth: typeof o.queueDepth === "number" ? o.queueDepth : 0,
-    collectedRunIds: o.collectedRunIds as string[],
+    collectedRunIds,
+    collectedJobIds,
+    collectedJobs,
     submittedRuns,
+    rotations,
   };
 }
 
@@ -2116,6 +2416,17 @@ export default function leadLoop(input: LeadLoopInput): LeadLoopReport {
   const submittedByRunId = new Map<string, SubRunRecord>();
   const collectedByRunId = new Map<string, CollectedResult>();
   const collectedRunIds = new Set<string>();
+  // Collected job ids, complete across rotations: seeded from
+  // the liveness file's stored set (archived runs leave
+  // submittedByRunId, so deriving from the map alone would
+  // lose their jobs and the claim skip would re-issue them).
+  // Updated when a run is collected.
+  const storedCollectedJobIds = new Set<string>();
+  // Rotations performed by this and prior loop runs — the
+  // audit trail for the archive files, seeded from the file.
+  const rotations: LivenessRotation[] = [];
+  // Rotation notes for this run's report.
+  const rotationNotes: string[] = [];
   const filed: FiledItem[] = [];
   // fileFirst items the collect step could not file, with the
   // reason named — surfaced in the report's notes (a
@@ -2229,7 +2540,19 @@ export default function leadLoop(input: LeadLoopInput): LeadLoopReport {
   // supervision contract, and the failure must not be silent.
   const writeLiveness = (now: string): void => {
     if (dryRun) return;
-    const liveness = buildLiveness({
+    // Rotation at write time (header step 1j): project the
+    // live file, rotate out the oldest collected runs when
+    // the retention/size plan says so, write the archive
+    // first, then the live file with only the retained runs.
+    // Pending runs are always retained; the collected-run
+    // and collected-job sets stay complete, so the claim skip
+    // and the re-collection guard survive rotation. The
+    // archive is written before the live file, so a crash
+    // between them leaves the old live file intact plus an
+    // orphan archive — never a rotated live file with no
+    // archive. Rotated runs leave the in-memory submitted
+    // map, or the next write would rotate them a second time.
+    const projected = buildLiveness({
       role: run.role,
       owner: input.owner,
       loopId: run.loopId,
@@ -2248,8 +2571,95 @@ export default function leadLoop(input: LeadLoopInput): LeadLoopReport {
       periodicRunsDone: [...periodicDone],
       queueDepth,
       collectedRunIds: [...collectedRunIds],
+      collectedJobIds: [...storedCollectedJobIds],
+      // The durable run→job map is the collected entries'
+      // own attribution: a run collected this run carries its
+      // real jobId, a seeded placeholder carries the map's
+      // jobId (or "" when the file predates the map). Deriving
+      // it from the same collected set means any future
+      // windowing of collected windows the map identically,
+      // with no extra code.
+      collectedJobs: [...collectedByRunId.values()].map((c) => ({ runId: c.runId, jobId: c.jobId, kind: c.kind })),
       submittedRuns: [...submittedByRunId.values()],
+      rotations: [...rotations],
     });
+    // The archive path is fixed before the plan: the
+    // projection counts the rotation entry the plan appends,
+    // so it needs the entry's rotatedAt + archive up front.
+    // The archive number comes from the max existing
+    // archive on disk, not from the rotations record: after
+    // a manual reset the record restarts at [], and reusing
+    // 1 would silently overwrite the old archive 1. A
+    // missing liveness dir lists as empty (number 1); the
+    // finalize script's mkdir + mv still guards the write
+    // itself, so a listing failure surfaces there, loudly.
+    const archiveList = exec({
+      cmd: "/bin/sh",
+      args: ["-c", "ls -1 " + shellQuote(stateDir + "/liveness") + " 2>/dev/null || true"],
+    });
+    const archiveNumber = nextArchiveNumber(
+      (archiveList.stdout ?? "").split("\n").map((s) => s.trim()).filter((s) => s !== ""),
+      run.loopId,
+    );
+    const archivePath = stateDir + "/liveness/" + run.loopId + ".archive." + archiveNumber + ".json";
+    const plan = rotateLiveness({ liveness: projected, pendingRotation: { rotatedAt: now, archive: archivePath } });
+    let liveness = projected;
+    if (plan.rotated.length > 0) {
+      const archive: LivenessArchive = { loopId: run.loopId, rotatedAt: now, runs: plan.rotated };
+      const archiveJson = JSON.stringify(archive, null, 2);
+      const archiveTmp = workDir + "/liveness.archive.json.tmp";
+      const archiveChunks = splitHandoffChunks(archiveJson);
+      exec({ cmd: "/bin/sh", args: ["-c", "rm -f " + shellQuote(archiveTmp)] });
+      for (let i = 0; i < archiveChunks.length; i++) {
+        const r = exec({ cmd: "/bin/sh", args: ["-c", appendChunkScript(archiveChunks[i], i, archiveTmp)] });
+        if (r.stdout.trim() !== "CHUNK " + i) {
+          throw new Error("lead-loop: liveness archive chunk " + i + " failed: " + JSON.stringify(r.stdout));
+        }
+      }
+      const finArchive = exec({
+        cmd: "/bin/sh",
+        args: ["-c", finalizeLivenessArchiveScript(archiveTmp, archivePath, run.loopId, plan.rotated.length)],
+      });
+      if (finArchive.exitCode !== 0 || !finArchive.stdout.includes("WROTE ")) {
+        throw new Error("lead-loop: liveness archive finalize failed (rc " + finArchive.exitCode + "): " + JSON.stringify(finArchive.stdout));
+      }
+      rotations.push({ rotatedAt: now, count: plan.rotated.length, archive: archivePath });
+      rotationNotes.push(
+        "liveness rotated " + plan.rotated.length + " collected runs to " + archivePath + " (" + plan.retained.length + " retained)",
+      );
+      for (const s of plan.rotated) submittedByRunId.delete(s.runId);
+      liveness = buildLiveness({
+        role: run.role,
+        owner: input.owner,
+        loopId: run.loopId,
+        heartbeatAt: now,
+        lastClaimAt,
+        lastClaimJobId,
+        lastReportAt,
+        jobsClaimed,
+        jobsCompleted: collectedRunIds.size,
+        jobsPending: [...submittedByRunId.values()].filter((s) => !collectedRunIds.has(s.runId)).length,
+        periodicRunsDone: [...periodicDone],
+        queueDepth,
+        collectedRunIds: [...collectedRunIds],
+        collectedJobIds: [...storedCollectedJobIds],
+        // The durable run→job map is the collected entries'
+        // own attribution: a run collected this run carries its
+        // real jobId, a seeded placeholder carries the map's
+        // jobId (or "" when the file predates the map). Deriving
+        // it from the same collected set means any future
+        // windowing of collected windows the map identically,
+        // with no extra code.
+        collectedJobs: [...collectedByRunId.values()].map((c) => ({ runId: c.runId, jobId: c.jobId, kind: c.kind })),
+        submittedRuns: plan.retained,
+        rotations: [...rotations],
+      });
+    }
+    if (plan.floorBreached) {
+      rotationNotes.push(
+        "liveness rotation floor breached: the collected sets alone exceed the rotation threshold — the live file stays over the threshold until the sets shrink; the loop keeps running",
+      );
+    }
     const json = JSON.stringify(liveness, null, 2);
     const chunks = splitHandoffChunks(json);
     exec({ cmd: "/bin/sh", args: ["-c", "rm -f " + shellQuote(livenessTmp)] });
@@ -2321,9 +2731,10 @@ export default function leadLoop(input: LeadLoopInput): LeadLoopReport {
   // later run never re-collects), and the claim counters. A
   // liveness file that exists but does not parse fails loudly
   // — the loop never collects blind. A missing file is a
-  // fresh start. The file grows with every submitted sub-run
-  // (one record each); rotation is a follow-up (see the known
-  // limits in the header).
+  // fresh start. The file retains the most recent 100
+  // submitted sub-runs (pending runs always retained); older
+  // collected runs rotate at write time to one archive file
+  // per rotation (see the known limits in the header).
   if (!dryRun) {
     const seed = exec({
       cmd: "/bin/sh",
@@ -2340,18 +2751,31 @@ export default function leadLoop(input: LeadLoopInput): LeadLoopReport {
       }
       for (const s of prior.submittedRuns) submittedByRunId.set(s.runId, s);
       for (const id of prior.collectedRunIds) collectedRunIds.add(id);
+      // The stored collected-job set and the rotation audit
+      // trail are complete across rotations — seed both, so
+      // the claim skip survives a run whose records rotated
+      // out in a prior shift.
+      for (const id of prior.collectedJobIds) storedCollectedJobIds.add(id);
+      rotations.push(...prior.rotations);
       // The report's collected list is cumulative across loop
       // runs: seed the collected map with placeholder entries
       // for runs collected in a prior shift (the result lives
       // in the run that collected it, so a placeholder carries
       // result null). A run collected this run was not in the
       // file at start, so a real entry never collides with a
-      // placeholder.
+      // placeholder. The job attribution comes from the
+      // liveness file's collectedJobs map first — it survives
+      // rotation of the submitted-run map — then from the
+      // submitted record, when it is still there. When
+      // neither has it (a file written before collectedJobs
+      // existed), the jobId is absent (""), never the runId
+      // masquerading as a jobId.
       for (const id of prior.collectedRunIds) {
+        const mapped = prior.collectedJobs.find((j) => j.runId === id);
         const sub = submittedByRunId.get(id);
         collectedByRunId.set(id, {
-          jobId: sub !== undefined ? sub.jobId : id,
-          kind: sub !== undefined ? sub.kind : "unknown",
+          jobId: mapped !== undefined ? mapped.jobId : sub !== undefined ? sub.jobId : "",
+          kind: mapped !== undefined ? mapped.kind : sub !== undefined ? sub.kind : "unknown",
           runId: id,
           result: null,
           resultTruncated: false,
@@ -2368,7 +2792,10 @@ export default function leadLoop(input: LeadLoopInput): LeadLoopReport {
   // claim step skips them, and the periodic step skips their
   // synthetic jobs.
   const collectedJobIds = (): Set<string> => {
-    const ids = new Set<string>();
+    // Union of the stored set (complete across rotations —
+    // archived runs leave the map) and the runs still in the
+    // live file's retention window.
+    const ids = new Set<string>(storedCollectedJobIds);
     for (const s of submittedByRunId.values()) {
       if (collectedRunIds.has(s.runId)) ids.add(s.jobId);
     }
@@ -2519,6 +2946,7 @@ export default function leadLoop(input: LeadLoopInput): LeadLoopReport {
             filed: [],
           });
           collectedRunIds.add(s.runId);
+          storedCollectedJobIds.add(jobId);
           jobOutcomes.set(jobId, {
             jobId,
             kind,
@@ -2613,6 +3041,7 @@ export default function leadLoop(input: LeadLoopInput): LeadLoopReport {
           filed: filedHere,
         });
         collectedRunIds.add(s.runId);
+        storedCollectedJobIds.add(jobId);
         jobOutcomes.set(jobId, {
           jobId,
           kind,
@@ -2968,6 +3397,7 @@ export default function leadLoop(input: LeadLoopInput): LeadLoopReport {
   }
   extraNotes.push(...unfiledNotes);
   extraNotes.push(...interruptNotes);
+  extraNotes.push(...rotationNotes);
   return buildLeadLoopReport({
     loopId: run.loopId,
     role: run.role,

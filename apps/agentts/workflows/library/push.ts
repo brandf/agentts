@@ -90,6 +90,13 @@
 //    A retry after an interrupted push runs the same check first
 //    — never blind-retry. A partial landing (some files already
 //    on dev) commits only the rest, and the report names both.
+//    A retry after a push that failed post-commit reuses the local
+//    commit: when the commit step finds nothing to commit, HEAD is
+//    checked — it must be exactly one commit ahead of the dev tip,
+//    a single-parent commit with this push's subject, touching
+//    only manifest files whose HEAD blobs match the manifest.
+//    Anything else keeps the commit refusal; a re-created checkout
+//    has no such commit, so the normal commit path runs instead.
 // 8. The push runs under Landing's landing authorization — the merge
 //    authorization for the landing, taken from the queue entry's
 //    `authorization` field, else `run.authorization`. A real push
@@ -651,6 +658,124 @@ export function pushScript(checkoutPath: string, branch: string): string {
   return "git -C " + shellQuote(checkoutPath) + " push origin " + shellQuote(branch) + " > /dev/null 2>&1 || exit 1\necho PUSHED\n";
 }
 
+/** The local-HEAD check script: what the checkout's HEAD already
+ * carries, for the retry path — when the commit step finds
+ * nothing to commit, the commit may already exist locally from a
+ * previous attempt whose push failed. Prints `HEAD <sha>`,
+ * `SUBJECT <subject>`, `PARENTS <n>`, `AHEAD <n>` (commits in
+ * HEAD not reachable from the dev tip), one `COMMITFILE <path>`
+ * line per file the HEAD commit itself touched, and the raw
+ * `git ls-tree HEAD` lines for exactly the manifest files.
+ * A failing git command degrades to a no-match (the caller then
+ * keeps the original commit refusal), never to a reuse. Pure. */
+export function localHeadCheckScript(
+  checkoutPath: string,
+  files: string[],
+  devTip: string,
+): string {
+  const paths = files.map((f) => shellQuote(f)).join(" ");
+  return [
+    "HEAD_SHA=$(git -C " + shellQuote(checkoutPath) + " rev-parse HEAD) || exit 1",
+    "echo \"HEAD $HEAD_SHA\"",
+    "SUBJECT=$(git -C " + shellQuote(checkoutPath) + " log -1 --format=%s HEAD) || exit 1",
+    "echo \"SUBJECT $SUBJECT\"",
+    "echo \"PARENTS $(git -C " + shellQuote(checkoutPath) + " log -1 --format=%P HEAD | wc -w)\"",
+    "echo \"AHEAD $(git -C " + shellQuote(checkoutPath) + " rev-list --count " + shellQuote(devTip + "..HEAD") + ")\"",
+    "git -C " + shellQuote(checkoutPath) + " diff-tree --no-commit-id --name-only -r HEAD | sed 's/^/COMMITFILE /' || exit 1",
+    "git -C " + shellQuote(checkoutPath) + " ls-tree HEAD -- " + paths + " || exit 1",
+  ].join("\n") + "\n";
+}
+
+/** The parsed local-HEAD check. Pure. */
+export interface LocalHeadCheck {
+  head: string;
+  subject: string;
+  parents: number;
+  ahead: number;
+  /** path -> blob sha of the manifest files in HEAD's tree. */
+  headBlobs: Record<string, string>;
+  /** Files the HEAD commit itself touched. */
+  commitFiles: string[];
+}
+
+/** Parse the local-HEAD check output. Throws loudly on a missing
+ * HEAD / SUBJECT / PARENTS / AHEAD line or a malformed count or
+ * line. Pure. */
+export function parseLocalHeadCheck(text: string): LocalHeadCheck {
+  let head: string | null = null;
+  let subject: string | null = null;
+  let parents: number | null = null;
+  let ahead: number | null = null;
+  const headBlobs: Record<string, string> = {};
+  const commitFiles: string[] = [];
+  for (const line of text.split("\n")) {
+    const t = line.trim();
+    if (t === "") continue;
+    if (t.startsWith("HEAD ")) {
+      head = t.slice(5).trim();
+      continue;
+    }
+    if (t.startsWith("SUBJECT ")) {
+      subject = t.slice(8);
+      continue;
+    }
+    if (t.startsWith("PARENTS ")) {
+      const n = Number(t.slice(8).trim());
+      if (!Number.isInteger(n) || n < 0) throw new Error("push: malformed PARENTS line in the local-HEAD check: " + JSON.stringify(t.slice(0, 200)));
+      parents = n;
+      continue;
+    }
+    if (t.startsWith("AHEAD ")) {
+      const n = Number(t.slice(6).trim());
+      if (!Number.isInteger(n) || n < 0) throw new Error("push: malformed AHEAD line in the local-HEAD check: " + JSON.stringify(t.slice(0, 200)));
+      ahead = n;
+      continue;
+    }
+    if (t.startsWith("COMMITFILE ")) {
+      commitFiles.push(t.slice(11));
+      continue;
+    }
+    const m = /^[0-9]+ blob ([0-9a-f]+)\t(.+)$/.exec(t);
+    if (m) {
+      headBlobs[m[2]] = m[1];
+      continue;
+    }
+    throw new Error("push: malformed line in the local-HEAD check output: " + JSON.stringify(t.slice(0, 200)));
+  }
+  if (head === null || !/^[0-9a-f]{40}$/.test(head)) throw new Error("push: the local-HEAD check printed no HEAD line");
+  if (subject === null) throw new Error("push: the local-HEAD check printed no SUBJECT line");
+  if (parents === null) throw new Error("push: the local-HEAD check printed no PARENTS line");
+  if (ahead === null) throw new Error("push: the local-HEAD check printed no AHEAD line");
+  return { head, subject, parents, ahead, headBlobs, commitFiles };
+}
+
+/** Decide whether the checkout's HEAD is the retry's own commit:
+ * exactly one commit ahead of the dev tip, a single-parent
+ * (non-merge) commit whose subject is this push's commit message,
+ * whose tree carries every to-push file at the manifest's blob
+ * sha, and which touched only to-push files. Anything else is
+ * not a reuse — the caller keeps the original commit refusal.
+ * Pure. */
+export function localHeadMatchesManifest(args: {
+  check: LocalHeadCheck;
+  entries: PushManifestEntry[];
+  expectedSubject: string;
+}): { matches: boolean; reason: string } {
+  const { check, entries, expectedSubject } = args;
+  if (check.parents !== 1) return { matches: false, reason: "the local HEAD has " + check.parents + " parent(s), not 1" };
+  if (check.ahead !== 1) return { matches: false, reason: "the local HEAD is " + check.ahead + " commit(s) ahead of the dev tip, not 1" };
+  if (check.subject !== expectedSubject) return { matches: false, reason: "the local HEAD's subject is not this push's commit message" };
+  if (check.commitFiles.length === 0) return { matches: false, reason: "the local HEAD commit touched no files" };
+  const toPushPaths = new Set(entries.map((e) => e.path));
+  for (const f of check.commitFiles) {
+    if (!toPushPaths.has(f)) return { matches: false, reason: "the local HEAD commit touched " + f + ", which is not a manifest file" };
+  }
+  for (const e of entries) {
+    if (check.headBlobs[e.path] !== e.blobSha) return { matches: false, reason: "the local HEAD's blob for " + e.path + " does not match the manifest" };
+  }
+  return { matches: true, reason: "the local HEAD is this push's commit" };
+}
+
 /** The ls-remote script: the tip commit of the branch on the
  * remote. Prints the raw `git ls-remote` output (one line).
  * Pure. */
@@ -1158,19 +1283,55 @@ export default function pushToDev(input: PushInput): PushReport {
 
   // Commit + push. The commit message names the push + the queue
   // entry; the author comes from the run input (default AgentTS).
+  // When the commit step finds nothing to commit, the commit may
+  // already exist locally: a previous attempt committed and then
+  // its push failed, so a retry against the same checkout stages
+  // nothing. Reuse that commit — but only when HEAD is provably
+  // this push's own commit (one commit ahead of the dev tip, this
+  // push's subject, only manifest files, blobs matching the
+  // manifest). Anything else keeps the original refusal.
   const author = run.commitAuthor ?? { name: "AgentTS", email: "agentts@localhost" };
   const commitOut = exec({
     cmd: "/bin/sh",
     args: ["-c", commitScript(run.checkoutPath, toPush.map((e) => e.path), "Push " + run.pushId + " (" + run.queueIssue + ") to " + branch, author)],
   });
+  let commit: string;
   if (commitOut.exitCode !== 0) {
-    return refusedReport(["push: cannot commit the to-push files in the checkout (rc " + commitOut.exitCode + ")"]);
+    const headOut = exec({
+      cmd: "/bin/sh",
+      args: ["-c", localHeadCheckScript(run.checkoutPath, toPush.map((e) => e.path), devTip)],
+    });
+    if (headOut.exitCode === 0) {
+      try {
+        const headCheck = parseLocalHeadCheck(headOut.stdout ?? "");
+        const reuse = localHeadMatchesManifest({
+          check: headCheck,
+          entries: toPush,
+          expectedSubject: "Push " + run.pushId + " (" + run.queueIssue + ") to " + branch,
+        });
+        if (reuse.matches) {
+          commit = headCheck.head;
+          notes.push(
+            "push: the commit step found nothing to commit — the local HEAD " + commit + " is this push's commit from a previous attempt, so the retry reuses it instead of committing again",
+          );
+        } else {
+          return refusedReport([
+            "push: cannot commit the to-push files in the checkout (rc " + commitOut.exitCode + ") — no reusable local commit: " + reuse.reason,
+          ]);
+        }
+      } catch (e) {
+        return refusedReport(["push: cannot commit the to-push files in the checkout (rc " + commitOut.exitCode + ")"]);
+      }
+    } else {
+      return refusedReport(["push: cannot commit the to-push files in the checkout (rc " + commitOut.exitCode + ")"]);
+    }
+  } else {
+    const commitMatch = /COMMIT ([0-9a-f]{40})/.exec(commitOut.stdout ?? "");
+    if (!commitMatch) {
+      return refusedReport(["push: the commit step printed no COMMIT line: " + JSON.stringify((commitOut.stdout ?? "").slice(0, 200))]);
+    }
+    commit = commitMatch[1];
   }
-  const commitMatch = /COMMIT ([0-9a-f]{40})/.exec(commitOut.stdout ?? "");
-  if (!commitMatch) {
-    return refusedReport(["push: the commit step printed no COMMIT line: " + JSON.stringify((commitOut.stdout ?? "").slice(0, 200))]);
-  }
-  const commit = commitMatch[1];
   const pushOut = exec({ cmd: "/bin/sh", args: ["-c", pushScript(run.checkoutPath, branch)] });
   if (pushOut.exitCode !== 0) {
     return refusedReport([

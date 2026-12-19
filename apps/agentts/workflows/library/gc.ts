@@ -98,12 +98,16 @@
 //    nothing. A sweep whose summary would exceed ~50KB refuses
 //    loudly rather than truncating (the trap cap is ~60KB).
 // 2. Cancel check (when runId is present): read the run's status
-//    from the queue.json in stateDir in-shell and refuse, writing
-//    nothing, when it is cancelled — check-then-act before any
-//    collection. When runId is absent the check is skipped
-//    (cancelChecked false).
+//    from the queue.json in project.stateDir in-shell — the queue
+//    the run was submitted into — and refuse, writing nothing,
+//    when it is cancelled — check-then-act before any collection.
+//    The swept dir (run.stateDir) holds the collected runs'
+//    entries, never this run's own entry. When runId is absent the
+//    check is skipped (cancelChecked false).
 // 3. Dry-run: the plan is clean and nothing is collected; verdict
-//    `dry-run`.
+//    `dry-run`. The eligible runs are carried under `planned`, not
+//    `collected`, so the report's completion fields stay truthful
+//    (`collected` empty, `archived` 0).
 // 4. Collect, one exec trap per eligible run: archive first
 //    (`cp -a` the journal + run entry into the archive dir, and a
 //    small python step writes `run.json` there from the queue entry
@@ -214,7 +218,9 @@ export interface GcRunInput {
   /** Plan the collections but collect nothing (default false). */
   dryRun?: boolean;
   /** The run's own id — when present, the workflow checks the run's
-   * cancelled flag in stateDir/queue.json before collecting. */
+   * cancelled flag in project.stateDir/queue.json (the queue the
+   * run was submitted into) before collecting. The swept dir
+   * (run.stateDir) is never read for this check. */
   runId?: string;
 }
 
@@ -260,6 +266,10 @@ export interface GarbageCollectReport {
   launchedBy?: string;
   /** Runs collected by this run. */
   collected: GcCollected[];
+  /** Runs the dry-run plan would collect; set only on dry-run
+   * reports. `collected` is empty on dry-run, so `archived` is 0 —
+   * the plan is visible here, not in the completion fields. */
+  planned?: GcCollected[];
   /** Runs seen but not collected, with the reason named. */
   skipped: GcSkipped[];
   /** Runs archived by this run (== collected.length when done). */
@@ -1103,6 +1113,9 @@ export function buildGcReport(args: {
   owner: string;
   launchedBy?: string;
   collected: GcCollected[];
+  /** Runs the dry-run plan would collect; set only on dry-run
+   * reports (see the `planned` field on the report). */
+  planned?: GcCollected[];
   skipped: GcSkipped[];
   cancelChecked: boolean;
   cancelled: boolean;
@@ -1123,6 +1136,7 @@ export function buildGcReport(args: {
     owner: args.owner,
     launchedBy: args.launchedBy,
     collected: args.collected,
+    planned: args.planned,
     skipped: args.skipped,
     archived: args.collected.length,
     cancelChecked: args.cancelChecked,
@@ -1265,7 +1279,13 @@ export default function collectRuns(input: GarbageCollectInput): GarbageCollectR
 
   // 2. Cancel check (when runId is present): read the run's status
   // from queue.json in-shell and refuse, writing nothing, when it
-  // is cancelled. Check-then-act before any collection.
+  // is cancelled. Check-then-act before any collection. The check
+  // reads project.stateDir — the state dir the run's queue entry
+  // lives in (the swept dir is run.stateDir; in tests they differ).
+  // The swept dir holds the collected runs' entries, never this
+  // run's own entry, so the check must not read the swept queue:
+  // a cancelled entry for this runId in the swept queue is a swept
+  // run's stale entry, not this run's cancellation (test D7c).
   if (input.run.runId !== undefined && input.run.runId !== "") {
     const check = exec({
       cmd: "/bin/sh",
@@ -1315,7 +1335,8 @@ export default function collectRuns(input: GarbageCollectInput): GarbageCollectR
       dryRun: true,
       owner: input.owner,
       launchedBy: input.launchedBy,
-      collected: eligible.map((e) => ({
+      collected: [],
+      planned: eligible.map((e) => ({
         runId: e.run.runId,
         archivePath: archivePathFor(archiveDir, e.run.runId),
         finishedAt: e.run.finishedAt ?? "",

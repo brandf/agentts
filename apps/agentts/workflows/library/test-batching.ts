@@ -208,8 +208,19 @@ export function validateBatchTestsInput(input: unknown): string[] {
       if (!Array.isArray(c.suites) || (c.suites as unknown[]).length === 0) {
         errors.push("batch-tests: run.changes[" + i + "] has no suites array (at least one suite per change)");
       } else {
+        // A duplicated suite within one change is refused, like a
+        // duplicate changeId: the main loop would otherwise push
+        // the identical recorded result a second time (the
+        // `recorded` map short-circuits the second occurrence) and
+        // double-count the suite in the per-change list. The scope
+        // is per change — the same suite in two different changes
+        // is a different (changeId, suite) pair and passes.
+        const seenSuites = new Set<string>();
         for (const s of c.suites as unknown[]) {
           if (!isNonEmptyString(s)) errors.push("batch-tests: run.changes[" + i + "] has a non-string suite");
+          else if (seenSuites.has(s as string)) {
+            errors.push("batch-tests: run.changes[" + i + "] has duplicate suite " + String(s) + " in change " + String(c.changeId));
+          } else seenSuites.add(s as string);
         }
       }
     }

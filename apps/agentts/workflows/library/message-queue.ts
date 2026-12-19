@@ -1,6 +1,14 @@
 // message-queue.ts — the file-based message queue for lead-to-lead
 // communication (BACKLOG.md line 3208; Brandon approved Nov 27, 2026).
 //
+// A lead sends through the `message-send` workflow
+// (workflows/library/message-send.ts), dispatched on demand from
+// any role's loop config — the send entry point a lead's workflow
+// can invoke. The first caller is the self-poll notify: on
+// detecting a landing, the self-poll sends the notification
+// through the send script (scripts/message-queue-send.ts), and the
+// recipient lead's next poll picks it up.
+//
 // The queue replaces the platform handoff as the primary path
 // (defect 4: the platform handoff never reliably delivers). One JSON
 // file per message in a shared directory; the receiving lead's loop
@@ -37,9 +45,22 @@
 // polled the real dir could consume a real message).
 //
 // Atomicity: sends write to a temp file in the same directory, then
-// rename into place — a reader never sees a partial message. A
-// leftover `.tmp-` file is a send that never completed; the poll
-// ignores it (it was never sent).
+// link it into place — a reader never sees a partial message, and
+// the link fails with EEXIST when the destination already exists,
+// so a concurrent send with the same id cannot overwrite the
+// first. A leftover `.tmp-` file is a send that never completed;
+// the poll ignores it (it was never sent).
+//
+// Duplicate id (sender-wiring build, BACKLOG.md line 3258, NOTE 2):
+// REFUSE. A duplicate explicit id is a caller retry or a caller
+// bug — production ids are uuids, so a collision never happens by
+// chance. Overwriting would lose the first send's body; generating
+// a fresh id would break the caller's id tracking (deliveryStatus
+// of the id passed would be unknown). The sender sees the refusal
+// synchronously (sendMessage throws, naming the id + where the
+// original sits — inbox or read); the poll never sees a duplicate,
+// because the second send never lands. A caller that wants a retry
+// to succeed must use a fresh id.
 //
 // Concurrency: two polls for the same recipient racing on one file
 // resolve by atomic rename — the loser gets ENOENT on the move and
@@ -199,13 +220,12 @@ export function isQueueAvailable(queueDir: string): boolean {
   }
 }
 
-/** Send one message: validate, then write atomically (temp file in
- * the same directory, rename into place — a reader never sees a
- * partial message). Returns the message id + the file path. Throws
- * on validation failure or on an unavailable queue — the caller
- * falls back to the platform handoff on a throw. */
-export function sendMessage(queueDir: string, input: SendMessageInput): { id: string; file: string } {
-  const message: QueueMessage = {
+/** Build the version-1 message for a send input: `id` / `timestamp`
+ * default to generated (a uuid + now) when absent — tests pass them
+ * for determinism. Pure — the dry run in the send script validates
+ * the same message sendMessage would write. */
+export function buildMessage(input: SendMessageInput): QueueMessage {
+  return {
     version: 1,
     id: input.id ?? randomUUID(),
     sender: input.sender,
@@ -215,13 +235,61 @@ export function sendMessage(queueDir: string, input: SendMessageInput): { id: st
     body: input.body,
     ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
   };
+}
+
+/** Send one message: validate, refuse a duplicate explicit id,
+ * then write atomically (temp file in the same directory, linked
+ * into place — a reader never sees a partial message, and the
+ * link fails when the destination already exists, so a concurrent
+ * send with the same id cannot overwrite the first). Returns the
+ * message id + the file name. Throws on validation failure, on a
+ * duplicate id, or on an unavailable queue — the caller falls back
+ * to the platform handoff on a throw (except a duplicate id,
+ * which is the sender's error, not the queue's: the first send
+ * already landed). */
+export function sendMessage(queueDir: string, input: SendMessageInput): { id: string; file: string } {
+  const message = buildMessage(input);
   const errors = validateMessage(message);
   if (errors.length > 0) throw new Error("message-queue: refusing to send: " + errors.join("; "));
   ensureQueueDirs(queueDir);
+  // Duplicate explicit id — REFUSE (see the module header). The
+  // pre-check names the id + where the original sits for the
+  // error; the link below is the atomicity the pre-check cannot
+  // give on its own (check-then-act races a concurrent send).
+  const prior = deliveryStatus(queueDir, message.id);
+  if (prior !== "unknown") {
+    throw new Error(
+      "message-queue: refusing to send: duplicate id " + JSON.stringify(message.id) + " already " + prior,
+    );
+  }
   const file = messageFileName(message);
   const tmp = file + ".tmp-" + process.pid + "-" + randomUUID().slice(0, 8);
-  fs.writeFileSync(path.join(queueDir, tmp), JSON.stringify(message, null, 2) + "\n", "utf8");
-  fs.renameSync(path.join(queueDir, tmp), path.join(queueDir, file));
+  const tmpPath = path.join(queueDir, tmp);
+  const destPath = path.join(queueDir, file);
+  fs.writeFileSync(tmpPath, JSON.stringify(message, null, 2) + "\n", "utf8");
+  try {
+    fs.linkSync(tmpPath, destPath);
+  } catch (e) {
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      // The temp file is already gone — nothing to clean up.
+    }
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") {
+      throw new Error(
+        "message-queue: refusing to send: duplicate id " +
+          JSON.stringify(message.id) +
+          " already " +
+          deliveryStatus(queueDir, message.id),
+      );
+    }
+    throw e;
+  }
+  try {
+    fs.unlinkSync(tmpPath);
+  } catch {
+    // The temp file is already gone — nothing to clean up.
+  }
   return { id: message.id, file };
 }
 

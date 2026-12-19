@@ -208,6 +208,7 @@ export const PM_LOOP: RoleLoopConfig = {
     "daily-feed": { workflow: "apps/agentts/workflows/library/daily-feed.ts", parallel: false },
     "daily-brief": { workflow: "apps/agentts/workflows/library/daily-brief.ts", parallel: false },
     "message-check": { workflow: "apps/agentts/workflows/library/message-check.ts", parallel: true },
+    "message-send": { workflow: "apps/agentts/workflows/library/message-send.ts", parallel: true },
   },
   // One extra periodic entry: the message-check poll (the
   // file-based message queue, BACKLOG.md line 3208) — a
@@ -329,10 +330,13 @@ export const IMPLEMENTATION_LOOP: RoleLoopConfig = {
   dispatchTable: {
     // No thread calls into a focused workflow — the workers
     // the loop spawns are spawned by the lead's jobs, not
-    // dispatched by the loop. The table carries one entry
+    // dispatched by the loop. The table carries two entries
     // only: the message-check poll (the file-based message
     // queue, BACKLOG.md line 3208) — a periodic entry, not a
-    // thread (see periodic below). The parallelize-verification
+    // thread (see periodic below) — and the message-send entry
+    // (the sender-wiring build, BACKLOG.md line 3258), an
+    // on-demand send a lead's workflow dispatches, with no
+    // periodic of its own. The parallelize-verification
     // item lands WITHOUT a dispatch case: the reviewing worker
     // is an agent the lead's verify job spawns, not a workflow
     // the loop dispatches (the loop's dispatch path submits
@@ -341,6 +345,7 @@ export const IMPLEMENTATION_LOOP: RoleLoopConfig = {
     // anticipation of a verify kind + dispatch case is
     // superseded by the reviewing-worker design.
     "message-check": { workflow: "apps/agentts/workflows/library/message-check.ts", parallel: true },
+    "message-send": { workflow: "apps/agentts/workflows/library/message-send.ts", parallel: true },
   },
   // One extra periodic entry: the message-check poll (the
   // file-based message queue, BACKLOG.md line 3208) — a
@@ -450,11 +455,15 @@ export const QUALITY_LOOP: RoleLoopConfig = {
   dispatchTable: {
     // No thread calls into a focused workflow — the section
     // re-run is part of the verify thread's lead work, not a
-    // dispatched workflow. The table carries one entry only:
+    // dispatched workflow. The table carries two entries only:
     // the message-check poll (the file-based message queue,
     // BACKLOG.md line 3208) — a periodic entry, not a thread
-    // (see periodic below).
+    // (see periodic below) — and the message-send entry (the
+    // sender-wiring build, BACKLOG.md line 3258), an on-demand
+    // send a lead's workflow dispatches, with no periodic of
+    // its own.
     "message-check": { workflow: "apps/agentts/workflows/library/message-check.ts", parallel: true },
+    "message-send": { workflow: "apps/agentts/workflows/library/message-send.ts", parallel: true },
   },
   // One extra periodic entry: the message-check poll (the
   // file-based message queue, BACKLOG.md line 3208) — a
@@ -566,6 +575,7 @@ export const LANDING_LOOP: RoleLoopConfig = {
     "land-queue": { workflow: "apps/agentts/workflows/library/land-queue.ts", parallel: false },
     push: { workflow: "apps/agentts/workflows/library/push.ts", parallel: false },
     "message-check": { workflow: "apps/agentts/workflows/library/message-check.ts", parallel: true },
+    "message-send": { workflow: "apps/agentts/workflows/library/message-send.ts", parallel: true },
   },
   // One extra periodic entry: the message-check poll (the
   // file-based message queue, BACKLOG.md line 3208) — a
@@ -670,6 +680,7 @@ export const FLEET_OPS_LOOP: RoleLoopConfig = {
     "throughput-report": { workflow: "apps/agentts/workflows/library/throughput-report.ts", parallel: false },
     "bottleneck-detect": { workflow: "apps/agentts/workflows/library/bottleneck-detect.ts", parallel: false },
     "message-check": { workflow: "apps/agentts/workflows/library/message-check.ts", parallel: true },
+    "message-send": { workflow: "apps/agentts/workflows/library/message-send.ts", parallel: true },
   },
   // One extra periodic entry: the message-check poll (the
   // file-based message queue, BACKLOG.md line 3208) — a
@@ -770,11 +781,15 @@ export const KNOWLEDGE_LOOP: RoleLoopConfig = {
   dispatchTable: {
     // No thread calls into a focused workflow — the blind A/B
     // rubric instrument is Knowledge's analytical tool, not a
-    // dispatched workflow. The table carries one entry only:
+    // dispatched workflow. The table carries two entries only:
     // the message-check poll (the file-based message queue,
     // BACKLOG.md line 3208) — a periodic entry, not a thread
-    // (see periodic below).
+    // (see periodic below) — and the message-send entry (the
+    // sender-wiring build, BACKLOG.md line 3258), an on-demand
+    // send a lead's workflow dispatches, with no periodic of
+    // its own.
     "message-check": { workflow: "apps/agentts/workflows/library/message-check.ts", parallel: true },
+    "message-send": { workflow: "apps/agentts/workflows/library/message-send.ts", parallel: true },
   },
   // One extra periodic entry: the message-check poll (the
   // file-based message queue, BACKLOG.md line 3208) — a

@@ -205,6 +205,14 @@ export interface PlanDrivenWorkInput {
   planRubric?: PlanRubric;
   maxLoops?: number;
   phaseReviewLoops?: number;
+  /** The threshold the phase reviews are judged at. Omitted: the
+   * plan rubric's threshold — the plan loop and the phase reviews
+   * are judged at the same bar by default, so a caller passing a
+   * rubric with threshold 0.9 gets every phase review judged at
+   * 0.9, not at the old hardcoded 0.8. Pass an explicit value only
+   * when a phase is legitimately stricter (or looser) than its
+   * plan. */
+  phaseReviewThreshold?: number;
   /** Execute phases up to and including this phase name; later
    * phases are recorded deferred. Omitted: execute all phases. */
   executeThrough?: string;
@@ -510,21 +518,21 @@ export default function planDrivenWork(input: PlanDrivenWorkInput): PlanDrivenWo
       `plan-driven-work: ${waveFailure.length} phase(s) failed — ${waveFailure.map((f) => `${f.phase}: ${f.error}`).join("; ")} — later waves did not execute`,
     );
   }
-  const deferredRecords: PhaseRecord[] = deferred.map((name) => ({
-    phase: name,
-    status: "deferred",
-    ok: true,
-    evidence: `deferred — not executed in this run (executeThrough=${input.executeThrough ?? "none"})`,
-    detail: "deferred",
-  }));
-
   // 5. Review each executed phase in a child run (phase-review.ts).
   // Deferred phases have no evidence to review. A review that fails
   // to converge carries a root-cause diagnosis (BRA-126: work /
   // workflow / rubric, with a reason and a fix routing per level),
   // recorded in the summary — the template asks the question every
   // time instead of depending on anyone remembering to.
+  // The phase-review threshold is plumbed, not hardcoded: an
+  // explicit `phaseReviewThreshold` input wins, else the plan
+  // rubric's threshold — so the plan loop and the phase reviews are
+  // judged at the same bar by default (a rubric threshold of 0.9
+  // judges the phases at 0.9). The rubric always carries a
+  // threshold (`DEFAULT_PLAN_RUBRIC` is 0.8), so there is no
+  // threshold-less case to refuse.
   const phaseReviewLoops = input.phaseReviewLoops ?? MAX_PHASE_REVIEW_LOOPS;
+  const phaseReviewThreshold = input.phaseReviewThreshold ?? rubric.threshold;
   const phaseReviews: PhaseReviewSummary[] = [];
   for (const rec of executed) {
     const phase = executedPhases.find((p) => p.name === rec.phase);
@@ -535,7 +543,7 @@ export default function planDrivenWork(input: PlanDrivenWorkInput): PlanDrivenWo
         phase: rec.phase,
         evidence: rec.evidence,
         acceptance: phase.acceptance,
-        threshold: 0.8,
+        threshold: phaseReviewThreshold,
         maxLoops: phaseReviewLoops,
       },
     });

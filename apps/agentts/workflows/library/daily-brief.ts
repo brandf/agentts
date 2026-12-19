@@ -313,6 +313,10 @@ export interface DailyBriefReport {
   logPath?: string;
   briefPath?: string;
   deliveryPayload?: DeliveryPayload;
+  /** The payload the dry-run plan would send; set only on dry-run
+   * reports. `deliveryPayload` is absent on dry-run — a dry-run
+   * report carries no sendable payload. */
+  plannedDelivery?: DeliveryPayload;
   decisionsNeeded?: number;
   risks?: number;
   missing: MissingLead[];
@@ -1189,6 +1193,9 @@ export function buildDailyBriefReport(args: {
   logPath?: string;
   briefPath?: string;
   deliveryPayload?: DeliveryPayload;
+  /** The payload the dry-run plan would send; set only on dry-run
+   * reports (see the `plannedDelivery` field on the report). */
+  plannedDelivery?: DeliveryPayload;
   decisionsNeeded?: number;
   risks?: number;
   missing: MissingLead[];
@@ -1213,6 +1220,7 @@ export function buildDailyBriefReport(args: {
     logPath: args.logPath,
     briefPath: args.briefPath,
     deliveryPayload: args.deliveryPayload,
+    plannedDelivery: args.plannedDelivery,
     decisionsNeeded: args.decisionsNeeded,
     risks: args.risks,
     missing: args.missing,
@@ -1779,7 +1787,8 @@ export default function dailyBrief(input: DailyBriefInput): DailyBriefReport {
     phase: run.phase,
     date: run.date,
     briefPath: run.briefPath,
-    deliveryPayload,
+    deliveryPayload: dryRun ? undefined : deliveryPayload,
+    plannedDelivery: dryRun ? deliveryPayload : undefined,
     decisionsNeeded: aggregation.decisionsNeeded.length,
     risks: aggregation.risks.length,
     missing: aggregation.missing,

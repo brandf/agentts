@@ -510,12 +510,12 @@ export default function rebaseCopy(input: RebaseInput): RebaseReport {
       cancelled,
       copyRoot: run.copyRoot,
       liveRoot: run.liveRoot,
-      rebasedFiles: [],
+      rebasedFiles,
       alreadyApplied,
       conflicts,
       manifestCopiedAt: "",
       previousManifestCopiedAt,
-      extraNotes: ["rebase refused: " + conflicts.length + " conflicting file(s) — the landing stops, the copy's manifest is untouched"],
+      extraNotes: ["rebase refused: " + conflicts.length + " conflicting file(s) — the landing stops, the copy's manifest is untouched; " + rebasedFiles.length + " file(s) would have applied cleanly (listed in rebasedFiles, not applied — the rebase never applies file contents, it only re-records the manifest, and no re-record happened)"],
     });
   }
 

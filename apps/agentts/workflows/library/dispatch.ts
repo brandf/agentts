@@ -291,6 +291,7 @@ export const ROUTABLE_WORKFLOWS = [
   "verify-fix",
   "gc",
   "message-check",
+  "message-send",
 ] as const;
 
 /** Resolve a triage tag to the bare workflow name it names. The tag
@@ -848,6 +849,29 @@ export function buildRouting(
         dryRun: optBoolean(f, "dryRun"),
       };
       return { taskId: task.taskId, tag: task.tag, bucket: "ready", workflow: file("message-check"), input: spec(run), owner };
+    }
+    case "message-send": {
+      // Added by the sender-wiring build (BACKLOG.md line 3258):
+      // the send entry point each role's loop dispatches on
+      // demand — a lead's workflow sends a message through it.
+      // sender/recipient/subject/body are required (the workflow
+      // refuses without them); metadata/id/timestamp/queueDir are
+      // optional (absent: generated/the module default).
+      const run: Record<string, unknown> = {
+        sender: reqString(f, "sender", "message-send"),
+        recipient: reqString(f, "recipient", "message-send"),
+        subject: reqString(f, "subject", "message-send"),
+        body: reqString(f, "body", "message-send"),
+        id: optString(f, "id"),
+        timestamp: optString(f, "timestamp"),
+        queueDir: optString(f, "queueDir"),
+        runId: optString(f, "runId") ?? baseRunId,
+        dryRun: optBoolean(f, "dryRun"),
+      };
+      if (typeof f["metadata"] === "object" && f["metadata"] !== null && !Array.isArray(f["metadata"])) {
+        run.metadata = f["metadata"];
+      }
+      return { taskId: task.taskId, tag: task.tag, bucket: "ready", workflow: file("message-send"), input: spec(run), owner };
     }
     default:
       throw new Error("needs-workflow: no routable workflow " + JSON.stringify(name));

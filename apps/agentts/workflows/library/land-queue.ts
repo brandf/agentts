@@ -134,6 +134,51 @@
 //     (the entry's `copies` + `order` are the push step's input),
 //     and a blocked entry stays in the file with the failure
 //     named for the verdict route.
+// 11. Overlap (r3 speed batch, item 1 — the FULL form; the batch
+//     brief amends the overlap brief's limited-form-only scope
+//     because the re-tiering is in live, order 32,
+//     BRA-155-FIX2-MERGE): when an entry enters Quality/merge
+//     (status "pending_qa" or "ready"), the next item in the
+//     settled order becomes assignable for BUILD — for items
+//     whose claimed file lists are disjoint from the current
+//     item's — instead of only the moment the current item
+//     lands. The trigger lives here, in this workflow, and reads
+//     the settled order from the run input (`run.settledOrder`,
+//     issue keys in build order, supplied by the caller — the
+//     PM/lead — never hardcoded, never guessed). The
+//     disjointness check reads the two items' claimed file
+//     lists: the current item's from its entry (`files`, when
+//     present) or the run input's `claimedFiles` record; the
+//     next item's from the same record (it is not in the queue
+//     yet — its list comes from its brief, supplied by the
+//     caller). A missing list is UNDETERMINABLE, and an
+//     undeterminable disjointness refuses the overlap — the
+//     build waits for the landing (refuse-then-wait, never
+//     overlap-then-hope). An overlapping list refuses with the
+//     shared files named. The assignment is advisory: the
+//     report names the assignable next items (build only, with
+//     the tier-1 running during the overlap — the full form —
+//     and the copy-fresh timestamp the copy must be fresh as
+//     of); the queue file is NOT written for the next item (it
+//     is not an entry yet) and the trigger never spawns a
+//     builder — the launcher acts on the report. The landing
+//     stays serial and merge.ts is NOT touched: if the current
+//     item lands mid-build touching the same files, the merge's
+//     conflict check (classifyMergeFile: a file changed
+//     differently in both copy and live) refuses the whole
+//     merge, and the build is re-based (BRA-262) or re-queued
+//     from fresh live — never hand-edited, never merged
+//     conflicted. The interrupt interaction is stated, not
+//     changed: when the Quality/merge item is interrupted, its
+//     entry leaves Quality/merge and the next run computes no
+//     assignment for it — both jobs pause at a trap boundary
+//     and re-queue on the lease, per the interrupt protocol's
+//     own semantics. The limited form (build + standalone tests
+//     only, tier-1 deferred) is the measured fallback: if the
+//     acceptance leg (H3) measures the two tier-1 runs
+//     serializing badly on 1.5 CPUs despite the re-tiering,
+//     the leg records it and the fallback applies — a measured
+//     fallback, not a hope.
 //
 // Known v0 limits, carried verbatim in every report:
 //
@@ -273,6 +318,14 @@ export interface LandQueueEntry {
   authorized_at?: string;
   verification?: QueueVerification | null;
   authorization?: MergeAuthorization | null;
+  /** The item's claimed changed-file list (overlap, r3 speed
+   * batch item 1): the disjointness check reads it from here
+   * first, falling back to the run input's `claimedFiles`
+   * record. Absent means no claim was made — the
+   * disjointness check treats that as undeterminable, never
+   * as an empty change. Preserved on write like every other
+   * entry field. */
+  files?: string[];
   [key: string]: unknown;
 }
 
@@ -307,6 +360,8 @@ export interface LandQueueEntryAdd {
   authorized_at?: string;
   verification?: QueueVerification;
   authorization?: MergeAuthorization;
+  /** The new entry's claimed changed-file list (overlap). */
+  files?: string[];
 }
 
 /** One update to apply to an entry, keyed by issue. */
@@ -317,6 +372,9 @@ export interface LandQueueEntryUpdate {
   status?: LandQueueStatus;
   /** Appended to the entry's notes as a new sentence. */
   notesAppend?: string;
+  /** Record the entry's claimed changed-file list (overlap):
+   * set on the entry, named in the applied list. */
+  files?: string[];
 }
 
 export interface LandQueueRunInput {
@@ -331,6 +389,19 @@ export interface LandQueueRunInput {
    * status, unique issue) before it is appended — an entry
    * without an issue is refused at creation, never written. */
   add?: LandQueueEntryAdd[];
+  /** The settled build order (overlap, r3 speed batch item 1):
+   * issue keys in build order, supplied by the caller (the
+   * PM/lead) — the trigger reads the next item from here,
+   * never a hardcoded next item, never a guess. When absent,
+   * no overlap assignment is computed and the report says so. */
+  settledOrder?: string[];
+  /** Claimed changed-file lists for issues not (yet) in the
+   * queue (overlap): issue key -> file list, sourced by the
+   * caller from the items' briefs. The trigger reads the next
+   * item's list from here (it has no entry yet); an entry's
+   * own `files` wins when present. A missing list is
+   * undeterminable, never an empty change. */
+  claimedFiles?: Record<string, string[]>;
   dryRun?: boolean;
   /** Present when the run is cancellable (the cancel check reads
    * the live flag from stateDir/queue.json). */
@@ -348,6 +419,50 @@ export interface LandQueueInput {
    * launcher (BRA-211). Informational until Phase 2. */
   owner: string;
   launchedBy?: string;
+}
+
+/** One overlap assignment (r3 speed batch item 1, FULL form):
+ * the next item is assignable for BUILD while the current item
+ * is in Quality/merge. The assignment is build-only — it never
+ * authorizes a landing (the landing stays serial, one live
+ * tree) — and advisory: the report names it, the launcher acts
+ * on it. `tier1DuringOverlap` is the full form: the overlapped
+ * item's tier-1 runs during the overlap, bounded by the
+ * re-tiering in live (BRA-155 fix round 2, order 32). The
+ * limited form (tier-1 deferred to after the landing) is the
+ * measured fallback, recorded by the acceptance leg (H3), not
+ * a code path. `copyFreshAsOf` is the copy-fresh rule made
+ * concrete: the copy must be fresh as of this timestamp (the
+ * run's `now`) — a copy made earlier is stale for this
+ * assignment. */
+export interface OverlapAssignment {
+  currentIssue: string;
+  nextIssue: string;
+  assignableFor: "build";
+  tier1DuringOverlap: boolean;
+  copyFreshAsOf: string;
+  basis: string;
+}
+
+/** One overlap refusal: the trigger considered a Quality/merge
+ * entry and did not assign a next item, with the reason named.
+ * `nextIssue` is null when no next item could be named at all
+ * (the current item is not in the settled order, or the queue
+ * is drained past it). */
+export interface OverlapRefusal {
+  currentIssue: string;
+  nextIssue: string | null;
+  reason: string;
+}
+
+/** The overlap result for one run. Always present in the
+ * report: when no settled order was supplied, the trigger had
+ * nothing to read — `settledOrderSupplied` is false, both lists
+ * are empty, and the notes say so (nothing is guessed). */
+export interface OverlapResult {
+  settledOrderSupplied: boolean;
+  assignable: OverlapAssignment[];
+  refused: OverlapRefusal[];
 }
 
 export interface LandQueueReport {
@@ -375,6 +490,12 @@ export interface LandQueueReport {
   /** State transitions this run made (ready -> blocked, ready_at
    * set, failure named), each naming the issue. */
   transitions: string[];
+  /** The overlap assignment this run computed (r3 speed batch
+   * item 1): the next items assignable for build while a
+   * current item is in Quality/merge, and the refusals with
+   * their reasons. Absent only on a refused report (the run
+   * failed before ordering, so nothing was computed). */
+  overlap?: OverlapResult;
   notes: string[];
   knownLimit: string;
 }
@@ -467,6 +588,33 @@ export function validateLandQueueInput(input: unknown): string[] {
       });
     }
   }
+  if (r.settledOrder !== undefined) {
+    if (!Array.isArray(r.settledOrder)) {
+      errors.push("land-queue: run.settledOrder must be an array when present");
+    } else {
+      const seenOrder = new Set<string>();
+      (r.settledOrder as unknown[]).forEach((k, i) => {
+        if (!isNonEmptyString(k)) {
+          errors.push("land-queue: run.settledOrder[" + i + "] is not a non-empty issue string");
+        } else if (seenOrder.has(k)) {
+          errors.push("land-queue: run.settledOrder names issue " + k + " twice");
+        } else {
+          seenOrder.add(k);
+        }
+      });
+    }
+  }
+  if (r.claimedFiles !== undefined) {
+    if (!isPlainObject(r.claimedFiles)) {
+      errors.push("land-queue: run.claimedFiles must be an object when present");
+    } else {
+      for (const [issue, files] of Object.entries(r.claimedFiles as Record<string, unknown>)) {
+        if (!Array.isArray(files) || files.some((f) => typeof f !== "string")) {
+          errors.push("land-queue: run.claimedFiles[" + issue + "] is not a string array");
+        }
+      }
+    }
+  }
   if (!isNonEmptyString((input as JsonObject).owner)) {
     errors.push("land-queue: input has no owner string — the owner is the driving session, never assumed from the launcher");
   }
@@ -529,6 +677,9 @@ function validateQueueEntry(
   }
   if (e.copy !== undefined && typeof e.copy !== "string") {
     errors.push("land-queue: queue item " + (e.issue ?? i) + ".copy is not a string");
+  }
+  if (e.files !== undefined && (!Array.isArray(e.files) || e.files.some((f) => typeof f !== "string"))) {
+    errors.push("land-queue: queue item " + (e.issue ?? i) + ".files is not a string array");
   }
   if (e.verification !== undefined && e.verification !== null) {
     const v = e.verification as unknown as JsonObject;
@@ -643,6 +794,10 @@ export function applyQueueUpdates(
     if (u.status !== undefined) {
       entry.status = u.status;
       applied.push(u.issue + ": status set to " + u.status);
+    }
+    if (u.files !== undefined) {
+      entry.files = [...u.files];
+      applied.push(u.issue + ": claimed files recorded (" + u.files.length + " files)");
     }
     if (u.notesAppend !== undefined) {
       const notes = typeof entry.notes === "string" ? entry.notes : "";
@@ -796,6 +951,184 @@ export function orderQueueEntries(
     landed: landed.map((e) => e.issue),
     transitions,
   };
+}
+
+/** The full-form basis, carried verbatim in every overlap
+ * assignment: the re-tiering that bounds the two-at-once
+ * tier-1 contention is in live (BRA-155 fix round 2, order
+ * 32, BRA-155-FIX2-MERGE). The limited form (tier-1 deferred
+ * to after the landing) is the measured fallback, recorded by
+ * the acceptance leg (H3) — never a silent downgrade here. */
+export const OVERLAP_FULL_FORM_BASIS =
+  "full form — the overlapped item's tier-1 runs during the overlap, bounded by the re-tiering in live (BRA-155 fix round 2, order 32, BRA-155-FIX2-MERGE)";
+
+/** True when the entry's status is inside the Quality/merge
+ * phase: "pending_qa" (in Quality — verification done, the
+ * verdict outstanding) or "ready" (verified, awaiting the
+ * merge). The trigger reads the status — the same vocabulary
+ * Landing's Nov 22 ruling settled, including `pending_qa` —
+ * never a chat message or a guessed state. Any other status
+ * (blocked, paused, landed) is outside the phase: the entry
+ * is still building, stalled, or already landed, so no next
+ * item is assigned on it. */
+export function isInQualityMerge(status: string): boolean {
+  return status === "pending_qa" || status === "ready";
+}
+
+/** The claimed changed-file list for an entry: the entry's own
+ * `files` wins when present; otherwise the run input's
+ * `claimedFiles` record (keyed by issue — the source for an
+ * item not yet in the queue, whose list comes from its brief).
+ * Returns undefined when neither names a list — a missing list
+ * is UNDETERMINABLE, never an empty change. Pure. */
+export function claimedFilesOf(
+  entry: LandQueueEntry,
+  claimedFiles?: Record<string, string[]>,
+): string[] | undefined {
+  if (Array.isArray(entry.files)) return [...entry.files];
+  if (claimedFiles !== undefined && Array.isArray(claimedFiles[entry.issue])) {
+    return [...claimedFiles[entry.issue]];
+  }
+  return undefined;
+}
+
+/** The disjointness verdict for two claimed file lists. Pure.
+ * A missing list on either side is UNDETERMINABLE — the
+ * overlap refuses and the build waits for the landing
+ * (refuse-then-wait, never overlap-then-hope). A present list
+ * is compared exactly (duplicates collapsed, shared files
+ * sorted and named): any shared file is OVERLAPPING, and the
+ * overlap refuses with the shared files named. An empty
+ * present list is a determined empty change — it shares
+ * nothing, so it is disjoint. */
+export function checkDisjoint(
+  currentFiles: string[] | undefined,
+  nextFiles: string[] | undefined,
+): { verdict: "disjoint" | "overlapping" | "undeterminable"; overlappingFiles: string[]; reason: string } {
+  if (currentFiles === undefined && nextFiles === undefined) {
+    return {
+      verdict: "undeterminable",
+      overlappingFiles: [],
+      reason: "undeterminable — neither item's claimed file list is present; refuse-then-wait (the build waits for the landing)",
+    };
+  }
+  if (currentFiles === undefined) {
+    return {
+      verdict: "undeterminable",
+      overlappingFiles: [],
+      reason: "undeterminable — the current item's claimed file list is missing; refuse-then-wait (the build waits for the landing)",
+    };
+  }
+  if (nextFiles === undefined) {
+    return {
+      verdict: "undeterminable",
+      overlappingFiles: [],
+      reason: "undeterminable — the next item's claimed file list is missing; refuse-then-wait (the build waits for the landing)",
+    };
+  }
+  const nextSet = new Set(nextFiles);
+  const overlapping = [...new Set(currentFiles.filter((f) => nextSet.has(f)))].sort();
+  if (overlapping.length > 0) {
+    return {
+      verdict: "overlapping",
+      overlappingFiles: overlapping,
+      reason: "overlapping files: " + overlapping.join(", ") + " — the overlap refuses (the build waits for the landing)",
+    };
+  }
+  return {
+    verdict: "disjoint",
+    overlappingFiles: [],
+    reason:
+      "disjoint — no shared files between the current item (" +
+      currentFiles.length +
+      " files) and the next item (" +
+      nextFiles.length +
+      " files)",
+  };
+}
+
+/** Compute the overlap assignment for one queue pass. Pure.
+ * For every entry in Quality/merge (in the passed order — the
+ * caller passes the ORDERED items), the next item is the first
+ * issue after it in the settled order that has NO entry in the
+ * queue yet (any status — an entry already in the queue is
+ * already assigned, stalled, or landed, never a fresh build).
+ * The disjointness check decides: disjoint assigns (build
+ * only, full form, copy fresh as of `now`); overlapping or
+ * undeterminable refuses with the reason named. A current item
+ * not in the settled order refuses too — the trigger cannot
+ * name a next item it was never told the order of. An entry
+ * outside Quality/merge is never considered: an interrupted
+ * Quality/merge item (its entry leaves the phase — to
+ * blocked, or the run is cancelled) yields no assignment on
+ * the next pass, which is the interrupt interaction stated in
+ * the contract (both jobs pause at a trap boundary and
+ * re-queue on the lease; the build waits). The assignment
+ * never mutates the items and never changes their order or
+ * status — the landing stays serial, and this function cannot
+ * land anything. A next item already assigned to an earlier
+ * current entry in this same pass is skipped — two current
+ * entries never build the same next item; the later entry takes
+ * the following unstarted item, or gets no assignment when none
+ * remains (a refusal naming that every unstarted item after it
+ * was already assigned in this pass). Only a successful
+ * (disjoint) assignment claims the next item — a refused next
+ * stays claimable by a later current entry. */
+export function computeOverlapAssignment(args: {
+  items: LandQueueEntry[];
+  settledOrder: string[];
+  claimedFiles?: Record<string, string[]>;
+  now: string;
+}): { assignable: OverlapAssignment[]; refused: OverlapRefusal[] } {
+  const assignable: OverlapAssignment[] = [];
+  const refused: OverlapRefusal[] = [];
+  const byIssue = new Map(args.items.map((e) => [e.issue, e]));
+  const assignedNext = new Set<string>();
+  for (const entry of args.items) {
+    if (!isInQualityMerge(entry.status)) continue;
+    const idx = args.settledOrder.indexOf(entry.issue);
+    if (idx === -1) {
+      refused.push({
+        currentIssue: entry.issue,
+        nextIssue: null,
+        reason: "the current item is not in the settled order — the trigger cannot name a next item it was never told the order of",
+      });
+      continue;
+    }
+    const after = args.settledOrder.slice(idx + 1);
+    const nextIssue = after.find((issue) => !byIssue.has(issue) && !assignedNext.has(issue));
+    if (nextIssue === undefined) {
+      const taken = after.some((issue) => !byIssue.has(issue) && assignedNext.has(issue));
+      refused.push({
+        currentIssue: entry.issue,
+        nextIssue: null,
+        reason: taken
+          ? "every unstarted item after " + entry.issue + " was already assigned to an earlier current entry in this pass"
+          : "no next unstarted item in the settled order after " + entry.issue + " — the queue is drained past it",
+      });
+      continue;
+    }
+    const currentFiles = claimedFilesOf(entry, args.claimedFiles);
+    const nextFiles =
+      args.claimedFiles !== undefined && Array.isArray(args.claimedFiles[nextIssue])
+        ? [...args.claimedFiles[nextIssue]]
+        : undefined;
+    const verdict = checkDisjoint(currentFiles, nextFiles);
+    if (verdict.verdict === "disjoint") {
+      assignedNext.add(nextIssue);
+      assignable.push({
+        currentIssue: entry.issue,
+        nextIssue,
+        assignableFor: "build",
+        tier1DuringOverlap: true,
+        copyFreshAsOf: args.now,
+        basis: OVERLAP_FULL_FORM_BASIS,
+      });
+    } else {
+      refused.push({ currentIssue: entry.issue, nextIssue, reason: verdict.reason });
+    }
+  }
+  return { assignable, refused };
 }
 
 /** One rotation record, the one-time rotation's shape (live file,
@@ -1168,6 +1501,10 @@ export function buildLandQueueReport(args: {
   items: number;
   updated: boolean;
   transitions: string[];
+  /** The overlap result this run computed (r3 speed batch item
+   * 1). Absent only on a refused report — the run failed
+   * before ordering, so nothing was computed. */
+  overlap?: OverlapResult;
   extraNotes?: string[];
 }): LandQueueReport {
   const notes: string[] = [...(args.extraNotes ?? [])];
@@ -1191,6 +1528,7 @@ export function buildLandQueueReport(args: {
     items: args.items,
     updated: args.updated,
     transitions: args.transitions,
+    overlap: args.overlap,
     notes,
     knownLimit: LAND_QUEUE_KNOWN_LIMIT,
   };
@@ -1588,6 +1926,51 @@ export default function landQueue(input: LandQueueInput): LandQueueReport {
   }
   const { ordered, ready, blocked, paused, pendingQa, landed, transitions } = orderQueueEntries(items, now);
 
+  // Overlap (r3 speed batch item 1): the trigger lives here.
+  // When a settled order is supplied, compute the assignment
+  // from the ORDERED items — the next unstarted item after each
+  // entry in Quality/merge, disjointness-checked. The
+  // assignment is advisory (the report names it; the launcher
+  // acts on it) and writes nothing to the queue file — the
+  // next item is not an entry yet. When no settled order is
+  // supplied, the trigger has nothing to read: nothing is
+  // computed and nothing is guessed.
+  let overlap: OverlapResult;
+  const overlapNotes: string[] = [];
+  if (run.settledOrder !== undefined) {
+    const computed = computeOverlapAssignment({
+      items: ordered,
+      settledOrder: run.settledOrder,
+      claimedFiles: run.claimedFiles,
+      now,
+    });
+    overlap = { settledOrderSupplied: true, assignable: computed.assignable, refused: computed.refused };
+    for (const a of computed.assignable) {
+      overlapNotes.push(
+        "overlap: " +
+          a.nextIssue +
+          " assignable for build while " +
+          a.currentIssue +
+          " is in Quality/merge (disjoint; tier-1 runs during the overlap — full form; copy fresh as of " +
+          a.copyFreshAsOf +
+          ")",
+      );
+    }
+    for (const r of computed.refused) {
+      overlapNotes.push(
+        "overlap refused: " +
+          r.currentIssue +
+          " -> " +
+          (r.nextIssue ?? "(no next item)") +
+          ": " +
+          r.reason,
+      );
+    }
+  } else {
+    overlap = { settledOrderSupplied: false, assignable: [], refused: [] };
+    overlapNotes.push("overlap: no settled order supplied — the trigger has nothing to read (no assignment computed, nothing guessed)");
+  }
+
   if (dryRun) {
     return buildLandQueueReport({
       queueId: run.queueId,
@@ -1606,11 +1989,13 @@ export default function landQueue(input: LandQueueInput): LandQueueReport {
       items: ordered.length,
       updated: false,
       transitions,
+      overlap,
       extraNotes: [
         "dry-run: " + ready.length + " ready, " + blocked.length + " blocked, " + paused.length + " paused, " + pendingQa.length + " pending_qa, " + landed.length + " landed — nothing written",
         ...(applied.length > 0 ? ["dry-run: updates planned, not applied: " + applied.join("; ")] : []),
         ...(added.length > 0 ? ["dry-run: additions planned, not applied: " + added.join("; ")] : []),
         ...rotationNotes,
+        ...overlapNotes,
       ],
     });
   }
@@ -1651,6 +2036,7 @@ export default function landQueue(input: LandQueueInput): LandQueueReport {
     items: ordered.length,
     updated: true,
     transitions,
-    extraNotes: [...(applied.length > 0 ? ["updates applied: " + applied.join("; ")] : []), ...(added.length > 0 ? ["additions applied: " + added.join("; ")] : []), ...rotationNotes],
+    overlap,
+    extraNotes: [...(applied.length > 0 ? ["updates applied: " + applied.join("; ")] : []), ...(added.length > 0 ? ["additions applied: " + added.join("; ")] : []), ...rotationNotes, ...overlapNotes],
   });
 }

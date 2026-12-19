@@ -44,6 +44,7 @@ import {
   judgeFixLoop,
   resolveTextBlob,
 } from "../library/judge-fix-loop";
+import { rubricShapeDefect } from "../library/rubric-shape";
 import { combinedScore, rankByConsequence, rankReads } from "../library/consequence-rank";
 import { PRIOR_WORK, type PriorWorkEntry } from "./briefing-prior-work";
 
@@ -584,12 +585,23 @@ export default function dailyAiBriefing(input: BriefingInput): BriefingResult {
   // a real (LLM) judge; the text rubric reaches the draft/read steps
   // instead (criterion 9). See the briefing-review record in
   // ~/workspace/rubric-validation/VALIDATION.md.
+  // The inline rubric goes through the shared shape check first
+  // (criteria array + numeric threshold), like every inline rubric
+  // — a malformed literal fails loudly here instead of reaching
+  // the judges as a rubric that is not there.
+  const step7Rubric: Rubric = {
+    criteria: ["concrete numbers", "how it works", "other work", "limitations", "insights"],
+    threshold: 0.8,
+  };
+  const step7Defect = rubricShapeDefect(step7Rubric);
+  if (step7Defect) {
+    throw new Error(
+      `daily-ai-briefing: step-7 inline rubric ${step7Defect} — must be an object with a criteria array and a numeric threshold`,
+    );
+  }
   const polished = judgeFixLoop<WorkItem, Rubric>(
     { text: rendered.markdown, goal: `AI research briefing test edition ${EDITION_DATE}` },
-    {
-      criteria: ["concrete numbers", "how it works", "other work", "limitations", "insights"],
-      threshold: 0.8,
-    },
+    step7Rubric,
     3,
   );
   print(

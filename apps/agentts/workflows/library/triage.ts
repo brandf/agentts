@@ -4,29 +4,60 @@
 // dependency graph and the code-area map live only in GOAL.md prose —
 // Linear carries no relations on any r2 item, and no issue records
 // its likely files. Triage is the PM's judgment per cycle. This
-// workflow encodes it: pull the open list from Linear, record
-// priority / dependencies / code area / what-it-blocks per item,
+// workflow encodes it: read the open list from BACKLOG.md, record
+// priority / dependencies / code area / what-it-blocks per filing,
 // rank ready → gated-but-speculable → blocked → parked, and emit
-// the ranked queue JSON + a drift note vs the GOAL.md order. It
+// the ranked queue JSON + a drift note vs the BACKLOG.md order. It
 // proposes order changes; it never makes them. The PM closes issues
 // and decides order changes.
 //
-// What the manual triage does (the spec, from the PM lead's design):
+// BACKLOG.md is the open-list source (review-push first batch,
+// item 2 — filing "triage reads its open list from frozen Linear
+// and a Nov 20 GOAL.md order", BACKLOG.md line 4576). Linear is
+// frozen (free-plan limit hit Nov 20) and GOAL.md's r2 priority
+// order predates the loops landing, batch 41, the message queue,
+// two-phase tier-1, and the incident-response milestone — so a
+// week of filings exists only in BACKLOG.md and was invisible to
+// triage. There is NO Linear call on the triage path anymore:
+// the fetch step is gone, and the rank script reads BACKLOG.md
+// from disk. GOAL.md's r2 order is dropped as an input — the
+// settled order is BACKLOG.md's own file order (filings are
+// appended in filing order; the re-triage record is the ordering
+// authority). GOAL.md is still read by ONE step only: step 3b
+// (checkUntriaged) uses its parallel-work map as the code-area
+// vocabulary for triaging new filings — the map, not the order.
+// The daily feed still reads GOAL.md's order (daily-feed.ts /
+// scripts/daily-feed-publish.ts) and dependency-mapping only
+// presence-guards GOAL.md — so after this change the three
+// workflows do NOT read one order; re-pointing the daily feed is
+// a separate decision, not this item (see the build report's
+// hard-question 3 answer).
 //
-// 1. Pull the open list from Linear (project P-BRA-2, limit 200).
-// 2. For each open item, record: Linear priority, dependencies
-//    (from GOAL.md order + issue description links), code area /
-//    likely files (from the GOAL.md parallel-work map, extended as
-//    new areas appear), what it blocks, decision-gated or not.
-// 3. Rank: ready items first (not gated, dependencies landed);
-//    then gated-but-speculable (BRA-157's territory — triage flags
-//    them, it does not speculate); then blocked; then parked /
-//    out-of-r2. Within a bucket the GOAL.md order is preserved —
-//    the queue reproduces the GOAL.md order for the ranked items
-//    and never invents new order (see design decision 5).
-// 4. Output: a ranked queue JSON + a drift note vs the GOAL.md
-//    order (priority, dependency, or code-area moves since the
-//    order was written). The drift note is the PM's decision input.
+// What the manual triage does (the spec, from the PM lead's design,
+// re-pointed at BACKLOG.md):
+//
+// 1. Read the open list from BACKLOG.md (headings + status):
+//    every "## Unfiled:" filing, open unless its body carries an
+//    explicit closure marker (see backlogFilingStatus — the rule
+//    is fail-open: a landed-but-unmarked filing stays open and
+//    gets triaged, visibly, rather than silently disappearing).
+// 2. For each open filing, record: priority (its Priority bullet
+//    / heading parenthetical), dependencies (its Parent /
+//    Depends-on bullets + dependency sentences, open when
+//    another open filing carries the id as its subject — heading
+//    or Parent bullet — not on a passing mention), code area
+//    (its own Code area bullet, else "unknown" — never invented),
+//    what it blocks, decision-gated or not.
+// 3. Rank: ready items first (not gated, dependencies closed or
+//    unresolvable); then gated-but-speculable (BRA-157's territory
+//    — triage flags them, it does not speculate); then blocked;
+//    then parked / out-of-r2. Within a bucket the BACKLOG.md file
+//    order is preserved — the queue reproduces the settled order
+//    for the ranked items and never invents new order (see design
+//    decision 5).
+// 4. Output: a ranked queue JSON + a drift note vs the BACKLOG.md
+//    order (unknown code areas, status-uncertain filings). The
+//    drift note is the PM's decision input.
 // 5. Write the queue + drift note to the r2 goal's hidden files
 //    (a dated pair plus a stable ranked-queue.json so any reader
 //    finds the latest without listing). Triage also owns dedup /
@@ -39,26 +70,22 @@
 //    owner present (never assume launcher == owner — the Director
 //    launches with owner set to the PM lead and never owns).
 //    Any failure refuses the run, writing nothing.
-// 1. Fetch the open list: run the Linear CLI in-shell, its full
-//    JSON output redirected to a file in workDir — the list is
-//    ~100KB for the real project, far over the ~60KB exec-trap
-//    stdout cap (Quality probe: 59,561 B passes, 64,111 B crashes), so
-//    it never crosses a trap boundary. Only a one-line FETCHED
-//    summary returns. A CLI failure or unparsable output refuses
-//    the run, writing nothing.
+// 1. (No fetch step: there is no Linear call on the path. The
+//    rank script reads BACKLOG.md from disk in step 3.)
 // 2. Cancel check (when runId is present): read the run's status
 //    from the queue.json in stateDir in-shell and refuse, writing
 //    nothing, when it is cancelled — check-then-act before the
 //    write step. The driver also checks before each drive step;
 //    this is the workflow's own gate for the mutation. When runId
 //    is absent the check is skipped (cancelChecked false).
-// 3. Rank + write: a bun script (scripts/triage-rank.ts) reads the
-//    fetched issues JSON + GOAL.md from disk, ranks them with the
-//    pure helpers in this file, renders the drift note, and writes
-//    the outputs atomically (write to a temp file, then rename —
+// 3. Rank + write: a bun script (scripts/triage-rank.ts) reads
+//    BACKLOG.md from disk, ranks it with the pure helpers in this
+//    file, renders the drift note, and writes the outputs
+//    atomically (write to a temp file, then rename —
 //    a failure never leaves a partial output). Only a one-line
-//    JSON summary returns. In dry-run mode the script computes
-//    but writes nothing.
+//    JSON summary returns. A missing BACKLOG.md, or one with no
+//    open filings, refuses the run, writing nothing. In dry-run
+//    mode the script computes but writes nothing.
 // 3b. checkUntriaged (the PM triage step): a bun script
 //    (scripts/triage-untriaged.ts) reads BACKLOG.md + GOAL.md from
 //    disk, triages every filing that arrived since the last pass
@@ -78,59 +105,102 @@
 //
 // Design decisions:
 //
-// 1. The ranking is deterministic from the Linear list + GOAL.md
-//    as read. It cannot see dependencies or code areas not
-//    recorded in either: an issue with no code area in the
-//    parallel-work map is recorded as "unknown" and flagged in
-//    the drift note — never invented.
-// 2. Dependencies come from issue descriptions (deterministic
-//    sentence-level rules: "depends on" / "blocked by" / "needs" /
-//    "requires" / "gated on" + a BRA id → a dependency; "unblocks"
-//    / "gates" / "blocks" + a BRA id → this item blocks that one)
-//    plus the GOAL.md order (an item's position is its priority
-//    anchor, not a dependency). A dependency is open when the
-//    depended-on issue is still in the open list.
-// 3. Decision-gated is detected from the description
+// 1. The ranking is deterministic from BACKLOG.md as read. It
+//    cannot see dependencies or code areas not recorded in the
+//    filings: a filing with no Code area bullet is recorded as
+//    "unknown" and flagged in the drift note — never invented.
+// 2. Dependencies come from the filing's Parent / Depends-on /
+//    Dependency bullets plus dependency sentences in its body
+//    ("depends on" / "blocked by" / "needs" / "requires" /
+//    "gated on" + a BRA id → a dependency; "unblocks" / "gates" /
+//    "blocks" + a BRA id → this filing blocks that one). A
+//    dependency is open when another OPEN filing carries the id
+//    as its subject (its heading, or its Parent / Depends-on /
+//    Dependency bullet) — a passing mention in prose does not
+//    block. A dependency naming no filing at all is recorded,
+//    not resolved — the queue carries it, the PM judges it.
+// 3. Decision-gated is detected from the body
 //    ("decision-gated", "awaiting Brandon", "Brandon's call /
-//    decision"). A gated item that is otherwise ready goes to
+//    decision"). A gated filing that is otherwise ready goes to
 //    gated-but-speculable; triage flags it and does not speculate.
 // 4. Bucket precedence: won't-fix → parked; out-of-r2 or
-//    parallel-track → parked; open dependency → blocked;
-//    decision-gated → gated-but-speculable; otherwise ready.
-//    A blocked item stays blocked even when it is also
+//    parallel-track (body markers) → parked; open dependency →
+//    blocked; decision-gated → gated-but-speculable; otherwise
+//    ready. A blocked filing stays blocked even when it is also
 //    decision-gated — a concrete unlanded dependency is the
 //    binding constraint.
-// 5. Sort is (bucket, GOAL.md position, Linear priority, id).
-//    The GOAL.md order is therefore reproduced WITHIN each bucket,
-//    and the drift note flags where bucketing moved an item
-//    relative to GOAL.md (an Urgent item sitting below Medium
-//    items). The queue never invents an order the GOAL.md does
-//    not support: items with no GOAL.md position sort after the
-//    positioned ones, by priority then id.
-// 6. GOAL.md parsing is textual (the r2 priority order section
-//    + the parallel-work map). A GOAL.md rewrite that moves those
-//    sections breaks the parse loudly — the run refuses, it never
-//    silently misranks. The parser expands BRA ranges
-//    (BRA-148–153) and slash lists (BRA-134/135/136).
-// 7. Trap-stdout budget: the same ~60KB cap as merge. The fetch
-//    trap returns one FETCHED line; the rank trap returns one
-//    JSON summary line (counts + top 5 ids, never the queue);
-//    the cancel trap returns one STATUS line. No trap returns a
-//    listing, a manifest, or a full queue. (The rank summary does
-//    carry the drift list + duplicates — a few KB for the real
-//    tree — because the report is the auditable record; the queue
-//    itself, with all items, never crosses a trap boundary.)
+// 5. Sort is (bucket, BACKLOG.md file position, priority, key).
+//    The BACKLOG.md order is therefore reproduced WITHIN each
+//    bucket, and priority never reorders — file position is the
+//    settled order (filings are appended in filing order; the
+//    re-triage record is the ordering authority). Priority is
+//    carried on each item for the PM, and only breaks ties that
+//    file position cannot (none — positions are unique).
+//    Priority-vs-position drift is NOT emitted on this path:
+//    on BACKLOG.md scale it is noise, not signal — measured on
+//    the real file (Nov 29, 2026: 457 of 478 open filings would
+//    flag, because filing order is chronological, not
+//    priority-sorted). The PM re-orders through the re-triage
+//    record, not through drift flags.
+// 6. Status is fail-open by design (see backlogFilingStatus):
+//    a filing is closed only on an explicit closure marker; a
+//    landed-but-unmarked filing stays open and is triaged,
+//    visibly. Filings whose bodies mention CLOSED / LANDED /
+//    MERGED without matching a closure marker are flagged
+//    "uncertain-status" in the drift note — the PM verifies them.
+//    The closure vocabulary is the documented list, not a guess:
+//    the M29 filing (BACKLOG.md line 3521) records that the file
+//    has no uniform status field, so this rule is the uniform
+//    field until the M29 work lands.
+// 7. Trap-stdout budget: the same ~60KB cap as merge. The rank
+//    trap returns one JSON summary line (counts + top 5 ids +
+//    the first 50 drift entries + the truncated total, never the
+//    queue). The full drift list lives in the drift-note file on
+//    disk. The cap is load-bearing, not theoretical: measured on
+//    the real BACKLOG.md (Nov 29, 2026) the full drift list is
+//    266 entries / ~52KB — already close to the cap, and it grows
+//    with the file — while the truncated summary is ~10KB. The
+//    cancel trap returns one STATUS line. No trap returns a
+//    listing, a manifest, or a full queue.
+//
+// Legacy (kept, not called by the workflow): parseLinearIssues,
+// linearListScript, parseFetchSummary, rankIssues, parseGoalOrder
+// and the Linear fetch machinery below. The workflow's live path
+// no longer calls any of them — they are pinned by §C tests and
+// parseGoalOrder is still read by the daily feed
+// (daily-feed.ts, scripts/daily-feed-publish.ts). Removing them
+// is a test-rewrite + cross-workflow change, not this item; the
+// build report records the deferral. The Linear CLI binary path
+// (TRIAGE_LINEAR_BIN) and the input's linearProject / linearBin /
+// limit fields are retained for input-contract stability (dispatch
+// constructs triage inputs with them) and are validated but never
+// invoked — grep the workflow function: no Linear call remains.
 //
 // Known v0 limits, carried verbatim in every report:
 //
-// - The ranking sees only what Linear + GOAL.md record: dependencies
-//   and code areas not written in either are unknown, never inferred.
-// - GOAL.md parsing is textual; a GOAL.md rewrite that moves the r2
-//   priority order section or the parallel-work map breaks the parse
-//   loudly (the run refuses) instead of misranking silently.
+// - The ranking sees only what BACKLOG.md records: dependencies
+//   and code areas not written in the filings are unknown, never
+//   inferred. Status is fail-open: a filing is closed only on an
+//   explicit closure marker (see backlogFilingStatus), so a
+//   landed-but-unmarked filing is triaged as open until the PM
+//   marks it — and a filing whose body mentions CLOSED / LANDED /
+//   MERGED without matching a marker is flagged uncertain-status
+//   in the drift note.
+// - The settled order is BACKLOG.md's file order. GOAL.md's r2
+//   order is no longer read by the rank path; the daily feed
+//   still reads it, so the workflows do not share one order (see
+//   the header). Step 3b still reads GOAL.md's parallel-work map
+//   as its code-area vocabulary; a GOAL.md rewrite that moves
+//   that map breaks step 3b loudly (the run refuses) instead of
+//   misranking silently.
+// - The rank summary carries at most the first 50 drift entries
+//   (TRIAGE_BACKLOG_DRIFT_MAX) plus the truncated total — the full
+//   list is in the drift-note file on disk, and the report notes
+//   the truncation. A triage that read only the report's drift
+//   list would see a prefix; the file is the complete record.
 // - Cancellation is check-then-act before the write step only; the
 //   driver also checks before each drive step. A cancel landing
-//   mid-slice still finishes that slice's fetch (read-only).
+//   mid-slice still finishes that slice's read (read-only).
 // - A false pass — a test that passes for the wrong reason — is NOT
 //   diagnosed by this workflow (same limit as BRA-126/verify-fix).
 
@@ -219,7 +289,7 @@ export interface RankedQueue {
 
 /** One drift entry: a flag for the PM, never an order change. */
 export interface DriftEntry {
-  kind: "unslotted" | "priority-vs-position" | "stale-state" | "unknown-code-area";
+  kind: "unslotted" | "priority-vs-position" | "stale-state" | "unknown-code-area" | "uncertain-status";
   issueId: string;
   detail: string;
 }
@@ -232,9 +302,11 @@ export interface WontFixEntry {
 
 /** Per-project config (mechanics §3 — the same shape for every
  * lead workflow). The workflow never reads agentts.project.json
- * itself; the launcher inlines it here. */
+ * itself; the launcher inlines it here. linearProject is retained
+ * for input-contract stability (dispatch constructs triage inputs
+ * with it); the workflow makes no Linear call and never reads it. */
 export interface TriageProjectConfig {
-  /** Linear project id/key (e.g. "P-BRA-2"). */
+  /** Linear project id/key (e.g. "P-BRA-2"). Retained, unread. */
   linearProject: string;
   /** Absolute path of the project's repo (the live tree). */
   repo: string;
@@ -262,9 +334,13 @@ export interface TriageRunInput {
   stableQueuePath: string;
   /** Absolute scratch dir (work files). Created by the workflow. */
   workDir: string;
-  /** Linear list limit (default 200). */
+  /** Linear list limit (default 200). Retained for input-contract
+   * stability (dispatch constructs triage inputs with it); the
+   * workflow makes no Linear call and never reads it. */
   limit?: number;
-  /** Linear CLI (default /opt/hatch/bin/linear — the test passes a stub). */
+  /** Linear CLI (default /opt/hatch/bin/linear). Retained for
+   * input-contract stability; the workflow makes no Linear call
+   * and never reads it. */
   linearBin?: string;
   /** bun binary (default /opt/hatch-image/bin/bun). */
   bunPath?: string;
@@ -304,14 +380,19 @@ export interface TriageReport {
   cancelChecked: boolean;
   /** The run was cancelled when checked. */
   cancelled: boolean;
-  /** Open issues in the fetched list. */
+  /** Open filings in the BACKLOG.md open list. */
   open: number;
   counts: RankedQueue["counts"];
   queuePath: string;
   driftNotePath: string;
   stableQueuePath: string;
   drift: DriftEntry[];
-  /** Issue ids seen more than once in the Linear list (deduped). */
+  /** Drift entries past the summary cap (TRIAGE_BACKLOG_DRIFT_MAX)
+   * that this report does not carry — the full list is in the
+   * drift-note file, and the notes name the truncation. 0 when the
+   * report carries the whole list. */
+  driftTruncated: number;
+  /** Filing keys seen more than once in the BACKLOG.md open list (deduped). */
   duplicates: string[];
   wontFix: WontFixEntry[];
   /** The known v0 limits, carried verbatim in every report. */
@@ -343,16 +424,21 @@ export interface TriageReport {
 }
 
 /** The rank script's one-line JSON summary (returned by the rank trap).
- * The drift list and duplicates ride in the summary: for the real
- * tree they are a few KB (tens of entries), far under the ~60KB trap
- * cap — and the report is the auditable record, so it carries the
- * decisions, not just their count. */
+ * The drift list in it is capped at the first
+ * TRIAGE_BACKLOG_DRIFT_MAX entries plus the truncated total — the
+ * full list is in the drift-note file on disk, and the report notes
+ * the truncation. The queue itself, with all items, never crosses
+ * a trap boundary. */
 export interface RankSummary {
   ok: boolean;
   open: number;
   counts: RankedQueue["counts"];
   driftCount: number;
   drift: DriftEntry[];
+  /** Drift entries past the cap that the summary does not carry
+   * (TRIAGE_BACKLOG_DRIFT_MAX) — the full list is in the
+   * drift-note file on disk. 0 when nothing was truncated. */
+  driftTruncated: number;
   duplicates: string[];
   queuePath: string;
   driftNotePath: string;
@@ -362,7 +448,7 @@ export interface RankSummary {
 }
 
 export const TRIAGE_KNOWN_LIMIT =
-  "v0 limit: the ranking sees only what Linear + GOAL.md record - dependencies and code areas not written in either are unknown, never inferred; GOAL.md parsing is textual - a GOAL.md rewrite that moves the r2 priority order section or the parallel-work map breaks the parse loudly (the run refuses) instead of misranking silently; cancellation is check-then-act before the write step only - the driver also checks before each drive step, and a cancel landing mid-slice still finishes that slice's fetch (read-only); a false pass - a test that passes for the wrong reason - is NOT diagnosed by this workflow (same limit as BRA-126/verify-fix).";
+  "v0 limit: the ranking sees only what BACKLOG.md records - dependencies and code areas not written in the filings are unknown, never inferred; status is fail-open - a filing is closed only on an explicit closure marker (see backlogFilingStatus), so a landed-but-unmarked filing is triaged as open until the PM marks it, and a filing whose body mentions CLOSED / LANDED / MERGED without matching a marker is flagged uncertain-status in the drift note; the settled order is BACKLOG.md's file order - GOAL.md's r2 order is no longer read by the rank path, the daily feed still reads it, so the workflows do not share one order, and step 3b still reads GOAL.md's parallel-work map as its code-area vocabulary; the rank summary carries at most the first 50 drift entries plus the truncated total - the full list is in the drift-note file on disk, and the report notes the truncation; cancellation is check-then-act before the write step only - the driver also checks before each drive step, and a cancel landing mid-slice still finishes that slice's read (read-only); a false pass - a test that passes for the wrong reason - is NOT diagnosed by this workflow (same limit as BRA-126/verify-fix).";
 
 /** Single-quote a string for /bin/sh. Pure. */
 export function shellQuote(s: string): string {
@@ -411,9 +497,12 @@ export function expandIssueRefs(text: string): string[] {
 }
 
 /** Parse the `linear call-tool --name list_issues` output: the MCP
- * envelope whose content[0].text is the inner issues JSON. Pure —
- * unit-tested directly. Throws loudly on any malformation: a triage
- * run from a misparsed list would rank the wrong backlog. */
+ * envelope whose content[0].text is the inner issues JSON. LEGACY —
+ * the workflow no longer fetches from Linear (the open list is
+ * BACKLOG.md); kept because §C pins it and the daily feed still
+ * reads Linear-adjacent shapes. Pure — unit-tested directly.
+ * Throws loudly on any malformation: a triage run from a
+ * misparsed list would rank the wrong backlog. */
 export function parseLinearIssues(text: string): LinearIssue[] {
   let envelope: unknown;
   try {
@@ -833,6 +922,7 @@ export function rankIssues(args: {
     "priority-vs-position": 1,
     "stale-state": 2,
     "unknown-code-area": 3,
+    "uncertain-status": 4,
   };
   drift.sort((a, b) => {
     const byKind = kindOrder[a.kind] - kindOrder[b.kind];
@@ -843,13 +933,18 @@ export function rankIssues(args: {
 }
 
 /** Render the drift note markdown from the drift entries. Pure —
- * unit-tested directly. The note proposes; it never changes order. */
+ * unit-tested directly. The note proposes; it never changes order.
+ * orderLabel names the order the note is drift against ("the
+ * GOAL.md order" for the legacy Linear path, "the BACKLOG.md
+ * order" for the backlog path). */
 export function renderDriftNote(args: {
   triageId: string;
   generatedAt: string;
   drift: DriftEntry[];
   counts: RankedQueue["counts"];
+  orderLabel?: string;
 }): string {
+  const orderLabel = args.orderLabel ?? "the GOAL.md order";
   const lines: string[] = [];
   lines.push("# Triage drift note — " + args.triageId);
   lines.push("");
@@ -858,7 +953,7 @@ export function renderDriftNote(args: {
   lines.push("Triage proposes order changes; it never makes them. The PM decides.");
   lines.push("");
   if (args.drift.length === 0) {
-    lines.push("No drift vs the GOAL.md order.");
+    lines.push("No drift vs " + orderLabel + ".");
     lines.push("");
     return lines.join("\n");
   }
@@ -866,7 +961,8 @@ export function renderDriftNote(args: {
     ["unslotted", "## Unslotted (open, but not in the GOAL.md r2 order)"],
     ["priority-vs-position", "## Priority vs position (a higher-priority item sits below a lower-priority one)"],
     ["stale-state", "## Stale state (GOAL.md lists it in flight, Linear shows it closed)"],
-    ["unknown-code-area", "## Unknown code area (no entry in the GOAL.md parallel-work map)"],
+    ["unknown-code-area", "## Unknown code area (no code area recorded for the item)"],
+    ["uncertain-status", "## Uncertain status (the filing mentions CLOSED / LANDED / MERGED but matches no closure marker — verify whether it is still open)"],
   ];
   for (const [kind, heading] of sections) {
     const entries = args.drift.filter((d) => d.kind === kind);
@@ -919,6 +1015,7 @@ export function parseRankSummary(text: string): RankSummary {
     typeof counts.duplicates !== "number" ||
     typeof counts.wontFix !== "number" ||
     typeof o.driftCount !== "number" ||
+    (o.driftTruncated !== undefined && typeof o.driftTruncated !== "number") ||
     !Array.isArray(o.drift) ||
     !Array.isArray(o.duplicates) ||
     typeof o.queuePath !== "string" ||
@@ -937,7 +1034,7 @@ export function parseRankSummary(text: string): RankSummary {
     const d = raw as Record<string, unknown>;
     if (
       typeof d.kind !== "string" ||
-      !["unslotted", "priority-vs-position", "stale-state", "unknown-code-area"].includes(d.kind as string) ||
+      !["unslotted", "priority-vs-position", "stale-state", "unknown-code-area", "uncertain-status"].includes(d.kind as string) ||
       typeof d.issueId !== "string" ||
       typeof d.detail !== "string"
     ) {
@@ -945,7 +1042,7 @@ export function parseRankSummary(text: string): RankSummary {
     }
     drift.push({ kind: d.kind as DriftEntry["kind"], issueId: d.issueId as string, detail: d.detail as string });
   }
-  if (drift.length !== (o.driftCount as number)) {
+  if (drift.length !== (o.driftCount as number) && drift.length + (typeof o.driftTruncated === "number" ? (o.driftTruncated as number) : 0) !== (o.driftCount as number)) {
     throw new Error("triage: rank summary driftCount " + o.driftCount + " does not match drift length " + drift.length);
   }
   const duplicates: string[] = [];
@@ -969,6 +1066,7 @@ export function parseRankSummary(text: string): RankSummary {
     },
     driftCount: o.driftCount as number,
     drift,
+    driftTruncated: typeof o.driftTruncated === "number" ? (o.driftTruncated as number) : 0,
     duplicates,
     queuePath: o.queuePath as string,
     driftNotePath: o.driftNotePath as string,
@@ -1137,7 +1235,12 @@ export function buildBacklogFiling(heading: string, line: number, endLine: numbe
   const codeAreaMatch = body.match(/^-\s*\*\*Code area:\*\*\s*(.*)$/m);
   let codeArea: string | null = null;
   if (codeAreaMatch !== null) {
-    const value = codeAreaMatch[1].trim().split(" (")[0].trim();
+    // The value is the text up to any parenthetical; a trailing
+    // sentence period is punctuation, not part of the area
+    // ("Workflows/library." in the fixture parses to
+    // "Workflows/library" — the same area must not appear both
+    // with and without the period across filings).
+    const value = codeAreaMatch[1].trim().split(" (")[0].trim().replace(/\.$/, "");
     codeArea = value === "" ? null : value;
   }
   const headingRank = ((): string | null => {
@@ -1168,6 +1271,280 @@ export function parseBacklogFilings(backlogText: string): BacklogFiling[] {
   return splitBacklogSections(backlogText)
     .filter((s) => s.heading.startsWith("## Unfiled:"))
     .map((s) => buildBacklogFiling(s.heading, s.startLine, s.endLine, s.body));
+}
+
+// ---------------------------------------------------------------------------
+// The BACKLOG.md open list (the rank path — review-push first batch,
+// item 2). The open list is the filings themselves: headings +
+// status, no Linear call anywhere on the path. The settled order is
+// the file order. Status is fail-open by design, and the closure
+// vocabulary below is the documented list — the M29 filing
+// (BACKLOG.md line 3521) records that the file has no uniform
+// status field, so this rule IS the uniform field until the M29
+// work lands. Measured on the real file (Nov 29, 2026): 497
+// filings, 478 open / 19 closed under this rule; 14 open filings
+// mention CLOSED / LANDED / MERGED without matching a marker and
+// are flagged uncertain-status for the PM to verify.
+
+/** The closure markers: a filing is closed when its BODY matches
+ * any of these. A bullet that names the closure (`- **CLOSED**`,
+ * `- **LANDED**`, `- **MERGED**`, a `- **Closure**` bullet that
+ * says CLOSED, a `- **Status:**` line naming CLOSED / LANDED /
+ * FIXED, a `- **Resolved:**` line), or a "closed as Done in
+ * Linear" sentence. Everything else is open — including a filing
+ * whose body mentions CLOSED / LANDED / MERGED only in passing
+ * (e.g. "update GOAL.md with the LANDED entry", or a closure note
+ * about ANOTHER filing: "the cron-guard item is CLOSED as
+ * not-a-gap" does not close this filing).
+ *
+ * Two shapes are DELIBERATELY not markers, measured on the real
+ * file (Nov 29, 2026) — each one's only unique matches are
+ * references to another item's closure, so including it would
+ * false-close open filings:
+ * - No dated-verb pattern ("LANDED Nov ..."): the genuine dated
+ *   closures are already CLOSED bullets ("- **CLOSED Nov 23,
+ *   ~03:16 PST:** ..."); the free-text form's only additional
+ *   matches are prose citations — "rotation LANDED Nov 22",
+ *   "BRA-124 CLOSED Nov 19" — about other items.
+ * - No "CLOSED as accepted" pattern: it closes nothing the
+ *   CLOSED-bullet pattern doesn't already close (defect 3's own
+ *   closure line IS a "- **CLOSED as accepted" bullet), and the
+ *   lowercase "closed as accepted" in three filings refers to
+ *   defect 3, not to the filing itself.
+ * All patterns are case-sensitive on purpose: lowercase "landed
+ * Nov" (12 filings) and lowercase "closed as accepted" (3
+ * filings) are prose about other items, never a closure marker
+ * for the filing itself. Pure. */
+export const BACKLOG_CLOSED_PATTERNS: RegExp[] = [
+  /^- \*\*CLOSED\b/m,
+  /^- \*\*(LANDED|MERGED)\b/m,
+  /^- \*\*Closure\b.*\bCLOSED\b/m,
+  /^- \*\*Status:\*\*.*\b(CLOSED|LANDED|FIXED)\b/m,
+  /^- \*\*Resolved:\*\*/m,
+  /\bclosed as Done in Linear\b/,
+];
+
+/** The status of one filing: "closed" when its body matches a
+ * closure marker, "open" otherwise. Fail-open by design — see the
+ * section comment. Pure. */
+export function backlogFilingStatus(filing: BacklogFiling): "open" | "closed" {
+  for (const re of BACKLOG_CLOSED_PATTERNS) {
+    if (re.test(filing.body)) return "closed";
+  }
+  return "open";
+}
+
+/** Does this open filing's body mention a closure word without
+ * matching a closure marker — the status the rule could not
+ * determine, flagged uncertain-status in the drift note for the
+ * PM to verify. Pure. */
+export function backlogFilingStatusUncertain(filing: BacklogFiling): boolean {
+  return (
+    backlogFilingStatus(filing) === "open" && /\b(CLOSED|LANDED|MERGED)\b/.test(filing.body)
+  );
+}
+
+/** The queue key for one filing: "backlog:" + the full slug of its
+ * title. The slug is NOT truncated to 48 chars (filingSlug is):
+ * four real filings share the 48-char prefix
+ * "return-a-failed-report-instead-of-throwing-on-a" and would
+ * collapse to one key. Pure. */
+export function backlogFilingKey(title: string): string {
+  const slug = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return "backlog:" + slug;
+}
+
+/** Priority value for sorting (lower = higher priority). None
+ * sorts last. Pure. */
+export function backlogPriorityValue(rank: string | null): number {
+  if (rank === null) return 5;
+  const order = ["P0", "Urgent", "High", "Medium", "Low"];
+  const idx = order.indexOf(rank);
+  return idx < 0 ? 5 : idx;
+}
+
+/** The BRA ids a filing carries as its subject: its heading plus
+ * its Parent / Depends-on / Dependency bullets. A dependency is
+ * open when another OPEN filing carries the id as its subject —
+ * a passing mention in prose does not block. Pure. */
+export function backlogFilingSubjectIds(filing: BacklogFiling): string[] {
+  const ids: string[] = [];
+  for (const id of expandIssueRefs(filing.heading)) {
+    if (!ids.includes(id)) ids.push(id);
+  }
+  for (const m of filing.body.matchAll(/^-\s*\*\*(?:Parent|Depends on|Dependency):\*\*\s*(.*)$/gm)) {
+    for (const id of expandIssueRefs(m[1])) {
+      if (!ids.includes(id)) ids.push(id);
+    }
+  }
+  return ids;
+}
+
+/** Is this dependency id open — does another open filing carry it
+ * as its subject? Pure. */
+export function backlogDependencyOpen(id: string, openFilings: BacklogFiling[], self: BacklogFiling): boolean {
+  for (const f of openFilings) {
+    if (f === self) continue;
+    if (backlogFilingSubjectIds(f).includes(id)) return true;
+  }
+  return false;
+}
+
+/** The result of ranking the BACKLOG.md open list. Mirrors
+ * rankIssues' return, plus the closed count (filings the status
+ * rule excluded) so the report can state the open/closed split. */
+export interface BacklogRank {
+  items: RankedQueueItem[];
+  drift: DriftEntry[];
+  duplicates: string[];
+  open: number;
+  closed: number;
+}
+
+/** The most drift entries the rank summary carries
+ * (TRIAGE_BACKLOG_DRIFT_MAX). The full list is in the drift-note
+ * file; the summary carries the first N + the truncated total.
+ * Measured on the real BACKLOG.md (Nov 29, 2026): the full drift
+ * list is 266 entries / ~52KB — already close to the ~60KB trap
+ * cap, and it grows with the file — while the first 50 are
+ * ~10KB. */
+export const TRIAGE_BACKLOG_DRIFT_MAX = 50;
+
+/** Rank the BACKLOG.md open list. Pure — unit-tested directly.
+ * Open = every "## Unfiled:" filing whose body matches no closure
+ * marker. Bucket precedence: won't-fix → parked; out-of-r2 or
+ * parallel-track (body markers) → parked; open dependency →
+ * blocked; decision-gated → gated-but-speculable; otherwise
+ * ready. Sort is (bucket, BACKLOG.md file position, priority,
+ * key) — the settled order within each bucket. Drift:
+ * unknown-code-area (no Code area bullet) and uncertain-status
+ * (mentions CLOSED / LANDED / MERGED without matching a closure
+ * marker). Priority-vs-position drift is deliberately NOT emitted
+ * here: on BACKLOG.md scale it is noise (measured 457 of 478
+ * open filings — filing order is chronological, not
+ * priority-sorted); the PM re-orders through the re-triage
+ * record. A filing's code area comes from its own Code area
+ * bullet; files is always empty — BACKLOG filings carry no file
+ * list, and the queue never invents one. */
+export function rankBacklogIssues(args: {
+  filings: BacklogFiling[];
+  wontFix?: WontFixEntry[];
+}): BacklogRank {
+  const openFilings = args.filings.filter((f) => backlogFilingStatus(f) === "open");
+  const closed = args.filings.length - openFilings.length;
+  const open = openFilings.length;
+  const wontFixById = new Map<string, string>();
+  for (const w of args.wontFix ?? []) wontFixById.set(w.issueId, w.reason);
+  const duplicates: string[] = [];
+  const seen = new Set<string>();
+  const deduped: BacklogFiling[] = [];
+  for (const filing of openFilings) {
+    const key = backlogFilingKey(filing.title);
+    if (seen.has(key)) {
+      if (!duplicates.includes(key)) duplicates.push(key);
+      continue;
+    }
+    seen.add(key);
+    deduped.push(filing);
+  }
+  const positionOf = (filing: BacklogFiling): number => openFilings.indexOf(filing);
+  const items: RankedQueueItem[] = [];
+  for (const filing of deduped) {
+    const key = backlogFilingKey(filing.title);
+    const cls = classifyDependency(filing.body);
+    const codeArea = filing.codeArea ?? "unknown";
+    const wontFixReason = wontFixById.get(key);
+    const isOut = /out of r2/i.test(filing.body);
+    const isParallel = /parallel track/i.test(filing.body);
+    const openDeps = filing.dependencies.filter((d) => backlogDependencyOpen(d, openFilings, filing));
+    let bucket: RankedQueueItem["bucket"];
+    const notes: string[] = [];
+    if (wontFixReason !== undefined) {
+      bucket = "parked";
+      notes.push("won't-fix: " + wontFixReason);
+    } else if (isOut || isParallel) {
+      bucket = "parked";
+      notes.push(isOut ? "out of r2" : "parallel track — its own gate, not r2");
+    } else if (openDeps.length > 0) {
+      bucket = "blocked";
+      notes.push("blocked by open: " + openDeps.join(", "));
+    } else if (cls.decisionGated) {
+      bucket = "gated-but-speculable";
+      notes.push("decision-gated — flagged, not speculated");
+    } else {
+      bucket = "ready";
+    }
+    if (codeArea === "unknown") notes.push("unknown code area");
+    if (backlogFilingStatusUncertain(filing)) {
+      notes.push("status uncertain: body mentions CLOSED / LANDED / MERGED but matches no closure marker — verify");
+    }
+    items.push({
+      issueId: key,
+      title: filing.title,
+      priority: filing.rank ?? "None",
+      bucket,
+      dependencies: filing.dependencies,
+      codeArea,
+      files: [],
+      blocks: cls.blocks,
+      decisionGated: cls.decisionGated,
+      notes,
+    });
+  }
+  const bucketOrder: Record<RankedQueueItem["bucket"], number> = {
+    ready: 0,
+    "gated-but-speculable": 1,
+    blocked: 2,
+    parked: 3,
+  };
+  items.sort((a, b) => {
+    const byBucket = bucketOrder[a.bucket] - bucketOrder[b.bucket];
+    if (byBucket !== 0) return byBucket;
+    const fa = deduped.find((f) => backlogFilingKey(f.title) === a.issueId);
+    const fb = deduped.find((f) => backlogFilingKey(f.title) === b.issueId);
+    const pa = fa === undefined ? Number.POSITIVE_INFINITY : positionOf(fa);
+    const pb = fb === undefined ? Number.POSITIVE_INFINITY : positionOf(fb);
+    if (pa !== pb) return pa - pb;
+    const prioA = backlogPriorityValue(fa === undefined ? null : fa.rank);
+    const prioB = backlogPriorityValue(fb === undefined ? null : fb.rank);
+    if (prioA !== prioB) return prioA - prioB;
+    return a.issueId < b.issueId ? -1 : a.issueId > b.issueId ? 1 : 0;
+  });
+  const drift: DriftEntry[] = [];
+  for (const filing of deduped) {
+    const key = backlogFilingKey(filing.title);
+    if (filing.codeArea === null) {
+      drift.push({
+        kind: "unknown-code-area",
+        issueId: key,
+        detail: "no code area in the BACKLOG filing",
+      });
+    }
+    if (backlogFilingStatusUncertain(filing)) {
+      const m = filing.body.match(/\b(CLOSED|LANDED|MERGED)\b/);
+      drift.push({
+        kind: "uncertain-status",
+        issueId: key,
+        detail: "body mentions " + (m === null ? "a closure word" : m[1]) + " but matches no closure marker — verify whether it is still open",
+      });
+    }
+  }
+  const kindOrder: Record<DriftEntry["kind"], number> = {
+    unslotted: 0,
+    "priority-vs-position": 1,
+    "stale-state": 2,
+    "unknown-code-area": 3,
+    "uncertain-status": 4,
+  };
+  drift.sort((a, b) => {
+    const byKind = kindOrder[a.kind] - kindOrder[b.kind];
+    if (byKind !== 0) return byKind;
+    return a.issueId < b.issueId ? -1 : a.issueId > b.issueId ? 1 : 0;
+  });
+  return { items, drift, duplicates, open, closed };
 }
 
 /** The three fields a triaged filing carries: a dependency
@@ -1626,11 +2003,12 @@ export function parseUntriagedSummary(text: string): UntriagedSummary {
  * output redirected to a file (never through a trap return — the
  * real list is ~100KB, over the ~60KB trap cap), then print one
  * FETCHED line with the issue count + byte size, counted by
- * python3 from the file. Exit codes: 0 = fetched (FETCHED line on
- * stdout), 1 = the CLI failed (its stderr head on stdout),
+ * python3 from the file. LEGACY — the workflow no longer calls it
+ * (no Linear call on the triage path); kept because §C pins its
+ * shape. Exit codes: 0 = fetched (FETCHED line on stdout),
+ * 1 = the CLI failed (its stderr head on stdout),
  * 2 = the output is unparsable (PARSE-ERROR line on stdout).
- * Pure — the script's shape is unit-tested; the §D cases drive it
- * end to end. */
+ * Pure — the script's shape is unit-tested. */
 export function linearListScript(args: {
   linearBin: string;
   project: string;
@@ -1666,16 +2044,17 @@ export function linearListScript(args: {
 }
 
 /** The rank script invocation: run scripts/triage-rank.ts under bun.
- * The script reads the fetched issues JSON + GOAL.md from disk,
- * ranks with the pure helpers in this file, renders the drift note,
- * and writes the outputs atomically (temp file + rename). Only a
- * one-line JSON summary returns. Pure — the script's shape is
- * unit-tested; the §D cases drive it end to end. */
+ * The script reads BACKLOG.md from disk, ranks it with the pure
+ * helpers in this file, renders the drift note, and writes the
+ * outputs atomically (temp file + rename). Only a one-line JSON
+ * summary returns — the drift list in it is capped at the first
+ * TRIAGE_BACKLOG_DRIFT_MAX entries plus the truncated total; the
+ * full list is in the drift-note file. Pure — the script's shape
+ * is unit-tested; the §D cases drive it end to end. */
 export function triageRankScript(args: {
   bunPath: string;
   scriptPath: string;
-  issuesFile: string;
-  goalFile: string;
+  backlogFile: string;
   queuePath: string;
   driftNotePath: string;
   stableQueuePath: string;
@@ -1687,10 +2066,8 @@ export function triageRankScript(args: {
   const parts = [
     shellQuote(args.bunPath),
     shellQuote(args.scriptPath),
-    "--issues",
-    shellQuote(args.issuesFile),
-    "--goal",
-    shellQuote(args.goalFile),
+    "--backlog",
+    shellQuote(args.backlogFile),
     "--queue",
     shellQuote(args.queuePath),
     "--drift",
@@ -1793,6 +2170,9 @@ export function buildTriageReport(args: {
   driftNotePath: string;
   stableQueuePath: string;
   drift: DriftEntry[];
+  /** Drift entries past the summary cap that this report does not
+   * carry (0 when it carries the whole list). */
+  driftTruncated?: number;
   duplicates: string[];
   wontFix: WontFixEntry[];
   /** Refusal reasons — carried verbatim at the head of notes. */
@@ -1810,6 +2190,16 @@ export function buildTriageReport(args: {
   untriagedNote?: string;
 }): TriageReport {
   const notes: string[] = [...(args.extraNotes ?? [])];
+  const driftTruncated = args.driftTruncated ?? 0;
+  if (driftTruncated > 0) {
+    notes.push(
+      "drift truncated: the report carries the first " +
+        args.drift.length +
+        " of " +
+        (args.drift.length + driftTruncated) +
+        " drift entries — the full list is in the drift note",
+    );
+  }
   if (args.cancelled) {
     notes.push("run cancelled — triage refused, nothing was written");
   }
@@ -1849,6 +2239,7 @@ export function buildTriageReport(args: {
     driftNotePath: args.driftNotePath,
     stableQueuePath: args.stableQueuePath,
     drift: args.drift,
+    driftTruncated,
     duplicates: args.duplicates,
     wontFix: args.wontFix,
     knownLimit: TRIAGE_KNOWN_LIMIT,
@@ -1902,8 +2293,9 @@ export default function triageBacklog(input: TriageInput): TriageReport {
     });
   }
   const bun = input.run.bunPath ?? TRIAGE_BUN_PATH;
-  const linearBin = input.run.linearBin ?? TRIAGE_LINEAR_BIN;
-  const limit = input.run.limit ?? 200;
+  // No Linear call on this path: input.run.linearBin / input.run.limit
+  // are retained for input-contract stability and never read, and
+  // project.linearProject is validated below but never used to fetch.
   const dryRun = input.run.dryRun ?? false;
   const wontFix = input.run.wontFix ?? [];
 
@@ -1924,7 +2316,7 @@ export default function triageBacklog(input: TriageInput): TriageReport {
       launchedBy: input.launchedBy,
       // The cancel flag is read live: a refusal after the cancel
       // check ran (e.g. a rank failure) reports cancelChecked true.
-      // Early refusals (validation, fetch) run before the check and
+      // Early refusals (validation) run before the check and
       // report false.
       cancelChecked,
       cancelled: false,
@@ -1968,52 +2360,11 @@ export default function triageBacklog(input: TriageInput): TriageReport {
       return refused(["triage: run has no " + field + " string"]);
     }
   }
-  if (limit < 1 || limit > 1000) {
-    return refused(["triage: limit " + limit + " is out of range (1..1000)"]);
-  }
 
-  // 1. Fetch the open list: the Linear CLI runs in-shell, its full
-  // JSON output redirected to a file — it never crosses a trap
-  // boundary (design decision 7). A CLI failure or unparsable
-  // output refuses the run, writing nothing.
-  const issuesFile = input.run.workDir + "/issues.json";
-  const fetchErrFile = input.run.workDir + "/fetch.err";
-  const fetch = exec({
-    cmd: "/bin/sh",
-    args: [
-      "-c",
-      linearListScript({
-        linearBin,
-        project: input.project.linearProject,
-        limit,
-        outFile: issuesFile,
-        errFile: fetchErrFile,
-      }),
-    ],
-  });
-  if (fetch.exitCode === 1) {
-    return refused(["linear CLI failed: " + (fetch.stdout ?? "").trim().slice(0, 200)]);
-  }
-  if (fetch.exitCode === 2) {
-    return refused(["linear output unparsable: " + (fetch.stdout ?? "").trim().slice(0, 200)]);
-  }
-  if (fetch.exitCode !== 0) {
-    throw new Error(
-      "triage: fetch failed unexpectedly (rc " +
-        fetch.exitCode +
-        "): " +
-        ((fetch.stderr ?? "") + (fetch.stdout ?? "")).slice(0, 200),
-    );
-  }
-  let fetched: { count: number; bytes: number };
-  try {
-    fetched = parseFetchSummary(fetch.stdout);
-  } catch (e) {
-    throw new Error("triage: fetch summary is malformed: " + (e as Error).message);
-  }
-  if (fetched.count === 0) {
-    return refused(["linear list returned zero issues — refusing rather than ranking an empty backlog"]);
-  }
+  // 1. No fetch step: there is no Linear call on the triage path.
+  // The open list is BACKLOG.md in the goal dir, read from disk by
+  // the rank script in step 3 — it never crosses a trap boundary
+  // as a listing (only counts + the capped drift list return).
 
   // 2. Cancel check (when runId is present): read the run's status
   // from queue.json in-shell and refuse, writing nothing, when it
@@ -2066,11 +2417,12 @@ export default function triageBacklog(input: TriageInput): TriageReport {
     }
   }
 
-  // 3. Rank + write: the bun script reads the fetched issues JSON +
-  // GOAL.md from disk, ranks with the pure helpers, renders the
-  // drift note, and writes the outputs atomically. Only a one-line
-  // JSON summary returns. In dry-run mode it computes but writes
-  // nothing. Exit 2 = issues unparsable, 3 = GOAL.md problem —
+  // 3. Rank + write: the bun script reads BACKLOG.md from disk,
+  // ranks it with the pure helpers, renders the drift note, and
+  // writes the outputs atomically. Only a one-line JSON summary
+  // returns — counts + top 5 keys + the first 50 drift entries +
+  // the truncated total. In dry-run mode it computes but writes
+  // nothing. Exit 2 = BACKLOG.md missing or no open filings —
   // both refuse the run, writing nothing.
   const rank = exec({
     cmd: "/bin/sh",
@@ -2079,23 +2431,19 @@ export default function triageBacklog(input: TriageInput): TriageReport {
       triageRankScript({
         bunPath: bun,
         scriptPath: input.project.repo + "/apps/agentts/scripts/triage-rank.ts",
-        issuesFile,
-        goalFile: input.run.goalDir + "/GOAL.md",
+        backlogFile: input.run.goalDir + "/BACKLOG.md",
         queuePath: input.run.queuePath,
         driftNotePath: input.run.driftNotePath,
         stableQueuePath: input.run.stableQueuePath,
         triageId: input.run.triageId,
-        source: "linear:" + input.project.linearProject + " + " + input.run.goalDir + "/GOAL.md",
+        source: "backlog:" + input.run.goalDir + "/BACKLOG.md",
         wontFixJson: JSON.stringify(wontFix),
         dryRun,
       }),
     ],
   });
   if (rank.exitCode === 2) {
-    return refused(["rank: issues unparsable: " + rankErrorMessage(rank.stdout)]);
-  }
-  if (rank.exitCode === 3) {
-    return refused(["rank: GOAL.md problem: " + rankErrorMessage(rank.stdout)]);
+    return refused(["rank: BACKLOG.md problem: " + rankErrorMessage(rank.stdout)]);
   }
   if (rank.exitCode !== 0) {
     return refused(["rank failed: " + rankErrorMessage(rank.stdout) + " " + (rank.stderr ?? "").slice(0, 200)]);
@@ -2113,11 +2461,14 @@ export default function triageBacklog(input: TriageInput): TriageReport {
   // priorities re-ranked with ripple effects), writing the marker
   // on each triaged filing and a dated entry to the re-triage
   // record. A missing BACKLOG.md skips the step with a note — the
-  // triage verdict is unaffected (the Linear ranking does not
-  // depend on it). In dry-run mode the script computes but writes
-  // nothing. A step failure refuses the run — the step never
-  // claims a triage without the record. Runs after the step-2
-  // cancel check, so a cancelled run returns before it.
+  // triage verdict is unaffected (the BACKLOG rank does not depend
+  // on it). In practice the rank step already refused a missing
+  // BACKLOG.md before this step runs, so the skip is reachable
+  // only when the step is driven on its own. In dry-run mode the
+  // script computes but writes nothing. A step failure refuses the
+  // run — the step never claims a triage without the record. Runs
+  // after the step-2 cancel check, so a cancelled run returns
+  // before it.
   const backlogFile = input.run.goalDir + "/BACKLOG.md";
   let untriaged: {
     checked: boolean;
@@ -2186,9 +2537,10 @@ export default function triageBacklog(input: TriageInput): TriageReport {
 
   // 4. Report. The verdict is evidence, NOT acceptance: the PM
   // reviews the queue + drift note and decides order changes.
-  // The drift list and duplicates ride in the rank summary (a few
-  // KB for the real tree, far under the trap cap), so the report
-  // carries the decisions themselves, not just their count.
+  // The drift list in the rank summary is capped at the first 50
+  // entries — the full list is in the drift-note file, and the
+  // report notes the truncation — so the report carries the
+  // decisions' counts plus the first entries, not the whole list.
   return buildTriageReport({
     triageId: input.run.triageId,
     verdict: dryRun ? "dry-run" : "triaged",
@@ -2203,6 +2555,7 @@ export default function triageBacklog(input: TriageInput): TriageReport {
     driftNotePath: summary.driftNotePath,
     stableQueuePath: summary.stableQueuePath,
     drift: summary.drift,
+    driftTruncated: summary.driftTruncated,
     duplicates: summary.duplicates,
     wontFix,
     untriagedChecked: untriaged.checked,

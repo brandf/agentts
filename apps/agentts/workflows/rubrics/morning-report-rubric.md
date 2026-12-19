@@ -305,6 +305,11 @@ recalibrated from Brandon's blind verdicts, Nov 24, 2026 (trial wins
   retired as the gate's rubric leg; the replacement is the deterministic
   concision score (length + number density + coverage, mean, threshold
   0.8) computed from the calibration metrics the trial runner already
-  produces. The runner's calibration reference line is updated to the
+  produces. Canonical implementation: `workflows/library/concision.ts`
+  (`concisionScore`, threshold 0.8); the trial runner's copy is a port
+  of it, and the two agree exactly on all six Nov 20–22 editions
+  (trials 1.00 pass, crons 0.58 fail), pinned by
+  `tests/test-bra111-concision.ts` (run.sh section `bra111-concision`).
+  The runner's calibration reference line is updated to the
   new standard at deploy time. Applies to mornings after deployment,
   never retroactively.

@@ -666,6 +666,10 @@ export function buildFeed(args: {
     "priority-vs-position": 1,
     "stale-state": 2,
     "unknown-code-area": 3,
+    // uncertain-status is a filing-level drift triage emits (BACKLOG path);
+    // the feed never computes it, but the shared DriftEntry type includes
+    // it, so the order must cover it (triage.ts orders it 4 as well).
+    "uncertain-status": 4,
   };
   drift.sort((a, b) => {
     const byKind = kindOrder[a.kind] - kindOrder[b.kind];
@@ -718,7 +722,7 @@ export function parsePublishSummary(text: string): PublishSummary {
     }
     if (
       typeof raw.kind !== "string" ||
-      !["unslotted", "priority-vs-position", "stale-state", "unknown-code-area"].includes(raw.kind as string) ||
+      !["unslotted", "priority-vs-position", "stale-state", "unknown-code-area", "uncertain-status"].includes(raw.kind as string) ||
       typeof raw.issueId !== "string" ||
       typeof raw.detail !== "string"
     ) {

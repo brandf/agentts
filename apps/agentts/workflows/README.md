@@ -61,6 +61,7 @@ backticked file paths and the `Gate` column.)
 | run-tests | `library/run-tests.ts` | workflow | `runTests` | check |
 | verify-fix | `library/verify-fix.ts` | workflow | `verifyFix` | check |
 | merge | `library/merge.ts` | workflow | `mergeCopy` | check |
+| message-check | `library/message-check.ts` | workflow | `checkMessages` | check |
 | triage | `library/triage.ts` | workflow | `triageBacklog` | check |
 | breakdown | `library/breakdown.ts` | workflow | `breakdownIssue` | check |
 | dependency-mapping | `library/dependency-mapping.ts` | workflow | `mapDependencies` | check |
@@ -1908,10 +1909,10 @@ is also the loop's durable cross-shift state: a later loop run
 seeds its submitted-run map + collected-run set + collected-run
 map (as placeholders — the result lives in the run that
 collected it) from it at start, so it attributes a sub-run's
-result to the right job and never re-collects it. The report's
-`submitted`/`collected` lists and the liveness counters
+result to the right job and never re-collects it. The report's `collected` list and the liveness counters
 (`jobsCompleted`, `jobsPending`) are cumulative across loop runs,
-computed from those durable sets — a refused job is marked
+computed from those durable sets, while the `submitted` list holds
+the retained submitted records — a refused job is marked
 claimed so the loop moves on to the next job instead of
 re-claiming it every iteration. The file is keyed by loopId, not role —
 one loop per role, and a replacement loopId for the same role
@@ -2760,6 +2761,393 @@ Dry-run plans the re-verification and writes nothing — no
 batch, no payloads. Gate: `check` — this file passes `agentts
 check`.
 
+### 1.33 `library/land-queue.ts` — the overlap trigger (overlap the next item's build with the current item's Quality/merge, r3 speed batch)
+
+**What it does.** The landing pipeline is serial — one landing
+at a time — but the next item's build does not have to wait for
+the current item's Quality/merge to finish. When a land-queue
+entry enters Quality/merge (status `pending_qa` or `ready`),
+the next item in the settled order becomes assignable for
+build when its claimed file list is disjoint from the current
+item's. The assignment is build-only: it names the next item
+for the launcher to build; it never writes the next item into
+the queue file (it is not an entry yet) and it never spawns a
+builder — the launcher acts on the report. The landing stays
+serial. **Full form.** The overlapped item's tier-1 runs
+during the overlap — two tier-1 runs at once — bounded by the
+re-tiering already in live (BRA-155 fix round 2, order 32,
+BRA-155-FIX2-MERGE); the limited form (tier-1 deferred until
+the landing) is the measured fallback, not a code path, and the
+assignment record carries `tier1DuringOverlap: true` with the
+re-tiering basis. The copy for the overlapped build is made
+fresh at build time — the assignment carries `copyFreshAsOf:
+run.now`. **Disjointness.** Checked at assignment from the
+file lists: the entry's `files` first, then the run input's
+`claimedFiles` record (for the not-yet-queued next item,
+sourced from its brief). A missing list on either side is
+undeterminable — the overlap refuses and the build waits
+(refuse-then-wait); an absent list is never read as an empty
+change, and an empty present list IS a determined empty
+change (disjoint). Overlapping files refuse with the shared
+files named, sorted, deduped. A next item already in the queue
+in any status is skipped to the following unstarted one; a
+current item not in the settled order, or a drained order,
+refuses with no next item. **Interrupt interaction.** An
+interrupted Quality/merge item yields no assignment on the
+next pass — the trigger reads the entry's status on every
+pass, so the assignment is withdrawn the moment the entry
+leaves Quality/merge. **Conflict disposition.** `merge.ts`
+is untouched: the merge's conflict check
+(`classifyMergeFile`) is the safety mechanism — a mid-build
+landing on the same files refuses the whole merge as a
+conflict; rebase first via BRA-262, re-queue from fresh live
+when rebase cannot apply; never hand-edit, never override
+the conflict check, never merge a conflicted copy. The
+computation never mutates the items — order and status
+unchanged.
+
+**Trigger.** The land-queue run itself, after ordering, on
+every pass (dry-run and real). The trigger reads the entry's
+status, never a chat message.
+
+**Inputs.** `run.settledOrder?` (the settled build order from
+the caller — never hardcoded, never guessed; a non-array, an
+empty issue, or a duplicate issue refuses the run) and
+`run.claimedFiles?` (a record of issue → claimed changed-file
+list; a non-object, or a non-string-array value, refuses the
+run). `LandQueueEntry.files?` is the entry's claimed
+changed-file list; `validateQueueFile` refuses a non-string-
+array `files`, and a `files` update records the list on the
+entry. No settled order supplied → nothing is computed,
+nothing is guessed.
+
+**Report.** `report.overlap?: { settledOrderSupplied,
+assignable: OverlapAssignment[], refused: OverlapRefusal[]
+}`. An `OverlapAssignment` carries `currentIssue`,
+`nextIssue`, `assignableFor: "build"`,
+`tier1DuringOverlap: true`, `copyFreshAsOf` (the run's
+`now`), and `basis` (the re-tiering basis, verbatim). An
+`OverlapRefusal` carries `currentIssue`, `nextIssue`
+(`null` when there is no next item), and the `reason`
+(the shared files, the undeterminable side, or the
+drained/not-in-order order). The report's notes name each
+assignment and each refusal, plus a note when no settled
+order was supplied. A refused report (the run failed before
+ordering) carries no overlap. Gate: `check` — this file
+passes `agentts check`.
+
+### 1.34 `library/coordinator.ts` — driveCoordinator (the cross-role incident coordinator; role-targeted traps, no Linear issue while the free-plan limit holds)
+
+**What it does.** Cross-role workflows need to coordinate multiple
+roles, and a workflow that names specific sessions is not portable
+across fleets — every fleet has different session IDs. A trap names
+a handler slot, not a role and not a session, and the runtime
+resolves it in two hops: slot → role (bound by run-input overrides,
+with the fleet's standard slot→role map as the default — the slots
+are renamed via overrides so the workflow targets the roles this
+fleet actually uses, even if the library workflow uses different
+slot names) → session (the roster). The coordinator drives
+cross-role workflows from the incident record (the durable state):
+it reads the record, enqueues each pending step as a slot-targeted
+trap, and advances the record — `pending` → `trapped` (with the
+jobId) → `done` when the job completes — or to `refused` with the
+refusal named, when the server refuses or the job fails. The
+coordinator is a looping sub-agent owned by the Director (the
+BRA-213 pattern: a registered worker with ownerSession = the
+Director session, long-polling get-job for coordinator jobs), NOT
+a Director-owned workflow — the Director session never owns a
+workflow and never long-polls. The coordinator is a job-looping
+session, so it can own, and the Director stays interrupt-driven.
+The incident record is the durable state, so the coordinator is
+replaceable: a new coordinator resumes from the record with no
+step re-run and no step missed (a trapId names one trap execution
+— `coordinator-<incidentId>-<stepId>` — so a re-drive adopts the
+existing job instead of enqueueing twice).
+
+**The resolution (engine, `src/slot-resolution.ts`).** The enqueue
+path (`POST /enqueue` in `src/agentts-worker.ts`) resolves a trap
+that carries `targetSlot` before the job is created: the slot→role
+hop (run-input `slotBindings` override, else the standard map —
+`landing-handler` → `landing`, `implementation-handler` →
+`implementation`, `quality-handler` → `quality`,
+`program-management-handler` → `program-management`,
+`fleet-ops-handler` → `fleet-ops`, `knowledge-handler` →
+`knowledge`, `director-handler` → `director`), then the
+role→session hop from the roster (`<stateDir>/lead-roster.json`,
+`[{lead, chat_id}]` — the fleet's existing lead-roster schema),
+live-checked against the worker registry (a session is live when
+it owns an alive/idle worker). An unbound slot, a missing roster
+entry, or a dead session refuses at launch (fail fast) — returned
+to the caller and logged, never queued into the void. Only the
+coordinator and Director-launched workflows may enqueue a
+slot-targeted trap (`slotCaller: "coordinator" |
+"director-launched"` — Option A, ruled by the Director Nov 22);
+anything else refuses, naming the rule. A resolved trap is
+tagged `target=<slot>`, `targetSession=<session>`, defaults to
+priority 2 (high) when the caller supplies none — incident traps
+outrank the role's loop work, which is deferred, never dropped —
+and the response carries `targetSlot` + `role` + `targetSession`.
+Each role's boot step writes its session into the roster
+(`writeRosterEntry` — upsert by lead, temp + rename), so a reboot
+re-writes its entry and the roster is self-healing on boot. The
+roster is runtime configuration the enqueue path resolves, not a
+session directory for humans — no workflow file carries a session
+ID or a role name after this lands.
+
+**The watches.** Roster staleness: Fleet Ops' alarm check (the
+existing cron job, one 30-minute cycle) runs
+`detectStaleRosterEntries` over the roster against the live
+sessions — a stale entry is detected within one cycle, and the
+repair is the affected lead's boot re-write; meanwhile the
+enqueue live check refuses delivery to a dead session. Coordinator
+death: the Director's loop, as a job, reads the coordinator
+liveness file (`<stateDir>/liveness/coordinator.json`, written by
+the coordinator on every drive run) — a beat older than 5 minutes
+means the coordinator is dead, and the loop starts a replacement
+within that bound. The replacement resumes from the incident
+record; the record's `restartedBy` names the watch job, never the
+Director session.
+
+**Trigger.** The coordinator runs when an incident is open — driven
+by the Director's loop as a job (never by hand, never a
+Director-owned workflow) with the incident record path, the server
+URL, and a scratch work dir. One run drives one incident record;
+a fleet with several open incidents runs one coordinator run per
+record, or the loop re-invokes per record.
+
+**Inputs.** `run.coordinatorId`, `run.recordPath`,
+`run.serverUrl`, `run.slotBindings?` (slot → role overrides),
+`run.maxSteps?` (default 10), `run.restartedBy?` (the watch job
+that started a replacement — recorded in the record),
+`run.dryRun?`, `run.runId?`, `run.now?`, `run.bunPath?`.
+`project.repo`, `project.stateDir`, `project.workDir`. Reads go
+through exec traps in the dispatch pattern (the incident record,
+48KB bound); the server calls go through the trap script
+(`scripts/coordinator-trap.ts` — one JSON summary line, the full
+response in an out file, never across a trap boundary); record
+writes are chunked base64 + rename + read-back, one per step, so
+the record on disk is always the truth.
+
+**Report.** Verdicts: `completed` (every step done), `in-progress`
+(steps remain — still running, or the step cap was hit), `blocked`
+(no step remains unfinished but at least one was refused — the
+incident cannot proceed until the refusal is cleared; a refused
+step is never counted as done), `dry-run`, `refused` (validation
+refusal), `cancelled`.
+The report carries the coordinator id, the incident id, the step
+counts, the enqueued job ids, the refusals (step + reason, also
+carried in the record), and the notes. A refused step is terminal
+for that step — it does not block the other steps and is not
+retried by the next drive. The workflow sends no messages, never
+merges, never closes, never decides acceptance. Owner is required,
+never assumed from the launcher. Cancel is check-then-act: when
+`run.runId` is present, the cancel check runs first and a
+cancelled run refuses with `cancelChecked: true`. A null/absent
+run is refused, never dereferenced. Dry-run plans the drive and
+writes nothing — no trap, no record write, no liveness write.
+Gate: `check` — this file passes `agentts check`.
+
+### 1.35 `library/main-breakage.ts` — mainBreakage (the main-breakage incident-response workflow, no Linear issue while the free-plan limit holds)
+
+A worker discovers main is broken — a prior change got through
+without passing the tests — and declares it (the `discovery`
+field: who found it, what failed, the evidence). The workflow
+orchestrates the nine stages in the filing's sequence, each
+dispatched to the responsible lead and none hand-operated:
+
+1. **Freeze** (Landing) — apply the freeze first, at declaration,
+   the safe default. The freeze is a marker file,
+   `<stateDir>/land-queue-frozen.json` (`{incidentId, frozenAt,
+   frozenBy}`), plus `frozen: true` in the incident record; it is
+   removed only by this workflow (when the fix lands, or when a
+   false report is refused). A second declaration while an incident
+   is open is recorded against the OPEN incident (the `declarations`
+   array), no second incident, no second freeze.
+2. **Confirm** (Quality) — Quality reproduces the breakage. A false
+   report refuses the incident (`verdict: "refused"`, the reason
+   recorded), the freeze is lifted, no fix is built. The Exec
+   report is returned at confirmation (the same turn the breakage
+   is confirmed), never before: `to: "exec"`, `breakage`, `queue`,
+   `timeToGreen: null` (in progress), `frozen: true`.
+3. **Bisect** (Landing) — the offending change, named. The drill
+   harness stages a broken main in a scratch copy (a fixture in the
+   scratch state dir, never live).
+4. **Fix** (Implementation) — revert by default (`kind: "revert"`;
+   the change is not load-bearing, a revert restores green).
+5. **Verify** (Quality) — a fresh tier-1 after the fix. The fix is
+   not landed without a Quality PASS in the record: the land
+   stage refuses loudly on it, and a failed verification refuses
+   the verify stage (the reason recorded), resets the fix stage
+   to pending, and leaves the incident open — a second fix attempt
+   resumes from the record, never restarts the sequence.
+6. **Land** (Landing) — the normal chain. The fix is landed the
+   normal way, and the freeze is lifted once main is green again.
+7. **Measure** (pure) — `timeToGreenMs` is computed
+   (`landedAt - confirmedAt`) once the land stage is recorded.
+8. **Postmortem** (Knowledge) — the gate that failed, the follow-ups
+   filed (not noted). The verdict is not `recovered` until the
+   follow-ups are filed: with every stage done but the follow-ups
+   unfiled, the verdict is `green-postmortem-pending`.
+9. **Report** (pure) — the landing report, returned for the launcher
+   to send: `to: ["implementation", "quality", "landing",
+   "knowledge"]`, `landed`, `timeToGreen`, `postmortem`.
+
+Each dispatch stage enqueues a slot-targeted trap to the
+responsible lead's handler slot (`freeze` → `landing-handler`,
+`confirm` → `quality-handler`, `bisect` → `landing-handler`,
+`fix` → `implementation-handler`, `verify` → `quality-handler`,
+`land` → `landing-handler`, `postmortem` → `knowledge-handler`),
+the role-targeted-traps mechanism, slot → role → session; the
+umbrella is a Director-launched workflow, so it enqueues with
+`slotCaller: "director-launched"` (Option A, Director Nov 22).
+`measure` and `report` are pure — they never dispatch, so they
+carry no slot.
+
+The incident record at `<stateDir>/incidents/<incidentId>.json`
+is the durable cross-shift state: the record schema is
+`MainBreakageRecord` (validated at load, including the
+`declarations` array — a first declaration at creation, a
+second declaration while an incident is open appends to the OPEN
+incident's record), each stage carries its own record
+(`jobId` + `result` + `recordedAt`), an atomic write (temp +
+rename) plus a read-back, and the run resumes at the first
+unrecorded stage — a completed stage is never re-run, a trapped
+stage is claimed, never re-dispatched. The freeze marker and the
+record live on disk, so the freeze survives a replacement (the
+state dir is the state, not the run).
+
+The merge guard (`mergeGuardScript` + `parseMergeGuardOutput`) is
+the named, tested check — a merge script refuses with
+`REFUSED` while the incident is open (naming the incident
+id) and returns `OK` when none is open; wiring it into the merge
+workflow is a follow-up, not built here.
+
+A refused stage is terminal for that stage and is carried in the
+record, not retried. The workflow sends no messages, never
+merges, never closes, never decides acceptance. Owner is required,
+never assumed from the launcher. Cancel is check-then-act: when
+`run.runId` is present, the cancel check runs first and a
+cancelled run refuses with `cancelChecked: true`. A null/absent
+run is refused, never dereferenced. Dry-run plans the drive and
+writes nothing — no trap, no record write, no liveness write.
+Gate: `check` — this file passes `agentts check`.
+
+### 1.36 `library/director-loop.ts` — driveDirectorLoop (the Director loop as a lead workflow; BACKLOG.md heading 749, no Linear issue while the free-plan limit holds)
+
+**What it does.** The Director's loop, until now, is done by hand
+every hour: every merge verified from the delivery file, every
+issue closed, every report read and judged, every landing relayed,
+and the hourly exec report to Brandon written by hand. This
+workflow encodes the loop as a standalone library workflow — a
+standalone file, NOT a seventh entry in the `role-loops.ts` table,
+because the role loops share one generic skeleton (`lead-loop.ts`)
+that explicitly "holds no judgment — the lead session reads the
+reports and decides. Verdicts from sub-workflows are evidence,
+never acceptance, and the loop never closes an issue, never merges
+code, never decides acceptance." The Director's loop IS the
+judgment, so a Director entry in the role-loops table would
+violate the skeleton's constraint or re-implement the judgment
+inside a configuration. The loop's five steps, in order: verify —
+read the merge report from the delivery file (verdict,
+applied/planned, tier-1 counts, baselines — never from a
+report's prose); close — close the issues in Linear
+(`linear call-tool --name save_issue` to Done, one call per issue;
+the linear bin is input-carried, default `/opt/hatch/bin/linear`,
+so the drill points it at a stub and never touches real Linear —
+when Linear is unavailable, the issue is file-first recorded
+rather than skipped silently); read-judge — read each lead's
+hourly report file, extract the facts (lead, hour, ready,
+task ids, originations), verify the Director's judgment against
+them, and record it; relay — build the landing-report payload
+for the four leads (implementation, quality, program-management,
+landing) and the judgment payloads; exec-report — build the
+hourly exec-report payload from the verified state as a full
+visible message for Brandon. The workflow sends no messages, it
+returns the payloads and the launcher sends them.
+
+**Judgment.** The Director decides in its session and carries
+the judgment in the input (`run.judgments`: {lead, reportPath,
+verdict "top-grade"|"warning", taskId, origination}) — the
+workflow verifies each judgment (names the report file + the
+lead + an allowed verdict + a task id cited in the report) and
+records it; a judgment citing a task id the report never
+mentions refuses the round loudly, naming the uncited id. A
+report with no judgment is SURFACED (recorded, relayed as
+awaiting judgment, never judged by the workflow — the workflow
+never invents a judgment). A live decide trap for the judgment
+is a follow-up, not built here.
+
+**The report-worker fix.** A handoff's arrival is verified
+from the chat's turns by `verifyHandoffArrival(turns,
+handoffId)`: a handoff's arrival is a chat turn (the turn's seq
++ timestamp); the handoff id is matched as a token in the turn's
+text; the FIRST turn carrying it governs; a handoff with no turn
+is "not arrived", never arrived with an invented timestamp. The
+recorded misread (Nov 25, ~08:27 PST): the report worker read
+Fleet Ops' 07:19 report and invented "07:00:09" for the 06:52
+check handoff, claiming it "did arrive (07:00:09)" when the
+timestamp does not appear in Fleet Ops' report at all and the
+Director verified by grep that the handoff never arrived. The
+Nov 25 case is the §D replay: the report prose claiming
+arrival, no turn carrying the handoff, must return "not arrived".
+
+**Record + resume.** `DirectorLoopRecord` at
+`<stateDir>/director-loop/<roundId>.json` (round id
+`director-loop-<YYYY-MM-DD>-<HHMM>` from run.now, or
+input-carried); atomic write (chunked base64 traps + rename +
+read-back, the dispatch pattern) + read-back; a re-run resumes
+at the first unrecorded step (a "surfaced" step counts as
+recorded). A merge delivery with verdict "failed" records the
+merge as failed — the round reports the failure, it does not
+claim a landing; a missing/unparseable delivery file refuses
+the verify step loudly. Cancel is check-then-act before any
+step (`cancelCheckScript` + `parseRunStatus` on queue.json).
+Dry-run plans and writes nothing.
+
+**Trigger.** The Director's loop, driven as a job by the
+Director's launcher after a merge delivery lands and the
+leads' hourly reports are in. One run drives one round (one
+hour); a round that is cut short resumes from its record.
+
+**Inputs.** `run.hour` (required), `run.now?`, `run.roundId?`,
+`run.deliveryPath` (required), `run.issuesToClose?`,
+`run.reportPaths?`, `run.judgments?` (the Director's
+judgments), `run.claimedHandoffs?` (handoff ids whose arrival
+the round claims — each is verified from `run.handoffTurns`),
+`run.handoffTurns?` (the chat turns to verify against),
+`run.linearBin?`, `run.landQueuePath?`, `run.maxSteps?`
+(default 10), `run.dryRun?`, `run.runId?`.
+`project.repo`, `project.stateDir`, `project.workDir`.
+Reads go through exec traps in the dispatch pattern (the
+delivery file, the report files, the land queue, 48KB bound);
+the Linear close goes through the trap script
+(`linearCloseScript` — one JSON summary line, the full
+response in an out file, never across a trap boundary); record
+writes are chunked base64 + rename + read-back, one per step,
+so the record on disk is always the truth.
+
+**Report.** Verdicts: `complete` (all five steps done),
+`complete-with-surfaced` (done + surfaced covers all five with
+surfaced > 0), `refused` (validation refusal, a refused step,
+or a round that did not reach the exec-report step),
+`dry-run`, `cancelled`. The report carries the round id, the
+hour, the step counts, the merge check (verdict, applied vs
+planned, conflicts, typecheck, suite, tier-1 counts, baseline
+updated), the closed issues (each with the closure path:
+linear or file-first), the judgments, the surfaced reports,
+the landing report (four recipients, or null on a failed
+merge), and the exec report (the full visible message for
+Brandon, with every handoff arrival verified from the turns).
+A refused round returns no landing report and no exec report.
+Owner is required, never assumed from the launcher. A
+null/absent run is refused, never dereferenced. Gate: `check`
+— this file passes `agentts check`.
+
+### 1.37 `library/four-alarm-check.ts` — fourAlarmCheck (the Fleet Ops four-alarm check as a lead workflow; BACKLOG.md heading 616, no Linear issue while the free-plan limit holds)
+
+**What it does.** The Fleet Ops lead runs the four-alarm check by hand every 30 minutes: (1) is a build in flight — Implementation chat + land-queue.json; (2) is the next item briefed and ready the moment the current one lands — GOAL.md + the briefs; (3) is any lead idle over 30 minutes waiting on a person — all five lead chats; (4) time since the last landing against the ~7h bar in waking hours — Linear Done completions; plus the server health check and the PID watch line appended to server-pid-watch.txt. This workflow encodes the check as a standalone library workflow in four steps, in order: read-state — read the land queue (48KB bound), the tick state (state.json + the ledger's max-ts line), the server health (curl /health), the server PID (input-carried command), the boot id (/proc), and the previous PID-watch line; evaluate — evaluate the five alarms from the verified state (pure computation) + the PID classification + the parked determination; pid-watch — append the PID watch line (once — a re-run over a done pid-watch step appends nothing; append + read-back in one trap); report — build the check report + the Director message payload (on any trip) or the silent outcome (on all-clear). The workflow sends no messages; it returns the Director message payload on any trip (and null on all-clear) and the launcher sends it. On any trip, the message is plain, specific, with the numbers and who blocks what — even if the blocker is the Director. On a clean check, stay silent and append the PID watch line. The anti-noise rule: no landing and no build activity for over 12 hours is parked, not stalled — stay silent; if unsure, alarm. The workflow watches; it never restarts the server, recovers a VM, or files a P0. The lead chats, GOAL.md, and Linear are read by the launcher, not by the workflow: the launcher carries the newest turns, the primed state, and the last-landing time in the input; the workflow verifies from the carried state, never invents a turn, a landing, or a primed item. A field the launcher did not carry is recorded as "not carried" and its alarm evaluates to not-tripped with that reason — never tripped on an absence, never silent about the gap. A down server is a trip (the server-down exception), not a refusal. A VM replacement that interrupted a build in flight is an exception the Director is messaged about (the merge-dir check runs in the same turn, reporting the apply and the landing as two separate facts); a routine replacement is verified silently, never reported. The PID-watch (boot id across runs) is the AUTHORITATIVE source for whether a VM replacement occurred ([R-pid-watch-authoritative]): never classify from a wake-payload comparison; always compare the current boot id against the previous run's PID-watch record. The /health jobs/workers counters do NOT count the merge driver ([R-health-counters-not-driver]) — the workflow never concludes "no driver" from jobs/workers 0/0. The land-queue read bound is 49,152 bytes; the rotation trigger is 36,864 bytes. A land queue over the read bound is recorded and the Director message names it. The check record (`<stateDir>/four-alarm-check/<checkId>.json`, atomic chunked-base64 write + rename + read-back, one per step) is the durable state: a re-run resumes at the first unrecorded step, never re-appends the PID line. Owner is required, never assumed from the launcher. A null/absent run is refused, never dereferenced. Cancel is check-then-act. Dry-run plans and writes nothing.
+Gate: `check` — this file passes `agentts check`.
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
@@ -2993,6 +3381,7 @@ inventory is complete and so nobody mistakes them for entries.
 | `library/worker.ts` | Direct adapter's worker process: genuine computation for the `judge` / `fix` / `aggregate` / `rubric-update` specs and the five `improve-*` specs. One process per job trap; result JSON on the last stdout line. | §1.1 consumers, §1.2 (via direct adapter) |
 | `library/consequence-rank.ts` | Consequence-led ranking for the briefing judge: `combinedScore = consequence*10 + topicScore`, `rankByConsequence`; must-read ranking for read papers: `rankReads` / `compareReads` (combined orders; numbers, then fullText, then id are tiebreaks only; an unjudged read throws loudly). Pure functions; the judge's verdicts are combined with keyword topic scores here. | §1.3 (briefing workflow, judge step + must-read) |
 | `library/pool-promotion.ts` | Abstract-informed pooling supplement for briefing discovery (BRA-124 remaining): `selectAbstractFetch` (most recent 150 title-low fresh candidates, most recent first) and `selectSupplement` (top 8 by abstract score ≥ 7, never a pool paper). Pure functions; the supplement adds to the judge's input and displaces nobody — displacement was measured to eject three judged-top-8 papers on the real Nov 18 data. Known limit: TPHC (ascore 7, rank #21) and Gemma (ascore 4, rank #67) are NOT promoted. | §1.3 (briefing workflow, discover second pass + judge step) |
+| `library/message-queue.ts` | The file-based message queue shared by the role loops and the message-check entry: `sendMessage` / `pollMessages` / `validateMessage` / `deliveryStatus` (pure functions over queue-dir JSON files; the queue dir defaults in `defaultQueueDir` and is overridden per run). | the message-check entry (§1 table) + §1.22 (lead loop, role-loop periodic entries) |
 | `dogfood/bugfix-worker.ts` | Worker process for the five `bugfix-*` specs (reproduce / diagnose / fix / test / verify), real under direct, `simulate: true` under mock (imported by the mock adapter). | §1.4 |
 | `dogfood/briefing-worker.ts` | Worker process for the five `briefing-*` specs (live arXiv fetches, real scoring/extraction). | §1.3 (via briefing adapter) |
 | `dogfood/briefing-prep.ts` | Scratch setup run via an exec trap: copies the live seen list + HTML builder into the run's scratch dir (read-only; the live files are never written). | §1.3 |

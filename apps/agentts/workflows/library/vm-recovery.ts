@@ -305,6 +305,9 @@ export interface VmRecoveryReport {
     restartLogPath?: string;
   };
   resumed: ResumedRun[];
+  /** Runs the dry-run plan would resume; set only on dry-run
+   * reports. `resumed` is empty on dry-run. */
+  plannedResumed?: ResumedRun[];
   couldNotResume: CouldNotResumeRun[];
   /** Runs whose journals show lifecycle completed. */
   finished: string[];
@@ -1456,7 +1459,8 @@ export default function recoverVmReplacement(input: VmRecoveryInput): VmRecovery
       replacement: true,
       firstRun: false,
       server: { restarted: false, verified: false, healthBefore: healthBefore.state, healthAfter: healthBefore.state },
-      resumed: classification.resumed,
+      resumed: [],
+      plannedResumed: classification.resumed,
       couldNotResume: classification.couldNotResume,
       finished: classification.finished,
       failedRuns: classification.failedRuns.map((f) => f.runId),

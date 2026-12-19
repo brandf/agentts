@@ -339,20 +339,27 @@ export function buildReassignReport(args: {
 }
 
 export default function reassignRun(input: SchedulerInput): ReassignReport {
-  const bun = input.run.bunPath ?? SCHEDULER_BUN_PATH;
-  const dryRun = input.run.dryRun ?? false;
+  // Safe accessors, captured before validation (the line-264 class
+  // fix): the top-of-entry reads and the `refused` helper must never
+  // dereference `input.run` itself, or a null/absent run throws a
+  // TypeError before the "no run object" refusal is reached. The
+  // captured ids are "" when the run object is missing — the refusal
+  // note names the missing run object, which is the only honest
+  // content for the fields when there is no run to read them from
+  // (the bottleneck-detect precedent: `?? ""` + a naming note).
+  const run = input.run;
+  const bun = run?.bunPath ?? SCHEDULER_BUN_PATH;
+  const dryRun = run?.dryRun ?? false;
+  const reassignId = run?.reassignId ?? "";
+  const targetRunId = run?.targetRunId ?? "";
+  const newOwner = run?.newOwner ?? "";
 
-  // 0. Scratch dir for the reassign output.
-  const mk = exec({ cmd: "mkdir", args: ["-p", input.run.workDir, input.run.workDir + "/tmp"] });
-  if (mk.exitCode !== 0) {
-    throw new Error("scheduler: cannot create workDir " + input.run.workDir + " (rc " + mk.exitCode + ")");
-  }
   // Whether the cancel check ran (set true by step 1 when a runId is
   // present). Declared here so the `refused` helper reports it live.
   let cancelChecked = false;
   const refused = (extraNotes: string[]): ReassignReport =>
     buildReassignReport({
-      reassignId: input.run.reassignId,
+      reassignId,
       verdict: "failed",
       dryRun,
       owner: input.owner,
@@ -363,9 +370,9 @@ export default function reassignRun(input: SchedulerInput): ReassignReport {
       // report false.
       cancelChecked,
       cancelled: false,
-      targetRunId: input.run.targetRunId,
+      targetRunId,
       oldOwner: null,
-      newOwner: input.run.newOwner,
+      newOwner,
       retaggedQueued: 0,
       retaggedRunning: 0,
       decideRetagged: false,
@@ -373,9 +380,11 @@ export default function reassignRun(input: SchedulerInput): ReassignReport {
       extraNotes,
     });
 
-  // 0b. Validate the input (pure): every field the workflow needs
+  // 0. Validate the input (pure): every field the workflow needs
   // must be present before any trap runs. The owner is required —
-  // never assume launcher == owner.
+  // never assume launcher == owner. The project/run null checks sit
+  // FIRST, above every write, so a null run reaches the refusal
+  // instead of throwing in the reads above.
   if (typeof input.project !== "object" || input.project === null) {
     return refused(["scheduler: input has no project object"]);
   }
@@ -405,6 +414,15 @@ export default function reassignRun(input: SchedulerInput): ReassignReport {
   }
   if (typeof input.project.stateDir !== "string" || input.project.stateDir === "") {
     return refused(["scheduler: project has no stateDir string"]);
+  }
+
+  // 0a. Scratch dir for the reassign output — AFTER validation, so
+  // a refused input writes nothing (the header's "validates purely"
+  // claim; previously the mkdir ran before validation and created
+  // the workDir for an input that was then refused).
+  const mk = exec({ cmd: "mkdir", args: ["-p", input.run.workDir, input.run.workDir + "/tmp"] });
+  if (mk.exitCode !== 0) {
+    throw new Error("scheduler: cannot create workDir " + input.run.workDir + " (rc " + mk.exitCode + ")");
   }
 
   // 1. Cancel check (when runId is present): read the run's status
