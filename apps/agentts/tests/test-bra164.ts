@@ -19,6 +19,12 @@
  *   E. A bogus-slug retry probe: `run.sh --bash --only nosuch` fails loudly
  *      with no verdict, so the workflow retries it 3 times and records
  *      it failed — never retried as a test failure, never passed.
+ *   F. Progress-aware dispatch ([R-progress-aware-resume]): a section
+ *      already green in the resume dir (latest progress row rc 0
+ *      ok > 0 + .done marker agreeing) is not dispatched again on a
+ *      re-drive; a torn/disagreeing record (hostile) is dispatched;
+ *      a cross-shift resume dir seeded with one green section runs
+ *      only the unfinished remainder. parseResumeGreen units too.
  *
  * Notes, stated plainly:
  * - A throwaway worker server runs on a random port and
@@ -47,7 +53,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 import { spawn, type Subprocess } from "bun";
 import { spawnSync } from "node:child_process";
-import { parseSectionOutput } from "../workflows/library/run-tests";
+import { parseSectionOutput, parseResumeGreen } from "../workflows/library/run-tests";
 
 const DIR = path.dirname(new URL(import.meta.url).pathname);
 const ROOT = path.resolve(DIR, "..");
@@ -65,6 +71,9 @@ process.env.AGENTTS_WORKER_SERVER = SERVER_URL;
 const BUN = "/opt/hatch-image/bin/bun";
 const RUN_D = "run-bra164-chunk";
 const RUN_E = "run-bra164-bogus";
+const RUN_F1 = "run-bra164-resume-all";
+const RUN_F2 = "run-bra164-resume-partial";
+const RUN_F3 = "run-bra164-resume-hostile";
 
 const FAILURES: string[] = [];
 function fail(msg: string): void {
@@ -247,6 +256,7 @@ async function main(): Promise<number> {
       check(r103?.passed === true && r103?.attempts?.length === 1, `CHUNK OK: bra103 passed in 1 attempt (got passed=${r103?.passed}, attempts=${r103?.attempts?.length})`);
       check(r103?.ok === 5, `CHUNK OK: bra103 counted 5 OK (got ${r103?.ok})`);
       check(outD.totalOk === (r101?.ok ?? 0) + (r103?.ok ?? 0), `CHUNK OK: totalOk is the sum of the sections (got ${outD.totalOk})`);
+      check(outD.resumed === 0, `CHUNK OK: fresh resume dir resumes nothing (got ${outD.resumed})`);
 
       // Cross-check against the bash leaf: the workflow's count for
       // bra103 must equal the bash loop's count for the same section.
@@ -301,6 +311,73 @@ async function main(): Promise<number> {
         `BOGUS OK: every attempt recorded as not executed (got ${JSON.stringify(attemptsE.map((a) => a.executed))})`,
       );
     }
+    // --------------------------------------------- §F progress-aware dispatch
+    console.log("\n=== §F progress-aware dispatch ===");
+    {
+      // parseResumeGreen units: doubt never skips.
+      const g = parseResumeGreen('{"bra101": 7, "bra103": 5}');
+      check(g.bra101 === 7 && g.bra103 === 5, `RESUME OK: parseResumeGreen keeps positive integer ok (got ${JSON.stringify(g)})`);
+      check(Object.keys(parseResumeGreen("not json")).length === 0, `RESUME OK: parseResumeGreen garbage -> empty`);
+      check(Object.keys(parseResumeGreen('{"a": 0, "b": -1, "c": 1.5, "d": "5"}')).length === 0, `RESUME OK: parseResumeGreen drops zero/negative/fractional/string ok`);
+      check(Object.keys(parseResumeGreen("[1,2]")).length === 0, `RESUME OK: parseResumeGreen array -> empty`);
+
+      const chunkInput = (resumeDir: string) => ({
+        tier: 1,
+        sections: [
+          { slug: "bra101", label: "HOLD-identity suite (BRA-101)" },
+          { slug: "bra103", label: "durablets-dir suite (BRA-103)" },
+        ],
+        repoRoot: path.resolve(ROOT, ".."),
+        runSh: path.join(ROOT, "run.sh"),
+        resumeDir,
+        chunkIndex: 0,
+        chunkCount: 1,
+      });
+
+      // F1: re-drive over §D's resume dir — both sections green,
+      // neither leaf dispatched, recorded counts stand.
+      const outF1 = driveRun(RUN_F1, chunkInput(resumeD));
+      if (outF1) {
+        check(outF1.passed === 2 && outF1.failed === 0, `RESUME OK: re-drive passes both sections (got passed=${outF1.passed} failed=${outF1.failed})`);
+        check(outF1.resumed === 2, `RESUME OK: both sections resumed, none dispatched (got resumed=${outF1.resumed})`);
+        const attemptsF1 = (outF1.sections as any[]).flatMap((x) => x.attempts ?? []);
+        check(attemptsF1.length === 0, `RESUME OK: zero leaf attempts on re-drive (got ${attemptsF1.length})`);
+        check(outF1.totalOk === outD?.totalOk, `RESUME OK: recorded totalOk stands (${outF1.totalOk} vs ${outD?.totalOk})`);
+        check((outF1.sections as any[]).every((x) => x.resumed === true), `RESUME OK: per-section resumed flags set`);
+      }
+
+      // F2 cross-shift: a resume dir seeded with only bra101's
+      // completion record (as a kill mid-chunk leaves it) runs only
+      // the unfinished bra103.
+      const resumeF = path.join(WORKDIR, "resume-partial");
+      fs.mkdirSync(path.join(resumeF, ".done"), { recursive: true });
+      fs.copyFileSync(path.join(resumeD, ".done", "bra101"), path.join(resumeF, ".done", "bra101"));
+      const rows101 = fs.readFileSync(path.join(resumeD, "progress.jsonl"), "utf8")
+        .split("\n").filter((l) => l.includes('"section":"bra101"'));
+      fs.writeFileSync(path.join(resumeF, "progress.jsonl"), rows101.join("\n") + "\n");
+      const outF2 = driveRun(RUN_F2, chunkInput(resumeF));
+      if (outF2) {
+        const bySlugF2 = new Map<string, any>((outF2.sections as any[]).map((r) => [r.slug, r]));
+        check(outF2.resumed === 1, `RESUME OK: cross-shift resumes exactly the finished section (got ${outF2.resumed})`);
+        check(bySlugF2.get("bra101")?.resumed === true && bySlugF2.get("bra101")?.attempts?.length === 0, `RESUME OK: bra101 not dispatched cross-shift`);
+        check(bySlugF2.get("bra103")?.resumed === false && bySlugF2.get("bra103")?.attempts?.length === 1, `RESUME OK: bra103 dispatched once cross-shift`);
+        check(outF2.passed === 2 && outF2.totalOk === outD?.totalOk, `RESUME OK: cross-shift total matches fresh run (${outF2.totalOk} vs ${outD?.totalOk})`);
+      }
+
+      // F3 hostile: bra103's marker torn to disagree with its
+      // progress row — doubt re-runs it; bra101 still resumes.
+      const resumeH = path.join(WORKDIR, "resume-hostile");
+      fs.cpSync(resumeD, resumeH, { recursive: true });
+      fs.writeFileSync(path.join(resumeH, ".done", "bra103"), "ok=999\nelapsed_s=1\nts=torn\n");
+      const outF3 = driveRun(RUN_F3, chunkInput(resumeH));
+      if (outF3) {
+        const bySlugF3 = new Map<string, any>((outF3.sections as any[]).map((r) => [r.slug, r]));
+        check(outF3.resumed === 1, `RESUME OK: hostile torn marker resumes only the sound section (got ${outF3.resumed})`);
+        check(bySlugF3.get("bra103")?.resumed === false && bySlugF3.get("bra103")?.attempts?.length === 1, `RESUME OK: torn-record bra103 dispatched, not skipped`);
+        check(bySlugF3.get("bra103")?.ok === 5, `RESUME OK: re-run bra103 counts its real 5 OK, not the torn 999 (got ${bySlugF3.get("bra103")?.ok})`);
+        check(outF3.passed === 2 && outF3.failed === 0, `RESUME OK: hostile re-drive still passes both (got passed=${outF3.passed})`);
+      }
+    }
   } finally {
     await stopServer();
   }
@@ -311,7 +388,7 @@ async function main(): Promise<number> {
     for (const f of FAILURES) console.log(`  - ${f}`);
     return 1;
   }
-  console.log("PASS bra164 run-tests workflow driver (inventory check, agentts check, parseSectionOutput units, live 2-section chunk, bogus-slug retry probe — all through the CLI on direct)");
+  console.log("PASS bra164 run-tests workflow driver (inventory check, agentts check, parseSectionOutput units, live 2-section chunk, bogus-slug retry probe, progress-aware dispatch — all through the CLI on direct)");
   return 0;
 }
 

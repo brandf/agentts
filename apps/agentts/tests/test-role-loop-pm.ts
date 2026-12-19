@@ -392,6 +392,82 @@ Disjoint areas that can run in parallel (one worker each):
 ## Other section
 `;
 
+// The D1 goal dir's BACKLOG.md (review-push first-batch item 2
+// follow-up, heading 7462): post-item-2 the triage reads the open
+// list from <goalDir>/BACKLOG.md, and the D1 fixture wrote only
+// GOAL.md there — the triage refused with "BACKLOG.md not found".
+// The 14 filings below are the D1 chain's open list, in the
+// asserted queue order: the 10 ready filings first (file order),
+// then BRA-167 (decision-gated), BRA-160 (blocked on open
+// BRA-211), then BRA-50 (out of r2) and BRA-124 (parallel track)
+// parked last. The rank sorts (bucket, file position, priority,
+// key), so this file order IS the asserted queue order. The
+// bodies carry only the bucket markers — no closure words, no
+// extra dependencies — so every filing is open and the buckets
+// are exactly as the old Linear-stub rank produced them.
+const FIXTURE_BACKLOG = `# Backlog
+
+## Unfiled: BRA-212 Quality-lead pilot
+
+Quality-lead pilot for the r2 program.
+
+## Unfiled: BRA-211 attribution + owner
+
+Attribution and owner fields for the fleet.
+
+## Unfiled: BRA-210 triage workflow
+
+Triage workflow for the PM loop.
+
+## Unfiled: BRA-216 lead workflows library
+
+Lead workflows library.
+
+## Unfiled: BRA-213 long-lived workers
+
+Long-lived workers for the fleet.
+
+## Unfiled: BRA-176 dispatch
+
+Dispatch for the fleet.
+
+## Unfiled: BRA-178 GC
+
+Garbage collection for the fleet.
+
+## Unfiled: BRA-157 speculative prediction
+
+Speculative prediction for the fleet.
+
+## Unfiled: BRA-168 demo scenario
+
+Demo scenario, the showcase.
+
+## Unfiled: BRA-155 parallel verification
+
+Parallel verification for the fleet.
+
+## Unfiled: BRA-167 doc workflow
+
+Decision-gated: awaiting Brandon's decision on the doc format.
+
+## Unfiled: BRA-160 dynamic scheduler
+
+Depends on BRA-211 for the owner field.
+
+## Unfiled: BRA-50 named routing
+
+Out of r2: Phase 3, r3.
+
+## Unfiled: BRA-124 briefing cutover
+
+Parallel track: its own gate, not r2.
+
+## PM triage step
+
+The standing PM triage step: this section anchors the re-triage record the untriaged check appends each pass.
+`;
+
 interface LinearIssue {
   id: string;
   title: string;
@@ -653,7 +729,7 @@ async function main(): Promise<number> {
       check(self.kind === "self-review" && self.grouping === "parallel" && self.cadence === "hourly" && self.cron === "@hourly", "C the self-review is parallel + hourly + @hourly");
       check(self.workersDo.includes("no worker"), "C the self-review names no worker");
       check(PM_LOOP.dispatchTable["self-review"] === undefined, "C self-review has no dispatch-table entry (a lead job needs none)");
-      check(JSON.stringify(Object.keys(PM_LOOP.dispatchTable)) === JSON.stringify(["triage", "dependency-mapping", "daily-feed", "daily-brief", "message-check"]), `C the dispatch table has exactly the 4 chain kinds + message-check (got ${JSON.stringify(Object.keys(PM_LOOP.dispatchTable))})`);
+      check(JSON.stringify(Object.keys(PM_LOOP.dispatchTable)) === JSON.stringify(["triage", "dependency-mapping", "daily-feed", "daily-brief", "message-check", "message-send"]), `C the dispatch table has exactly the 4 chain kinds + message-check + message-send (got ${JSON.stringify(Object.keys(PM_LOOP.dispatchTable))})`);
       check(PM_LOOP.dispatchTable["daily-brief"]?.workflow === "apps/agentts/workflows/library/daily-brief.ts", "C daily-brief maps to its workflow file");
       const onDemand = PM_LOOP.onDemand.map((o) => o.name);
       check(
@@ -1189,6 +1265,7 @@ async function main(): Promise<number> {
       const c = buildPmCase({ name: "D1-chain", loopId, runId: "loop-d1-run1", jobFields, maxIterations: 1, now: "2026-11-26T00:00:00Z" });
       fs.mkdirSync(goalDir, { recursive: true });
       fs.writeFileSync(path.join(goalDir, "GOAL.md"), FIXTURE_GOAL);
+      fs.writeFileSync(path.join(goalDir, "BACKLOG.md"), FIXTURE_BACKLOG);
       fs.mkdirSync(briefDir, { recursive: true });
       buildBriefFixture(briefDir);
       const runChain = (runId: string): Record<string, any> | null => {
@@ -1227,8 +1304,12 @@ async function main(): Promise<number> {
       const queue = readJson(path.join(caseDir, "ranked-queue.json"));
       check(queue !== null, "D1 triage wrote the stable ranked queue");
       if (queue) {
+        // Post-item-2 the queue carries backlog keys as issueId
+        // ("backlog:" + the filing slug), not BRA ids — the BRA id
+        // is the filing title's first token. The order asserted
+        // here is the same settled order within buckets.
         check(
-          JSON.stringify((queue.items as any[]).map((i: any) => i.issueId)) ===
+          JSON.stringify((queue.items as any[]).map((i: any) => (i.title as string).split(" ")[0])) ===
             JSON.stringify(["BRA-212", "BRA-211", "BRA-210", "BRA-216", "BRA-213", "BRA-176", "BRA-178", "BRA-157", "BRA-168", "BRA-155", "BRA-167", "BRA-160", "BRA-50", "BRA-124"]),
           "D1 the queue order is the GOAL.md order within buckets",
         );

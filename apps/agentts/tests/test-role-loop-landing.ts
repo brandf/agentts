@@ -395,7 +395,14 @@ function hashTree(root: string): Record<string, string> {
     }
   };
   walk(root);
-  return files;
+  // Canonical key order: the rebase manifest is written with
+  // sort_keys=True, so a JSON.stringify comparison against it must
+  // see the same order. readdirSync order varies across runs (the
+  // D1 failure was key order only — ["b.txt","a.txt"] vs the
+  // manifest's ["a.txt","b.txt"] — content identical).
+  const sorted: Record<string, string> = {};
+  for (const key of Object.keys(files).sort()) sorted[key] = files[key];
+  return sorted;
 }
 /** The rebase fixture (the bra262 three-tree shape): the base
  * {a.txt v1, b.txt v1} is recorded in the manifest, live moves
@@ -642,8 +649,8 @@ async function main(): Promise<number> {
   check(LANDING_LOOP.onDemand.every((o) => !(o.kind in LANDING_LOOP.dispatchTable)),
     "C OK: no on-demand kind is in the dispatch table — the loop never calls them");
   const tableKinds = Object.keys(LANDING_LOOP.dispatchTable);
-  check(JSON.stringify(tableKinds.sort()) === JSON.stringify(["land-queue", "message-check", "push", "rebase", "test-batching"]),
-    `C OK: dispatch table carries exactly rebase/test-batching/land-queue/push + message-check (got ${tableKinds.join(",")})`);
+  check(JSON.stringify(tableKinds.sort()) === JSON.stringify(["land-queue", "message-check", "message-send", "push", "rebase", "test-batching"]),
+    `C OK: dispatch table carries exactly rebase/test-batching/land-queue/push + message-check + message-send (got ${tableKinds.join(",")})`);
   check(LANDING_LOOP.dispatchTable.rebase.parallel === true && LANDING_LOOP.dispatchTable["test-batching"].parallel === true,
     "C OK: rebase + test-batching are parallel=true (different copies, no shared state)");
   check(LANDING_LOOP.dispatchTable["land-queue"].parallel === false && LANDING_LOOP.dispatchTable.push.parallel === false,

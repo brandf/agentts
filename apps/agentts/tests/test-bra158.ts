@@ -66,6 +66,7 @@ import {
   parseDirectTestOutput,
   parseTierSummaryLine,
   parseTier1Aggregation,
+  tier1AggregationScript,
   checkDiffConfinement,
   compareBaseline,
   compareSectionBaseline,
@@ -362,6 +363,26 @@ async function main(): Promise<number> {
         parseTier1Aggregation(["sectionsRan=2", "bra101 12 1", "bra103 5 1", "totalOk=17", "passLines=2", "garbage line"].join("\n"));
       } catch { threw = true; }
       check(threw, `PARSE OK: aggregation with a malformed line throws loudly`);
+
+      // Hostile (rotation 71): a preserved rc137 attempt-1 log in
+      // the log dir is evidence, not a section — the aggregation
+      // must skip it, not emit its dotted slug or double-count.
+      const aggLogDir = path.join(WORKDIR, "agg-hostile-logs");
+      const aggDoneDir = path.join(WORKDIR, "agg-hostile-done");
+      fs.mkdirSync(aggLogDir, { recursive: true });
+      fs.mkdirSync(aggDoneDir, { recursive: true });
+      fs.writeFileSync(path.join(aggLogDir, "bra143.log"), "A OK: x\nPASS bra143\n");
+      fs.writeFileSync(path.join(aggLogDir, "bra143.rc137-attempt1.log"), "A OK: 1\nA OK: 2\nKilled\n");
+      const aggRun = spawnSync("/bin/sh", ["-c", tier1AggregationScript(aggLogDir, aggDoneDir)], { encoding: "utf8" });
+      let hostileParsed: ReturnType<typeof parseTier1Aggregation> | null = null;
+      try { hostileParsed = parseTier1Aggregation(aggRun.stdout); } catch { hostileParsed = null; }
+      check(hostileParsed !== null && hostileParsed.sectionsRan === 1 && hostileParsed.totalOk === 1,
+        `PARSE OK: aggregation skips preserved rc137 attempt log (got ${JSON.stringify(hostileParsed)})`);
+      // Cross-shift: re-running the aggregation over the same
+      // carried log dir (next drive/resume) stays identical.
+      const aggRun2 = spawnSync("/bin/sh", ["-c", tier1AggregationScript(aggLogDir, aggDoneDir)], { encoding: "utf8" });
+      check(aggRun2.stdout === aggRun.stdout,
+        `PARSE OK: aggregation over carried attempt log is stable across re-runs (got ${JSON.stringify(aggRun2.stdout)})`);
 
       // checkDiffConfinement: the real BRA-132 file list, confined;
       // then extras and missing.

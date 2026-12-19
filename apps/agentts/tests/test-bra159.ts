@@ -39,9 +39,14 @@
  *      shape — each refusal the exact string), parseAppliedLines /
  *      shellQuote / hashScript / applyScript, resumeJournalScript /
  *      parseResumeJournalOutput (valid / missing / invalid shapes,
- *      strict row↔marker correspondence, markers without a journal
- *      are corrupt; agreeing duplicate rows dedupe and count once,
- *      conflicting duplicates — or a row with rc != 0 — are corrupt),
+ *      latest-row-per-slug row↔marker correspondence
+ *      [R-failed-section-row], markers without a journal are
+ *      corrupt; agreeing duplicate rc=0 rows dedupe and count
+ *      once, conflicting rc=0 duplicates are corrupt, a latest
+ *      rc != 0 row with no marker is a valid failed section, a
+ *      failed-then-passed slug resumes, a passed-then-failed slug
+ *      is corrupt; reconcileTier1Summary counts failed rows in
+ *      the journal rows without double-counting failed.count),
  *      reconcileResumeCounts (resumed + fresh ==
  *      total; a dropped row or a double-counted row fails),
  *      resumePreScript / parseResumePreOutput +
@@ -170,6 +175,7 @@ import {
   resumeJournalScript,
   parseResumeJournalOutput,
   reconcileResumeCounts,
+  reconcileTier1Summary,
   resumePreScript,
   parseResumePreOutput,
   parseResumePreRecord,
@@ -188,6 +194,8 @@ import {
   validateMergeAuthorization,
   MERGE_MISSING_AUTHORIZATION,
   MERGE_MALFORMED_AUTHORIZATION,
+  validateTier1Selection,
+  MERGE_MISSING_TIER1_SELECTION,
   parseAppliedLines,
   shellQuote,
   hashScript,
@@ -196,6 +204,7 @@ import {
   mergeSectionBaselineRecord,
   writeSectionBaselineRecordScript,
   shouldWriteSectionBaselineRecord,
+  sectionBaselineComparison,
   uncomparedBaseline,
   MERGE_BASELINES_PATH,
   TIER1_SECTION_BASELINES_PATH,
@@ -758,6 +767,62 @@ async function main(): Promise<number> {
       check(shouldWriteSectionBaselineRecord({ allPassed: true, explained: noBaseline.explained }) === true,
         `GATE OK: pass + skipped comparison writes the record (the bootstrap path still writes)`);
 
+      // Tolerate-missing-sections: an incomplete record no longer
+      // skips the per-section comparison wholesale. The covered
+      // subset is compared exactly; a measured section with no
+      // record entry is a named addition. (tmp-hygiene missing
+      // from the record skipped the comparison on three
+      // consecutive runs, and the skip's explained-by-construction
+      // laundered covered regressions into the record write.)
+      const partial = sectionBaselineComparison({
+        measured: [{ slug: "bra160", ok: 120 }, { slug: "tmp-hygiene", ok: 13 }],
+        record: rec,
+      });
+      check(partial.compared === true && partial.explained === true,
+        `TOLERATE OK: incomplete record still compares (covered subset exact, missing named) (got ${JSON.stringify(partial.explanation)})`);
+      check(partial.explanation.includes("additions: tmp-hygiene") && partial.deltaSections === 1 && partial.expectedOk === 13,
+        `TOLERATE OK: the uncovered section is named as an addition with its ok expected (got ${JSON.stringify(partial.explanation)})`);
+      // Hostile: a covered regression hiding behind a missing
+      // section must still fail — and block the record write.
+      const partialRegressed = sectionBaselineComparison({
+        measured: [{ slug: "bra160", ok: 119 }, { slug: "tmp-hygiene", ok: 13 }],
+        record: rec,
+      });
+      check(partialRegressed.compared === true && partialRegressed.explained === false && partialRegressed.explanation.includes("REGRESSION") && partialRegressed.explanation.includes("bra160 (119 < 120)") && partialRegressed.explanation.includes("additions: tmp-hygiene"),
+        `TOLERATE OK: covered regression under an incomplete record is a REGRESSION, missing still named (got ${JSON.stringify(partialRegressed.explanation)})`);
+      check(shouldWriteSectionBaselineRecord({ allPassed: true, explained: partialRegressed.explained }) === false,
+        `TOLERATE OK: covered regression under an incomplete record does NOT write the record`);
+      const partialAbove = sectionBaselineComparison({
+        measured: [{ slug: "bra160", ok: 121 }, { slug: "tmp-hygiene", ok: 13 }],
+        record: rec,
+      });
+      check(partialAbove.explained === false && partialAbove.explanation.includes("UNEXPLAINED DELTA"),
+        `TOLERATE OK: covered growth under an incomplete record is unexplained, not skipped (got ${JSON.stringify(partialAbove.explanation)})`);
+      // No-missing behavior unchanged.
+      const fullCover = sectionBaselineComparison({
+        measured: [{ slug: "bra160", ok: 120 }],
+        record: rec,
+      });
+      check(fullCover.compared === true && fullCover.explained === true && !fullCover.explanation.includes("additions") && fullCover.deltaSections === 0 && fullCover.deltaOk === 0,
+        `TOLERATE OK: full coverage compares exactly as before (got ${JSON.stringify(fullCover.explanation)})`);
+      // Cross-shift: the record written by the tolerating run
+      // covers the new section, so the next run compares it
+      // exactly instead of naming it an addition again.
+      const nextRecord = mergeSectionBaselineRecord(rec, [{ slug: "bra160", ok: 120 }, { slug: "tmp-hygiene", ok: 13 }], "BRA-157", "2026-11-26T02:00:00.000Z");
+      const nextRun = sectionBaselineComparison({
+        measured: [{ slug: "bra160", ok: 120 }, { slug: "tmp-hygiene", ok: 13 }],
+        record: nextRecord,
+      });
+      check(nextRun.compared === true && nextRun.explained === true && !nextRun.explanation.includes("additions") && nextRun.deltaOk === 0,
+        `TOLERATE OK: next run compares the bootstrapped section exactly (got ${JSON.stringify(nextRun.explanation)})`);
+      // Wholly absent record: bootstrap skip preserved.
+      const bootstrap = sectionBaselineComparison({
+        measured: [{ slug: "bra160", ok: 120 }],
+        record: null,
+      });
+      check(bootstrap.compared === false && bootstrap.explained === true && bootstrap.explanation.includes("no per-section tier-1 baseline record"),
+        `TOLERATE OK: absent record still skips for bootstrap (got ${JSON.stringify(bootstrap.explanation)})`);
+
       // hashScript nested prune: a scratch tree with junk dirs at
       // any depth (apps/agentts/node_modules, .agentts-state,
       // .agentts-scratch, top-level .git) hashes only the real files.
@@ -1192,11 +1257,18 @@ async function main(): Promise<number> {
       check(parseResumeJournalOutput("").status === "invalid" && parseResumeJournalOutput("garbage\n").status === "invalid",
         `RESUME OK: empty or unrecognized journal output is invalid, never a crash`);
       // resumeJournalScript EXECUTED against fixture journals: an
-      // agreeing duplicate row deduplicates and counts once (the
-      // run-tests lost-result retry shape — the staged leg's drive 1
-      // journal holds two agreeing checker rows and validates at
-      // resumed 67); a conflicting duplicate, or a row with rc != 0,
-      // is corrupt. rows counts unique section rows, not skip rows.
+      // agreeing duplicate rc=0 row deduplicates and counts once
+      // (the run-tests lost-result retry shape — the staged leg's
+      // drive 1 journal holds two agreeing checker rows and
+      // validates at resumed 67); a conflicting rc=0 duplicate is
+      // corrupt. Latest-row-per-slug ([R-failed-section-row]): a
+      // latest rc != 0 row with no marker is a valid failed
+      // section (counted in rows, not resumed — a carry-forward
+      // re-drive resumes the passed sections instead of falling
+      // back to a fresh tier-1); a failed/interrupted row
+      // superseded by a later rc=0 row resumes; a passed-then-
+      // failed slug (latest row failed, marker present) is
+      // corrupt. rows counts unique section slugs, not skip rows.
       const runJournalScript = (dir: string): ReturnType<typeof parseResumeJournalOutput> => {
         const r = spawnSync("sh", ["-c", resumeJournalScript(dir)], { encoding: "utf8" });
         return parseResumeJournalOutput(r.stdout ?? "");
@@ -1208,8 +1280,8 @@ async function main(): Promise<number> {
         for (const m of markers) fs.writeFileSync(path.join(dir, ".done", m), "ok=2\n");
         return dir;
       };
-      const sectionRow = (slug: string, ok: number, rc = 0): Record<string, unknown> =>
-        ({ event: "section", section: slug, ok, elapsed_s: 0, rc, ts: "2026-11-22T00:00:00.000000+00:00" });
+      const sectionRow = (slug: string, ok: number, rc = 0, cause?: string): Record<string, unknown> =>
+        ({ event: "section", section: slug, ok, elapsed_s: 0, rc, ...(cause !== undefined ? { cause } : {}), ts: "2026-11-22T00:00:00.000000+00:00" });
       const dupAgree = runJournalScript(writeJournalFixture("dup-agree",
         [sectionRow("resume-a", 2), sectionRow("resume-b", 2), sectionRow("resume-b", 2)], ["resume-a", "resume-b"]));
       check(dupAgree.status === "valid" && dupAgree.resumed === 2 && dupAgree.rows === 2,
@@ -1218,15 +1290,79 @@ async function main(): Promise<number> {
         [sectionRow("resume-a", 2), sectionRow("resume-a", 3)], ["resume-a"]));
       check(dupConflict.status === "invalid" && dupConflict.reason === "duplicate section row: resume-a",
         `RESUME OK: conflicting duplicate rows are corrupt (got ${JSON.stringify(dupConflict)})`);
+      // Hostile: passed-then-failed — the latest row failed but a
+      // .done marker stands (passed in one drive, failed in a
+      // later one): an evidence conflict, corrupt, never resumed.
       const dupRc = runJournalScript(writeJournalFixture("dup-rc",
-        [sectionRow("resume-a", 2), sectionRow("resume-a", 2, 1)], ["resume-a"]));
-      check(dupRc.status === "invalid" && dupRc.reason === "section row with rc != 0: resume-a",
-        `RESUME OK: a duplicate row with rc != 0 is corrupt (got ${JSON.stringify(dupRc)})`);
+        [sectionRow("resume-a", 2, 0, "section-complete"), sectionRow("resume-a", 1, 1, "failure")], ["resume-a"]));
+      check(dupRc.status === "invalid" && dupRc.reason === "latest section row failed after .done marker: resume-a",
+        `RESUME OK: passed-then-failed is corrupt (got ${JSON.stringify(dupRc)})`);
       const withSkips = runJournalScript(writeJournalFixture("with-skips",
         [sectionRow("resume-a", 2), sectionRow("resume-b", 2),
           { event: "skip", section: "resume-a", ok: 2, ts: "2026-11-22T00:00:00.000000+00:00" }], ["resume-a", "resume-b"]));
       check(withSkips.status === "valid" && withSkips.resumed === 2 && withSkips.rows === 2,
-        `RESUME OK: rows counts unique section rows, not skip rows (got ${JSON.stringify(withSkips)})`);
+        `RESUME OK: rows counts unique section slugs, not skip rows (got ${JSON.stringify(withSkips)})`);
+      // Latest-failed with no marker: a valid journal carrying a
+      // failed section — resumed counts only the passed slug, rows
+      // counts both, so carry-forward resume survives the failure.
+      const failedLatest = runJournalScript(writeJournalFixture("failed-latest",
+        [sectionRow("resume-a", 2, 0, "section-complete"), sectionRow("resume-b", 1, 1, "failure")], ["resume-a"]));
+      check(failedLatest.status === "valid" && failedLatest.resumed === 1 && failedLatest.rows === 2,
+        `RESUME OK: latest-failed row with no marker is valid, not resumed (got ${JSON.stringify(failedLatest)})`);
+      // Hostile the other way: failed-then-passed and
+      // interrupted-then-passed resume at the success ok (the
+      // ok-so-far on the superseded rows differs and is ignored).
+      const retryPassed = runJournalScript(writeJournalFixture("retry-passed",
+        [sectionRow("resume-a", 1, 1, "failure"), sectionRow("resume-a", 2, 0, "section-complete"),
+          sectionRow("resume-b", 0, 143, "interrupted"), sectionRow("resume-b", 3, 0, "section-complete")],
+        ["resume-a", "resume-b"]));
+      check(retryPassed.status === "valid" && retryPassed.resumed === 2 && retryPassed.rows === 2,
+        `RESUME OK: failed/interrupted-then-passed slugs resume (got ${JSON.stringify(retryPassed)})`);
+      // Cross-shift: pre-rule rows (no rc, no cause) parse as
+      // rc=0 successes and validate against their markers.
+      const preRule = runJournalScript(writeJournalFixture("pre-rule",
+        [{ event: "section", section: "resume-a", ok: 2, elapsed_s: 0, ts: "2026-11-22T00:00:00.000000+00:00" }], ["resume-a"]));
+      check(preRule.status === "valid" && preRule.resumed === 1 && preRule.rows === 1,
+        `RESUME OK: pre-rule rows without rc/cause validate (got ${JSON.stringify(preRule)})`);
+      // reconcileTier1Summary re-derived for failed rows: the
+      // journal rows already count a latest-failed slug, so
+      // failed.count must not be added again (double-count); a
+      // retry-passed journal reconciles with no failed term; a
+      // failed section with NO row (pre-rule / SIGKILL) is still
+      // covered by failed.count; rows beyond the aggregation
+      // still fail loudly.
+      const reconRetry = reconcileTier1Summary({
+        effectiveSummary: { sectionsRan: 1, skippedViaResume: 2, ok: 6 },
+        aggSectionsRan: 3, aggTotalOk: 6,
+        journalAfter: { status: "valid", resumed: 3, rows: 3, reason: null },
+        resumedPre: 2,
+      });
+      check(reconRetry.summaryMatchesIndependent === true,
+        `RESUME OK: retry-passed landing reconciles, no spurious mismatch (got ${JSON.stringify(reconRetry)})`);
+      const reconFailed = reconcileTier1Summary({
+        effectiveSummary: { sectionsRan: 3, skippedViaResume: 0, ok: 4 },
+        aggSectionsRan: 3, aggTotalOk: 7,
+        journalAfter: { status: "valid", resumed: 2, rows: 3, reason: null },
+        resumedPre: 0, failed: { count: 1, ok: 3 },
+      });
+      check(reconFailed.summaryMatchesIndependent === true,
+        `RESUME OK: latest-failed row counted once, failed.count not double-added (got ${JSON.stringify(reconFailed)})`);
+      const reconNoRow = reconcileTier1Summary({
+        effectiveSummary: { sectionsRan: 3, skippedViaResume: 0, ok: 4 },
+        aggSectionsRan: 3, aggTotalOk: 7,
+        journalAfter: { status: "valid", resumed: 2, rows: 2, reason: null },
+        resumedPre: 0, failed: { count: 1, ok: 3 },
+      });
+      check(reconNoRow.summaryMatchesIndependent === true,
+        `RESUME OK: failed section with no row still covered by failed.count (got ${JSON.stringify(reconNoRow)})`);
+      const reconOver = reconcileTier1Summary({
+        effectiveSummary: { sectionsRan: 3, skippedViaResume: 0, ok: 4 },
+        aggSectionsRan: 3, aggTotalOk: 7,
+        journalAfter: { status: "valid", resumed: 3, rows: 4, reason: null },
+        resumedPre: 0, failed: { count: 1, ok: 3 },
+      });
+      check(reconOver.summaryMatchesIndependent === false,
+        `RESUME OK: journal rows beyond the aggregation still mismatch (got ${JSON.stringify(reconOver)})`);
       // reconcileResumeCounts: resumed + fresh == total.
       check(reconcileResumeCounts({ resumedPre: 2, resumedPost: 5, sectionsRan: 5 }) === true,
         `RESUME OK: resumed 2 + fresh 3 == total 5 reconciles`);
@@ -1463,6 +1599,27 @@ async function main(): Promise<number> {
         `AUTH OK: the missing-authorization string is the brief's string, verbatim`);
       check(MERGE_MALFORMED_AUTHORIZATION.startsWith("merge: malformed Landing authorization in the run input — "),
         `AUTH OK: the malformed-authorization string names the rule`);
+
+      // validateTier1Selection (lever #2): declared (changed-files /
+      // phase-1 / opt-out reason) validates; undeclared is the exact
+      // refusal, asserted verbatim; an empty opt-out reason does not
+      // count as a declaration.
+      check(validateTier1Selection({ tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"] }) === null,
+        `TIER1-SEL OK: a change-selected input validates`);
+      check(validateTier1Selection({ tier1Phase1: ["preflight"] }) === null,
+        `TIER1-SEL OK: a two-phase input validates`);
+      check(validateTier1Selection({ tier1OptOutReason: "full tier-1: the suite area changed" }) === null,
+        `TIER1-SEL OK: an explicit opt-out reason validates`);
+      check(validateTier1Selection({ tier1ChangedFiles: [] }) === null,
+        `TIER1-SEL OK: an empty changed-files list still counts as declared (change-selected, matching the engine's changeSelected flag)`);
+      check(validateTier1Selection({}) === MERGE_MISSING_TIER1_SELECTION,
+        `TIER1-SEL OK: an undeclared selection is the missing-selection refusal, verbatim`);
+      check(validateTier1Selection({ tier1OptOutReason: "" }) === MERGE_MISSING_TIER1_SELECTION,
+        `TIER1-SEL OK: an empty opt-out reason does not count as a declaration`);
+      check(validateTier1Selection({ tier1ChangedFiles: undefined, tier1Phase1: undefined, tier1OptOutReason: undefined }) === MERGE_MISSING_TIER1_SELECTION,
+        `TIER1-SEL OK: all three fields explicitly undefined is undeclared`);
+      check(MERGE_MISSING_TIER1_SELECTION === "merge: no tier-1 selection in the run input — declare tier1ChangedFiles (change-selected), tier1Phase1 (two-phase), or tier1OptOutReason (full tier-1 with a reason)",
+        `TIER1-SEL OK: the missing-selection string is the brief's string, verbatim`);
 
       // parseAppliedLines / shellQuote / hashScript / applyScript.
       check(JSON.stringify(parseAppliedLines("APPLIED a.ts\nsome noise\nAPPLIED b.ts\n")) === JSON.stringify(["a.ts", "b.ts"]),
@@ -1869,6 +2026,7 @@ async function main(): Promise<number> {
         workDir, resumeDir,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
+        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
         authorization: FIXTURE_AUTH,
       });
       delete process.env.FAKE_RUN_KILL_AFTER;
@@ -1884,6 +2042,7 @@ async function main(): Promise<number> {
         workDir, resumeDir,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
+        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
         carryForwardResume: true,
         baseline: { sections: 5, ok: 10, label: "fake tier-1 (5 sections / 10 OK)" },
         authorization: FIXTURE_AUTH,
@@ -1924,6 +2083,7 @@ async function main(): Promise<number> {
         workDir, resumeDir,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
+        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
         authorization: FIXTURE_AUTH,
       });
       delete process.env.FAKE_RUN_KILL_AFTER;
@@ -1936,6 +2096,7 @@ async function main(): Promise<number> {
         workDir, resumeDir,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
+        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
         carryForwardResume: true,
         authorization: FIXTURE_AUTH,
       });
@@ -1972,6 +2133,7 @@ async function main(): Promise<number> {
         workDir: workDir1, resumeDir: resumeDir1,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
+        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
         carryForwardResume: true,
         authorization: FIXTURE_AUTH,
       });
@@ -1997,6 +2159,7 @@ async function main(): Promise<number> {
         workDir: workDir2, resumeDir: resumeDir2,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
+        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
         authorization: FIXTURE_AUTH,
       });
       delete process.env.FAKE_RUN_KILL_AFTER;
@@ -2011,6 +2174,7 @@ async function main(): Promise<number> {
         workDir: workDir2, resumeDir: resumeDir2,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
+        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
         carryForwardResume: true,
         authorization: FIXTURE_AUTH,
       });
@@ -2046,6 +2210,7 @@ async function main(): Promise<number> {
         workDir: workDirA, resumeDir,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
+        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
         authorization: FIXTURE_AUTH,
       });
       delete process.env.FAKE_RUN_KILL_AFTER;
@@ -2064,6 +2229,7 @@ async function main(): Promise<number> {
         workDir: workDirB, resumeDir,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
+        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
         carryForwardResume: true,
         authorization: FIXTURE_AUTH,
       });
@@ -2102,6 +2268,7 @@ async function main(): Promise<number> {
         workDir: X1_WORK, resumeDir: X1_RESUME,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
+        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
         authorization: FIXTURE_AUTH,
       });
       delete process.env.FAKE_RUN_KILL_AFTER;
@@ -2116,6 +2283,7 @@ async function main(): Promise<number> {
         workDir: X1_WORK, resumeDir: X1_RESUME,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
+        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
         carryForwardResume: true,
         authorization: FIXTURE_AUTH,
       });
@@ -2131,6 +2299,7 @@ async function main(): Promise<number> {
         workDir: X1_WORK, resumeDir: X1_RESUME,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
+        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
         carryForwardResume: true,
         baseline: { sections: 5, ok: 10, label: "fake tier-1 (5 sections / 10 OK)" },
         authorization: FIXTURE_AUTH,
@@ -2192,6 +2361,7 @@ async function main(): Promise<number> {
         workDir, resumeDir,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
+        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
         authorization: FIXTURE_AUTH,
       });
       delete process.env.FAKE_RUN_KILL_AFTER;
@@ -2208,6 +2378,7 @@ async function main(): Promise<number> {
         workDir, resumeDir,
         claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
         typecheck: false, runTier1: true, dryRun: false,
+        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
         carryForwardResume: true,
         baseline: { sections: 5, ok: 10, label: "fake tier-1 (5 sections / 10 OK)" },
         authorization: FIXTURE_AUTH,
@@ -2227,6 +2398,173 @@ async function main(): Promise<number> {
         check(JSON.stringify(fakeRanSlugs(resumeDir)) === JSON.stringify(FAKE_SECTIONS),
           `U no done section re-run: each section ran exactly once across both drives (got ${JSON.stringify(fakeRanSlugs(resumeDir))})`);
       }
+    }
+
+    // ---- Case V (recipes A finding 6, stale dir): a merge with a
+    // stale resume dir and no carryForwardResume returns a failed
+    // MergeReport — verdict failed, reason named, authorization
+    // carried — instead of throwing. The plan is carried (the
+    // pre-check runs after the plan step and the plan was clean),
+    // and nothing is written to live. The stale journal is built
+    // by hand: two section rows + .done markers, resumed 2.
+    {
+      const { live, copy } = buildCase("V-stale-resume", ({ live, copy }) => {
+        fs.writeFileSync(path.join(copy, "apps/agentts/workflows/library/file1.ts"), "// file1 CHANGED\n");
+      });
+      const resumeDir = path.join(WORKDIR, "cases", "V-stale-resume", "resume");
+      const journalDir = path.join(resumeDir, "workflow", "tier1", "resume");
+      fs.mkdirSync(path.join(journalDir, ".done"), { recursive: true });
+      fs.writeFileSync(path.join(journalDir, "progress.jsonl"), [
+        JSON.stringify({ event: "section", section: "resume-a", ok: 2, elapsed_s: 0, rc: 0, ts: "2026-11-22T00:00:00.000000+00:00" }),
+        JSON.stringify({ event: "section", section: "resume-b", ok: 2, elapsed_s: 0, rc: 0, ts: "2026-11-22T00:00:00.000000+00:00" }),
+      ].join("\n") + "\n");
+      for (const m of ["resume-a", "resume-b"]) fs.writeFileSync(path.join(journalDir, ".done", m), "ok=2\n");
+      const before = treeSnapshot(live);
+      const out = driveRun("run-bra159-V", {
+        mergeId: "BRA-159-V", copyRoot: copy, liveRoot: live,
+        workDir: path.join(WORKDIR, "cases", "V-stale-resume", "work"),
+        resumeDir,
+        claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
+        typecheck: false, runTier1: true, dryRun: false,
+        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
+        authorization: FIXTURE_AUTH,
+      });
+      if (out) {
+        check(out.verdict === "failed", `V verdict failed (got ${out.verdict}: ${JSON.stringify(out.notes)})`);
+        check(out.notes.some((n: string) => /not fresh/.test(n) && /2 sections/.test(n) && /carryForwardResume/.test(n)),
+          `V stale-dir reason named in the report notes (got ${JSON.stringify(out.notes)})`);
+        check(JSON.stringify(out.authorization) === JSON.stringify(FIXTURE_AUTH), `V authorization carried verbatim (got ${JSON.stringify(out.authorization)})`);
+        check(out.applied.length === 0 && out.deleted.length === 0, "V applied/deleted empty");
+        check(JSON.stringify(out.planned) === JSON.stringify(["apps/agentts/workflows/library/file1.ts"]),
+          `V planned carries the clean plan, not an empty list (got ${JSON.stringify(out.planned)})`);
+        check(typeof out.manifestCopiedAt === "string" && out.manifestCopiedAt !== "",
+          `V manifestCopiedAt carried from the plan (got ${JSON.stringify(out.manifestCopiedAt)})`);
+        check(out.suite.mode === "skipped", `V suite skipped — no tier-1 ran (got ${out.suite.mode})`);
+        check(JSON.stringify(treeSnapshot(live)) === JSON.stringify(before),
+          "V scratch live tree byte-identical after the refusal");
+      } else {
+        fail("V report missing — the stale-dir refusal threw instead of returning a failed MergeReport");
+      }
+    }
+
+    // ---- Case W (recipes A finding 6, corrupt journal): a merge
+    // with a corrupt resume journal and no carryForwardResume
+    // returns a failed MergeReport the same way. The corrupt
+    // journal is built by hand: a section row with no .done marker.
+    {
+      const { live, copy } = buildCase("W-corrupt-journal", ({ live, copy }) => {
+        fs.writeFileSync(path.join(copy, "apps/agentts/workflows/library/file1.ts"), "// file1 CHANGED\n");
+      });
+      const resumeDir = path.join(WORKDIR, "cases", "W-corrupt-journal", "resume");
+      const journalDir = path.join(resumeDir, "workflow", "tier1", "resume");
+      fs.mkdirSync(path.join(journalDir, ".done"), { recursive: true });
+      fs.writeFileSync(path.join(journalDir, "progress.jsonl"),
+        JSON.stringify({ event: "section", section: "resume-a", ok: 2, elapsed_s: 0, rc: 0, ts: "2026-11-22T00:00:00.000000+00:00" }) + "\n");
+      const before = treeSnapshot(live);
+      const out = driveRun("run-bra159-W", {
+        mergeId: "BRA-159-W", copyRoot: copy, liveRoot: live,
+        workDir: path.join(WORKDIR, "cases", "W-corrupt-journal", "work"),
+        resumeDir,
+        claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
+        typecheck: false, runTier1: true, dryRun: false,
+        tier1OptOutReason: "test fixture: fake tier-1 on a scratch tree (no real sections to select)",
+        authorization: FIXTURE_AUTH,
+      });
+      if (out) {
+        check(out.verdict === "failed", `W verdict failed (got ${out.verdict}: ${JSON.stringify(out.notes)})`);
+        check(out.notes.some((n: string) => /not fresh/.test(n) && /journal corrupt/.test(n) && /section row without .done marker: resume-a/.test(n)),
+          `W corrupt-journal reason named in the report notes (got ${JSON.stringify(out.notes)})`);
+        check(JSON.stringify(out.authorization) === JSON.stringify(FIXTURE_AUTH), `W authorization carried verbatim (got ${JSON.stringify(out.authorization)})`);
+        check(out.applied.length === 0 && out.deleted.length === 0, "W applied/deleted empty");
+        check(JSON.stringify(out.planned) === JSON.stringify(["apps/agentts/workflows/library/file1.ts"]),
+          `W planned carries the clean plan, not an empty list (got ${JSON.stringify(out.planned)})`);
+        check(typeof out.manifestCopiedAt === "string" && out.manifestCopiedAt !== "",
+          `W manifestCopiedAt carried from the plan (got ${JSON.stringify(out.manifestCopiedAt)})`);
+        check(out.suite.mode === "skipped", `W suite skipped — no tier-1 ran (got ${out.suite.mode})`);
+        check(JSON.stringify(treeSnapshot(live)) === JSON.stringify(before),
+          "W scratch live tree byte-identical after the refusal");
+      } else {
+        fail("W report missing — the corrupt-journal refusal threw instead of returning a failed MergeReport");
+      }
+    }
+
+    // X. build-merge-input.ts (BACKLOG 10752): --real reads the
+    //    filled auth.json from disk and never overwrites it; bare or
+    //    ambiguous invocations fail loudly, never silently dry-run.
+    {
+      const builder = path.join(ROOT, "scripts", "build-merge-input.ts");
+      const runBuilder = (args: string[]) => {
+        const r = spawnSync(BUN, [builder, ...args], { encoding: "utf8", cwd: ROOT, env: { ...process.env } });
+        return { rc: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "" };
+      };
+      const bare = runBuilder(["--real"]);
+      check(bare.rc !== 0 && /needs --config/.test(bare.err),
+        `X OK: bare --real fails loudly naming --config, never a silent dry-run (rc ${bare.rc})`);
+      const noMode = runBuilder([]);
+      check(noMode.rc !== 0 && /no mode given/.test(noMode.err),
+        `X OK: no mode fails loudly, no silent default (rc ${noMode.rc})`);
+      const unknown = runBuilder(["--real", "--bogus"]);
+      check(unknown.rc !== 0 && /unknown argument: --bogus/.test(unknown.err),
+        `X OK: unknown flag fails named (rc ${unknown.rc})`);
+
+      const dir = path.join(WORKDIR, "build-merge-input");
+      fs.mkdirSync(dir, { recursive: true });
+      const cfg = {
+        runId: "x-fixture-merge", mergeId: "X-FIXTURE-MERGE",
+        copyRoot: "/copy", liveRoot: "/live", workDir: path.join(dir, "work"),
+        resumeDir: path.join(dir, "resume"), carryForwardResume: false,
+        claimedFiles: ["apps/agentts/scripts/build-merge-input.ts"],
+        typecheck: true, runTier1: true,
+        baseline: { label: "fixture", ok: 100, sections: 10 },
+        expectedAdditions: [{ ok: 10, sections: 0, note: "fixture" }],
+        expectedSectionAdditions: [{ slug: "bra159", ok: 10, note: "fixture" }],
+        filingHeading: 10752, rotation: 99,
+      };
+      const cfgPath = path.join(dir, "config.json");
+      fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2) + "\n");
+      const dry = runBuilder(["--dryrun", "--config", cfgPath, "--out-dir", dir]);
+      const authPath = path.join(dir, "auth.json");
+      const pending = JSON.parse(fs.readFileSync(authPath, "utf8"));
+      check(dry.rc === 0 && pending.authorizer === "PENDING" && Object.keys(pending).length === 16,
+        `X OK: --dryrun writes base input + 16-key PENDING auth.json (rc ${dry.rc})`);
+
+      const pendingBytes = fs.readFileSync(authPath, "utf8");
+      const realPending = runBuilder(["--real", "--config", cfgPath, "--out-dir", dir]);
+      check(realPending.rc !== 0 && /PENDING/.test(realPending.err)
+        && fs.readFileSync(authPath, "utf8") === pendingBytes
+        && !fs.existsSync(path.join(dir, "input-x-fixture-merge.json")),
+        `X OK: --real on PENDING auth fails loudly, auth.json byte-identical, no final input (rc ${realPending.rc})`);
+
+      const filled = {
+        ...pending, authorizer: "Landing", channel: "chat",
+        authorizedAt: "2026-12-09T00:00:00Z",
+        taskId: "00000000-0000-0000-0000-000000000001",
+        expectedNewBaseline: "10/110", note: "fixture note",
+        verificationSummary: "fixture verified",
+        advanceRotationAuthorization: { authorized: true, rotation: 99, archiveOrder: "X-FIXTURE-MERGE" },
+      };
+      fs.writeFileSync(authPath, JSON.stringify(filled, null, 2) + "\n");
+      const filledBytes = fs.readFileSync(authPath, "utf8");
+      const dryOverFilled = runBuilder(["--dryrun", "--config", cfgPath, "--out-dir", dir]);
+      check(dryOverFilled.rc !== 0 && /refusing to overwrite filled auth\.json/.test(dryOverFilled.err)
+        && fs.readFileSync(authPath, "utf8") === filledBytes,
+        `X OK: hostile --dryrun refuses to clobber filled auth.json (rc ${dryOverFilled.rc})`);
+
+      const real = runBuilder(["--real", "--config", cfgPath, "--out-dir", dir]);
+      const final = JSON.parse(fs.readFileSync(path.join(dir, "input-x-fixture-merge.json"), "utf8"));
+      check(real.rc === 0 && Object.keys(final).length === 15 && !("filingHeading" in final)
+        && final.authorization.authorizer === "Landing"
+        && final.authorization.expectedNewBaseline === "10/110"
+        && fs.readFileSync(authPath, "utf8") === filledBytes,
+        `X OK: --real assembles 15-key final input from filled auth.json on disk, auth untouched (rc ${real.rc})`);
+
+      const movedCfg = { ...cfg, claimedFiles: ["apps/agentts/run.sh"],
+        expectedAdditions: [{ ok: 11, sections: 0, note: "moved" }] };
+      const movedPath = path.join(dir, "config-moved.json");
+      fs.writeFileSync(movedPath, JSON.stringify(movedCfg, null, 2) + "\n");
+      const mismatch = runBuilder(["--real", "--config", movedPath, "--out-dir", dir]);
+      check(mismatch.rc !== 0 && /mismatch/.test(mismatch.err),
+        `X OK: config/auth figure mismatch fails loudly instead of assembling (rc ${mismatch.rc})`);
     }
   } finally {
     await stopServer();

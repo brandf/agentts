@@ -32,6 +32,16 @@
  *      the branch run's spawn fails ENOBUFS on un-fixed code and the
  *      whole run dies with "host spawn failed". Must complete with
  *      the 2MB string joined.
+ *   F. readSeenIds fail-open (review-push third-batch item 7,
+ *      BACKLOG.md "Unfiled: briefing-worker readSeenIds fails open
+ *      on a missing/unreadable seen file"): unit checks on the
+ *      exported readSeenIds (missing file throws naming the path;
+ *      directory throws naming the path; existing empty file returns
+ *      the empty set — a first-ever run is legitimate; IDs file
+ *      returns the IDs), plus a worker-CLI discover run with a bad
+ *      seenPath asserting ok:false, the path named, scanned 0,
+ *      source "none", and no fetch-attempt log lines (discovery
+ *      returns before any fetch).
  *
  * AUDIT (all spawnSync sites under src/, plugins/, workflows/):
  *   FIXED (maxBuffer 16MB — ~10x the largest known payload, far
@@ -70,7 +80,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 import { spawnSync } from "node:child_process";
 
-import { fetchText } from "../workflows/dogfood/briefing-worker";
+import { fetchText, readSeenIds } from "../workflows/dogfood/briefing-worker";
 
 const DIR = path.dirname(new URL(import.meta.url).pathname);
 const ROOT = path.resolve(DIR, "..");
@@ -291,6 +301,88 @@ fs.writeFileSync(portFile, String(server.port));
     check(
       forkOut?.totalLen === BIG_LEN && forkOut?.parts?.[0]?.length === BIG_LEN,
       `E FORK OK: 2MB branch outcome joined whole (totalLen ${forkOut?.totalLen})`,
+    );
+  }
+
+  // ----------------------- F: readSeenIds fail-open (item 7)
+  // A missing/unreadable seen file must fail loudly (naming the
+  // path); a successful read of an existing-but-empty file is
+  // legitimate and returns the empty set.
+  {
+    const missingPath = path.join(WORKDIR, "seen-missing.md");
+    let missingErr = "";
+    try {
+      readSeenIds(missingPath);
+    } catch (e) {
+      missingErr = e instanceof Error ? e.message : String(e);
+    }
+    check(
+      missingErr.includes(missingPath),
+      `F MISSING OK: readSeenIds throws naming the missing path (got ${JSON.stringify(missingErr.slice(0, 160))})`,
+    );
+    const dirPath = path.join(WORKDIR, "seen-dir");
+    fs.mkdirSync(dirPath, { recursive: true });
+    let dirErr = "";
+    try {
+      readSeenIds(dirPath);
+    } catch (e) {
+      dirErr = e instanceof Error ? e.message : String(e);
+    }
+    check(
+      dirErr.includes(dirPath),
+      `F DIRECTORY OK: readSeenIds throws naming the unreadable path (got ${JSON.stringify(dirErr.slice(0, 160))})`,
+    );
+    const emptyPath = path.join(WORKDIR, "seen-empty.md");
+    fs.writeFileSync(emptyPath, "");
+    const emptyIds = readSeenIds(emptyPath);
+    check(emptyIds.size === 0, `F EMPTY OK: existing empty seen file returns the empty set (got size ${emptyIds.size})`);
+    const idsPath = path.join(WORKDIR, "seen-ids.md");
+    fs.writeFileSync(idsPath, "2611.13410\nsome text without ids\n2601.12345\n");
+    const ids = readSeenIds(idsPath);
+    check(
+      ids.size === 2 && ids.has("2611.13410") && ids.has("2601.12345"),
+      `F IDS OK: readSeenIds returns the IDs from an IDs file (got ${JSON.stringify([...ids].sort())})`,
+    );
+  }
+
+  // ----------------- F: worker-CLI discover, bad seenPath
+  // Discovery with a missing seen file returns ok:false (naming the
+  // path) before any fetch — scanned 0, source "none", no
+  // fetch-attempt log lines.
+  {
+    const badSeen = path.join(WORKDIR, "seen-bad.md");
+    const workerPath = path.join(ROOT, "workflows", "dogfood", "briefing-worker.ts");
+    const payload = JSON.stringify({
+      spec: "briefing-discover",
+      input: {
+        seenPath: badSeen,
+        windowDays: 7,
+        maxResults: 7,
+        categories: ["cs.LG"],
+        endDate: "2026-11-16",
+      },
+    });
+    const r = spawnSync(BUN, [workerPath, payload], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+    check(r.status === 0, `F DISCOVER OK: worker CLI exited 0 with a bad seenPath (got ${r.status}; err: ${(r.stderr ?? "").slice(0, 200)})`);
+    let out: any = null;
+    try {
+      out = JSON.parse(r.stdout ?? "");
+    } catch {
+      out = null;
+    }
+    check(out !== null, `F DISCOVER OK: worker printed parseable result JSON (got ${JSON.stringify(r.stdout ?? "").slice(0, 200)})`);
+    check(out?.ok === false, `F DISCOVER OK: discover returned ok:false (got ok=${out?.ok})`);
+    check(
+      typeof out?.error === "string" && out.error.includes(badSeen),
+      `F DISCOVER OK: the error names the bad seenPath (got ${JSON.stringify(String(out?.error ?? "").slice(0, 200))})`,
+    );
+    check(
+      out?.scanned === 0 && out?.source === "none",
+      `F DISCOVER OK: scanned 0, source "none" (got scanned=${out?.scanned} source=${JSON.stringify(out?.source)})`,
+    );
+    check(
+      !(r.stderr ?? "").includes("list fetch") && !(r.stderr ?? "").includes("arXiv API"),
+      `F DISCOVER OK: no fetch-attempt log lines — discovery returned before any fetch (stderr ${JSON.stringify((r.stderr ?? "").slice(0, 200))})`,
     );
   }
 

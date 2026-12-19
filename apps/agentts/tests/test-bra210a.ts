@@ -2,32 +2,45 @@
 /**
  * Tests for the triage workflow (Linear BRA-210).
  *
- * The backlog is ranked from Linear + GOAL.md (workflows/library/
- * triage.ts): the workflow fetches the open list through the linear
- * CLI (full JSON to a file in-shell, never through a trap return),
- * ranks it against the GOAL.md r2 order + parallel-work map in a bun
- * rank script (scripts/triage-rank.ts), and writes a dated ranked
- * queue JSON + a stable ranked-queue.json + a drift note for the PM.
- * It proposes order; it never changes order, never files, never
- * closes, never merges, never decides acceptance.
+ * The backlog is ranked from BACKLOG.md (workflows/library/
+ * triage.ts): the workflow reads the open list from the goal
+ * dir's BACKLOG.md (headings + status — no Linear call anywhere
+ * on the path), ranks it against BACKLOG.md's own file order in a
+ * bun rank script (scripts/triage-rank.ts), and writes a dated
+ * ranked queue JSON + a stable ranked-queue.json + a drift note
+ * for the PM. GOAL.md's r2 order is dropped as an input to the
+ * rank (step 3b still reads GOAL.md's parallel-work map as its
+ * code-area vocabulary). It proposes order; it never changes
+ * order, never files, never closes, never merges, never decides
+ * acceptance.
  *
  *   A. The inventory check passes (suite-inventory.json agrees with
  *      run.sh's section definitions on slug + tier).
  *   B. `agentts check` passes on triage.ts (first-run gate).
  *   C. Pure unit checks: shellQuote, expandIssueRefs (ranges,
  *      slash lists, dedupe/order), parseLinearIssues (valid +
- *      malformed envelope/inner), parseGoalOrder (the real GOAL.md
+ *      malformed envelope/inner — LEGACY, the workflow no longer
+ *      fetches from Linear), parseGoalOrder (the real GOAL.md
  *      shape — chain, supporting, parallel track, out of r2 — plus
- *      every missing part throws), parseParallelWorkMap (valid +
- *      missing section), classifyDependency (dependency / blocks /
+ *      every missing part throws; still read by the daily feed),
+ *      parseParallelWorkMap (valid + missing section),
+ *      classifyDependency (dependency / blocks /
  *      decision-gated sentences), prioritySortValue,
  *      rankIssues (bucket precedence, sort order, duplicates, all
- *      four drift kinds, won't-fix), renderDriftNote,
+ *      four drift kinds, won't-fix — LEGACY, the workflow no
+ *      longer ranks from Linear), renderDriftNote,
  *      parseFetchSummary, parseRankSummary (valid + malformed,
- *      drift/driftCount mismatch), rankErrorMessage, parseRunStatus,
+ *      drift/driftCount mismatch, driftTruncated),
+ *      rankErrorMessage, parseRunStatus,
  *      linearListScript / triageRankScript / cancelCheckScript
  *      (shape), buildTriageReport (triaged / failed / dry-run,
- *      every failure named), and the untriaged step (checkUntriaged):
+ *      every failure named), the BACKLOG.md open list
+ *      (backlogFilingStatus — every closure marker + fail-open,
+ *      backlogFilingKey — no 48-char truncation collision,
+ *      backlogPriorityValue, backlogDependencyOpen,
+ *      rankBacklogIssues — bucket precedence, sort order,
+ *      duplicates, unknown-code-area + uncertain-status drift,
+ *      won't-fix), and the untriaged step (checkUntriaged):
  *      parseBacklogFilings, the "untriaged" definition
  *      (untriagedMissing — all three present = triaged, each of the
  *      three missing, one case each), marker idempotency (a marked
@@ -43,35 +56,40 @@
  *      failed report, never a throw), and buildTriageReport's
  *      untriaged fields (defaults + populated).
  *   D. Live runs through the CLI on direct against scratch trees
- *      (a stub `linear` CLI returning canned list_issues envelopes;
- *      a fixture GOAL.md in a scratch goalDir; outputs to scratch
- *      paths, NEVER the real goal hidden files), asserting verdicts
- *      AND on-disk results: A happy path (verdict triaged, dated +
- *      stable queue JSON and drift note on disk matching the
- *      expected ranking, report counts match), B dry-run (verdict
- *      dry-run, output paths absent), C Linear CLI fails (exit 1 →
- *      verdict failed, note names it, nothing written), D unparsable
- *      Linear output (verdict failed), E GOAL.md missing (verdict
- *      failed), F size regression (~1,200 stub issues → verdict
- *      triaged, proving big data never crossed a trap boundary),
+ *      (a fixture BACKLOG.md in a scratch goalDir; a fixture
+ *      GOAL.md for step 3b; outputs to scratch paths, NEVER the
+ *      real goal hidden files), asserting verdicts AND on-disk
+ *      results: A happy path (verdict triaged, dated + stable
+ *      queue JSON and drift note on disk matching the expected
+ *      ranking — including a BACKLOG-only filing visible to
+ *      triage — report counts match), B dry-run (verdict
+ *      dry-run, output paths absent, BACKLOG.md unchanged),
+ *      C BACKLOG.md missing (verdict failed, note names it,
+ *      nothing written), D zero open filings (verdict failed),
+ *      E GOAL.md missing (verdict failed — step 3b still needs
+ *      its parallel-work map), F size regression (~1,200 open
+ *      filings → verdict triaged, the rank summary's drift list
+ *      truncated to the cap, the full list in the drift note),
  *      G owner missing (verdict failed), H cancelled run (verdict
- *      failed, nothing written), I duplicates (same id twice →
+ *      failed, nothing written), I duplicates (same title twice →
  *      queued once, report duplicates lists it), J wont-fix (run
- *      input wontFix parks the item with the reason recorded). The
- *      full acceptance run (a triage run on the LIVE open list
- *      reproducing the GOAL.md order + flagging the known drift) is
- *      a separate script, not this test. The untriaged step's live
- *      cases (a fixture BACKLOG.md in the scratch goalDir): L happy
- *      path (a new filing triaged, marker + record entry on disk,
- *      verdicts in the record), M dry-run (counts computed,
- *      BACKLOG.md unchanged), N no BACKLOG.md (the step skips with
- *      a note, the triage verdict is unaffected), O two-pass
- *      (X1a/X1b: pass 2 picks up only the new filing, skips marked
- *      ones; a third pass with nothing new writes nothing), P order
- *      dispute (H2c: an untriaged dispute filing triggers a full
- *      re-triage — every filing gets a verdict, the record says
- *      why), Q cancelled run (verdict failed, BACKLOG.md
- *      unchanged — check-then-act).
+ *      input wontFix parks the item with the reason recorded),
+ *      K refusal after the cancel check ran reports
+ *      cancelChecked true. The full acceptance run (a triage run
+ *      on the LIVE BACKLOG.md reproducing the file order +
+ *      flagging the known drift) is a separate script, not this
+ *      test. The untriaged step's live cases (a fixture BACKLOG.md
+ *      in the scratch goalDir): L happy path (a new filing
+ *      triaged, marker + record entry on disk, verdicts in the
+ *      record), M dry-run (counts computed, BACKLOG.md
+ *      unchanged), N no BACKLOG.md (the rank refuses before the
+ *      step runs — the step's skip is unreachable via the
+ *      workflow), O two-pass (X1a/X1b: pass 2 picks up only the
+ *      new filing, skips marked ones; a third pass with nothing
+ *      new writes nothing), P order dispute (H2c: an untriaged
+ *      dispute filing triggers a full re-triage — every filing
+ *      gets a verdict, the record says why), Q cancelled run
+ *      (verdict failed, BACKLOG.md unchanged — check-then-act).
  *
  * Notes, stated plainly:
  * - A throwaway worker server runs on a random port and
@@ -82,23 +100,20 @@
  *   are hermetic (the queue registry keeps run IDs forever).
  * - The live runs' leaf execs inherit this process's env, so
  *   DQUICKTS and TMPDIR must be set (run.sh sets DQUICKTS when
- *   it runs this test; TMPDIR is set here when absent). The stub
- *   linear CLI is selected per case through TRIAGE_STUB_FILE /
- *   TRIAGE_STUB_MODE env vars, which the leaf execs inherit.
+ *   it runs this test; TMPDIR is set here when absent). There is
+ *   no stub Linear CLI anymore — the workflow makes no Linear
+ *   call, so no case needs one.
  * - Trap-stdout budget: exec-trap stdout caps at ~60KB (Quality probe:
- *   59,561 B passes, 64,111 B crashes). The fetch trap therefore
- *   redirects the full Linear JSON to a file and returns only a
- *   FETCHED line; the rank trap returns only a one-line JSON
- *   summary (counts + top 5 + the drift list — a few KB for the
- *   real tree). Case F keeps its open set small on purpose: 1,190
- *   of its 1,200 stub issues are Done, so the summary's drift list
- *   stays small while the fetched file itself is ~200KB — the case
- *   proves the big file never crosses a trap boundary, which is the
- *   actual risk. A 1,200-open set would put the summary's own drift
- *   list over the cap; the real tree's drift is a few KB.
+ *   59,561 B passes, 64,111 B crashes). The rank trap returns only
+ *   a one-line JSON summary (counts + top 5 + the first 50 drift
+ *   entries + the truncated total). The full drift list lives in
+ *   the drift-note file: measured on the real BACKLOG.md (Nov 29,
+ *   2026) it is 266 entries / ~52KB — already close to the cap,
+ *   and it grows with the file. Case F proves the cap holds at
+ *   1,200 open filings: the summary stays ~8KB and the drift note
+ *   carries the full list.
  * - The §D outputs go to scratch paths, NEVER the real goal hidden
- *   files; the stub linear CLI never touches the real Linear
- *   project (triage only reads Linear anyway).
+ *   files; nothing in this test touches Linear or the live tree.
  *
  *   DQUICKTS=$HOME/workspace/dquickts-build-minimal
  *   bun tests/test-bra210a.ts
@@ -129,6 +144,13 @@ import triageBacklog, {
   cancelCheckScript,
   buildTriageReport,
   parseBacklogFilings,
+  backlogFilingStatus,
+  backlogFilingStatusUncertain,
+  backlogFilingKey,
+  backlogPriorityValue,
+  backlogDependencyOpen,
+  rankBacklogIssues,
+  TRIAGE_BACKLOG_DRIFT_MAX,
   untriagedMissing,
   disputesSettledOrder,
   checkUntriaged,
@@ -335,6 +357,103 @@ const FIXTURE_BACKLOG = `## Unfiled: PM triage step — a standing check for inc
 - The batch adds 13 Highs + 3 Mediums, no P0s — so no P0 is bumped to P1 (no P0 ripple).
 `;
 
+/** Fixture BACKLOG.md for the rank path: 15 open filings + 3
+ * closed, mirroring the old case-A Linear open set (same buckets,
+ * same order — open 15 / ready 10 / gated 1 / blocked 2 /
+ * parked 2 — plus the PM triage step anchor filing the untriaged
+ * step needs, which is blocked by its Parent BRA-216). The
+ * BACKLOG-only filing is "parallel verification (BRA-155)": it
+ * names no Linear issue and exists only here — case A proves
+ * triage sees it. Only two filings carry a Code area bullet, so
+ * the drift is 12 unknown-code-area entries. The three closed
+ * filings prove the status rule excludes them — one per closure
+ * shape: a **CLOSED bullet, a Status line naming FIXED and
+ * LANDED, and "CLOSED as Done in Linear". */
+const FIXTURE_BACKLOG_RANK = `## Unfiled: PM triage step — a standing check for incoming untriaged tasks (High)
+
+- **Recorded:** Nov 22, ~09:28 PST, by the Director.
+- **Parent:** BRA-216.
+- **Code area:** workflows/library (PM loop / BRA-210 triage workflow).
+- **Priority:** High, Work Tier 3, with the PM loop work.
+
+## Unfiled: Quality-lead pilot (BRA-212)
+
+- **Priority:** High, Work Tier 4.
+
+## Unfiled: attribution + owner (BRA-211)
+
+- **Priority:** Urgent, Work Tier 4.
+- **Code area:** Workflows/library.
+
+## Unfiled: triage workflow (BRA-210)
+
+- **Priority:** High, Work Tier 4.
+- **Code area:** Workflows/library.
+
+## Unfiled: lead workflows library (BRA-216)
+
+- **Priority:** High, Work Tier 4.
+
+## Unfiled: long-lived workers (BRA-213)
+
+- **Priority:** Medium, Work Tier 4.
+
+## Unfiled: dispatch (BRA-176)
+
+- **Priority:** High, Work Tier 4.
+
+## Unfiled: GC (BRA-178)
+
+- **Priority:** High, Work Tier 4.
+
+## Unfiled: speculative prediction (BRA-157)
+
+- **Priority:** Urgent, Work Tier 4.
+
+## Unfiled: demo scenario (BRA-168)
+
+- **Priority:** Low, Work Tier 4.
+
+## Unfiled: parallel verification (BRA-155)
+
+- **Priority:** Urgent, Work Tier 4.
+
+## Unfiled: doc workflow (BRA-167)
+
+- **Priority:** Medium, Work Tier 4.
+- Decision-gated: awaiting Brandon's decision on the doc format.
+
+## Unfiled: dynamic scheduler (BRA-160)
+
+- **Priority:** High, Work Tier 4.
+- Depends on BRA-211 for the owner field.
+
+## Unfiled: named routing (BRA-50)
+
+- **Priority:** Medium, Work Tier 4.
+- Out of r2: Phase 3, r3.
+
+## Unfiled: briefing cutover (BRA-124)
+
+- **Priority:** Low, Work Tier 4.
+- Parallel track: lands on its own gate, not r2.
+
+## Unfiled: merge workflow (BRA-159)
+
+- **Priority:** High, Work Tier 4.
+- **CLOSED** Nov 19 (Meroki-verified): the merge workflow landed.
+
+## Unfiled: worker-per-copy (BRA-156)
+
+- **Priority:** High, Work Tier 4.
+- **Status:** FIXED and LANDED with the BRA-210 merge (Nov 21).
+
+## Unfiled: engine trap fix (BRA-129)
+
+- **Priority:** High, Work Tier 4.
+- **CLOSED as Done in Linear (Nov 19):** the trap fix landed.
+`;
+
 /** One canned Linear issue. */
 function iss(
   id: string,
@@ -362,35 +481,36 @@ function envelope(issues: LinearIssue[]): string {
   });
 }
 
-/** The case-A open set: 14 open + 3 Done. Expected queue order is
- * [212, 211, 210, 216, 213, 176, 178, 157, 168, 155, 167, 160, 50, 124]
- * with counts open 14 / ready 10 / gated 1 / blocked 1 / parked 2
- * and 18 drift entries (1 unslotted + 4 priority-vs-position + 1
- * stale-state + 12 unknown-code-area). */
-function caseAIssues(): LinearIssue[] {
-  return [
-    iss("BRA-212", "Quality-lead pilot", "backlog", 2, "High"),
-    iss("BRA-211", "attribution + owner", "backlog", 1, "Urgent"),
-    iss("BRA-210", "triage workflow", "backlog", 2, "High"),
-    iss("BRA-216", "lead workflows library", "backlog", 2, "High"),
-    iss("BRA-213", "long-lived workers", "backlog", 3, "Medium"),
-    iss("BRA-176", "dispatch", "backlog", 2, "High"),
-    iss("BRA-178", "GC", "backlog", 2, "High"),
-    iss("BRA-157", "speculative prediction", "backlog", 1, "Urgent"),
-    iss("BRA-168", "demo scenario", "backlog", 4, "Low"),
-    iss("BRA-155", "parallel verification", "backlog", 1, "Urgent"),
-    iss("BRA-167", "doc workflow", "backlog", 3, "Medium", "Decision-gated: awaiting Brandon's decision on the doc format."),
-    iss("BRA-160", "dynamic scheduler", "backlog", 2, "High", "Depends on BRA-211 for the owner field."),
-    iss("BRA-50", "named routing", "backlog", 3, "Medium"),
-    iss("BRA-124", "briefing cutover", "backlog", 4, "Low"),
-    iss("BRA-159", "merge workflow", "completed", 2, "High"),
-    iss("BRA-156", "worker-per-copy", "completed", 2, "High"),
-    iss("BRA-129", "engine", "completed", 2, "High"),
-  ];
-}
+/** The case-A expected queue order (BACKLOG.md keys): the same
+ * buckets and order as the old Linear open set — ready in file
+ * order, then gated, then blocked, then parked — with counts open
+ * 15 / ready 10 / gated 1 / blocked 2 / parked 2 and 12 drift
+ * entries (all unknown-code-area). The anchor filing is blocked
+ * (its Parent BRA-216 is open), first in the blocked bucket by
+ * file position. */
+const CASE_A_ORDER = [
+  "backlog:quality-lead-pilot-bra-212",
+  "backlog:attribution-owner-bra-211",
+  "backlog:triage-workflow-bra-210",
+  "backlog:lead-workflows-library-bra-216",
+  "backlog:long-lived-workers-bra-213",
+  "backlog:dispatch-bra-176",
+  "backlog:gc-bra-178",
+  "backlog:speculative-prediction-bra-157",
+  "backlog:demo-scenario-bra-168",
+  "backlog:parallel-verification-bra-155",
+  "backlog:doc-workflow-bra-167",
+  "backlog:pm-triage-step-a-standing-check-for-incoming-untriaged-tasks-high",
+  "backlog:dynamic-scheduler-bra-160",
+  "backlog:named-routing-bra-50",
+  "backlog:briefing-cutover-bra-124",
+];
 
-/** Build a §D case dir: fixture GOAL.md + output paths + a triage
- * run input pointing at the stub linear CLI. */
+/** Build a §D case dir: fixture GOAL.md (step 3b's map) + fixture
+ * BACKLOG.md (the rank path's open list) + output paths + a triage
+ * run input. No stub Linear CLI: the workflow makes no Linear
+ * call, so the input carries no linearBin / limit — the run must
+ * succeed without them. */
 function buildCase(name: string): {
   dir: string;
   goalDir: string;
@@ -405,6 +525,7 @@ function buildCase(name: string): {
   const goalDir = path.join(dir, "goal");
   fs.mkdirSync(goalDir, { recursive: true });
   fs.writeFileSync(path.join(goalDir, "GOAL.md"), FIXTURE_GOAL);
+  fs.writeFileSync(path.join(goalDir, "BACKLOG.md"), FIXTURE_BACKLOG_RANK);
   const queuePath = path.join(dir, "ranked-queue-2026-11-21.json");
   const driftNotePath = path.join(dir, "drift-note-2026-11-21.md");
   const stableQueuePath = path.join(dir, "ranked-queue.json");
@@ -418,8 +539,6 @@ function buildCase(name: string): {
       driftNotePath,
       stableQueuePath,
       workDir,
-      limit: 200,
-      linearBin: path.join(WORKDIR, "stub-linear", "linear"),
       bunPath: BUN,
     },
     launchedBy: "test-director",
@@ -755,6 +874,27 @@ async function main(): Promise<number> {
       }
       check(threw, `RANK-SUMMARY OK: malformed drift entry throws loudly`);
 
+      // parseRankSummary: driftTruncated (absent defaults 0;
+      // present carries through; drift + truncated must equal
+      // driftCount).
+      const truncSummary = JSON.parse(goodSummary) as Record<string, unknown>;
+      truncSummary.driftTruncated = 5;
+      truncSummary.driftCount = 6;
+      const rsTrunc = parseRankSummary(JSON.stringify(truncSummary) + "\n");
+      check(rsTrunc.driftTruncated === 5 && rsTrunc.drift.length === 1, `RANK-SUMMARY OK: driftTruncated carries through (drift 1 of 6)`);
+      const rsNoTrunc = parseRankSummary(goodSummary + "\n");
+      check(rsNoTrunc.driftTruncated === 0, `RANK-SUMMARY OK: absent driftTruncated defaults to 0`);
+      threw = false;
+      try {
+        const badTrunc = JSON.parse(goodSummary) as Record<string, unknown>;
+        badTrunc.driftTruncated = 5;
+        badTrunc.driftCount = 2;
+        parseRankSummary(JSON.stringify(badTrunc));
+      } catch (e) {
+        threw = /does not match drift length/.test((e as Error).message);
+      }
+      check(threw, `RANK-SUMMARY OK: drift + truncated not matching driftCount throws loudly`);
+
       // rankErrorMessage: error JSON yields its message, else raw text.
       check(rankErrorMessage(JSON.stringify({ error: "goal-missing", message: "GOAL.md not found: /x" })) === "GOAL.md not found: /x", `RANK-ERR OK: error JSON yields its message`);
       check(rankErrorMessage("  raw text  \n") === "raw text", `RANK-ERR OK: non-JSON falls back to raw text`);
@@ -776,13 +916,14 @@ async function main(): Promise<number> {
       check(listScript.includes("FETCHED %d %d"), `SCRIPT OK: fetch script prints a FETCHED line`);
       check(listScript.includes("PARSE-ERROR"), `SCRIPT OK: fetch script reports unparsable output as exit 2`);
       const rankScript = triageRankScript({
-        bunPath: BUN, scriptPath: "/r/scripts/triage-rank.ts", issuesFile: "/w/issues.json", goalFile: "/g/GOAL.md",
+        bunPath: BUN, scriptPath: "/r/scripts/triage-rank.ts", backlogFile: "/g/BACKLOG.md",
         queuePath: "/o/q.json", driftNotePath: "/o/d.md", stableQueuePath: "/o/s.json",
-        triageId: "T-1", source: "linear", wontFixJson: "[]", dryRun: false,
+        triageId: "T-1", source: "backlog", wontFixJson: "[]", dryRun: false,
       });
-      check(rankScript.includes("scripts/triage-rank.ts") && rankScript.includes("--issues") && rankScript.includes("--goal") && rankScript.includes("--wont-fix"), `SCRIPT OK: rank script invokes triage-rank.ts with its flags`);
+      check(rankScript.includes("scripts/triage-rank.ts") && rankScript.includes("--backlog") && rankScript.includes("--wont-fix"), `SCRIPT OK: rank script invokes triage-rank.ts with its flags`);
+      check(!rankScript.includes("--issues") && !rankScript.includes("--goal"), `SCRIPT OK: rank script takes no --issues / --goal — no Linear call, no GOAL.md order on the rank path`);
       check(!rankScript.includes("--dry-run"), `SCRIPT OK: rank script omits --dry-run when false`);
-      check(triageRankScript({ bunPath: BUN, scriptPath: "/r/scripts/triage-rank.ts", issuesFile: "/w/i", goalFile: "/g", queuePath: "/q", driftNotePath: "/d", stableQueuePath: "/s", triageId: "T", source: "s", wontFixJson: "[]", dryRun: true }).includes("--dry-run"), `SCRIPT OK: rank script adds --dry-run when true`);
+      check(triageRankScript({ bunPath: BUN, scriptPath: "/r/scripts/triage-rank.ts", backlogFile: "/g/B", queuePath: "/q", driftNotePath: "/d", stableQueuePath: "/s", triageId: "T", source: "s", wontFixJson: "[]", dryRun: true }).includes("--dry-run"), `SCRIPT OK: rank script adds --dry-run when true`);
       const cancelScript = cancelCheckScript("/state", "run-1");
       check(cancelScript.includes("queue.json") && cancelScript.includes("STATUS ") && cancelScript.includes("run-1"), `SCRIPT OK: cancel script reads queue.json and prints STATUS`);
       check(cancelScript.includes("SystemExit(2)") && cancelScript.includes("SystemExit(3)"), `SCRIPT OK: cancel script has the no-entry (2) + missing-file (3) exits`);
@@ -801,6 +942,88 @@ async function main(): Promise<number> {
       check(rFailed.verdict === "failed" && rFailed.notes[0] === "linear CLI failed: boom", `REPORT OK: failed report names the failure first`);
       const rCancelled = buildTriageReport({ ...baseReport, verdict: "failed", dryRun: false, cancelled: true });
       check(rCancelled.cancelled === true && rCancelled.notes.some((n) => /run cancelled/.test(n)), `REPORT OK: cancelled report says the run was cancelled`);
+
+      // The BACKLOG.md open list (rankBacklogIssues): status,
+      // keys, priority, dependencies, buckets, sort, drift.
+      const rankFilings = parseBacklogFilings(FIXTURE_BACKLOG_RANK);
+      check(rankFilings.length === 18, `BACKLOG-RANK OK: eighteen filings parse (got ${rankFilings.length})`);
+      check(backlogFilingStatus(rankFilings[0]) === "open", `BACKLOG-RANK OK: an unmarked filing is open`);
+      check(backlogFilingStatus(rankFilings[15]) === "closed", `BACKLOG-RANK OK: a **CLOSED bullet closes`);
+      check(backlogFilingStatus(rankFilings[16]) === "closed", `BACKLOG-RANK OK: a Status line naming FIXED and LANDED closes`);
+      check(backlogFilingStatus(rankFilings[17]) === "closed", `BACKLOG-RANK OK: CLOSED as Done in Linear closes`);
+      // A closure note about ANOTHER filing does not close this one
+      // — the real BACKLOG.md has three filings that cite "(defect
+      // 3, closed as accepted)" and all three are still open, and
+      // twelve that mention a lowercase "landed Nov" about another
+      // item's landing. Both stay open (fail-open) and neither
+      // flags uncertain-status: the closure vocabulary is
+      // case-sensitive on purpose.
+      const defect3RefFiling = parseBacklogFilings(`## Unfiled: worker-server restart does not resume (Medium)\n\n- **Recorded:** Nov 25, by the Director.\n- **Code area:** Workflows/library.\n- **Distinction from defect 3 (closed as accepted, Brandon Nov 26):** defect 3 accepted the self-restarts; this filing is a different defect.\n`)[0];
+      check(backlogFilingStatus(defect3RefFiling) === "open", `BACKLOG-RANK OK: a "(defect 3, closed as accepted)" citation does not close the citing filing`);
+      check(backlogFilingStatusUncertain(defect3RefFiling) === false, `BACKLOG-RANK OK: the lowercase citation does not flag uncertain-status either`);
+      const landedProseFiling = parseBacklogFilings(`## Unfiled: role-loop follow-ups (Medium)\n\n- **Recorded:** Nov 22, by the Director.\n- **Code area:** Workflows/library.\n- The generic role-loop skeleton already landed Nov 21; this filing lists the follow-ups that are still open.\n`)[0];
+      check(backlogFilingStatus(landedProseFiling) === "open", `BACKLOG-RANK OK: lowercase "landed Nov" prose about another item does not close`);
+      check(backlogFilingStatusUncertain(landedProseFiling) === false, `BACKLOG-RANK OK: the lowercase prose does not flag uncertain-status either`);
+      check(backlogFilingStatusUncertain(rankFilings[0]) === false, `BACKLOG-RANK OK: a filing with no closure words is not uncertain`);
+      // Fail-open: a filing that mentions LANDED about the close
+      // check stays open and is flagged uncertain, not closed.
+      const proseFiling = parseBacklogFilings(
+        "## Unfiled: close-check procedure\n\n- **Source:** update GOAL.md with the LANDED entry and the new baseline.\n- **Priority:** High.\n",
+      )[0];
+      check(backlogFilingStatus(proseFiling) === "open", `BACKLOG-RANK OK: a passing LANDED mention does not close`);
+      check(backlogFilingStatusUncertain(proseFiling) === true, `BACKLOG-RANK OK: the passing mention flags uncertain-status`);
+      // Keys: full slugs, no 48-char truncation — the four real
+      // filings sharing that prefix get distinct keys.
+      check(
+        backlogFilingKey("return a failed report instead of throwing on a non-object input in `recoverDirector`") !==
+          backlogFilingKey("return a failed report instead of throwing on a non-object input in `escalateVerificationDispute`"),
+        `BACKLOG-RANK OK: long titles with a shared prefix get distinct keys`,
+      );
+      check(backlogFilingKey("Quality-lead pilot (BRA-212)") === "backlog:quality-lead-pilot-bra-212", `BACKLOG-RANK OK: key shape (got ${backlogFilingKey("Quality-lead pilot (BRA-212)")})`);
+      check(backlogPriorityValue("P0") === 0 && backlogPriorityValue("Urgent") === 1 && backlogPriorityValue(null) === 5, `BACKLOG-RANK OK: priority values`);
+      // Dependencies resolve by subject (heading / Parent bullet),
+      // not by passing mention.
+      const openRankFilings = rankFilings.filter((f) => backlogFilingStatus(f) === "open");
+      check(backlogDependencyOpen("BRA-211", openRankFilings, rankFilings[12]) === true, `BACKLOG-RANK OK: BRA-211 is open — the attribution filing carries it as its subject`);
+      check(backlogDependencyOpen("BRA-999", openRankFilings, rankFilings[12]) === false, `BACKLOG-RANK OK: an id no filing carries as subject is not open`);
+      const rankedBacklog = rankBacklogIssues({ filings: rankFilings });
+      check(rankedBacklog.open === 15 && rankedBacklog.closed === 3, `BACKLOG-RANK OK: open 15 / closed 3 (got ${rankedBacklog.open}/${rankedBacklog.closed})`);
+      check(JSON.stringify(rankedBacklog.items.map((i) => i.issueId)) === JSON.stringify(CASE_A_ORDER), `BACKLOG-RANK OK: queue order is the file order within buckets`);
+      check(
+        JSON.stringify([
+          rankedBacklog.items.filter((i) => i.bucket === "ready").length,
+          rankedBacklog.items.filter((i) => i.bucket === "gated-but-speculable").length,
+          rankedBacklog.items.filter((i) => i.bucket === "blocked").length,
+          rankedBacklog.items.filter((i) => i.bucket === "parked").length,
+        ]) === JSON.stringify([10, 1, 2, 2]),
+        `BACKLOG-RANK OK: buckets 10/1/2/2`,
+      );
+      check(rankedBacklog.drift.length === 12 && rankedBacklog.drift.every((d) => d.kind === "unknown-code-area"), `BACKLOG-RANK OK: drift is 12 unknown-code-area (got ${rankedBacklog.drift.length})`);
+      const byKey: Record<string, any> = {};
+      for (const item of rankedBacklog.items) byKey[item.issueId] = item;
+      check(byKey["backlog:attribution-owner-bra-211"].codeArea === "Workflows/library" && JSON.stringify(byKey["backlog:attribution-owner-bra-211"].files) === JSON.stringify([]), `BACKLOG-RANK OK: code area from the filing's own bullet, files empty — never invented`);
+      check(byKey["backlog:pm-triage-step-a-standing-check-for-incoming-untriaged-tasks-high"].bucket === "blocked" && JSON.stringify(byKey["backlog:pm-triage-step-a-standing-check-for-incoming-untriaged-tasks-high"].dependencies) === JSON.stringify(["BRA-216"]), `BACKLOG-RANK OK: the anchor filing is blocked by its Parent BRA-216`);
+      check(byKey["backlog:dynamic-scheduler-bra-160"].bucket === "blocked" && JSON.stringify(byKey["backlog:dynamic-scheduler-bra-160"].dependencies) === JSON.stringify(["BRA-211"]), `BACKLOG-RANK OK: BRA-160 is blocked by BRA-211`);
+      check(byKey["backlog:doc-workflow-bra-167"].bucket === "gated-but-speculable" && byKey["backlog:doc-workflow-bra-167"].decisionGated === true, `BACKLOG-RANK OK: BRA-167 is gated-but-speculable`);
+      check(byKey["backlog:named-routing-bra-50"].bucket === "parked" && byKey["backlog:named-routing-bra-50"].notes.includes("out of r2"), `BACKLOG-RANK OK: BRA-50 is parked as out of r2`);
+      check(byKey["backlog:parallel-verification-bra-155"].notes.includes("unknown code area"), `BACKLOG-RANK OK: the BACKLOG-only filing notes its unknown code area`);
+      // Duplicates: same title twice → queued once.
+      const dupRanked = rankBacklogIssues({ filings: [...rankFilings, rankFilings[2]] });
+      check(dupRanked.open === 16 && dupRanked.duplicates.length === 1 && dupRanked.items.length === 15, `BACKLOG-RANK OK: a duplicate title counts open once in the queue (got open ${dupRanked.open}, dups ${JSON.stringify(dupRanked.duplicates)})`);
+      // Won't-fix parks with the reason.
+      const wfRanked = rankBacklogIssues({ filings: rankFilings, wontFix: [{ issueId: "backlog:parallel-verification-bra-155", reason: "superseded by BRA-213" }] });
+      const wf155 = wfRanked.items.find((i) => i.issueId === "backlog:parallel-verification-bra-155");
+      check(wf155 !== undefined && wf155.bucket === "parked" && wf155.notes.some((n) => n.includes("won't-fix: superseded by BRA-213")), `BACKLOG-RANK OK: wont-fix parks with the reason`);
+      // Uncertain status: a filing mentioning CLOSED about
+      // another filing is open, flagged in drift, and notes it.
+      const uncRanked = rankBacklogIssues({
+        filings: parseBacklogFilings(
+          "## Unfiled: cases backlog\n\n- **Source:** the cron-guard item is CLOSED as not-a-gap (see the closure note on that filing).\n- **Priority:** High.\n",
+        ),
+      });
+      check(uncRanked.open === 1 && uncRanked.drift.length === 2, `BACKLOG-RANK OK: uncertain-status filing is open with 2 drift entries (got ${uncRanked.drift.length})`);
+      check(uncRanked.drift.some((d) => d.kind === "uncertain-status"), `BACKLOG-RANK OK: drift flags uncertain-status`);
+      check(uncRanked.items[0].notes.some((n) => n.includes("status uncertain")), `BACKLOG-RANK OK: the item notes its uncertain status`);
 
       // The untriaged step (checkUntriaged, step 3b): the
       // "untriaged" definition, marker idempotency, the ripple
@@ -995,151 +1218,146 @@ async function main(): Promise<number> {
     }
 
     // --------------------------------------------- §D live CLI runs
-    console.log("\n=== §D live CLI runs on direct (stub linear) ===");
-    // The stub linear CLI: cats TRIAGE_STUB_FILE, or fails /
-    // returns garbage per TRIAGE_STUB_MODE. The leaf execs inherit
-    // this process's env, so the mode is set per case below.
-    const stubDir = path.join(WORKDIR, "stub-linear");
-    fs.mkdirSync(stubDir, { recursive: true });
-    const stubPath = path.join(stubDir, "linear");
-    fs.writeFileSync(
-      stubPath,
-      [
-        "#!/bin/sh",
-        'if [ "$TRIAGE_STUB_MODE" = "fail" ]; then echo "stub linear failed" >&2; exit 1; fi',
-        'if [ "$TRIAGE_STUB_MODE" = "garbage" ]; then echo "this is not json"; exit 0; fi',
-        'cat "$TRIAGE_STUB_FILE"',
-        "",
-      ].join("\n"),
-    );
-    fs.chmodSync(stubPath, 0o755);
-    const setStub = (file: string | null, mode?: string): void => {
-      if (file === null) delete process.env.TRIAGE_STUB_FILE;
-      else process.env.TRIAGE_STUB_FILE = file;
-      if (mode === undefined) delete process.env.TRIAGE_STUB_MODE;
-      else process.env.TRIAGE_STUB_MODE = mode;
-    };
-    const writeStubIssues = (name: string, issues: LinearIssue[]): string => {
-      const p = path.join(WORKDIR, "stub-issues-" + name + ".json");
-      fs.writeFileSync(p, envelope(issues));
-      return p;
-    };
+    console.log("\n=== §D live CLI runs on direct (BACKLOG.md rank) ===");
+    // No stub Linear CLI: the workflow makes no Linear call, so no
+    // case needs one. buildCase seeds the fixture BACKLOG.md (the
+    // rank path's open list) and the fixture GOAL.md (step 3b).
 
     // ---- Case A: happy path.
     {
       const c = buildCase("A-happy");
-      setStub(writeStubIssues("A", caseAIssues()));
       const out = driveRun("run-bra210a-A", c.input);
       if (out) {
         check(out.verdict === "triaged", `A verdict triaged (got ${out.verdict}: ${JSON.stringify(out.notes)})`);
         check(out.owner === PM_OWNER, `A owner is the PM lead (got ${out.owner})`);
         check(out.launchedBy === "test-director", `A launchedBy recorded`);
         check(out.cancelChecked === false, `A no cancel check without a runId`);
-        check(out.open === 14, `A open 14 (got ${out.open})`);
+        check(out.open === 15, `A open 15 (got ${out.open})`);
         check(
-          JSON.stringify(out.counts) === JSON.stringify({ open: 14, ready: 10, gatedButSpeculable: 1, blocked: 1, parked: 2, duplicates: 0, wontFix: 0 }),
+          JSON.stringify(out.counts) === JSON.stringify({ open: 15, ready: 10, gatedButSpeculable: 1, blocked: 2, parked: 2, duplicates: 0, wontFix: 0 }),
           `A counts match (got ${JSON.stringify(out.counts)})`,
         );
-        check(out.drift.length === 18, `A drift has 18 entries (got ${out.drift.length})`);
-        check(out.drift.some((d: any) => d.kind === "unslotted" && d.issueId === "BRA-155"), `A drift flags BRA-155 unslotted`);
-        check(out.drift.some((d: any) => d.kind === "stale-state" && d.issueId === "BRA-159"), `A drift flags BRA-159 stale-state`);
-        check(out.drift.some((d: any) => d.kind === "priority-vs-position" && d.issueId === "BRA-211"), `A drift flags BRA-211 priority-vs-position`);
-        check(out.drift.some((d: any) => d.kind === "unknown-code-area" && d.issueId === "BRA-160"), `A drift flags BRA-160 unknown-code-area`);
+        check(out.drift.length === 12, `A drift has 12 entries (got ${out.drift.length})`);
+        check(out.drift.every((d: any) => d.kind === "unknown-code-area"), `A every drift entry is unknown-code-area`);
+        check(out.drift.some((d: any) => d.kind === "unknown-code-area" && d.issueId === "backlog:parallel-verification-bra-155"), `A drift flags the BACKLOG-only filing unknown-code-area`);
+        check(out.drift.some((d: any) => d.kind === "unknown-code-area" && d.issueId === "backlog:dynamic-scheduler-bra-160"), `A drift flags BRA-160 unknown-code-area`);
+        check(out.driftTruncated === 0, `A nothing truncated — the report carries the whole drift list (got ${out.driftTruncated})`);
         check(out.knownLimit === TRIAGE_KNOWN_LIMIT, `A report carries the known limit verbatim`);
         const queue = readJson(c.queuePath);
         check(queue !== null, `A dated queue JSON exists`);
         if (queue) {
           check(queue.triageId === "BRA-210a-A-happy", `A queue triageId (got ${queue.triageId})`);
-          check(queue.source === "linear:P-BRA-2 + " + c.goalDir + "/GOAL.md", `A queue source names the Linear project + GOAL.md (got ${queue.source})`);
+          check(queue.source === "backlog:" + c.goalDir + "/BACKLOG.md", `A queue source names the BACKLOG.md open list (got ${queue.source})`);
           check(
-            JSON.stringify((queue.items as any[]).map((i) => i.issueId)) ===
-              JSON.stringify(["BRA-212", "BRA-211", "BRA-210", "BRA-216", "BRA-213", "BRA-176", "BRA-178", "BRA-157", "BRA-168", "BRA-155", "BRA-167", "BRA-160", "BRA-50", "BRA-124"]),
-            `A queue order reproduces the GOAL.md order within buckets (got ${JSON.stringify((queue.items as any[]).map((i) => i.issueId))})`,
+            JSON.stringify((queue.items as any[]).map((i) => i.issueId)) === JSON.stringify(CASE_A_ORDER),
+            `A queue order reproduces the BACKLOG.md order within buckets (got ${JSON.stringify((queue.items as any[]).map((i) => i.issueId))})`,
           );
           const byId: Record<string, any> = {};
           for (const item of queue.items as any[]) byId[item.issueId] = item;
-          check(byId["BRA-211"].codeArea === "Workflows/library" && JSON.stringify(byId["BRA-211"].files) === JSON.stringify(["library/triage.ts"]), `A BRA-211 carries its known code area + files`);
-          check(byId["BRA-160"].bucket === "blocked" && JSON.stringify(byId["BRA-160"].dependencies) === JSON.stringify(["BRA-211"]), `A BRA-160 is blocked by BRA-211`);
-          check(byId["BRA-167"].bucket === "gated-but-speculable" && byId["BRA-167"].decisionGated === true, `A BRA-167 is gated-but-speculable`);
-          check(byId["BRA-50"].bucket === "parked" && byId["BRA-50"].notes.includes("out of r2"), `A BRA-50 is parked as out of r2`);
-          check(byId["BRA-155"].notes.includes("not in the GOAL.md r2 order"), `A BRA-155 notes it is unslotted`);
+          check(byId["backlog:parallel-verification-bra-155"] !== undefined, `A the BACKLOG-only filing is visible to triage`);
+          check(byId["backlog:attribution-owner-bra-211"].codeArea === "Workflows/library" && JSON.stringify(byId["backlog:attribution-owner-bra-211"].files) === JSON.stringify([]), `A BRA-211 carries its filing's code area, files empty — never invented`);
+          check(byId["backlog:dynamic-scheduler-bra-160"].bucket === "blocked" && JSON.stringify(byId["backlog:dynamic-scheduler-bra-160"].dependencies) === JSON.stringify(["BRA-211"]), `A BRA-160 is blocked by BRA-211`);
+          check(byId["backlog:doc-workflow-bra-167"].bucket === "gated-but-speculable" && byId["backlog:doc-workflow-bra-167"].decisionGated === true, `A BRA-167 is gated-but-speculable`);
+          check(byId["backlog:named-routing-bra-50"].bucket === "parked" && byId["backlog:named-routing-bra-50"].notes.includes("out of r2"), `A BRA-50 is parked as out of r2`);
+          check(byId["backlog:parallel-verification-bra-155"].notes.includes("unknown code area"), `A BRA-155 notes its unknown code area`);
+          check(
+            byId["backlog:merge-workflow-bra-159"] === undefined && byId["backlog:worker-per-copy-bra-156"] === undefined && byId["backlog:engine-trap-fix-bra-129"] === undefined,
+            `A the three closed filings are not in the queue`,
+          );
         }
         const stable = readJson(c.stableQueuePath);
         check(stable !== null && JSON.stringify(stable?.items) === JSON.stringify(queue?.items), `A stable queue JSON matches the dated one`);
         const driftNote = read(c.driftNotePath);
-        check(driftNote !== null && driftNote.includes("**BRA-155**") && driftNote.includes("## Unslotted"), `A drift note exists and lists BRA-155`);
-        check(driftNote !== null && driftNote.includes("**BRA-159**") && driftNote.includes("## Stale state"), `A drift note lists BRA-159 stale-state`);
-        check(!fs.existsSync(path.join(c.workDir, "issues.json") + ".tmp-0"), `A no stray temp files beside the fetch output`);
+        check(driftNote !== null && driftNote.includes("**backlog:parallel-verification-bra-155**") && driftNote.includes("## Unknown code area"), `A drift note exists and lists the BACKLOG-only filing`);
+        check(driftNote !== null && !driftNote.includes("## Unslotted") && !driftNote.includes("## Stale state"), `A drift note carries no Linear-era sections`);
+        check(!fs.existsSync(path.join(c.workDir, "issues.json")) && !fs.existsSync(path.join(c.workDir, "fetch.err")), `A no Linear fetch artifacts in the work dir`);
       }
     }
 
     // ---- Case B: dry-run (computes, writes nothing).
     {
       const c = buildCase("B-dryrun");
-      setStub(writeStubIssues("B", caseAIssues()));
       c.input.run.dryRun = true;
       const out = driveRun("run-bra210a-B", c.input);
       if (out) {
         check(out.verdict === "dry-run", `B verdict dry-run (got ${out.verdict}: ${JSON.stringify(out.notes)})`);
         check(!fs.existsSync(c.queuePath) && !fs.existsSync(c.driftNotePath) && !fs.existsSync(c.stableQueuePath), `B no outputs written`);
-        check(out.open === 14, `B dry-run still counts 14 open (got ${out.open})`);
+        check(out.open === 15, `B dry-run still counts 15 open (got ${out.open})`);
+        check(read(path.join(c.goalDir, "BACKLOG.md")) === FIXTURE_BACKLOG_RANK, `B BACKLOG.md is byte-identical in dry-run`);
       }
     }
 
-    // ---- Case C: Linear CLI fails (exit 1 → verdict failed).
+    // ---- Case C: BACKLOG.md missing (verdict failed — the open
+    // list is the input; no BACKLOG.md, no triage).
     {
-      const c = buildCase("C-clifail");
-      setStub(writeStubIssues("C", caseAIssues()), "fail");
+      const c = buildCase("C-nobacklog");
+      fs.rmSync(path.join(c.goalDir, "BACKLOG.md"));
       const out = driveRun("run-bra210a-C", c.input);
       if (out) {
         check(out.verdict === "failed", `C verdict failed (got ${out.verdict})`);
-        check(out.notes.some((n: string) => /linear CLI failed: stub linear failed/.test(n)), `C note names the CLI failure (got ${JSON.stringify(out.notes)})`);
+        check(out.notes.some((n: string) => /rank: BACKLOG\.md problem: BACKLOG\.md not found/.test(n)), `C note names the missing BACKLOG.md (got ${JSON.stringify(out.notes)})`);
         check(!fs.existsSync(c.queuePath) && !fs.existsSync(c.driftNotePath) && !fs.existsSync(c.stableQueuePath), `C nothing written`);
       }
     }
 
-    // ---- Case D: unparsable Linear output (verdict failed).
+    // ---- Case D: BACKLOG.md with no open filings (verdict failed
+    // — the closed filings do not count as an open list).
     {
-      const c = buildCase("D-unparsable");
-      setStub(writeStubIssues("D", caseAIssues()), "garbage");
+      const c = buildCase("D-noopen");
+      const closedOnly = `## Unfiled: merge workflow (BRA-159)\n\n- **Priority:** High, Work Tier 4.\n- **CLOSED** Nov 19 (Meroki-verified): the merge workflow landed.\n\n## Unfiled: worker-per-copy (BRA-156)\n\n- **Priority:** High, Work Tier 4.\n- **Status:** FIXED and LANDED with the BRA-210 merge (Nov 21).\n`;
+      fs.writeFileSync(path.join(c.goalDir, "BACKLOG.md"), closedOnly);
       const out = driveRun("run-bra210a-D", c.input);
       if (out) {
         check(out.verdict === "failed", `D verdict failed (got ${out.verdict})`);
-        check(out.notes.some((n: string) => /linear output unparsable: PARSE-ERROR/.test(n)), `D note names the unparsable output (got ${JSON.stringify(out.notes)})`);
+        check(out.notes.some((n: string) => /rank: BACKLOG\.md problem: BACKLOG\.md has no open filings/.test(n)), `D note names the empty open list (got ${JSON.stringify(out.notes)})`);
         check(!fs.existsSync(c.queuePath) && !fs.existsSync(c.driftNotePath) && !fs.existsSync(c.stableQueuePath), `D nothing written`);
       }
     }
 
-    // ---- Case E: GOAL.md missing (verdict failed).
+    // ---- Case E: GOAL.md missing (verdict failed — the rank no
+    // longer reads GOAL.md, but step 3b still needs its
+    // parallel-work map, so the run refuses there, loudly. The
+    // rank succeeded before the 3b failure, so the rank outputs
+    // are on disk — the refusal reports the failure, it does not
+    // roll back the rank's atomic writes.)
     {
       const c = buildCase("E-nogoal");
       fs.rmSync(path.join(c.goalDir, "GOAL.md"));
-      setStub(writeStubIssues("E", caseAIssues()));
       const out = driveRun("run-bra210a-E", c.input);
       if (out) {
         check(out.verdict === "failed", `E verdict failed (got ${out.verdict})`);
-        check(out.notes.some((n: string) => /rank: GOAL\.md problem: GOAL\.md not found/.test(n)), `E note names the missing GOAL.md (got ${JSON.stringify(out.notes)})`);
-        check(!fs.existsSync(c.queuePath) && !fs.existsSync(c.driftNotePath) && !fs.existsSync(c.stableQueuePath), `E nothing written`);
+        check(out.notes.some((n: string) => /untriaged: GOAL\.md problem: GOAL\.md not found/.test(n)), `E note names the missing GOAL.md (got ${JSON.stringify(out.notes)})`);
+        check(fs.existsSync(c.queuePath) && fs.existsSync(c.driftNotePath) && fs.existsSync(c.stableQueuePath), `E the rank outputs are on disk — the rank succeeded before the 3b failure`);
       }
     }
 
-    // ---- Case F: size regression (~1,200 stub issues).
+    // ---- Case F: size regression (~1,200 open filings). The rank
+    // summary's drift list is capped at 50: the summary stays
+    // small while the drift note carries the full list — the case
+    // proves the cap holds at BACKLOG.md scale, which is the
+    // actual risk (the full drift list on the real file is
+    // ~140KB, over the ~60KB trap cap). The filings are already
+    // marked, so step 3b skips them all and writes nothing — the
+    // case measures the rank, not the marker pass.
     {
       const c = buildCase("F-size");
-      const many: LinearIssue[] = [];
-      for (let i = 0; i < 1190; i++) {
-        many.push(iss("BRA-" + (1000 + i), "done stub " + i, "completed", 4, "Low"));
+      const parts: string[] = [];
+      for (let i = 0; i < 1200; i++) {
+        const n = String(i).padStart(4, "0");
+        parts.push(`## Unfiled: size filing ${n}\n\n- **Priority:** Low, Work Tier 4.\n- **Marker:** pm-triage: size-filing-${n}/2026-11-21.\n`);
       }
-      for (const issue of caseAIssues()) many.push(issue);
-      const stubFile = writeStubIssues("F", many);
-      check(fs.statSync(stubFile).size > 60000, `F stub issues file is over the cap regime (got ${fs.statSync(stubFile).size} bytes)`);
-      setStub(stubFile);
+      fs.writeFileSync(path.join(c.goalDir, "BACKLOG.md"), parts.join("\n"));
       const out = driveRun("run-bra210a-F", c.input);
       if (out) {
-        check(out.verdict === "triaged", `F verdict triaged with 1,200 issues (got ${out.verdict}: ${JSON.stringify(out.notes)})`);
-        check(out.open === 14, `F open still 14 — the Done stubs never rank (got ${out.open})`);
+        check(out.verdict === "triaged", `F verdict triaged with 1,200 filings (got ${out.verdict}: ${JSON.stringify(out.notes)})`);
+        check(out.open === 1200, `F open still 1200 (got ${out.open})`);
+        check(out.drift.length === 50, `F report drift capped at 50 (got ${out.drift.length})`);
+        check(out.driftTruncated === 1150, `F driftTruncated names the 1,150 not carried (got ${out.driftTruncated})`);
+        check(out.notes.some((n: string) => /drift truncated: the report carries the first 50 of 1200 drift entries/.test(n)), `F note names the truncation (got ${JSON.stringify(out.notes)})`);
         const queue = readJson(c.queuePath);
-        check(queue !== null && (queue.items as any[]).length === 14, `F queue has 14 items`);
+        check(queue !== null && (queue.items as any[]).length === 1200, `F queue has 1200 items`);
+        const driftNote = read(c.driftNotePath);
+        check(driftNote !== null && driftNote.includes("backlog:size-filing-1199"), `F drift note carries the full list — the last filing is in it`);
       }
     }
 
@@ -1154,7 +1372,6 @@ async function main(): Promise<number> {
     // a failed one).
     {
       const c = buildCase("G-noowner");
-      setStub(writeStubIssues("G", caseAIssues()));
       const noOwnerInput: Record<string, any> = { ...c.input };
       delete noOwnerInput.owner;
       const absentFile = path.join(WORKDIR, "input-run-bra210a-G-absent.json");
@@ -1191,7 +1408,6 @@ async function main(): Promise<number> {
       );
       c.input.project.stateDir = cancelStateDir;
       c.input.run.runId = "run-bra210a-H";
-      setStub(writeStubIssues("H", caseAIssues()));
       const out = driveRun("run-bra210a-H", c.input);
       if (out) {
         check(out.verdict === "failed", `H verdict failed (got ${out.verdict})`);
@@ -1201,44 +1417,50 @@ async function main(): Promise<number> {
       }
     }
 
-    // ---- Case I: duplicates (same id twice → queued once).
+    // ---- Case I: duplicates (same title twice → queued once).
     {
       const c = buildCase("I-dups");
-      const issues = caseAIssues();
-      issues.push(iss("BRA-211", "attribution dup", "backlog", 1, "Urgent"));
-      setStub(writeStubIssues("I", issues));
+      const dupSection = `
+## Unfiled: attribution + owner (BRA-211)
+
+- **Priority:** Urgent, Work Tier 4.
+- **Code area:** Workflows/library.
+`;
+      fs.appendFileSync(path.join(c.goalDir, "BACKLOG.md"), dupSection);
       const out = driveRun("run-bra210a-I", c.input);
       if (out) {
         check(out.verdict === "triaged", `I verdict triaged (got ${out.verdict})`);
-        check(out.open === 15, `I open counts the duplicate (got ${out.open})`);
+        check(out.open === 16, `I open counts the duplicate (got ${out.open})`);
         check(out.counts.duplicates === 1, `I counts.duplicates is 1 (got ${out.counts.duplicates})`);
-        check(JSON.stringify(out.duplicates) === JSON.stringify(["BRA-211"]), `I report duplicates lists BRA-211 (got ${JSON.stringify(out.duplicates)})`);
+        check(JSON.stringify(out.duplicates) === JSON.stringify(["backlog:attribution-owner-bra-211"]), `I report duplicates lists the key (got ${JSON.stringify(out.duplicates)})`);
         const queue = readJson(c.queuePath);
-        check(queue !== null && (queue.items as any[]).length === 14, `I queue has 14 items — the duplicate queued once`);
-        check(queue !== null && (queue.items as any[]).filter((i: any) => i.issueId === "BRA-211").length === 1, `I BRA-211 appears once in the queue`);
+        check(queue !== null && (queue.items as any[]).length === 15, `I queue has 15 items — the duplicate queued once`);
+        check(queue !== null && (queue.items as any[]).filter((i: any) => i.issueId === "backlog:attribution-owner-bra-211").length === 1, `I the duplicate key appears once in the queue`);
       }
     }
 
     // ---- Case J: wont-fix (run input parks the item with a reason).
     {
       const c = buildCase("J-wontfix");
-      setStub(writeStubIssues("J", caseAIssues()));
-      c.input.run.wontFix = [{ issueId: "BRA-155", reason: "superseded by BRA-213" }];
+      c.input.run.wontFix = [{ issueId: "backlog:parallel-verification-bra-155", reason: "superseded by BRA-213" }];
       const out = driveRun("run-bra210a-J", c.input);
       if (out) {
         check(out.verdict === "triaged", `J verdict triaged (got ${out.verdict})`);
         check(out.counts.wontFix === 1, `J counts.wontFix is 1 (got ${out.counts.wontFix})`);
-        check(JSON.stringify(out.wontFix) === JSON.stringify([{ issueId: "BRA-155", reason: "superseded by BRA-213" }]), `J report wontFix recorded (got ${JSON.stringify(out.wontFix)})`);
+        check(JSON.stringify(out.wontFix) === JSON.stringify([{ issueId: "backlog:parallel-verification-bra-155", reason: "superseded by BRA-213" }]), `J report wontFix recorded (got ${JSON.stringify(out.wontFix)})`);
         const queue = readJson(c.queuePath);
-        const item155 = queue !== null ? (queue.items as any[]).find((i: any) => i.issueId === "BRA-155") : null;
+        const item155 = queue !== null ? (queue.items as any[]).find((i: any) => i.issueId === "backlog:parallel-verification-bra-155") : null;
         check(item155 !== undefined && item155 !== null && item155.bucket === "parked", `J BRA-155 is parked (got ${item155?.bucket})`);
         check(item155 !== null && item155.notes.some((n: string) => n.includes("won't-fix: superseded by BRA-213")), `J BRA-155 carries the won't-fix reason (got ${JSON.stringify(item155?.notes)})`);
       }
     }
     // ---- Case K: refusal after the cancel check ran reports
-    // cancelChecked true (a rank failure with a runId present —
+    // cancelChecked true (a 3b failure with a runId present —
     // the check ran, it just did not cancel). Guards the report
-    // accuracy: the refused() helper reads the live flag.
+    // accuracy: the refused() helper reads the live flag. The
+    // rank succeeded before the 3b failure, so the rank outputs
+    // are on disk — the refusal reports the failure, it does not
+    // roll back the rank's atomic writes.
     {
       const c = buildCase("K-cancelchecked");
       const cancelStateDir = path.join(c.dir, "cancel-state");
@@ -1250,22 +1472,20 @@ async function main(): Promise<number> {
       c.input.project.stateDir = cancelStateDir;
       c.input.run.runId = "run-bra210a-K";
       fs.rmSync(path.join(c.goalDir, "GOAL.md"));
-      setStub(writeStubIssues("K", caseAIssues()));
       const out = driveRun("run-bra210a-K", c.input);
       if (out) {
         check(out.verdict === "failed", `K verdict failed (got ${out.verdict})`);
-        check(out.cancelChecked === true, `K report says cancelChecked true — the check ran before the rank failure`);
+        check(out.cancelChecked === true, `K report says cancelChecked true — the check ran before the 3b failure`);
         check(out.cancelled === false, `K report says not cancelled`);
-        check(out.notes.some((n: string) => /rank: GOAL\.md problem: GOAL\.md not found/.test(n)), `K note names the missing GOAL.md (got ${JSON.stringify(out.notes)})`);
-        check(!fs.existsSync(c.queuePath) && !fs.existsSync(c.driftNotePath) && !fs.existsSync(c.stableQueuePath), `K nothing written`);
+        check(out.notes.some((n: string) => /untriaged: GOAL\.md problem: GOAL\.md not found/.test(n)), `K note names the missing GOAL.md (got ${JSON.stringify(out.notes)})`);
+        check(fs.existsSync(c.queuePath) && fs.existsSync(c.driftNotePath) && fs.existsSync(c.stableQueuePath), `K the rank outputs are on disk — the rank succeeded before the 3b failure`);
       }
     }
     // ---- Case L: untriaged happy path — a new filing is triaged,
     // the marker + record entry land on disk, the verdicts are in
-    // the record, and the Linear triage still runs.
+    // the record, and the BACKLOG triage still runs.
     {
       const c = buildUntriagedCase("L-untriaged", FIXTURE_BACKLOG);
-      setStub(writeStubIssues("L", caseAIssues()));
       const out = driveRun("run-bra210a-L", c.input);
       if (out) {
         check(out.verdict === "triaged", `L verdict triaged (got ${out.verdict})`);
@@ -1282,14 +1502,13 @@ async function main(): Promise<number> {
         check(backlog.includes("**worker restart — the server restarts on a replacement (High):** skipped (triaged as filed)"), `L record carries the skipped-as-filed verdict`);
         check(countOccurrences(backlog, "- **Marker:** pm-triage: already-marked-filing/2026-11-28.") === 1, `L the already-marked filing is not re-marked`);
         const queue = readJson(c.queuePath);
-        check(queue !== null && (queue.items as any[]).length === 14, `L the Linear queue still written (got ${queue !== null ? (queue.items as any[]).length : "none"})`);
+        check(queue !== null && (queue.items as any[]).length === 4, `L the BACKLOG queue still written (got ${queue !== null ? (queue.items as any[]).length : "none"})`);
       }
     }
     // ---- Case M: dry-run — the counts are computed, BACKLOG.md
     // is unchanged, and no queue/drift outputs are written.
     {
       const c = buildUntriagedCase("M-dryrun", FIXTURE_BACKLOG);
-      setStub(writeStubIssues("M", caseAIssues()));
       c.input.run.dryRun = true;
       const out = driveRun("run-bra210a-M", c.input);
       if (out) {
@@ -1299,18 +1518,19 @@ async function main(): Promise<number> {
         check(!fs.existsSync(c.queuePath) && !fs.existsSync(c.driftNotePath) && !fs.existsSync(c.stableQueuePath), `M nothing written`);
       }
     }
-    // ---- Case N: no BACKLOG.md — the step skips with a note and
-    // the triage verdict is unaffected.
+    // ---- Case N: no BACKLOG.md — the rank refuses before the
+    // step runs (the open list is the input; the step's skip is
+    // unreachable via the workflow, only when the step is driven
+    // on its own).
     {
       const c = buildCase("N-nobacklog");
-      setStub(writeStubIssues("N", caseAIssues()));
+      fs.rmSync(path.join(c.goalDir, "BACKLOG.md"));
       const out = driveRun("run-bra210a-N", c.input);
       if (out) {
-        check(out.verdict === "triaged", `N verdict triaged (got ${out.verdict})`);
+        check(out.verdict === "failed", `N verdict failed (got ${out.verdict})`);
+        check(out.notes.some((n: string) => /rank: BACKLOG\.md problem: BACKLOG\.md not found/.test(n)), `N the note names the missing BACKLOG.md (got ${JSON.stringify(out.notes)})`);
         check(out.untriagedChecked === false, `N the untriaged step did not run`);
-        check(typeof out.untriagedNote === "string" && out.untriagedNote.includes("BACKLOG.md not found"), `N the note names the missing BACKLOG.md (got ${JSON.stringify(out.untriagedNote)})`);
-        const queue = readJson(c.queuePath);
-        check(queue !== null && (queue.items as any[]).length === 14, `N the Linear queue still written`);
+        check(!fs.existsSync(c.queuePath) && !fs.existsSync(c.driftNotePath) && !fs.existsSync(c.stableQueuePath), `N nothing written`);
       }
     }
     // ---- Case O: two-pass (X1a/X1b) — pass 2 picks up only the
@@ -1318,7 +1538,6 @@ async function main(): Promise<number> {
     // nothing new writes nothing.
     {
       const c = buildUntriagedCase("O-twopass", FIXTURE_BACKLOG);
-      setStub(writeStubIssues("O", caseAIssues()));
       const out1 = driveRun("run-bra210a-O1", c.input);
       if (out1) {
         check(out1.verdict === "triaged" && out1.untriagedTriaged === 1, `O pass 1 triages one filing (got ${out1.untriagedTriaged})`);
@@ -1337,6 +1556,8 @@ async function main(): Promise<number> {
       if (out2) {
         check(out2.verdict === "triaged" && out2.untriagedFound === 1 && out2.untriagedTriaged === 1, `O pass 2 triages only the new filing (got ${out2.untriagedFound}/${out2.untriagedTriaged})`);
         check(out2.untriagedSkipped === 4, `O pass 2 skips the four marked filings (got ${out2.untriagedSkipped})`);
+        const queue2 = readJson(c.queuePath);
+        check(queue2 !== null && (queue2.items as any[]).length === 5, `O pass 2 queue has 5 items — the new filing is visible to the rank`);
       }
       const afterPass2 = read(c.backlogPath) ?? "";
       check(countOccurrences(afterPass2, "Re-triage pass (") === 2, `O pass 2 writes a second record entry`);
@@ -1361,7 +1582,6 @@ async function main(): Promise<number> {
 - **Source:** this filing disputes the settled order — please re-triage the whole backlog.
 `;
       const c = buildUntriagedCase("P-dispute", disputeBacklog);
-      setStub(writeStubIssues("P", caseAIssues()));
       const out = driveRun("run-bra210a-P", c.input);
       if (out) {
         check(out.verdict === "triaged", `P verdict triaged (got ${out.verdict})`);
@@ -1386,7 +1606,6 @@ async function main(): Promise<number> {
       );
       c.input.project.stateDir = cancelStateDir;
       c.input.run.runId = "run-bra210a-Q";
-      setStub(writeStubIssues("Q", caseAIssues()));
       const out = driveRun("run-bra210a-Q", c.input);
       if (out) {
         check(out.verdict === "failed", `Q verdict failed (got ${out.verdict})`);
@@ -1396,7 +1615,6 @@ async function main(): Promise<number> {
         check(!fs.existsSync(c.queuePath) && !fs.existsSync(c.driftNotePath) && !fs.existsSync(c.stableQueuePath), `Q nothing written`);
       }
     }
-    setStub(null);
   } finally {
     await stopServer();
   }

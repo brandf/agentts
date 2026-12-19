@@ -116,22 +116,53 @@ function track(runId: string): string[] {
   return [...submittedRunIds];
 }
 
+const SERVER_UP_DEADLINE_MS = 300_000;
+// Child-exit capture (BACKLOG 12750): a child killed before
+// answering /health (rotation-72: 120s bound exceeded or child
+// died, indistinguishable) fails fast naming exitCode/signalCode
+// so startServer can retry once on child death.
+async function waitForServer(url: string, boundMs: number, label: string, child?: Subprocess): Promise<void> {
+  const deadline = Date.now() + boundMs;
+  for (;;) {
+    try {
+      const res = await fetch(`${url}/health`);
+      if (res.ok) return;
+    } catch { /* not up yet */ }
+    if (child && (child.exitCode !== null || child.signalCode !== null)) {
+      throw new Error(`${label} child exited before coming up exitCode=${child.exitCode} signalCode=${child.signalCode} (bound ${boundMs}ms, SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS})`);
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`${label} did not come up within ${boundMs}ms (SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS}; child exitCode=${child?.exitCode} signalCode=${child?.signalCode})`);
+    }
+    await sleep(50);
+  }
+}
+
 let server: Subprocess | null = null;
-async function startServer(): Promise<void> {
+async function startServer(boundMs: number = SERVER_UP_DEADLINE_MS): Promise<void> {
+  let lastErr: unknown = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
   server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
     stdout: "ignore",
     stderr: "ignore",
     env: { ...process.env },
   });
-  const deadline = Date.now() + 10_000;
-  for (;;) {
-    try {
-      const res = await fetch(`${SERVER_URL}/health`);
-      if (res.ok) return;
-    } catch { /* not up yet */ }
-    if (Date.now() > deadline) throw new Error("dual-report test server did not come up");
-    await sleep(50);
+  try {
+    await waitForServer(SERVER_URL, boundMs, "dual-report test server", server);
+    return;
+  } catch (e) {
+    lastErr = e;
+    // Kill the spawned child before rethrowing: an expiry must not
+    // orphan a slow-starting server holding the port (BACKLOG 12734).
+    const s = server;
+    server = null;
+    try { s?.kill(9); } catch { /* already dead */ }
+    if (s) await s.exited;
+    // Retry once only on child death; expiry rethrows at once.
+    if (!String(e instanceof Error ? e.message : e).includes("child exited before coming up")) throw e;
   }
+  }
+  throw lastErr;
 }
 async function stopServer(): Promise<void> {
   if (!server) return;
@@ -445,7 +476,19 @@ async function main(): Promise<number> {
 
   // --------------------------------------------- §D live CLI runs
   console.log("\n=== §D live CLI runs ===");
+  // MARGIN hostile + cross-shift (BACKLOG 12734): a forced 1ms
+  // server-up bound expires naming the bound and kills the child
+  // (no orphan); the shipped bound is finite >=120s and the real
+  // start comes up clean on the next attempt.
+  {
+    let hostileErr = "";
+    try { await startServer(1); } catch (e) { hostileErr = e instanceof Error ? e.message : String(e); }
+    check(hostileErr.includes("within 1ms") && server === null, `MARGIN HOSTILE OK: forced 1ms server-up bound expires naming the bound, child killed, no orphan (err ${JSON.stringify(hostileErr)})`);
+  }
   await startServer();
+  check(Number.isFinite(SERVER_UP_DEADLINE_MS) && SERVER_UP_DEADLINE_MS >= 120_000 && server !== null, `MARGIN CROSS-SHIFT OK: shipped bound finite >=120s (${SERVER_UP_DEADLINE_MS}ms) and the server comes up clean after the killed hostile attempt`);
+  check(SERVER_UP_DEADLINE_MS >= 300_000, `MARGIN HOSTILE OK: shipped server-up bound widened past the rotation-72-exceeded 120s (SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS}ms)`);
+  check(server !== null && server.exitCode === null && server.signalCode === null, `MARGIN CROSS-SHIFT OK: live child state captured (exitCode=${server?.exitCode} signalCode=${server?.signalCode}) after hostile+real starts`);
   try {
     // ---- D-256a a fixed item re-verified end to end, verdict PASS
     // in BOTH payloads in the same run.

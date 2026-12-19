@@ -20,7 +20,7 @@
  *      progress makes `queue run` exit non-zero with "driver
  *      already running". Neither refusal corrupts the run (the
  *      exec runs exactly once).
- *   C. Restart mid-drive: fire POST /queue/run on a 5s
+ *   C. Restart mid-drive: fire POST /queue/run on a 20s
  *      direct-adapter exec run, SIGKILL the server while the entry
  *      is "running", restart it, POST /queue/run again — the
  *      repair report says `running -> queued` and the run
@@ -78,6 +78,16 @@ function check(cond: boolean, msg: string): void {
 }
 const sleep = (ms: number): Promise<void> => Bun.sleep(ms);
 
+// Load-margin bounds (BACKLOG 12761): the lock-premise waits were
+// fixed unnamed 10s deadlines (same shape as bra153 section F,
+// which expired under drive load in rotation 69 triage 10) and
+// the server-up wait was a fixed unnamed 10s deadline whose throw
+// orphaned the spawned server. Named, generous, finite bounds;
+// expiry errors/FAILs name the bound; the spawned server is
+// killed before rethrowing on expiry (no orphan).
+const LOCK_WAIT_DEADLINE_MS = 120_000;
+const SERVER_UP_DEADLINE_MS = 120_000;
+
 async function http(method: "GET" | "POST", p: string, body?: unknown): Promise<{ status: number; body: any }> {
   const res = await fetch(`${SERVER_URL}${p}`, {
     method,
@@ -103,19 +113,26 @@ function cli(args: string[], env: Record<string, string> = {}): { rc: number; ou
 }
 
 let server: Subprocess | null = null;
-async function startServer(): Promise<void> {
+async function startServer(boundMs: number = SERVER_UP_DEADLINE_MS): Promise<void> {
   server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
     stdout: "ignore",
     stderr: "ignore",
     env: { ...process.env },
   });
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + boundMs;
   for (;;) {
     try {
       const res = await fetch(`${SERVER_URL}/health`);
       if (res.ok) return;
     } catch { /* not up yet */ }
-    if (Date.now() > deadline) throw new Error("bra116 server did not come up");
+    if (Date.now() > deadline) {
+      const s = server;
+      server = null;
+      try {
+        s?.kill(9);
+      } catch { /* already dead */ }
+      throw new Error(`bra116 server did not come up within ${boundMs}ms`);
+    }
     await sleep(50);
   }
 }
@@ -153,13 +170,15 @@ function markerLines(file: string): number {
   if (!fs.existsSync(file)) return 0;
   return fs.readFileSync(file, "utf8").split("\n").filter(Boolean).length;
 }
-async function waitFor(cond: () => boolean, timeoutMs: number, what: string): Promise<boolean> {
+let lastWaitDetail = "";
+async function waitFor(cond: () => boolean, timeoutMs: number, what: string, record = true): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (cond()) return true;
     await sleep(100);
   }
-  fail(`timeout waiting for: ${what}`);
+  lastWaitDetail = `timeout waiting for: ${what} (bound ${timeoutMs}ms)`;
+  if (record) fail(lastWaitDetail);
   return false;
 }
 
@@ -276,12 +295,12 @@ async function sectionB(): Promise<void> {
   // B1: CLI holds the lock, server POST /queue/run is refused 409.
   const runId = "bra116-b1";
   const marker = path.join(WORKDIR, "bra116-b1.marker");
-  submit(path.join(ROOT, "tests", "workflows", "workflow-bra72-exec.ts"), runId, { markerFile: marker, sleepMs: 5000 }, "direct");
+  submit(path.join(ROOT, "tests", "workflows", "workflow-bra72-exec.ts"), runId, { markerFile: marker, sleepMs: 20_000 }, "direct");
   const child = driveChild();
   children.push(child);
   const held = await waitFor(
     () => fs.existsSync(path.join(STATE_DIR, "driver.lock", "holder.json")) && queueStatus(runId) === "running" && markerLines(marker) >= 1,
-    10_000,
+    LOCK_WAIT_DEADLINE_MS,
     "CLI driver holding the lock with entry running and exec dispatched",
   );
   check(held, `B1 LOCK OK: CLI driver holds the lock, ${runId} running, exec dispatched`);
@@ -299,11 +318,11 @@ async function sectionB(): Promise<void> {
   // B2: server holds the lock, CLI `queue run` is refused.
   const runId2 = "bra116-b2";
   const marker2 = path.join(WORKDIR, "bra116-b2.marker");
-  submit(path.join(ROOT, "tests", "workflows", "workflow-bra72-exec.ts"), runId2, { markerFile: marker2, sleepMs: 5000 }, "direct");
+  submit(path.join(ROOT, "tests", "workflows", "workflow-bra72-exec.ts"), runId2, { markerFile: marker2, sleepMs: 20_000 }, "direct");
   const driveP = http("POST", "/queue/run");
   const held2 = await waitFor(
     () => fs.existsSync(path.join(STATE_DIR, "driver.lock", "holder.json")) && queueStatus(runId2) === "running" && markerLines(marker2) >= 1,
-    10_000,
+    LOCK_WAIT_DEADLINE_MS,
     "server driver holding the lock with entry running and exec dispatched",
   );
   check(held2, `B2 LOCK OK: server driver holds the lock, ${runId2} running, exec dispatched`);
@@ -326,14 +345,14 @@ async function sectionC(): Promise<void> {
   console.log("\n=== C. restart mid-drive ===");
   const runId = "bra116-c";
   const marker = path.join(WORKDIR, "bra116-c.marker");
-  submit(path.join(ROOT, "tests", "workflows", "workflow-bra72-exec.ts"), runId, { markerFile: marker, sleepMs: 5000 }, "direct");
+  submit(path.join(ROOT, "tests", "workflows", "workflow-bra72-exec.ts"), runId, { markerFile: marker, sleepMs: 20_000 }, "direct");
   // Fire the server drive and never await it: its server is about
   // to be SIGKILLed, so the fetch rejects — the catch is attached
   // here so the rejection is handled from the start.
   http("POST", "/queue/run").catch(() => undefined);
   const running = await waitFor(
     () => queueStatus(runId) === "running" && markerLines(marker) >= 1,
-    10_000,
+    LOCK_WAIT_DEADLINE_MS,
     `${runId} entry running with exec dispatched`,
   );
   check(running, `C STRAND OK: ${runId} running, exec dispatched before the kill`);
@@ -347,7 +366,7 @@ async function sectionC(): Promise<void> {
   // restart the server: the run must already be done, and the
   // restart drive must report nothing stranded. The repair path
   // itself is covered by section C2, which kills the driver.
-  const completed = await waitFor(() => queueStatus(runId) === "done", 20_000, `${runId} done by the surviving child driver`);
+  const completed = await waitFor(() => queueStatus(runId) === "done", LOCK_WAIT_DEADLINE_MS, `${runId} done by the surviving child driver`);
   check(completed, `C SURVIVE OK: ${runId} completed by the child driver after the server kill (got ${queueStatus(runId) ?? "missing"})`);
   await startServer();
   const h = await http("GET", "/health");
@@ -374,14 +393,14 @@ async function sectionC2(): Promise<void> {
   console.log("\n=== C2. driver killed mid-drive ===");
   const runId = "bra116-c2";
   const marker = path.join(WORKDIR, "bra116-c2.marker");
-  submit(path.join(ROOT, "tests", "workflows", "workflow-bra72-exec.ts"), runId, { markerFile: marker, sleepMs: 5000 }, "direct");
+  submit(path.join(ROOT, "tests", "workflows", "workflow-bra72-exec.ts"), runId, { markerFile: marker, sleepMs: 20_000 }, "direct");
   // Fire the server drive and never await it: its driver is about
   // to be SIGKILLed, so the drive ends 500 — the catch is attached
   // here so the rejection is handled from the start.
   http("POST", "/queue/run").catch(() => undefined);
   const running = await waitFor(
     () => queueStatus(runId) === "running" && markerLines(marker) >= 1,
-    10_000,
+    LOCK_WAIT_DEADLINE_MS,
     `${runId} entry running with exec dispatched`,
   );
   check(running, `C2 STRAND OK: ${runId} running, exec dispatched before the kill`);
@@ -408,15 +427,17 @@ async function sectionC2(): Promise<void> {
           return true;
         }
       },
-      5_000,
+      LOCK_WAIT_DEADLINE_MS,
       "driver pid gone",
     );
     check(dead, "C2 KILL OK: driver process is gone");
   }
   check(queueStatus(runId) === "running", `C2 STRAND OK: ${runId} entry still "running" after the driver kill (stranded, not driven)`);
-  // Let the orphaned exec finish (5s sleep) so no orphan C host is
-  // still writing the journal when the next drive re-drives.
-  await sleep(6000);
+  // Let the orphaned exec finish (20s sleep, widened from 5s so
+  // the premise window outlasts slow probe startup under load)
+  // so no orphan C host is still writing the journal when the
+  // next drive re-drives.
+  await sleep(21_000);
   const drive = await http("POST", "/queue/run");
   const action = (drive.body?.repair?.actions ?? []).find((a: any) => a.runId === runId);
   check(
@@ -453,7 +474,22 @@ async function sectionD(): Promise<void> {
 }
 
 try {
+  // Hostile (BACKLOG 12761): forced 1ms server-up bound fails
+  // naming the bound and leaves no orphan server behind.
+  let hostileMsg = "";
+  try { await startServer(1); } catch (e) { hostileMsg = String(e); }
+  check(hostileMsg.includes("within 1ms") && server === null, `HOSTILE OK: forced 1ms server-up bound fails naming bound, no orphan server (got ${hostileMsg}, server ${server === null ? "null" : "alive"})`);
   await startServer();
+  // Cross-shift: bounds finite/generous and the server comes up
+  // clean on the next attempt after the killed hostile attempt;
+  // forced lock-wait expiry names its bound.
+  const okWait = await waitFor(() => false, 1, "forced-expiry probe", false);
+  check(
+    Number.isFinite(LOCK_WAIT_DEADLINE_MS) && LOCK_WAIT_DEADLINE_MS >= 120_000 &&
+      Number.isFinite(SERVER_UP_DEADLINE_MS) && SERVER_UP_DEADLINE_MS >= 120_000 &&
+      server !== null && !okWait && lastWaitDetail.includes("bound 1ms"),
+    `CROSS-SHIFT OK: lock/server-up bounds finite >=120s, server up after hostile attempt, forced expiry names bound (${lastWaitDetail})`,
+  );
   await sectionA();
   await sectionB();
   await sectionC();

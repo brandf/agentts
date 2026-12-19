@@ -36,6 +36,14 @@
  *   C. The commit path (Host, mock adapter, canned exec): a full
  *      template run whose commit command fails carries the commit
  *      stdout tail and stderr head in the run's error.
+ *   D. Per-attempt identity: rotation 72 attempt 1 was SIGKILLed
+ *      (rc137) after submitting the fixed runId into persisted
+ *      state under WORKDIR; the section retry re-submitted it and
+ *      crashed uncaught ("already queued/running/held") before
+ *      §B. Both legs namespace runId AND state dir by a suffix
+ *      derived from prior-attempt state: first attempt keeps
+ *      today's exact identities, a re-run derives the next unused
+ *      suffix and never re-submits a settled runId.
  *
  *   DURABLETS_HOST=<built C host> bun tests/test-bra122.ts
  *   (run.sh sets DURABLETS_HOST and runs this in tier 1.)
@@ -71,6 +79,31 @@ function ok(msg: string): void {
 function check(cond: boolean, msg: string): void {
   if (cond) ok(msg);
   else fail(msg);
+}
+
+// Per-attempt identity namespace (rotation 72): the section-level
+// rc137 retry re-runs this file in the same WORKDIR, where attempt
+// 1's state dirs persist. Fixed runIds then collide with settled
+// runs ("run run-bra122-stdout-phase is already queued/running/
+// held", uncaught before §B). Derive the next unused attempt
+// suffix from prior-attempt state: suffix "" (today's exact
+// identities) when no state dir exists, else "-a2", "-a3", ... —
+// the first suffix with no state dir present. Every leg
+// namespaces runId AND state dir by it, so a re-run never
+// re-submits a settled runId and never reads a prior attempt's
+// partial state as its own evidence.
+const ATTEMPT_STATE_DIRS = ["direct-stdout-phase", "mock-commit"];
+function deriveAttemptSuffix(workdir: string): string {
+  for (let n = 1; ; n++) {
+    const suffix = n === 1 ? "" : `-a${n}`;
+    if (!ATTEMPT_STATE_DIRS.some((d) => fs.existsSync(path.join(workdir, `${d}${suffix}`)))) {
+      return suffix;
+    }
+  }
+}
+const ATTEMPT_SUFFIX = deriveAttemptSuffix(WORKDIR);
+if (ATTEMPT_SUFFIX) {
+  console.log(`bra122: prior-attempt state present under WORKDIR; running as attempt ${ATTEMPT_SUFFIX.slice(2)} (identities namespaced ${ATTEMPT_SUFFIX})`);
 }
 
 // ---------------------------------------------------------------- A. the formatter, called directly
@@ -128,7 +161,7 @@ function check(cond: boolean, msg: string): void {
 
 // ---------------------------------------------------------------- B. phase path: direct adapter, real exec
 {
-  const stateDir = path.join(WORKDIR, "direct-stdout-phase");
+  const stateDir = path.join(WORKDIR, `direct-stdout-phase${ATTEMPT_SUFFIX}`);
   const host = new Host({ stateDir, adapter: new DirectAdapter() });
   const input = {
     request: "A plan with a command phase that fails on stdout",
@@ -151,7 +184,7 @@ function check(cond: boolean, msg: string): void {
     ],
     executeThrough: "never-runs",
   };
-  const runId = "run-bra122-stdout-phase";
+  const runId = `run-bra122-stdout-phase${ATTEMPT_SUFFIX}`;
   host.submit(WORKFLOW, { runId, input });
   await host.runQueue();
   let q = host.readQueue().find((e) => e.runId === runId);
@@ -181,7 +214,7 @@ function check(cond: boolean, msg: string): void {
 
 // ---------------------------------------------------------------- C. commit path: mock adapter, canned failing exec
 {
-  const stateDir = path.join(WORKDIR, "mock-commit");
+  const stateDir = path.join(WORKDIR, `mock-commit${ATTEMPT_SUFFIX}`);
   const host = new Host({ stateDir, adapter: new MockAdapter({ gates: "hold" }) });
   host.setCanned("decide", (_type, arg) => ({ value: decideLocal(arg.question, arg.options) }));
   // Only the commit command fails; every other exec falls through to
@@ -200,7 +233,7 @@ function check(cond: boolean, msg: string): void {
   });
   const input = JSON.parse(fs.readFileSync(path.join(FIXTURES, "mock-plan-input.json"), "utf8"));
   input.commit = { cmd: "bra122-commit", args: [] };
-  const runId = "run-bra122-commit";
+  const runId = `run-bra122-commit${ATTEMPT_SUFFIX}`;
   host.submit(WORKFLOW, { runId, input });
   await host.runQueue();
   let q = host.readQueue().find((e) => e.runId === runId);
@@ -215,6 +248,36 @@ function check(cond: boolean, msg: string): void {
   check(
     err.includes("stderr: remote: permission denied"),
     `C STDERR OK: error carries the commit stderr head`,
+  );
+}
+
+// ---------------------------------------------------------------- D. per-attempt identity
+{
+  // Hostile: a settled prior attempt (attempt-1 state dirs present
+  // under WORKDIR — the rotation-72 retry shape) must force fresh
+  // identities, never reuse; two settled attempts force the third.
+  const probe = path.join(WORKDIR, "identity-probe");
+  fs.mkdirSync(path.join(probe, "direct-stdout-phase"), { recursive: true });
+  const second = deriveAttemptSuffix(probe);
+  fs.mkdirSync(path.join(probe, "direct-stdout-phase-a2"), { recursive: true });
+  const third = deriveAttemptSuffix(probe);
+  check(
+    second === "-a2" && third === "-a3",
+    `D HOSTILE OK: settled prior attempt forces fresh identities (attempt 2 derives ${second || "(base)"}, attempt 3 derives ${third || "(base)"}, never reuse)`,
+  );
+  // Cross-shift: consecutive derivations differ — a clean WORKDIR
+  // derives today's exact base identities, and once this attempt's
+  // state exists the next derivation moves on; §B/§C read back this
+  // attempt's namespaced identities, not attempt 1's.
+  const clean = path.join(WORKDIR, "identity-probe-clean");
+  fs.mkdirSync(clean, { recursive: true });
+  const first = deriveAttemptSuffix(clean);
+  fs.mkdirSync(path.join(clean, "mock-commit"), { recursive: true });
+  const next = deriveAttemptSuffix(clean);
+  check(
+    first === "" && next === "-a2" && next !== first &&
+      `run-bra122-stdout-phase${ATTEMPT_SUFFIX}`.endsWith(ATTEMPT_SUFFIX),
+    `D CROSS-SHIFT OK: consecutive attempt derivations differ (clean ${JSON.stringify(first)} -> settled ${JSON.stringify(next)}); this attempt runs as run-bra122-stdout-phase${ATTEMPT_SUFFIX}, read back by §B/§C`,
   );
 }
 

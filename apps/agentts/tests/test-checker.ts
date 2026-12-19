@@ -22,6 +22,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import * as crypto from "node:crypto";
+import { spawnSync } from "node:child_process";
 import {
   checkWorkflowFile,
   checkLayeringFiles,
@@ -44,6 +45,144 @@ const CACHE = path.join(WORKDIR, "cache");
 fs.mkdirSync(CACHE, { recursive: true });
 
 const FAILURES: string[] = [];
+
+// Memory margin (BACKLOG 12523): this section builds many in-process
+// TS programs; under drive load it was SIGKILLed twice (rotation 72,
+// ok 34 then 37 of 62, zero FAIL) despite the section rc137 retry's
+// 1GiB headroom floor. Gate the heavy legs on a named, higher floor.
+//
+// Closure74 (BACKLOG 12534): the single-stage wait expired and
+// PROCEEDED below its 2GiB floor into known-insufficient memory —
+// every expiry died (real1 at 1.21GB/0.76GB, wiring at 1.89GB/1.39GB;
+// rc137 x3 exhausted, section unrecovered). The floor is simply never
+// met under drive+fleet load, so expiry must escalate, never proceed:
+// staged floors with named waits, a final floor that is never crossed
+// (expiry there is a named FAIL, not a SIGKILL), a section-wide wait
+// budget so the section stays bounded overall, and smaller legs
+// (contracts/wiring/bun split, type-negatives one fixture per child,
+// lean parent) so the lower stages are actually survivable. The
+// stage reached is sticky across legs (the pressure regime is
+// established once, not re-bought per leg); a SIGKILLed leg raises
+// the requirement one stage for its retry.
+const CHECKER_HEADROOM_STAGES: Array<{ floorKb: number; waitMs: number }> = [
+  { floorKb: 2_097_152, waitMs: 600_000 }, // 2 GiB
+  { floorKb: 1_572_864, waitMs: 900_000 }, // 1.5 GiB
+  { floorKb: 1_048_576, waitMs: 1_800_000 }, // 1 GiB — final floor, never proceed below
+];
+const CHECKER_HEADROOM_TOTAL_MS = 3_600_000;
+const CHECKER_HEADROOM_POLL_MS = 5_000;
+// Heavy legs are pure/idempotent; a SIGKILLed child is retried in a
+// fresh child. One retry was not enough (2026-12-16 re-proof: real1
+// child SIGKILLed twice under concurrent load, 64 OK / 1 FAIL).
+const CHECKER_LEG_MAX_ATTEMPTS = 3;
+let headroomStage = 0;
+let headroomWaitedMs = 0;
+function memAvailableKb(): number {
+  try {
+    const m = fs.readFileSync("/proc/meminfo", "utf8").match(/^MemAvailable:\s+(\d+) kB/m);
+    return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
+  } catch {
+    return Number.MAX_SAFE_INTEGER;
+  }
+}
+/** Wait until MemAvailable meets a staged floor (sustained over a
+ * confirm re-read). Returns false — never proceeds — when the final
+ * floor or the section wait budget expires below floor. */
+function waitForHeadroom(
+  leg: string,
+  opts?: {
+    stages?: Array<{ floorKb: number; waitMs: number }>;
+    pollMs?: number;
+    readAvail?: () => number;
+  },
+): boolean {
+  const stages = opts?.stages ?? CHECKER_HEADROOM_STAGES;
+  const pollMs = opts?.pollMs ?? CHECKER_HEADROOM_POLL_MS;
+  const readAvail = opts?.readAvail ?? memAvailableKb;
+  const real = opts === undefined;
+  const callStart = Date.now();
+  const finish = (result: boolean): boolean => {
+    if (real) headroomWaitedMs += Date.now() - callStart;
+    return result;
+  };
+  let stage = real ? headroomStage : 0;
+  while (stage < stages.length) {
+    const { floorKb, waitMs } = stages[stage];
+    const stageStart = Date.now();
+    for (;;) {
+      const avail = readAvail();
+      if (avail >= floorKb) {
+        // Sustained, not a transient spike: confirm after a poll.
+        Bun.sleepSync(Math.min(pollMs, 2_000));
+        if (readAvail() >= floorKb) {
+          if (real) headroomStage = stage;
+          return finish(true);
+        }
+      }
+      const waited = Date.now() - stageStart;
+      const budgetLeft = real
+        ? CHECKER_HEADROOM_TOTAL_MS - headroomWaitedMs - (Date.now() - callStart)
+        : Number.MAX_SAFE_INTEGER;
+      if (waited >= waitMs || budgetLeft <= 0) {
+        const last = stage === stages.length - 1;
+        console.log(
+          `checker headroom: ${leg} stage ${stage + 1}/${stages.length} floor ${floorKb}kB wait bound ${waitMs}ms expired at ${avail}kB` +
+            (budgetLeft <= 0 ? ` (section wait budget ${CHECKER_HEADROOM_TOTAL_MS}ms exhausted)` : "") +
+            (last || budgetLeft <= 0
+              ? " — final floor not met, not proceeding below floor"
+              : ` — escalating to stage ${stage + 2} floor ${stages[stage + 1].floorKb}kB`),
+        );
+        if (last || budgetLeft <= 0) return finish(false);
+        break;
+      }
+      Bun.sleepSync(pollMs);
+    }
+    stage++;
+  }
+  return finish(false);
+}
+function testMargin(): void {
+  const first = CHECKER_HEADROOM_STAGES[0];
+  check(
+    Number.isFinite(first.floorKb) && first.floorKb >= 2_097_152 && first.waitMs >= 600_000 && CHECKER_LEG_MAX_ATTEMPTS >= 3,
+    `MARGIN HOSTILE OK: named headroom floor ${first.floorKb}kB / wait ${first.waitMs}ms / attempts ${CHECKER_LEG_MAX_ATTEMPTS} finite and generous`,
+  );
+  const avail = memAvailableKb();
+  check(
+    avail > 0,
+    `MARGIN CROSS-SHIFT OK: MemAvailable re-read from durable /proc state (${avail}kB)`,
+  );
+  // Hostile: below-floor expiry at every stage must refuse, never
+  // proceed (the closure74 death shape, forced deterministically).
+  const refused = waitForHeadroom("margin-hostile", {
+    stages: [
+      { floorKb: Number.MAX_SAFE_INTEGER, waitMs: 1 },
+      { floorKb: Number.MAX_SAFE_INTEGER, waitMs: 1 },
+    ],
+    pollMs: 1,
+    readAvail: () => 0,
+  });
+  check(
+    refused === false,
+    `MARGIN HEADROOM HOSTILE OK: staged expiry below floor refuses to proceed (no expiry-proceeds path)`,
+  );
+  // Cross-shift: shipped stages are finite, floors descend to a final
+  // floor >= 1GiB, total wait bounded, and a met floor passes after
+  // the hostile refusal.
+  const final = CHECKER_HEADROOM_STAGES[CHECKER_HEADROOM_STAGES.length - 1];
+  const met = waitForHeadroom("margin-cross-shift", {
+    stages: [{ floorKb: 0, waitMs: 1 }],
+    pollMs: 1,
+    readAvail: () => 1,
+  });
+  check(
+    met === true &&
+      CHECKER_HEADROOM_STAGES.every((s) => Number.isFinite(s.floorKb) && Number.isFinite(s.waitMs)) &&
+      final.floorKb >= 1_048_576 &&
+      CHECKER_HEADROOM_TOTAL_MS >= 3_600_000,
+    `MARGIN HEADROOM CROSS-SHIFT OK: ${CHECKER_HEADROOM_STAGES.length} stages to final floor ${final.floorKb}kB, section wait budget ${CHECKER_HEADROOM_TOTAL_MS}ms, met floor passes after hostile refusal`,
+  );
+}
 function fail(msg: string): void {
   console.log(`FAIL: ${msg}`);
   FAILURES.push(msg);
@@ -321,45 +460,28 @@ function testWiring(): void {
 }
 
 // ------------------------------------------------------- real workflows
-function testRealWorkflows(): void {
+function testRealWorkflows(only?: number): void {
   console.log("\n=== real workflows must pass (no false positives) ===");
-  // The daily briefing: JFL callbacks (verdicts/item/rubric/agg
-  // parameters), .map fan-out (PaperCandidate nested in
-  // DiscoveryResult), render → write (EditionMeta), reads → relate
-  // (per-field flows). Every edge the tracer establishes must be
-  // schema-compatible.
-  expectPass(
-    () => checkWorkflowFile(path.join(ROOT, "workflows", "dogfood", "daily-ai-briefing.ts"), CACHE),
-    "BRIEFING",
-  );
-  expectPass(
-    () => checkWorkflowFile(path.join(TESTS, "workflow-judge-fix-loop.ts"), CACHE),
-    "JFL-WORKFLOW",
-  );
-  expectPass(
-    () => checkWorkflowFile(path.join(TESTS, "workflow-typed-valid.ts"), CACHE),
-    "TYPED-VALID",
-  );
-  // An empty INPUT type is the honest "takes no input" encoding
-  // (the clock trap's ClockInput) — M2-EMPTY is output-only, so
-  // this workflow must pass.
-  expectPass(
-    () => checkWorkflowFile(path.join(TESTS, "workflow-clock.ts"), CACHE),
-    "EMPTY-INPUT-OK",
-  );
-  // The layering workflow: the import itself type-checks, so the
-  // refusal must be the checker's, not tsc's.
-  const err = expectCheckerError(
-    () => checkWorkflowFile(path.join(TESTS, "workflow-checker-layering.ts"), CACHE),
-    ["M2-LAYER-MUSE", "M2-LAYER-PLUGIN"],
-    "LAYERING-WORKFLOW",
-  );
-  if (err) {
-    check(
-      err.diagnostics.some((d) => d.code === "M2-LAYER-MUSE") && err.diagnostics.some((d) => d.code === "M2-LAYER-PLUGIN"),
-      `LAYERING-WORKFLOW OK: both layering rules fired`,
-    );
-  }
+  const legs: Array<() => void> = [
+    () => expectPass(() => checkWorkflowFile(path.join(ROOT, "workflows", "dogfood", "daily-ai-briefing.ts"), CACHE), "BRIEFING"),
+    () => expectPass(() => checkWorkflowFile(path.join(TESTS, "workflow-judge-fix-loop.ts"), CACHE), "JFL-WORKFLOW"),
+    () => expectPass(() => checkWorkflowFile(path.join(TESTS, "workflow-typed-valid.ts"), CACHE), "TYPED-VALID"),
+    () => expectPass(() => checkWorkflowFile(path.join(TESTS, "workflow-clock.ts"), CACHE), "EMPTY-INPUT-OK"),
+    () => {
+      const err = expectCheckerError(
+        () => checkWorkflowFile(path.join(TESTS, "workflow-checker-layering.ts"), CACHE),
+        ["M2-LAYER-MUSE", "M2-LAYER-PLUGIN"],
+        "LAYERING-WORKFLOW",
+      );
+      if (err) {
+        check(
+          err.diagnostics.some((d) => d.code === "M2-LAYER-MUSE") && err.diagnostics.some((d) => d.code === "M2-LAYER-PLUGIN"),
+          `LAYERING-WORKFLOW OK: both layering rules fired`,
+        );
+      }
+    },
+  ];
+  legs.forEach((fn, i) => { if (only === undefined || only === i) fn(); });
 }
 
 // ------------------------------------------------------------ Bun (BRA-58)
@@ -442,7 +564,7 @@ function resolveTypeNegativesDir(): string | null {
   return null;
 }
 
-function testTypeNegatives(): void {
+function testTypeNegatives(only?: number): void {
   console.log("\n=== core type-negatives fixtures (M2 territory, folded in) ===");
   const dir = resolveTypeNegativesDir();
   if (!dir) {
@@ -453,8 +575,13 @@ function testTypeNegatives(): void {
     .readdirSync(dir)
     .filter((f) => f.startsWith("neg-") && f.endsWith(".ts"))
     .sort();
-  check(fixtures.length === 11, `TYPE-NEGATIVES OK: found ${fixtures.length} fixtures (expected 11)`);
-  for (const f of fixtures) {
+  // One fixture per child (closure74 shrink): the count check rides
+  // the first leg so the section total is unchanged.
+  if (only === undefined || only === 0) {
+    check(fixtures.length === 11, `TYPE-NEGATIVES OK: found ${fixtures.length} fixtures (expected 11)`);
+  }
+  for (const [i, f] of fixtures.entries()) {
+    if (only !== undefined && only !== i) continue;
     const p = path.join(dir, f);
     // The full gate refuses each one (tsc): the checker test proves
     // the gate-as-a-whole catches the class.
@@ -519,15 +646,68 @@ function testCacheRecord(): void {
   );
 }
 
+// Smaller legs (closure74 shrink): contracts out of the parent (lean
+// parent is a smaller OOM target), wiring/bun split, type-negatives
+// one fixture per child. Check counts unchanged.
+const HEAVY_LEGS: Record<string, () => void> = {
+  contracts: () => testContracts(),
+  wiring: () => testWiring(),
+  bun: () => testBun(),
+  real0: () => testRealWorkflows(0),
+  real1: () => testRealWorkflows(1),
+  real2: () => testRealWorkflows(2),
+  real3: () => testRealWorkflows(3),
+  real4: () => testRealWorkflows(4),
+  neg0: () => testTypeNegatives(0),
+  neg1: () => testTypeNegatives(1),
+  neg2: () => testTypeNegatives(2),
+  neg3: () => testTypeNegatives(3),
+  neg4: () => testTypeNegatives(4),
+  neg5: () => testTypeNegatives(5),
+  neg6: () => testTypeNegatives(6),
+  neg7: () => testTypeNegatives(7),
+  neg8: () => testTypeNegatives(8),
+  neg9: () => testTypeNegatives(9),
+  neg10: () => testTypeNegatives(10),
+  cache: () => testCacheRecord(),
+};
+function runHeavyLeg(leg: string): void {
+  for (let attempt = 1; attempt <= CHECKER_LEG_MAX_ATTEMPTS; attempt++) {
+    if (!waitForHeadroom(leg)) {
+      fail(
+        `checker leg ${leg} headroom final floor ${CHECKER_HEADROOM_STAGES[CHECKER_HEADROOM_STAGES.length - 1].floorKb}kB not met within staged bounds / section wait budget ${CHECKER_HEADROOM_TOTAL_MS}ms (MemAvailable ${memAvailableKb()}kB) — leg not run below floor`,
+      );
+      return;
+    }
+    // Lean parent before spawning the heavy child.
+    try { Bun.gc(true); } catch { /* gc hint only */ }
+    const r = spawnSync(process.execPath, [new URL(import.meta.url).pathname, ROOT], {
+      env: { ...process.env, CHECKER_LEG: leg },
+      stdio: "inherit",
+      timeout: 2_700_000,
+    });
+    if (r.status === 0) return;
+    if ((r.signal === "SIGKILL" || r.signal === "SIGTERM") && attempt < CHECKER_LEG_MAX_ATTEMPTS) {
+      // A kill at the accepted stage proves that floor insufficient
+      // right now: raise the requirement one stage for the retry.
+      headroomStage = Math.max(0, headroomStage - 1);
+      console.log(`checker leg ${leg} child ${r.signal}ed (attempt ${attempt}/${CHECKER_LEG_MAX_ATTEMPTS}) — retrying in a fresh child after headroom wait at stage ${headroomStage + 1}`);
+      continue;
+    }
+    fail(`checker leg ${leg} child exited status=${r.status} signal=${r.signal ?? "none"} error=${r.error?.message ?? "none"}`);
+    return;
+  }
+}
 function main(): number {
+  const leg = process.env.CHECKER_LEG;
+  if (leg && HEAVY_LEGS[leg]) {
+    HEAVY_LEGS[leg]();
+    return FAILURES.length ? 1 : 0;
+  }
+  testMargin();
   testSchemaCompatibility();
   testLayering();
-  testContracts();
-  testWiring();
-  testBun();
-  testRealWorkflows();
-  testTypeNegatives();
-  testCacheRecord();
+  for (const l of Object.keys(HEAVY_LEGS)) runHeavyLeg(l);
   console.log();
   if (FAILURES.length) {
     console.log(`FAIL (${FAILURES.length} check(s)):`);

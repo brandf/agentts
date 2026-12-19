@@ -402,6 +402,8 @@ function minimalFields(workflow: string): Record<string, JsonValue> {
       return { stateDir: "/s", archiveDir: "/a" };
     case "message-check":
       return { recipient: "implementation" };
+    case "message-send":
+      return { sender: "implementation", recipient: "quality", subject: "s", body: "b" };
     default:
       throw new Error("no minimal fields for " + workflow);
   }

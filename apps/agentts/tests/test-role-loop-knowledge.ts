@@ -11,11 +11,13 @@
  * workflows/library/role-loops.ts (KNOWLEDGE_LOOP), its boot
  * skill in docs/skills/knowledge.md. The loop calls into no
  * focused workflow — both threads are lead jobs, so the
- * dispatch table carries only message-check, and the loop
- * dispatches nothing but the hourly inbox poll.
+ * dispatch table carries message-check + message-send, and the
+ * loop dispatches nothing but the hourly inbox poll on its own
+ * cadence (message-send is dispatched on demand by a lead's
+ * workflow, never by the loop).
  * The blind A/B rubric instrument is Knowledge's analytical
  * tool, not a loop thread: no focused workflow exists for it
- * in the dispatch table (only message-check lives there).
+ * in the dispatch table (only message-check + message-send live there).
  *
  * There is NO build-verification thread in this loop:
  * Knowledge does not verify builds (Quality is the sole
@@ -38,8 +40,8 @@
  *   C. Pure unit checks: KNOWLEDGE_LOOP config shape (2
  *      lead-job threads: keep-current + self-review, both
  *      parallel, both on the round cron; no waitsOn; on-demand
- *      items out of the loop; the dispatch table carries only
- *      message-check),
+ *      items out of the loop; the dispatch table carries
+ *      message-check + message-send),
  *      validateRoleLoopConfig (every guard, including the
  *      lead-job/worker-thread distinction being the table, not
  *      the kind name), buildRoleLoopInput (0 jobs + the
@@ -531,8 +533,8 @@ async function main(): Promise<number> {
     `C OK: on-demand kinds are landing-review + rubric-run (got ${onDemandKinds.join(",")})`);
   check(KNOWLEDGE_LOOP.onDemand.every((o) => !(o.kind in KNOWLEDGE_LOOP.dispatchTable)),
     "C OK: no on-demand kind is in the dispatch table — the loop never calls them");
-  check(JSON.stringify(Object.keys(KNOWLEDGE_LOOP.dispatchTable)) === JSON.stringify(["message-check"]),
-    `C OK: the dispatch table carries only message-check — no thread calls into a focused workflow (got ${Object.keys(KNOWLEDGE_LOOP.dispatchTable).join(",")})`);
+  check(JSON.stringify(Object.keys(KNOWLEDGE_LOOP.dispatchTable)) === JSON.stringify(["message-check", "message-send"]),
+    `C OK: the dispatch table carries message-check + message-send — no thread calls into a focused workflow (got ${Object.keys(KNOWLEDGE_LOOP.dispatchTable).join(",")})`);
   check(KNOWLEDGE_LOOP.periodic.length === 1 && KNOWLEDGE_LOOP.periodic[0].workflow === "message-check" && KNOWLEDGE_LOOP.periodic[0].cron === "@hourly" && (KNOWLEDGE_LOOP.periodic[0].fields as Record<string, unknown>)?.recipient === "knowledge", `C OK: KNOWLEDGE_LOOP carries exactly one extra periodic entry — the message-check poll (got ${KNOWLEDGE_LOOP.periodic.length})`);
 
   // --- C2: validateRoleLoopConfig guards ---
@@ -578,8 +580,8 @@ async function main(): Promise<number> {
     { workflow: "self-review", cron: ROUND_CRON, leadJob: true },
   ]),
     `C OK: buildRoleLoopInput carries the message-check periodic entry from the config, then derives exactly two periodic entries — the keep-current/self-review leadJobs on the round cron (got ${JSON.stringify(knowledgeInput.run.periodic)})`);
-  check(JSON.stringify(Object.keys(knowledgeInput.run.dispatchTable)) === JSON.stringify(["message-check"]),
-    `C OK: the built dispatch table carries only message-check (got ${JSON.stringify(Object.keys(knowledgeInput.run.dispatchTable))})`);
+  check(JSON.stringify(Object.keys(knowledgeInput.run.dispatchTable)) === JSON.stringify(["message-check", "message-send"]),
+    `C OK: the built dispatch table carries message-check + message-send (got ${JSON.stringify(Object.keys(knowledgeInput.run.dispatchTable))})`);
   {
     const broken: RoleLoopConfig = { ...KNOWLEDGE_LOOP, threads: KNOWLEDGE_LOOP.threads.map((t) => (t.id === "knowledge-keep-current" ? { ...t, waitsOn: ["knowledge-999"] } : t)) };
     let threw = "";

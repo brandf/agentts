@@ -76,6 +76,17 @@
  *   undefined". test-bra162.ts pins the no-judgments run and the
  *   with-judgments trial run. (Section B's real judgments fixture is
  *   unrelated — it is the ranking logic's fixture, not a workaround.)
+ * - The §C CLI legs carry full death capture (signal/error/
+ *   elapsed, named 900s bound) and retry up to twice (three
+ *   attempts total) only on repeated external-SIGKILL signature,
+ *   under a fresh per-attempt identity (`-retry`, then `-retry2`)
+ *   with escalated headroom before the second retry (BACKLOG
+ *   rc137 class heading 12531 + [R-cli-leg-empty-stderr-capture]
+ *   heading 12391, re-grepped 2026-12-16; closure73 bra130 died
+ *   rc1 ok 25 after leg C was external-SIGKILLed at 362,204ms,
+ *   waited 4ms for headroom, retried fresh, and was SIGKILLed
+ *   again at 155,303ms — retry-once budget exhausted, section rc1
+ *   so the run.sh section-rc137 budget never reaches it).
  *
  *   DURABLETS_HOST=<built C host> bun tests/test-bra130.ts
  *   (run.sh sets DURABLETS_HOST and AGENTTS_DURABLETS_DIR and runs
@@ -242,48 +253,306 @@ if (!DURABLETS_HOST) {
   console.log(`\ntest-bra130: ${FAILURES.length + 1} FAILURE(S)`);
   process.exit(1);
 }
-const SCRATCH = path.join(WORKDIR, "scratch");
+
+// The CLI legs run under a named finite bound with full death
+// capture: a spawnSync signal kill leaves status null and often
+// empty stdout/stderr, so rc alone collapses an external SIGKILL
+// (the OOM/load class, BACKLOG heading 12531) into a bare null
+// with no evidence — rotation 71 bra130 died exactly that way
+// (ok 24/27, empty stderr, signal unrecorded; the capture gap,
+// BACKLOG heading 12391). Capture signal+error+elapsed on every
+// leg and name them in the failure detail — never a bare rc.
+const CLI_TIMEOUT_MS = 900_000;
+const CLI_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
+// After an external SIGKILL, wait bounded for memory headroom
+// before re-entering — an immediate retry re-enters the same
+// pressure that killed the first attempt. Deadline expiry retries
+// anyway; the retry is the remedy, the wait only improves its odds.
+// Closure73 proved retry-once insufficient under sustained
+// pressure (kill at 362,204ms, 4ms headroom wait — the 1GiB floor
+// was already met — retry SIGKILLed at 155,303ms), so a repeated
+// external SIGKILL earns a second retry behind an escalated
+// headroom gate (600s / 2GiB, mirroring the 237th run.sh
+// second-retry escalation). The first retry keeps 180s / 1GiB.
+const OOM_RETRY_WAIT_DEADLINE_MS = 180_000;
+const OOM_RETRY_POLL_MS = 5_000;
+const OOM_RETRY_MIN_AVAILABLE_BYTES = 1024 * 1024 * 1024;
+const OOM_RETRY2_WAIT_DEADLINE_MS = 600_000;
+const OOM_RETRY2_MIN_AVAILABLE_BYTES = 2 * 1024 * 1024 * 1024;
+// Fresh identity per attempt, suffix applied exactly once (the
+// bra132 double-suffix trap: reads must use the attempt's paths
+// verbatim, never re-suffix an already-suffixed name).
+const ATTEMPT_SUFFIXES = ["", "-retry", "-retry2"] as const;
+const RETRY_HEADROOM = [
+  { waitDeadlineMs: OOM_RETRY_WAIT_DEADLINE_MS, minAvailableBytes: OOM_RETRY_MIN_AVAILABLE_BYTES },
+  { waitDeadlineMs: OOM_RETRY2_WAIT_DEADLINE_MS, minAvailableBytes: OOM_RETRY2_MIN_AVAILABLE_BYTES },
+] as const;
+
+interface CliResult {
+  rc: number;
+  out: string;
+  err: string;
+  signal: string | null;
+  error: string | null;
+  timeoutMs: number;
+  elapsedMs: number;
+}
+function cliFailureDetail(r: CliResult): string {
+  const tail = (s: string): string => {
+    const t = s.trim().split("\n").slice(-2).join(" | ").slice(0, 200);
+    return t.length ? t : "(empty)";
+  };
+  return (
+    `rc ${r.rc}, bound ${r.timeoutMs}ms, elapsed ${r.elapsedMs}ms, ` +
+    `signal ${r.signal ?? "none"}, error ${r.error ?? "none"}, ` +
+    `stdout tail: ${tail(r.out)}, stderr tail: ${tail(r.err)}`
+  );
+}
+// External-kill signature: SIGKILL, no spawn error, elapsed
+// strictly inside the bound — the kernel/load kill. Bound expiry
+// (SIGTERM + ETIMEDOUT), spawn-error SIGKILL, SIGKILL at/after the
+// bound, plain nonzero exit, and clean exit never retry, so
+// wedges and real failures are not masked.
+function isExternalSigkill(r: CliResult): boolean {
+  return r.rc !== 0 && r.signal === "SIGKILL" && r.error === null && r.elapsedMs < r.timeoutMs;
+}
+function availableMemoryBytes(): number {
+  try {
+    const m = fs.readFileSync("/proc/meminfo", "utf8").match(/^MemAvailable:\s+(\d+)\s+kB/m);
+    if (m) return Number(m[1]) * 1024;
+  } catch {
+    // fall through to os.freemem()
+  }
+  return os.freemem();
+}
+function waitForMemoryHeadroom(waitDeadlineMs: number, minAvailableBytes: number): number {
+  const started = Date.now();
+  while (
+    availableMemoryBytes() < minAvailableBytes &&
+    Date.now() - started < waitDeadlineMs
+  ) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, OOM_RETRY_POLL_MS);
+  }
+  return Date.now() - started;
+}
+
+// Shared capture/retry helper for every CLI leg in this file:
+// up to three attempts, retrying ONLY on the external-SIGKILL
+// signature (a repeated kill earns the second retry; any
+// non-SIGKILL result — pass, plain failure, bound expiry, spawn
+// error — stops immediately, so real failures are never masked
+// or re-entered). Each retry waits bounded for headroom first
+// (180s/1GiB, then escalated 600s/2GiB; expiry retries anyway)
+// and runs under the next fresh attempt suffix. Exhaustion names
+// every kill, in order, in the log and in the returned kills.
+interface RetryOutcome<T> {
+  value: T;
+  kills: CliResult[];
+  attempts: number;
+}
+function killSummary(kills: CliResult[]): string {
+  return kills.map((k, i) => `kill ${i + 1} (${cliFailureDetail(k)})`).join("; ");
+}
+function runWithSigkillRetries<T>(
+  label: string,
+  attempt: (suffix: string) => T,
+  resultOf: (value: T) => CliResult,
+  wait: (waitDeadlineMs: number, minAvailableBytes: number) => number = waitForMemoryHeadroom,
+  log: (msg: string) => void = (msg) => console.log(msg),
+): RetryOutcome<T> {
+  const kills: CliResult[] = [];
+  for (let i = 0; i < ATTEMPT_SUFFIXES.length; i++) {
+    const value = attempt(ATTEMPT_SUFFIXES[i]);
+    const result = resultOf(value);
+    if (!isExternalSigkill(result)) return { value, kills, attempts: i + 1 };
+    kills.push(result);
+    if (i === ATTEMPT_SUFFIXES.length - 1) {
+      log(`${label} RETRY: attempt ${i + 1} external SIGKILL — retry budget exhausted (${ATTEMPT_SUFFIXES.length} attempts); all kills: ${killSummary(kills)}`);
+      return { value, kills, attempts: i + 1 };
+    }
+    const gate = RETRY_HEADROOM[i];
+    log(
+      `${label} RETRY: attempt ${i + 1} external SIGKILL (${cliFailureDetail(result)}); ` +
+        `waiting for memory headroom (bound ${gate.waitDeadlineMs}ms, floor ${gate.minAvailableBytes} bytes), ` +
+        `then retry ${i + 1} under fresh identity "${ATTEMPT_SUFFIXES[i + 1]}"`,
+    );
+    const waited = wait(gate.waitDeadlineMs, gate.minAvailableBytes);
+    log(`${label} RETRY: waited ${waited}ms for headroom; re-running`);
+  }
+  throw new Error("unreachable: retry loop always returns");
+}
+
+// Hostile: the classifier retries the external SIGKILL only —
+// every neighbouring death is pinned — and the failure detail
+// names signal/error/elapsed/tails, never a bare rc.
+{
+  const base: CliResult = { rc: 1, out: "out-tail", err: "err-tail", signal: "SIGKILL", error: null, timeoutMs: CLI_TIMEOUT_MS, elapsedMs: 196_000 };
+  const detail = cliFailureDetail(base);
+  check(
+    isExternalSigkill(base) &&
+      !isExternalSigkill({ ...base, signal: "SIGTERM", error: "ETIMEDOUT: timed out", elapsedMs: CLI_TIMEOUT_MS }) &&
+      !isExternalSigkill({ ...base, error: "ENOENT: spawn failed" }) &&
+      !isExternalSigkill({ ...base, elapsedMs: CLI_TIMEOUT_MS }) &&
+      !isExternalSigkill({ ...base, signal: null }) &&
+      !isExternalSigkill({ ...base, rc: 0 }) &&
+      Number.isFinite(CLI_TIMEOUT_MS) && CLI_TIMEOUT_MS >= 900_000 &&
+      detail.includes("SIGKILL") && detail.includes("elapsed 196000ms") &&
+      detail.includes("out-tail") && detail.includes("err-tail"),
+    `C CAPTURE OK: classifier retries external SIGKILL only, detail names signal/elapsed/tails (got ${detail})`,
+  );
+}
+
+// One CLI attempt under a fresh per-attempt identity: state dir,
+// scratch dir, and input file are all attempt-namespaced, so a
+// retry never reuses a settled/partial state dir (rotation 71
+// triage-1 identity lesson). The runId stays CLI-generated
+// (unique per submit) — no fixed runId to collide on a section
+// re-run either.
 // No judgmentsPath (BRA-162): the mock run needs none — the mock
 // judge fixture answers neutral 5 for every paper, and the workflow
 // omits the key from the judge job input when it is absent.
-const inputPath = path.join(WORKDIR, "input.json");
-fs.writeFileSync(
-  inputPath,
-  JSON.stringify({
-    dateLabel: "Wednesday, November 18, 2026",
-    editionDate: "2026-11-18",
-    mock: true,
-    readCount: 5,
-    scratchDir: SCRATCH,
-    selectCount: 5,
-    venvPython: VENV_PYTHON,
-    windowDays: 7,
-  }),
-);
-const cliRun = spawnSync(
-  BUN,
-  [
-    path.join(ROOT, "src", "cli.ts"),
-    "run",
-    WORKFLOW,
-    "--adapter",
-    "briefing",
-    "--input-file",
+interface CliAttempt {
+  result: CliResult;
+  stateDir: string;
+}
+// Attempt identity paths: the suffix is applied exactly once,
+// here. Every later read (queue.json, result re-read) uses these
+// paths verbatim — re-suffixing an already-suffixed path is the
+// bra132 double-suffix defect (invisible under "", deterministic
+// failure under "-retry"/"-retry2").
+function attemptPaths(suffix: string): { scratch: string; stateDir: string; inputPath: string } {
+  return {
+    scratch: path.join(WORKDIR, `scratch${suffix}`),
+    stateDir: path.join(WORKDIR, `state${suffix}`),
+    inputPath: path.join(WORKDIR, `input${suffix}.json`),
+  };
+}
+// Guarded queue read under an attempt's state dir, verbatim: a
+// missing/corrupt queue is a named FAIL upstream, never a crash.
+function readDoneEntry(stateDir: string): any {
+  let queue: any[] = [];
+  try {
+    queue = JSON.parse(fs.readFileSync(path.join(stateDir, "queue.json"), "utf8"));
+  } catch {
+    queue = [];
+  }
+  return [...queue].reverse().find((e) => e?.status === "done");
+}
+function cliAttempt(suffix: string): CliAttempt {
+  const { scratch, stateDir, inputPath } = attemptPaths(suffix);
+  fs.writeFileSync(
     inputPath,
-    "--state-dir",
-    path.join(WORKDIR, "state"),
-    "--wait",
-  ],
-  {
-    encoding: "utf8",
-    env: { ...process.env, AGENTTS_BRIEFING_MOCK: "1", DURABLETS_HOST },
-    cwd: ROOT,
-  },
+    JSON.stringify({
+      dateLabel: "Wednesday, November 18, 2026",
+      editionDate: "2026-11-18",
+      mock: true,
+      readCount: 5,
+      scratchDir: scratch,
+      selectCount: 5,
+      venvPython: VENV_PYTHON,
+      windowDays: 7,
+    }),
+  );
+  const started = Date.now();
+  const r = spawnSync(
+    BUN,
+    [
+      path.join(ROOT, "src", "cli.ts"),
+      "run",
+      WORKFLOW,
+      "--adapter",
+      "briefing",
+      "--input-file",
+      inputPath,
+      "--state-dir",
+      stateDir,
+      "--wait",
+    ],
+    {
+      encoding: "utf8",
+      env: { ...process.env, AGENTTS_BRIEFING_MOCK: "1", DURABLETS_HOST },
+      cwd: ROOT,
+      timeout: CLI_TIMEOUT_MS,
+      maxBuffer: CLI_MAX_BUFFER_BYTES,
+    },
+  );
+  return {
+    stateDir,
+    result: {
+      rc: r.status ?? 1,
+      out: r.stdout ?? "",
+      err: r.stderr ?? "",
+      signal: r.signal ?? null,
+      error: r.error ? `${(r.error as NodeJS.ErrnoException).code ?? "error"}: ${r.error.message}` : null,
+      timeoutMs: CLI_TIMEOUT_MS,
+      elapsedMs: Date.now() - started,
+    },
+  };
+}
+// Hostile: the retry budget itself, driven through the real
+// helper with scripted deaths — kill,kill,pass succeeds on the
+// third attempt under "-retry2" behind the escalated gate; a
+// triple kill exhausts naming all three kills; a non-SIGKILL
+// result never retries (first attempt or after a kill). Identity
+// paths carry each suffix exactly once (no double-suffix).
+{
+  const kill = (elapsedMs: number): CliResult => ({ rc: 1, out: "", err: "", signal: "SIGKILL", error: null, timeoutMs: CLI_TIMEOUT_MS, elapsedMs });
+  const pass: CliResult = { rc: 0, out: "{}", err: "", signal: null, error: null, timeoutMs: CLI_TIMEOUT_MS, elapsedMs: 1_000 };
+  const plainFail: CliResult = { rc: 1, out: "", err: "boom", signal: null, error: null, timeoutMs: CLI_TIMEOUT_MS, elapsedMs: 2_000 };
+  const scripted = (results: CliResult[]) => {
+    const suffixes: string[] = [];
+    const waits: Array<[number, number]> = [];
+    const logs: string[] = [];
+    const outcome = runWithSigkillRetries<CliResult>(
+      "C HOSTILE",
+      (suffix) => {
+        suffixes.push(suffix);
+        return results[suffixes.length - 1];
+      },
+      (r) => r,
+      (deadline, floor) => {
+        waits.push([deadline, floor]);
+        return 0;
+      },
+      (msg) => logs.push(msg),
+    );
+    return { outcome, suffixes, waits, logs: logs.join("\n") };
+  };
+  const kkp = scripted([kill(362_204), kill(155_303), pass]);
+  const kkk = scripted([kill(111_000), kill(222_000), kill(333_000)]);
+  const nf = scripted([plainFail]);
+  const knf = scripted([kill(111_000), plainFail]);
+  const paths = ATTEMPT_SUFFIXES.map((s) => attemptPaths(s));
+  check(
+    kkp.outcome.value.rc === 0 && kkp.outcome.attempts === 3 && kkp.outcome.kills.length === 2 &&
+      JSON.stringify(kkp.suffixes) === JSON.stringify(["", "-retry", "-retry2"]) &&
+      JSON.stringify(kkp.waits) === JSON.stringify([[180_000, 1024 * 1024 * 1024], [600_000, 2 * 1024 * 1024 * 1024]]) &&
+      kkk.outcome.attempts === 3 && kkk.outcome.kills.length === 3 &&
+      kkk.logs.includes("elapsed 111000ms") && kkk.logs.includes("elapsed 222000ms") && kkk.logs.includes("elapsed 333000ms") &&
+      kkk.logs.includes("retry budget exhausted") &&
+      nf.outcome.attempts === 1 && nf.waits.length === 0 &&
+      knf.outcome.attempts === 2 && knf.waits.length === 1 &&
+      JSON.stringify(paths.map((p) => path.basename(p.stateDir))) === JSON.stringify(["state", "state-retry", "state-retry2"]) &&
+      JSON.stringify(paths.map((p) => path.basename(p.scratch))) === JSON.stringify(["scratch", "scratch-retry", "scratch-retry2"]) &&
+      JSON.stringify(paths.map((p) => path.basename(p.inputPath))) === JSON.stringify(["input.json", "input-retry.json", "input-retry2.json"]),
+    `C RETRY2 OK: kill,kill,pass succeeds on attempt 3 (-retry2, escalated 600s/2GiB gate); triple kill exhausts naming all kills; non-SIGKILL never retries; suffixes applied exactly once (kkp attempts ${kkp.outcome.attempts}, kkk kills ${kkk.outcome.kills.length}, nf attempts ${nf.outcome.attempts}, knf attempts ${knf.outcome.attempts})`,
+  );
+}
+
+// The CLI run leg: up to three attempts under fresh identities
+// ("", "-retry", "-retry2"), second retry only on a repeated
+// external SIGKILL. The winning attempt's stateDir is carried
+// verbatim into the cross-shift re-read below.
+const cliOutcome = runWithSigkillRetries("C", cliAttempt, (a) => a.result);
+const attempt = cliOutcome.value;
+const cliRun = attempt.result;
+check(
+  cliRun.rc === 0,
+  `C RC OK: CLI mock run exits 0 (${cliFailureDetail(cliRun)}${cliOutcome.kills.length ? `; prior kills: ${killSummary(cliOutcome.kills)}` : ""})`,
 );
-check(cliRun.status === 0, `C RC OK: CLI mock run exits 0 (got ${cliRun.status}; stderr tail: ${String(cliRun.stderr ?? "").trim().slice(-200)})`);
 let result: any = null;
-if (cliRun.status === 0) {
-  const out = cliRun.stdout ?? "";
+if (cliRun.rc === 0) {
+  const out = cliRun.out;
   const jsonText = out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1);
   try {
     result = JSON.parse(jsonText);
@@ -299,6 +568,79 @@ if (result) {
   check(
     JSON.stringify(result.selectedIds) === JSON.stringify(["2611.90001", "2611.90002", "2611.90003", "2611.90004", "2611.90005"]),
     `C SELECTED OK: selectedIds are the top 5 by combined (got ${JSON.stringify(result.selectedIds)})`,
+  );
+  // Cross-shift: a fresh CLI process re-reads the finished run
+  // from durable state and agrees on the must-read — state
+  // carried across processes, not this process's memory. The
+  // runId is read back from the winning attempt's queue.json
+  // (guarded: a missing/corrupt queue is a named FAIL, never a
+  // crash), under the attempt's stateDir verbatim — whatever
+  // suffix won ("", "-retry", "-retry2"), never re-suffixed.
+  // The re-read leg is read-only/idempotent, so it carries the
+  // same capture/retry budget as the run leg (systemic within
+  // the file): each attempt is a fresh process against the same
+  // stateDir/runId — suffixing the stateDir here would read a
+  // different, empty state (the double-suffix trap).
+  const done = readDoneEntry(attempt.stateDir);
+  const rereadOnce = (): CliResult => {
+    const started = Date.now();
+    const r2 = done
+      ? spawnSync(BUN, [path.join(ROOT, "src", "cli.ts"), "result", done.runId, "--state-dir", attempt.stateDir], {
+          encoding: "utf8",
+          env: { ...process.env, DURABLETS_HOST },
+          cwd: ROOT,
+          timeout: CLI_TIMEOUT_MS,
+          maxBuffer: CLI_MAX_BUFFER_BYTES,
+        })
+      : null;
+    return {
+      rc: r2?.status ?? 1,
+      out: r2?.stdout ?? "",
+      err: r2?.stderr ?? "",
+      signal: r2?.signal ?? null,
+      error: r2?.error ? `${(r2.error as NodeJS.ErrnoException).code ?? "error"}: ${r2.error.message}` : null,
+      timeoutMs: CLI_TIMEOUT_MS,
+      elapsedMs: Date.now() - started,
+    };
+  };
+  const parseMustRead = (r: CliResult): any => {
+    try {
+      return JSON.parse(r.out.slice(r.out.indexOf("{"), r.out.lastIndexOf("}") + 1));
+    } catch {
+      return null;
+    }
+  };
+  const rereadOutcome = runWithSigkillRetries("C CROSS-SHIFT", () => rereadOnce(), (r) => r);
+  const reread = rereadOutcome.value;
+  const out2 = parseMustRead(reread);
+  check(
+    done !== undefined && reread.rc === 0 && out2?.mustReadId === "2611.90001",
+    `C CROSS-SHIFT OK: fresh result process re-reads done run from durable state (${path.basename(attempt.stateDir)}), must-read agrees (${cliFailureDetail(reread)}${rereadOutcome.kills.length ? `; prior kills: ${killSummary(rereadOutcome.kills)}` : ""})`,
+  );
+  // Cross-shift, second shift: another fresh process re-reads
+  // the same carried state and still agrees, and the queue read
+  // itself is pinned under a non-empty "-retry2" identity — a
+  // done entry planted in a state-retry2 dir is found by the
+  // same verbatim read (no double-suffix path is consulted).
+  const probeStateDir = path.join(WORKDIR, "identity-probe", "state-retry2");
+  let probeDone: any = undefined;
+  try {
+    fs.mkdirSync(probeStateDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(probeStateDir, "queue.json"),
+      JSON.stringify([{ runId: "bra130-probe-done", status: "done" }]),
+    );
+    probeDone = readDoneEntry(probeStateDir);
+  } catch {
+    probeDone = undefined;
+  }
+  const reread2Outcome = runWithSigkillRetries("C CROSS-SHIFT2", () => rereadOnce(), (r) => r);
+  const reread2 = reread2Outcome.value;
+  const out3 = parseMustRead(reread2);
+  check(
+    done !== undefined && reread2.rc === 0 && out3?.mustReadId === "2611.90001" &&
+      probeDone?.runId === "bra130-probe-done",
+    `C CROSS-SHIFT2 OK: second fresh result process re-reads carried state and agrees; queue read pinned under state-retry2 identity (probe runId ${probeDone?.runId ?? "none"}, ${cliFailureDetail(reread2)}${reread2Outcome.kills.length ? `; prior kills: ${killSummary(reread2Outcome.kills)}` : ""})`,
   );
 }
 

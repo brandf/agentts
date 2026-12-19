@@ -200,6 +200,21 @@ async function testDirectBra110(): Promise<void> {
     JSON.stringify(out.deferred) === JSON.stringify(["submit-production-run", "drive-and-verify-delivery", "record-delivery"]),
     `DONE OK: 3 production phases deferred (got ${JSON.stringify(out.deferred)})`,
   );
+  // The deferred phases carry no record of their own: the dead
+  // `deferredRecords` built PhaseRecords for them that were never
+  // returned or consumed. The result partitions the approved plan
+  // exactly — every phase is either an executed record (status
+  // "executed") or a name in `deferred` — so the deletion loses no
+  // phase record.
+  check(
+    JSON.stringify(out.plan.phases.map((p: any) => p.name).sort()) ===
+      JSON.stringify([...out.executed.map((r: any) => r.phase), ...out.deferred].sort()),
+    `DONE OK: plan partitions exactly into executed + deferred (got executed ${JSON.stringify(out.executed.map((r: any) => r.phase))}, deferred ${JSON.stringify(out.deferred)})`,
+  );
+  check(
+    out.executed.every((r: any) => r.status === "executed"),
+    `DONE OK: every executed record has status "executed" (got ${JSON.stringify(out.executed.map((r: any) => r.status))})`,
+  );
   check(out.phaseReviews.length === 3, `DONE OK: 3 phase reviews (got ${out.phaseReviews.length})`);
   for (const r of out.phaseReviews) {
     check(r.loops === 1 && r.converged === true && r.finalMeanScore === 0.98, `DONE OK: phase review ${r.phase} converged in 1 loop at 0.98 (got ${JSON.stringify(r)})`);
@@ -487,9 +502,78 @@ async function testDirectFailingPhase(): Promise<void> {
   check(neverRan.length === 0, `FAIL-PHASE OK: the later phase never executed (got ${neverRan.length} traps)`);
 }
 
+async function testMockThresholdPlumbed(): Promise<void> {
+  console.log("\n=== plan-driven-work mock: phase-review threshold plumbed from the rubric ===");
+  // The mock's phase-review scores are deterministic (0.55 then
+  // 0.70, cap 2 loops), so the threshold is observable two ways:
+  // the child-run input in the parent journal carries it, and a
+  // threshold at or below 0.70 flips the review from capped to
+  // converged — a hardcoded 0.8 would fail both. The plan loop is
+  // judged at the rubric threshold too: its first-pass mean is 0.71
+  // (the draft lacks review-points + gate-placement), so at a 0.7
+  // rubric it converges in loop 1 at 0.71, while at 0.8/0.9 it
+  // needs the fix pass and converges in loop 2 at 0.98.
+  const criteria = ["covers-request", "sequenced", "jobspec", "acceptance", "review-points", "gate-placement"];
+  const cases: {
+    name: string;
+    rubricThreshold: number;
+    explicit?: number;
+    expectConverged: boolean;
+    planLoops: number;
+    planFinalMeanScore: number;
+  }[] = [
+    { name: "rubric-0.9", rubricThreshold: 0.9, expectConverged: false, planLoops: 2, planFinalMeanScore: 0.98 },
+    { name: "rubric-0.7", rubricThreshold: 0.7, expectConverged: true, planLoops: 1, planFinalMeanScore: 0.71 },
+    { name: "explicit-0.7", rubricThreshold: 0.9, explicit: 0.7, expectConverged: true, planLoops: 2, planFinalMeanScore: 0.98 },
+  ];
+  for (const c of cases) {
+    const stateDir = path.join(WORKDIR, `mock-threshold-${c.name}`);
+    const host = mockHost(stateDir);
+    const input = loadInput("mock-plan-input.json", path.join(WORKDIR, "mock-out"));
+    input.planRubric = { criteria, threshold: c.rubricThreshold };
+    if (c.explicit !== undefined) input.phaseReviewThreshold = c.explicit;
+    const runId = `run-mock-threshold-${c.name}`;
+    host.submit(WORKFLOW, { runId, input });
+    await host.runQueue();
+    let q = host.readQueue().find((e) => e.runId === runId);
+    check(q?.status === "held", `THRESHOLD-${c.name.toUpperCase()} OK: run held at the gate (got ${q?.status ?? "missing"})`);
+    host.deliverGate(runId, { answer: "approve" });
+    await host.runQueue();
+    q = host.readQueue().find((e) => e.runId === runId);
+    check(q?.status === "done", `THRESHOLD-${c.name.toUpperCase()} OK: run done after the gate answer (got ${q?.status ?? "missing"})`);
+    const res = host.result(runId);
+    check(res.status === "done", `THRESHOLD-${c.name.toUpperCase()} OK: result done (got ${res.status}${res.error ? ` — ${res.error}` : ""})`);
+    if (res.status !== "done") continue;
+    const out = res.output;
+    check(out.planLoops === c.planLoops, `THRESHOLD-${c.name.toUpperCase()} OK: plan loop converged in ${c.planLoops} loop(s) (got ${out.planLoops})`);
+    check(out.planConverged === true, `THRESHOLD-${c.name.toUpperCase()} OK: plan converged (got ${out.planConverged})`);
+    check(out.planFinalMeanScore === c.planFinalMeanScore, `THRESHOLD-${c.name.toUpperCase()} OK: plan final mean score ${c.planFinalMeanScore} (got ${out.planFinalMeanScore})`);
+    check(out.phaseReviews.length === 2, `THRESHOLD-${c.name.toUpperCase()} OK: 2 phase reviews (got ${out.phaseReviews.length})`);
+    const expectedThreshold = c.explicit ?? c.rubricThreshold;
+    for (const r of out.phaseReviews) {
+      check(
+        r.loops === 2 && r.converged === c.expectConverged && r.finalMeanScore === 0.7,
+        `THRESHOLD-${c.name.toUpperCase()} OK: phase review ${r.phase} ${c.expectConverged ? "converged" : "hit the cap unconverged"} in 2 loops at 0.70, judged at ${expectedThreshold} (got ${JSON.stringify(r)})`,
+      );
+    }
+    // The threshold actually traveled: every phase-review child-run
+    // input in the parent journal carries it.
+    const journal = host.journal(runId);
+    const runTraps = journal.filter((e: any) => e.event === "trap" && e.type === "run");
+    check(runTraps.length === 2, `THRESHOLD-${c.name.toUpperCase()} OK: 2 run traps (phase reviews as child runs, got ${runTraps.length})`);
+    for (const t of runTraps) {
+      check(
+        t.arg?.input?.threshold === expectedThreshold,
+        `THRESHOLD-${c.name.toUpperCase()} OK: child-run input threshold is ${expectedThreshold} (got ${JSON.stringify(t.arg?.input?.threshold)})`,
+      );
+    }
+  }
+}
+
 async function main(): Promise<number> {
   await testDirectBra110();
   await testMockAgentOnly();
+  await testMockThresholdPlumbed();
   await testDirectStubborn();
   await testDirectBadInputs();
   await testDirectFailingPhase();

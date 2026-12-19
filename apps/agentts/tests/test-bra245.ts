@@ -164,22 +164,53 @@ function track(runId: string): string[] {
   return [...submittedRunIds];
 }
 
+const SERVER_UP_DEADLINE_MS = 300_000;
+// Child-exit capture (BACKLOG 12750): a child killed before
+// answering /health (rotation-72: 120s bound exceeded or child
+// died, indistinguishable) fails fast naming exitCode/signalCode
+// so startServer can retry once on child death.
+async function waitForServer(url: string, boundMs: number, label: string, child?: Subprocess): Promise<void> {
+  const deadline = Date.now() + boundMs;
+  for (;;) {
+    try {
+      const res = await fetch(`${url}/health`);
+      if (res.ok) return;
+    } catch { /* not up yet */ }
+    if (child && (child.exitCode !== null || child.signalCode !== null)) {
+      throw new Error(`${label} child exited before coming up exitCode=${child.exitCode} signalCode=${child.signalCode} (bound ${boundMs}ms, SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS})`);
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`${label} did not come up within ${boundMs}ms (SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS}; child exitCode=${child?.exitCode} signalCode=${child?.signalCode})`);
+    }
+    await sleep(50);
+  }
+}
+
 let server: Subprocess | null = null;
-async function startServer(): Promise<void> {
+async function startServer(boundMs: number = SERVER_UP_DEADLINE_MS): Promise<void> {
+  let lastErr: unknown = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
   server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
     stdout: "ignore",
     stderr: "ignore",
     env: { ...process.env },
   });
-  const deadline = Date.now() + 10_000;
-  for (;;) {
-    try {
-      const res = await fetch(`${SERVER_URL}/health`);
-      if (res.ok) return;
-    } catch { /* not up yet */ }
-    if (Date.now() > deadline) throw new Error("server-restart test server did not come up");
-    await sleep(50);
+  try {
+    await waitForServer(SERVER_URL, boundMs, "server-restart test server", server);
+    return;
+  } catch (e) {
+    lastErr = e;
+    // Kill the spawned child before rethrowing: an expiry must not
+    // orphan a slow-starting server holding the port (BACKLOG 12734).
+    const s = server;
+    server = null;
+    try { s?.kill(9); } catch { /* already dead */ }
+    if (s) await s.exited;
+    // Retry once only on child death; expiry rethrows at once.
+    if (!String(e instanceof Error ? e.message : e).includes("child exited before coming up")) throw e;
   }
+  }
+  throw lastErr;
 }
 async function stopServer(): Promise<void> {
   if (!server) return;
@@ -337,20 +368,19 @@ function validInput(): ServerRestartInput {
 /** Start a fixture server directly (the test's own spawn, for
  * the already-up cases) and wait for /health. Returns the
  * subprocess. */
-async function startFixtureServer(f: Fixture): Promise<Subprocess> {
+async function startFixtureServer(f: Fixture, boundMs: number = SERVER_UP_DEADLINE_MS): Promise<Subprocess> {
   const proc = spawn(
     [BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", f.dir, "--port", String(f.port)],
     { stdout: "ignore", stderr: "ignore", env: { ...process.env } },
   );
-  const deadline = Date.now() + 15_000;
-  for (;;) {
-    try {
-      const res = await fetch(`${f.serverUrl}/health`);
-      if (res.ok) return proc;
-    } catch { /* not up yet */ }
-    if (Date.now() > deadline) throw new Error(`fixture server did not come up on ${f.port}`);
-    await sleep(50);
+  try {
+    await waitForServer(f.serverUrl, boundMs, `fixture server on ${f.port}`);
+  } catch (e) {
+    try { proc.kill(9); } catch { /* already dead */ }
+    await proc.exited;
+    throw e;
   }
+  return proc;
 }
 
 async function stopFixtureServer(proc: Subprocess): Promise<void> {
@@ -366,16 +396,8 @@ async function stopFixtureServer(proc: Subprocess): Promise<void> {
  * connection-refused. Any HTTP 200 counts: the not-ok server
  * also answers 200 with ok:false, so the wait only proves the
  * server is listening, never that it is ok). */
-async function waitForPyServer(port: number): Promise<void> {
-  const deadline = Date.now() + 15_000;
-  for (;;) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/health`);
-      if (res.ok) return;
-    } catch { /* not up yet */ }
-    if (Date.now() > deadline) throw new Error(`fixture server did not come up on ${port}`);
-    await sleep(50);
-  }
+async function waitForPyServer(port: number, boundMs: number = SERVER_UP_DEADLINE_MS): Promise<void> {
+  await waitForServer(`http://127.0.0.1:${port}`, boundMs, `fixture server on ${port}`);
 }
 
 /** Kill a server by pid (the pid the workflow's spawn reported
@@ -687,7 +709,19 @@ async function main(): Promise<number> {
 
   // --------------------------------------------- §D live CLI runs
   console.log("\n=== §D live CLI runs ===");
+  // MARGIN hostile + cross-shift (BACKLOG 12734): a forced 1ms
+  // server-up bound expires naming the bound and kills the child
+  // (no orphan); the shipped bound is finite >=120s and the real
+  // start comes up clean on the next attempt.
+  {
+    let hostileErr = "";
+    try { await startServer(1); } catch (e) { hostileErr = e instanceof Error ? e.message : String(e); }
+    check(hostileErr.includes("within 1ms") && server === null, `MARGIN HOSTILE OK: forced 1ms server-up bound expires naming the bound, child killed, no orphan (err ${JSON.stringify(hostileErr)})`);
+  }
   await startServer();
+  check(Number.isFinite(SERVER_UP_DEADLINE_MS) && SERVER_UP_DEADLINE_MS >= 120_000 && server !== null, `MARGIN CROSS-SHIFT OK: shipped bound finite >=120s (${SERVER_UP_DEADLINE_MS}ms) and the server comes up clean after the killed hostile attempt`);
+  check(SERVER_UP_DEADLINE_MS >= 300_000, `MARGIN HOSTILE OK: shipped server-up bound widened past the rotation-72-exceeded 120s (SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS}ms)`);
+  check(server !== null && server.exitCode === null && server.signalCode === null, `MARGIN CROSS-SHIFT OK: live child state captured (exitCode=${server?.exitCode} signalCode=${server?.signalCode}) after hostile+real starts`);
   try {
     // ---- D-245a server down → restarted (spawned, logged,
     // verified; /health answers after).
@@ -899,20 +933,33 @@ async function main(): Promise<number> {
       };
       const startProbeServer = async (dir: string, port: number): Promise<Subprocess> => {
         fs.mkdirSync(dir, { recursive: true });
-        const proc = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", dir, "--port", String(port)], {
-          stdout: "ignore",
-          stderr: "ignore",
-          env: { ...process.env },
-        });
-        const deadline = Date.now() + 10_000;
-        for (;;) {
-          try {
-            const res = await fetch(`http://127.0.0.1:${port}/health`);
-            if (res.ok) return proc;
-          } catch { /* not up yet */ }
-          if (Date.now() > deadline) throw new Error("defect-11 probe server did not come up");
-          await sleep(50);
+        // Retry the startup (up to 3 attempts, 30 s per attempt): under
+        // tier-1 load a single 10 s window is not enough for the probe
+        // server (bun + agentts-worker.ts) to come up, and a transient
+        // slow start must not fail the test (BACKLOG heading 10608 —
+        // the Dec 7 re-drive failed here: proc2 did not answer /health
+        // within 10 s). Each failed attempt's proc is killed before the
+        // next attempt so it cannot hold the port.
+        const ATTEMPTS = 3;
+        const DEADLINE_MS = 30_000;
+        for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+          const proc = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", dir, "--port", String(port)], {
+            stdout: "ignore",
+            stderr: "ignore",
+            env: { ...process.env },
+          });
+          const deadline = Date.now() + DEADLINE_MS;
+          for (;;) {
+            try {
+              const res = await fetch(`http://127.0.0.1:${port}/health`);
+              if (res.ok) return proc;
+            } catch { /* not up yet */ }
+            if (Date.now() > deadline) break;
+            await sleep(50);
+          }
+          await stopProbeServer(proc);
         }
+        throw new Error("defect-11 probe server did not come up");
       };
       const stopProbeServer = async (proc: Subprocess | null): Promise<void> => {
         if (!proc) return;
@@ -1000,10 +1047,10 @@ async function main(): Promise<number> {
         const inProc = new WorkerServer(serverConfigFromArgs(["--state-dir", dir, "--port", String(port)]));
         try {
           inProc.start();
-          const deadline = Date.now() + 10_000;
+          const deadline = Date.now() + SERVER_UP_DEADLINE_MS;
           for (;;) {
             if (await healthOk(url)) break;
-            if (Date.now() > deadline) throw new Error("defect-11 in-process server did not come up");
+            if (Date.now() > deadline) throw new Error(`defect-11 in-process server did not come up within ${SERVER_UP_DEADLINE_MS}ms (SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS})`);
             await sleep(50);
           }
           check(readFleetServerPid(dir) === process.pid, `D-245m OK: the PID file names this process (got ${readFleetServerPid(dir)})`);

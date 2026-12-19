@@ -116,7 +116,23 @@ const ROOT = path.resolve(DIR, "..");
 const BUN = "/opt/hatch-image/bin/bun";
 
 const WORKDIR = process.env.BRA153_WORKDIR || fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "bra153-"));
-const STATE_DIR = path.join(WORKDIR, "state");
+// Per-attempt identity (BACKLOG 12469/12528): the single state dir
+// persists under WORKDIR across a section-level rc137 retry, never
+// wiped, so ~15 fixed runIds collide with attempt 1's settled runs
+// (section A empty-queue FAILs, then uncaught already-failed).
+// Derive the attempt suffix from prior-attempt state: first unused
+// of "", "-a2", "-a3", ... probing state<suffix>; the first attempt
+// keeps today's exact state name. State-dir namespacing alone
+// suffices — every fixed runId lives inside that dir, so literal
+// runId assertions are preserved.
+function deriveAttemptSuffix(workdir: string): string {
+  for (let n = 1; ; n++) {
+    const suffix = n === 1 ? "" : `-a${n}`;
+    if (!fs.existsSync(path.join(workdir, `state${suffix}`))) return suffix;
+  }
+}
+const ATTEMPT_SUFFIX = deriveAttemptSuffix(WORKDIR);
+const STATE_DIR = path.join(WORKDIR, `state${ATTEMPT_SUFFIX}`);
 fs.mkdirSync(STATE_DIR, { recursive: true });
 const PORT = 0; // never started; the handlers are called directly
 
@@ -133,6 +149,13 @@ function check(cond: boolean, msg: string): void {
   else fail(msg);
 }
 const sleep = (ms: number): Promise<void> => Bun.sleep(ms);
+
+// Load-margin bound (BACKLOG 12761): the section-F lock-premise
+// wait was a fixed unnamed 10s deadline that expired under drive
+// load before the CLI driver reached lock+running+dispatched
+// (rotation 69 triage 10). All premise waits in this file share
+// one named, generous, finite bound; the timeout FAIL names it.
+const LOCK_WAIT_DEADLINE_MS = 120_000;
 
 function cli(args: string[], env: Record<string, string> = {}): { rc: number; out: string; err: string } {
   const r = spawnSync(BUN, [path.join(ROOT, "src", "cli.ts"), ...args], {
@@ -157,13 +180,15 @@ function markerLines(file: string): number {
   if (!fs.existsSync(file)) return 0;
   return fs.readFileSync(file, "utf8").split("\n").filter(Boolean).length;
 }
-async function waitFor(cond: () => boolean, timeoutMs: number, what: string): Promise<boolean> {
+let lastWaitDetail = "";
+async function waitFor(cond: () => boolean, timeoutMs: number, what: string, record = true): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (cond()) return true;
     await sleep(100);
   }
-  fail(`timeout waiting for: ${what}`);
+  lastWaitDetail = `timeout waiting for: ${what} (bound ${timeoutMs}ms)`;
+  if (record) fail(lastWaitDetail);
   return false;
 }
 function driveChild(): Subprocess {
@@ -491,7 +516,7 @@ async function sectionE(): Promise<void> {
       const atFork = lastTrap !== null && (lastTrap as any).type === "run" && !resolvedAfter;
       return atFork && probe.registryHas(parentRunId);
     },
-    10_000,
+    LOCK_WAIT_DEADLINE_MS,
     `${parentRunId} suspended at the fork and registered`,
   );
   check(suspended, `E FORK OK: parent suspended at the fork (child sleeping)`);
@@ -519,9 +544,9 @@ async function sectionE(): Promise<void> {
 async function sectionF(): Promise<void> {
   console.log("\n=== F. driveQueue lock refusal ===");
   const runId = "bra153-lock";
-  const marker = path.join(WORKDIR, "bra153-lock.marker");
+  const marker = path.join(WORKDIR, `bra153-lock${ATTEMPT_SUFFIX}.marker`);
   const inputFile = path.join(WORKDIR, `${runId}.input.json`);
-  fs.writeFileSync(inputFile, JSON.stringify({ markerFile: marker, sleepMs: 5000 }));
+  fs.writeFileSync(inputFile, JSON.stringify({ markerFile: marker, sleepMs: 20_000 }));
   submitCli(path.join(ROOT, "tests", "workflows", "workflow-bra72-exec.ts"), runId, inputFile, "direct");
   const child = driveChild();
   children.push(child);
@@ -530,7 +555,7 @@ async function sectionF(): Promise<void> {
       fs.existsSync(path.join(STATE_DIR, "driver.lock", "holder.json")) &&
       queueStatus(runId) === "running" &&
       markerLines(marker) >= 1,
-    10_000,
+    LOCK_WAIT_DEADLINE_MS,
     "CLI driver holding the lock with entry running and exec dispatched",
   );
   check(held, `F LOCK OK: CLI driver holds the lock, ${runId} running, exec dispatched`);
@@ -599,7 +624,7 @@ function repairVerdict(stateDir: string, runId: string): string {
 
 async function sectionG(): Promise<void> {
   console.log("\n=== G. registry race (defect 17) ===");
-  const gDir = path.join(WORKDIR, "bra153-race");
+  const gDir = path.join(WORKDIR, `bra153-race${ATTEMPT_SUFFIX}`);
   fs.mkdirSync(gDir, { recursive: true });
   const started = { event: "lifecycle", lifecycle: "started" };
   const suspendedEv = { event: "lifecycle", lifecycle: "suspended" };
@@ -666,7 +691,7 @@ async function sectionG(): Promise<void> {
   children.push(liveChild);
   let caught: { verdict: string; regAtClassify: boolean } | null = null;
   let missed = false;
-  const deadline = Date.now() + 15_000;
+  const deadline = Date.now() + LOCK_WAIT_DEADLINE_MS;
   while (Date.now() < deadline && caught === null && !missed) {
     const probe = new Host({ stateDir: STATE_DIR });
     const events = probe.journal(liveRunId);
@@ -897,6 +922,30 @@ async function sectionGResubmit(): Promise<void> {
 }
 
 try {
+  // Hostile/cross-shift (BACKLOG 12761): bound finite generous;
+  // forced expiry names the bound without recording a failure.
+  check(Number.isFinite(LOCK_WAIT_DEADLINE_MS) && LOCK_WAIT_DEADLINE_MS >= 120_000, `HOSTILE OK: lock-wait bound finite >=120s (${LOCK_WAIT_DEADLINE_MS}ms)`);
+  // Identity hostile + cross-shift (+2): seeded prior-attempt dirs
+  // derive the next unused suffix; empty derives ""; re-derivation
+  // over the carried WORKDIR (STATE_DIR now exists) differs.
+  {
+    const probe = fs.mkdtempSync(path.join(WORKDIR, "identity-probe-"));
+    const seeded = deriveAttemptSuffix(probe) === "";
+    fs.mkdirSync(path.join(probe, "state"));
+    fs.mkdirSync(path.join(probe, "state-a2"));
+    check(
+      seeded && deriveAttemptSuffix(probe) === "-a3",
+      `IDENTITY HOSTILE OK: seeded state+state-a2 derives -a3, empty derives ""`,
+    );
+    check(
+      deriveAttemptSuffix(WORKDIR) !== ATTEMPT_SUFFIX,
+      `IDENTITY CROSS-SHIFT OK: re-derivation over carried WORKDIR differs from this attempt's suffix ${JSON.stringify(ATTEMPT_SUFFIX)} (next attempt never reuses)`,
+    );
+  }
+  {
+    const okWait = await waitFor(() => false, 1, "forced-expiry probe", false);
+    check(!okWait && lastWaitDetail.includes("bound 1ms"), `CROSS-SHIFT OK: forced lock-wait expiry names bound (${lastWaitDetail})`);
+  }
   await sectionA();
   await sectionB();
   await sectionC();

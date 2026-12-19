@@ -76,24 +76,27 @@ function stateDirFor(name: string): string {
   return d;
 }
 
-function cli(
-  args: string[],
-  input?: string,
-): { rc: number; out: string; err: string } {
+type CliResult = { rc: number; out: string; err: string; signal: string | null; error: string | null };
+function cli(args: string[], input?: string): CliResult {
   const r = spawnSync(BUN, [path.join(ROOT, "src", "cli.ts"), ...args], {
     cwd: ROOT,
     input,
     encoding: "utf8",
     env: { ...process.env },
   });
-  return { rc: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "" };
+  return { rc: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "", signal: r.signal ?? null, error: r.error ? String(r.error) : null };
+}
+function cliFailureDetail(r: CliResult): string {
+  return `rc ${r.rc}, signal ${r.signal ?? "none"}, error ${r.error ?? "none"}, stdout tail: ${r.out.slice(-200)}, stderr tail: ${r.err.slice(-200)}`;
 }
 
 function frozenEntryMatches(stateDir: string, runId: string, source: string): boolean {
-  const queue = JSON.parse(fs.readFileSync(path.join(stateDir, "queue.json"), "utf8")) as Array<{
-    runId: string;
-    frozenHash?: string;
-  }>;
+  let queue: Array<{ runId: string; frozenHash?: string }>;
+  try {
+    queue = JSON.parse(fs.readFileSync(path.join(stateDir, "queue.json"), "utf8"));
+  } catch {
+    return false;
+  }
   const entry = queue.find((e) => e.runId === runId);
   if (!entry?.frozenHash) return false;
   const frozenDir = path.join(stateDir, "frozen", entry.frozenHash);
@@ -112,7 +115,7 @@ async function main(): Promise<void> {
     ["run", "-", "--adapter", "mock", "--wait", "--input-file", INPUT_FILE, "--state-dir", sd1, "--run-id", "run-bra112-jfl"],
     SOURCE,
   );
-  check(s1.rc === 0, `BRA112 S1 OK: stdin run exits 0 (rc ${s1.rc}, err: ${s1.err.slice(0, 200)})`);
+  check(s1.rc === 0, `BRA112 S1 OK: stdin run exits 0 (${cliFailureDetail(s1)})`);
   check(s1.out.includes('"converged": true'), `BRA112 S1 OK: JudgeFixLoop run converged (out: ${s1.out.slice(0, 120)})`);
   check(s1.out.includes('"loops": 5'), `BRA112 S1 OK: converged at loop 5, so the ../../workflows/library/judge-fix-loop import executed`);
   check(
@@ -172,6 +175,11 @@ async function main(): Promise<void> {
   const s6 = cli(["run", "-", "--adapter", "mock", "--state-dir", sd6], "");
   check(s6.rc === 1, `BRA112 S6 OK: empty stdin exits 1 (rc ${s6.rc})`);
   check(s6.err.includes("no workflow source on stdin"), `BRA112 S6 OK: empty stdin says so loudly`);
+
+  // Hostile: detail names signal/error/tails; guarded read never throws.
+  const synth = cliFailureDetail({ rc: 1, out: "out-tail", err: "err-tail", signal: "SIGKILL", error: "ETIMEDOUT" });
+  check(synth.includes("SIGKILL") && synth.includes("ETIMEDOUT") && synth.includes("out-tail") && synth.includes("err-tail"), `BRA112 HOSTILE OK: failure detail names signal/error/tails`);
+  check(frozenEntryMatches(stateDirFor("missing"), "nope", SOURCE) === false, `BRA112 HOSTILE OK: missing queue.json returns false without throwing`);
 
   console.log("");
   if (FAILURES.length) {

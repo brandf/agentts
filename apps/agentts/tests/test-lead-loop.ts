@@ -38,7 +38,8 @@
  *      (TOO-BIG, RESULT-ERROR, malformed JSON), ledgerTailScript
  *      / parseLedgerTail, healthScript / parseHealth,
  *      buildLiveness / parseLiveness (round-trip, malformed
- *      throws), filingMarker / renderLoopFilingEntry /
+ *      throws, collectedJobs map round-trip + old files without
+ *      it still parse), filingMarker / renderLoopFilingEntry /
  *      filingScript / parseFilingResult, buildDispatchInput,
  *      buildLeadLoopReport (verdict matrix, known limit verbatim).
  *   D. Live runs through the CLI on direct against scratch trees,
@@ -78,6 +79,23 @@
  *      next job submitted in the same run); D15 cancelled sub-run
  *      (cancelled mid-flight → job refused with the cancellation
  *      named, the kind unblocks, the next same-kind job claimed).
+ *      D16 collected cumulative (a hand-seeded liveness file holds
+ *      one retained collected run and one collected run with no
+ *      submitted record: the report's collected list holds both
+ *      placeholders — the list is cumulative even for runs the
+ *      loop never submitted — while the liveness file's
+ *      collectedRunIds still holds both and jobsCompleted still
+ *      counts both).
+ *      D17 rotated-out collected run (a liveness file whose
+ *      submitted record rotated out: the placeholder carries
+ *      the real jobId from the file's collectedJobs map, and
+ *      the map persists to the next run; a file written before
+ *      the map existed carries an absent jobId, never the
+ *      runId masquerading as a jobId).
+ *      D18 end-to-end write-time rotation (seeds a 300-run
+ *      liveness file, drives one write past the threshold — archive
+ *      chunked write, finalize exec, archive-before-live ordering,
+ *      second buildLiveness call; archive + live agree afterwards).
  *
  * Notes, stated plainly:
  * - A throwaway worker server runs on a random port and
@@ -136,6 +154,11 @@ import leadLoop, {
   parseHealth,
   buildLiveness,
   parseLiveness,
+  rotateLiveness,
+  nextArchiveNumber,
+  finalizeLivenessArchiveScript,
+  LEAD_LOOP_LIVENESS_RETAINED_RUNS,
+  LEAD_LOOP_LIVENESS_ROTATE_BYTES,
   filingMarker,
   renderLoopFilingEntry,
   filingScript,
@@ -148,6 +171,7 @@ import leadLoop, {
   type LeadLoopInput,
   type LeadLoopProjectConfig,
   type LoopJob,
+  type SubRunRecord,
   type DispatchTableEntry,
   type JsonValue,
 } from "../workflows/library/lead-loop";
@@ -742,11 +766,34 @@ async function main(): Promise<number> {
         jobsPending: 1,
         periodicRunsDone: [],
         queueDepth: 0,
-        collectedRunIds: [],
+        collectedRunIds: ["impl-loop-j1"],
+        collectedJobIds: [],
+        collectedJobs: [{ runId: "impl-loop-j1", jobId: "j1", kind: "hello" }],
         submittedRuns: [{ jobId: "j1", kind: "hello", runId: "impl-loop-j1", workflow: "apps/agentts/workflows/library/hello.ts", alreadySubmitted: false }],
+        rotations: [],
       });
       const liveBack = parseLiveness(JSON.stringify(live));
       check(liveBack.loopId === "impl-loop" && liveBack.submittedRuns[0].runId === "impl-loop-j1", "C liveness round-trips including the submitted-run map");
+      check(
+        liveBack.collectedJobs.length === 1 && liveBack.collectedJobs[0].jobId === "j1" && liveBack.collectedJobs[0].kind === "hello",
+        "C liveness round-trips the collectedJobs run→job map",
+      );
+      const oldLiveBack = parseLiveness(JSON.stringify({ ...live, collectedJobs: undefined }));
+      check(oldLiveBack.collectedJobs.length === 0, "C parseLiveness reads a file without collectedJobs as an empty map (old files still parse)");
+      let threwLive3 = false;
+      try {
+        parseLiveness(JSON.stringify({ ...live, collectedJobs: [{ runId: "impl-loop-j1" }] }));
+      } catch (e) {
+        threwLive3 = (e as Error).message.includes("malformed collected job");
+      }
+      check(threwLive3, "C parseLiveness throws on a malformed collectedJobs entry");
+      let threwLive4 = false;
+      try {
+        parseLiveness(JSON.stringify({ ...live, collectedJobs: "not-an-array" }));
+      } catch (e) {
+        threwLive4 = (e as Error).message.includes("non-array collectedJobs");
+      }
+      check(threwLive4, "C parseLiveness throws on a non-array collectedJobs");
       let threwLive = false;
       try {
         parseLiveness("{not json");
@@ -761,6 +808,143 @@ async function main(): Promise<number> {
         threwLive2 = (e as Error).message.includes("liveness file is missing owner");
       }
       check(threwLive2, "C parseLiveness throws when fields are missing");
+
+      // ---- liveness rotation (item 7): a loop that submitted
+      // hundreds of sub-runs seeds cleanly.
+      check(LEAD_LOOP_LIVENESS_RETAINED_RUNS === 100, "C rotation retains the most recent 100 collected runs");
+      check(LEAD_LOOP_LIVENESS_ROTATE_BYTES === 45 * 1024, "C rotation threshold is 75% of the ~60KB trap cap");
+      const mkRuns = (n: number): SubRunRecord[] => {
+        const runs: SubRunRecord[] = [];
+        for (let i = 0; i < n; i++) {
+          runs.push({
+            jobId: "j" + i,
+            kind: "hello",
+            runId: "impl-loop-r" + i,
+            workflow: "apps/agentts/workflows/library/hello.ts",
+            alreadySubmitted: false,
+          });
+        }
+        return runs;
+      };
+      // 300 submitted runs: the first 250 collected, the last
+      // 50 still pending. The unrotated file is over the trap
+      // cap — the known failure this item fixes.
+      const manyRuns = mkRuns(300);
+      const manyCollectedIds = manyRuns.slice(0, 250).map((r) => r.runId);
+      const manyCollectedJobs = manyRuns.slice(0, 250).map((r) => r.jobId);
+      const manyCollectedJobMap = manyRuns.slice(0, 250).map((r) => ({ runId: r.runId, jobId: r.jobId, kind: "hello" }));
+      const big = buildLiveness({
+        role: "implementation",
+        owner: IMPL_OWNER,
+        loopId: "impl-loop",
+        heartbeatAt: "2026-11-21T12:00:00Z",
+        lastClaimAt: null,
+        lastClaimJobId: null,
+        lastReportAt: null,
+        jobsClaimed: 300,
+        jobsCompleted: 250,
+        jobsPending: 50,
+        periodicRunsDone: [],
+        queueDepth: 0,
+        collectedRunIds: manyCollectedIds,
+        collectedJobIds: manyCollectedJobs,
+        collectedJobs: manyCollectedJobMap,
+        submittedRuns: manyRuns,
+        rotations: [],
+      });
+      check(JSON.stringify(big, null, 2).length > 60 * 1024, "C unrotated 300-run liveness file exceeds the ~60KB trap cap");
+      // The numbers below are re-measured with the
+      // collectedJobs map in the file: the map adds ~30KB, so
+      // the size-aware plan archives 70 more collected runs
+      // than the map-less 150/150, and the projection counts
+      // the rotation entry it appends, so it archives one
+      // more still (221, not 220) to land the rotated file
+      // under the threshold.
+      const plan = rotateLiveness({
+        liveness: big,
+        pendingRotation: { rotatedAt: "2026-11-21T12:00:00Z", archive: "state/liveness/impl-loop.archive.1.json" },
+      });
+      check(plan.retained.length === 79, "C rotateLiveness retains the most recent 29 collected + all 50 pending");
+      check(plan.rotated.length === 221, "C rotateLiveness rotates the oldest 221 collected runs");
+      check(plan.rotated[0].runId === "impl-loop-r0" && plan.rotated[220].runId === "impl-loop-r220", "C rotateLiveness rotates in submit order, oldest first");
+      check(
+        manyRuns.slice(250).every((r) => plan.retained.some((x) => x.runId === r.runId)),
+        "C rotateLiveness never rotates a pending run",
+      );
+      check(
+        manyRuns.slice(221, 250).every((r) => plan.retained.some((x) => x.runId === r.runId)),
+        "C rotateLiveness retains the most recent 29 collected runs",
+      );
+      check(plan.floorBreached === false, "C rotateLiveness floor is not breached at 300 runs");
+      // ---- archive numbering (item 4): the next archive
+      // number comes from the max existing archive on disk,
+      // never from the rotations record — after a manual
+      // reset the record restarts at [], and reusing 1 would
+      // silently overwrite the old archive 1.
+      check(nextArchiveNumber([], "impl-loop") === 1, "C nextArchiveNumber is 1 with no archives on disk");
+      check(
+        nextArchiveNumber(["impl-loop.archive.1.json"], "impl-loop") === 2,
+        "C nextArchiveNumber is 2 when archive 1 exists (the post-reset case)",
+      );
+      check(
+        nextArchiveNumber(["impl-loop.archive.1.json", "impl-loop.archive.3.json"], "impl-loop") === 4,
+        "C nextArchiveNumber numbers after the max, not the count (gaps: 1 and 3 → 4)",
+      );
+      check(
+        nextArchiveNumber(["other-loop.archive.5.json", "impl-loop.json", "impl-loop.archive.x.json", "impl-loop.archive.2.json"], "impl-loop") === 3,
+        "C nextArchiveNumber ignores other loops, the live file, and non-numeric suffixes",
+      );
+      // The rotated live file, as writeLiveness would write
+      // it: retained runs + one rotation entry. It parses,
+      // it is under the threshold, and the collected sets
+      // stay complete — so the claim skip and the
+      // re-collection guard survive rotation, and the next
+      // loop run seeds cleanly from it.
+      const rotatedLive = buildLiveness({
+        role: "implementation",
+        owner: IMPL_OWNER,
+        loopId: "impl-loop",
+        heartbeatAt: "2026-11-21T12:00:00Z",
+        lastClaimAt: null,
+        lastClaimJobId: null,
+        lastReportAt: null,
+        jobsClaimed: 300,
+        jobsCompleted: 250,
+        jobsPending: 50,
+        periodicRunsDone: [],
+        queueDepth: 0,
+        collectedRunIds: manyCollectedIds,
+        collectedJobIds: manyCollectedJobs,
+        collectedJobs: manyCollectedJobMap,
+        submittedRuns: plan.retained,
+        rotations: [{ rotatedAt: "2026-11-21T12:00:00Z", count: 221, archive: "state/liveness/impl-loop.archive.1.json" }],
+      });
+      const rotatedJson = JSON.stringify(rotatedLive, null, 2);
+      check(rotatedJson.length < LEAD_LOOP_LIVENESS_ROTATE_BYTES, "C rotated live file is under the rotation threshold");
+      const rotatedBack = parseLiveness(rotatedJson);
+      check(rotatedBack.submittedRuns.length === 79, "C rotated live file seeds with the retained runs only");
+      check(rotatedBack.collectedRunIds.length === 250, "C rotated live file seeds the complete collected-run set");
+      check(rotatedBack.collectedJobIds.length === 250, "C rotated live file seeds the complete collected-job set");
+      check(
+        rotatedBack.rotations.length === 1 && rotatedBack.rotations[0].count === 221,
+        "C rotated live file carries the rotation audit trail",
+      );
+      // A pre-rotation file (no collectedJobIds / rotations
+      // fields) parses with the collected jobs derived from
+      // its submitted runs and an empty rotations array.
+      const preRotation = JSON.parse(JSON.stringify(big)) as Record<string, unknown>;
+      delete preRotation.collectedJobIds;
+      delete preRotation.rotations;
+      const preBack = parseLiveness(JSON.stringify(preRotation));
+      check(preBack.collectedJobIds.length === 250, "C pre-rotation file derives the collected-job set on parse");
+      check(preBack.rotations.length === 0, "C pre-rotation file defaults rotations to empty");
+      // The archive finalize script names the tmp path, the
+      // archive path, the loop, and the run count.
+      const archiveScript = finalizeLivenessArchiveScript("/tmp/a.json.tmp", "state/liveness/impl-loop.archive.1.json", "impl-loop", 150);
+      check(
+        archiveScript.includes("impl-loop.archive.1.json") && archiveScript.includes("impl-loop") && archiveScript.includes("150") && archiveScript.includes("WROTE "),
+        "C finalizeLivenessArchiveScript renames + verifies + reports the archive",
+      );
 
       // ---- filing marker + entry + script + parser.
       check(filingMarker("impl-loop", "j1", 0) === "loop-filing: impl-loop/j1/0", "C filingMarker is deterministic");
@@ -1687,6 +1871,427 @@ async function main(): Promise<number> {
         );
         const live = readJson(path.join(STATE_DIR, "liveness", "impl-loop-d15.json"));
         check(live?.jobsCompleted === 1 && live?.jobsPending === 1, "D15 liveness counts the cancelled run as collected (1 completed / 1 pending)");
+      }
+    }
+
+    // ---- Case D16: the collected list is cumulative across loop
+    // runs — it holds a placeholder for every collected run, even
+    // one the loop never submitted. A hand-seeded liveness file
+    // holds two collected runs: run A, whose submitted record is
+    // retained, and run B, whose submitted record is absent (the
+    // shape of a directly-submitted run collected by the loop, and
+    // of a rotated-out run). The report's collected list must hold
+    // both placeholders: dropping run B would make the loop forget
+    // a collection it made. Run B's placeholder jobId is NOT
+    // asserted here — a run with no submitted record carries the
+    // runId fallback, and that attribution is item 2's filing
+    // (placeholder jobId fallback), not this one; this case pins
+    // presence (cumulativity), not attribution.
+    {
+      const loopId = "impl-loop-d16";
+      const runA = "impl-loop-d16-d16-a";
+      const runB = "impl-loop-d16-d16-b";
+      const livenessPath = path.join(STATE_DIR, "liveness", "impl-loop-d16.json");
+      fs.mkdirSync(path.dirname(livenessPath), { recursive: true });
+      const seed = buildLiveness({
+        role: "implementation",
+        owner: IMPL_OWNER,
+        loopId,
+        heartbeatAt: "2026-11-21T11:00:00Z",
+        lastClaimAt: "2026-11-21T11:00:00Z",
+        lastClaimJobId: "d16-a",
+        lastReportAt: "2026-11-21T11:00:00Z",
+        jobsClaimed: 2,
+        jobsCompleted: 2,
+        jobsPending: 0,
+        periodicRunsDone: [],
+        queueDepth: 0,
+        collectedRunIds: [runA, runB],
+        collectedJobIds: ["d16-a"],
+        // The map holds run A's job (the only known collected
+        // job — run B has no submitted record and no map entry,
+        // item 2's question, deliberately unasserted here).
+        collectedJobs: [{ runId: runA, jobId: "d16-a", kind: "hello" }],
+        submittedRuns: [
+          { jobId: "d16-a", kind: "hello", runId: runA, workflow: "apps/agentts/workflows/library/hello.ts", alreadySubmitted: true },
+        ],
+        rotations: [],
+      });
+      fs.writeFileSync(livenessPath, JSON.stringify(seed));
+      const c = buildCase({
+        name: "D16-collected-cumulative",
+        loopId,
+        runId: "loop-d16-run1",
+        jobs: [
+          { jobId: "d16-a", kind: "hello", owner: IMPL_OWNER, bucket: "ready", fields: { name: "one" } },
+        ],
+        dispatchTable: {
+          hello: { workflow: "apps/agentts/workflows/library/hello.ts", inputBuilder: { name: "fields.name" }, parallel: true },
+        },
+        maxIterations: 1,
+        now: "2026-11-21T12:00:00Z",
+      });
+      const out = driveLoop("loop-d16-run1", c.input);
+      if (out) {
+        check(out.verdict === "completed", `D16 verdict completed (got ${out.verdict})`);
+        check(out.collected.length === 2, `D16 collected holds both prior collections (got ${out.collected.length})`);
+        const byRun: Record<string, any> = Object.fromEntries((out.collected as any[]).map((s: any) => [s.runId, s]));
+        check(
+          byRun[runA]?.jobId === "d16-a" && byRun[runA]?.result === null,
+          "D16 run A's placeholder carries the real jobId and result null",
+        );
+        check(
+          byRun[runB]?.runId === runB && byRun[runB]?.result === null,
+          "D16 run B — no submitted record — still seeds in as a placeholder with result null (the list is cumulative)",
+        );
+        check(out.submitted.length === 1, `D16 submitted holds only the retained record (got ${out.submitted.length})`);
+        check(
+          (out.skipped as any[]).some((s: any) => s.jobId === "d16-a" && s.reason.includes("already-collected")),
+          "D16 the retained job still skips as already-collected",
+        );
+        const live = readJson(livenessPath);
+        check(
+          (live?.collectedRunIds as string[]).length === 2 && (live?.collectedRunIds as string[]).includes(runB),
+          "D16 the liveness file still lists both runs in collectedRunIds — the sets stay complete",
+        );
+        check(live?.jobsCompleted === 2, `D16 liveness jobsCompleted still counts both collected runs (got ${JSON.stringify(live?.jobsCompleted)})`);
+      }
+    }
+
+    // ---- Case D17: rotated-out collected run — its
+    // placeholder carries the real jobId from the liveness
+    // file's collectedJobs map, never the runId masquerading
+    // as a jobId; a file written before the map existed
+    // carries an absent jobId instead.
+    {
+      // D17a: the map case — the collected run's submitted
+      // record rotated out (submittedRuns is empty), but the
+      // file's collectedJobs map holds its real jobId.
+      const loopId = "impl-loop-d17";
+      const runId = "impl-loop-d17-d17-hello";
+      const livenessDir = path.join(STATE_DIR, "liveness");
+      fs.mkdirSync(livenessDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(livenessDir, "impl-loop-d17.json"),
+        JSON.stringify({
+          role: "implementation",
+          owner: IMPL_OWNER,
+          loopId,
+          heartbeatAt: "2026-11-21T12:00:00Z",
+          lastClaimAt: null,
+          lastClaimJobId: null,
+          lastReportAt: null,
+          jobsClaimed: 1,
+          jobsCompleted: 1,
+          jobsPending: 0,
+          periodicRunsDone: [],
+          queueDepth: 0,
+          collectedRunIds: [runId],
+          collectedJobs: [{ runId, jobId: "d17-hello", kind: "hello" }],
+          submittedRuns: [],
+        }),
+      );
+      const c = buildCase({
+        name: "D17-map",
+        loopId,
+        runId: "loop-d17-run1",
+        jobs: [],
+        dispatchTable: { hello: { workflow: "apps/agentts/workflows/library/hello.ts", parallel: true } },
+        maxIterations: 1,
+        now: "2026-11-21T12:00:00Z",
+      });
+      const out = driveLoop("loop-d17-run1", c.input);
+      if (out) {
+        check(out.collected.length === 1, `D17 run 1 collected is the one rotated-out run (got ${out.collected.length})`);
+        const ph = (out.collected as any[])[0];
+        check(
+          ph?.runId === runId && ph?.jobId === "d17-hello",
+          `D17 placeholder carries the real jobId from the map (got ${JSON.stringify(ph?.jobId)})`,
+        );
+        check(ph?.kind === "hello" && ph?.result === null, "D17 placeholder keeps the mapped kind with result null");
+        const live = readJson(path.join(STATE_DIR, "liveness", "impl-loop-d17.json"));
+        const jobs = (live?.collectedJobs as any[]) ?? [];
+        check(
+          jobs.length === 1 && jobs[0]?.runId === runId && jobs[0]?.jobId === "d17-hello",
+          "D17 liveness persists the map (the next run still reads the real jobId)",
+        );
+        check((live?.collectedRunIds as string[]).includes(runId), "D17 liveness still holds the rotated-out run as collected");
+      }
+      // D17b: the old-format case — the file has no
+      // collectedJobs key, so the placeholder's jobId is
+      // absent (""), never the runId.
+      const loopIdB = "impl-loop-d17b";
+      const runIdB = "impl-loop-d17b-d17-old";
+      fs.writeFileSync(
+        path.join(livenessDir, "impl-loop-d17b.json"),
+        JSON.stringify({
+          role: "implementation",
+          owner: IMPL_OWNER,
+          loopId: loopIdB,
+          heartbeatAt: "2026-11-21T12:00:00Z",
+          lastClaimAt: null,
+          lastClaimJobId: null,
+          lastReportAt: null,
+          jobsClaimed: 1,
+          jobsCompleted: 1,
+          jobsPending: 0,
+          periodicRunsDone: [],
+          queueDepth: 0,
+          collectedRunIds: [runIdB],
+          submittedRuns: [],
+        }),
+      );
+      const cB = buildCase({
+        name: "D17-old",
+        loopId: loopIdB,
+        runId: "loop-d17b-run1",
+        jobs: [],
+        dispatchTable: { hello: { workflow: "apps/agentts/workflows/library/hello.ts", parallel: true } },
+        maxIterations: 1,
+        now: "2026-11-21T12:00:00Z",
+      });
+      const outB = driveLoop("loop-d17b-run1", cB.input);
+      if (outB) {
+        check(outB.collected.length === 1, `D17 old-format run collected is the one rotated-out run (got ${outB.collected.length})`);
+        const phB = (outB.collected as any[])[0];
+        check(
+          phB?.runId === runIdB && phB?.jobId === "",
+          `D17 old-format placeholder jobId is absent, never the runId (got ${JSON.stringify(phB?.jobId)})`,
+        );
+        check(phB?.kind === "unknown" && phB?.result === null, "D17 old-format placeholder keeps kind unknown with result null");
+      }
+    }
+
+    // ---- Case D18: end-to-end write-time rotation — a live loop
+    // run seeds a 300-run liveness file and drives one write past
+    // the rotation threshold, executing the archive chunked write,
+    // the finalize exec, the archive-before-live ordering, and the
+    // second buildLiveness call (item 3: Quality NOTE 3 on item 7).
+    // The §C checks cover rotateLiveness pure + the finalize
+    // script's text; only a live run executes writeLiveness with
+    // a rotating plan. The seed file is the unrotated §C 300-run
+    // file (250 collected + 50 pending, ~64KB pretty): the seed
+    // read is a plain cat through the exec trap, and it seeds
+    // cleanly in this harness — the file sits just under the
+    // trap's recorded crash point (Quality probe: 59,561 B passes,
+    // 64,111 B crashes), so the seed size is pinned here by the
+    // check below, not assumed.
+    // The pinned counts are 223 rotated / 78 retained, not the
+    // count-based 150 / 151: item 2 added the collectedJobs map
+    // to the liveness file, so after the count-based plan the
+    // live file is still over the threshold and the size-aware
+    // plan archives 73 more (oldest first) until it is under.
+    // The 223 / 78 are re-measured for the post-item-2 file
+    // shape (live file 45,947 B, just under the 46,080 B
+    // threshold); the partition (301, no overlap) is unchanged.
+    {
+      const loopId = "impl-loop-d18";
+      const c = buildCase({
+        name: "D18-rotation-e2e",
+        loopId,
+        runId: "loop-d18-run1",
+        jobs: [{ jobId: "d18-new", kind: "hello", owner: IMPL_OWNER, bucket: "ready", fields: { name: "world" } }],
+        dispatchTable: {
+          hello: { workflow: "apps/agentts/workflows/library/hello.ts", inputBuilder: { name: "fields.name" }, parallel: true },
+        },
+        maxIterations: 1,
+        now: "2026-11-21T12:00:00Z",
+      });
+      // Seed the unrotated 300-run file (the §C construction:
+      // first 250 collected, last 50 pending) into the state
+      // dir before the run. buildCase wipes only the case dir,
+      // so the shared state dir's liveness file survives.
+      const seedRuns: SubRunRecord[] = [];
+      for (let i = 0; i < 300; i++) {
+        seedRuns.push({
+          jobId: "j" + i,
+          kind: "hello",
+          runId: "impl-loop-r" + i,
+          workflow: "apps/agentts/workflows/library/hello.ts",
+          alreadySubmitted: false,
+        });
+      }
+      const seedLive = buildLiveness({
+        role: "implementation",
+        owner: IMPL_OWNER,
+        loopId,
+        heartbeatAt: "2026-11-21T12:00:00Z",
+        lastClaimAt: null,
+        lastClaimJobId: null,
+        lastReportAt: null,
+        jobsClaimed: 300,
+        jobsCompleted: 250,
+        jobsPending: 50,
+        periodicRunsDone: [],
+        queueDepth: 0,
+        collectedRunIds: seedRuns.slice(0, 250).map((r) => r.runId),
+        collectedJobIds: seedRuns.slice(0, 250).map((r) => r.jobId),
+        // The map is empty on purpose: this seed is a file written
+        // before the map existed (item 2's D17b shape — the loop
+        // reads it as an empty map and the placeholders carry an
+        // absent jobId). A full 250-entry map would push the seed
+        // past the exec trap's crash point — the seed is pinned
+        // just under it, and the D18 checks do not assert on the map.
+        collectedJobs: [],
+        submittedRuns: seedRuns,
+        rotations: [],
+      });
+      const seedText = JSON.stringify(seedLive, null, 2);
+      check(seedText.length > 60 * 1024, `D18 seed file exceeds the ~60KB trap cap unrotated (got ${seedText.length})`);
+      fs.mkdirSync(path.join(STATE_DIR, "liveness"), { recursive: true });
+      fs.writeFileSync(path.join(STATE_DIR, "liveness", loopId + ".json"), seedText);
+      const out = driveLoop("loop-d18-run1", c.input);
+      if (out) {
+        check(out.verdict === "completed", `D18 verdict completed (got ${out.verdict})`);
+        check(out.submitted.length === 78, `D18 submitted is the retained window after rotation (got ${out.submitted.length})`);
+        check(
+          (out.notes as string[]).some((n) => n.includes("liveness rotated 223 collected runs") && n.includes(".archive.1.json")),
+          "D18 report notes the rotation (223 runs to archive 1)",
+        );
+        // The archive: written first, chunked write + finalize
+        // exec + read-back verify — it holds exactly the oldest
+        // 223 collected runs, in submit order.
+        const archivePath = path.join(STATE_DIR, "liveness", loopId + ".archive.1.json");
+        const archive = readJson(archivePath);
+        check(archive !== null, "D18 archive file exists");
+        const archiveRuns = (archive?.runs ?? []) as Record<string, any>[];
+        check(archiveRuns.length === 223, `D18 archive holds 223 runs (got ${archiveRuns.length})`);
+        check(
+          archiveRuns[0]?.runId === "impl-loop-r0" && archiveRuns[222]?.runId === "impl-loop-r222",
+          "D18 archive holds the oldest 223 collected runs in submit order",
+        );
+        // The live file: the second buildLiveness call wrote the
+        // retained runs only — under the threshold, with the
+        // complete collected sets and the rotation audit trail.
+        const livePath = path.join(STATE_DIR, "liveness", loopId + ".json");
+        const liveText = read(livePath);
+        const live = readJson(livePath);
+        check(liveText !== null && liveText.length < LEAD_LOOP_LIVENESS_ROTATE_BYTES, `D18 live file is under the rotation threshold (got ${liveText?.length})`);
+        check(live?.submittedRuns.length === 78, `D18 live file retains 78 runs (got ${live?.submittedRuns?.length})`);
+        check(live?.collectedRunIds.length === 250, `D18 live file keeps the complete collected-run set (got ${live?.collectedRunIds?.length})`);
+        check(live?.collectedJobIds.length === 250, `D18 live file keeps the complete collected-job set (got ${live?.collectedJobIds?.length})`);
+        check(
+          Array.isArray(live?.rotations) && live.rotations.length === 1 && live.rotations[0].count === 223,
+          "D18 live file carries the rotation audit trail (1 rotation, 223 runs)",
+        );
+        check(
+          typeof live?.rotations[0]?.archive === "string" && live.rotations[0].archive.endsWith(".archive.1.json"),
+          "D18 live file's rotation entry names the archive file",
+        );
+        // Archive + live agree: their run ids partition the 300
+        // seeded runs plus the one new submission — no overlap,
+        // no loss.
+        const liveIds = new Set(((live?.submittedRuns ?? []) as Record<string, any>[]).map((r) => r.runId as string));
+        const archiveIds = new Set(archiveRuns.map((r) => r.runId as string));
+        const overlap = [...liveIds].filter((id) => archiveIds.has(id));
+        check(overlap.length === 0, "D18 archive and live runs do not overlap");
+        check(
+          liveIds.size + archiveIds.size === 301 && liveIds.has("impl-loop-d18-d18-new"),
+          `D18 archive + live hold all 301 runs incl. the new submission (got ${liveIds.size} + ${archiveIds.size})`,
+        );
+        // Archive-before-live ordering: the archive file's mtime
+        // is no later than the live file's (the archive is written
+        // first; the live file's rotations entry names it).
+        check(
+          fs.statSync(archivePath).mtimeMs <= fs.statSync(livePath).mtimeMs,
+          "D18 archive was written no later than the live file (archive-before-live)",
+        );
+        // The new job was submitted and its queue entry exists.
+        // driveLoop's drive executes the loop run (which submits
+        // the sub-run); a second drive executes the sub-run
+        // itself — the D13 pattern.
+        check(queueEntry("impl-loop-d18-d18-new") !== null, "D18 queue entry exists for the new submission");
+        driveQueue();
+        check(queueEntry("impl-loop-d18-d18-new")?.status === "done", "D18 new sub-run is done after the queue drive");
+      }
+    }
+
+    // ---- Case D19: archive numbering after a manual reset
+    // (item 4) — the seeded liveness file carries 150 collected
+    // runs with rotations: [] (the post-reset state: the
+    // operator archived the over-cap file and the loop
+    // re-seeded fresh), and an old archive.1.json already sits
+    // on disk. One loop run with no new jobs rotates 50 runs
+    // out; the new archive must be .archive.2.json and archive
+    // 1's bytes must be unchanged.
+    {
+      const loopId = "impl-loop-d19";
+      const livePath = path.join(STATE_DIR, "liveness", loopId + ".json");
+      const archive1Path = path.join(STATE_DIR, "liveness", loopId + ".archive.1.json");
+      const archive2Path = path.join(STATE_DIR, "liveness", loopId + ".archive.2.json");
+      // 150 collected runs: enough that rotation fires (100
+      // retained), small enough that the seeded file stays
+      // under the ~60KB trap cap the seeding read travels
+      // through (~31KB).
+      const runs: SubRunRecord[] = [];
+      for (let i = 0; i < 150; i++) {
+        runs.push({
+          jobId: "d19-j" + i,
+          kind: "hello",
+          runId: loopId + "-d19-r" + i,
+          workflow: "apps/agentts/workflows/library/hello.ts",
+          alreadySubmitted: false,
+        });
+      }
+      const seeded = buildLiveness({
+        role: "implementation",
+        owner: IMPL_OWNER,
+        loopId,
+        heartbeatAt: "2026-11-21T12:00:00Z",
+        lastClaimAt: null,
+        lastClaimJobId: null,
+        lastReportAt: null,
+        jobsClaimed: 150,
+        jobsCompleted: 150,
+        jobsPending: 0,
+        periodicRunsDone: [],
+        queueDepth: 0,
+        collectedRunIds: runs.map((r) => r.runId),
+        collectedJobIds: runs.map((r) => r.jobId),
+        submittedRuns: runs,
+        // collectedJobs: item 2 made this a required arg (the
+        // seed is a pre-map file — item 2's D17b shape, explicitly
+        // supported; the loop reads it as an empty map).
+        collectedJobs: [],
+        rotations: [],
+      });
+      fs.mkdirSync(path.join(STATE_DIR, "liveness"), { recursive: true });
+      fs.writeFileSync(livePath, JSON.stringify(seeded, null, 2));
+      // The old archive 1 from before the reset, with known bytes.
+      const archive1 = { loopId, rotatedAt: "2026-11-20T12:00:00Z", runs: runs.slice(0, 10) };
+      fs.writeFileSync(archive1Path, JSON.stringify(archive1, null, 2));
+      const archive1Before = fs.readFileSync(archive1Path, "utf8");
+      const c = buildCase({
+        name: "D19-reset-archive",
+        loopId,
+        runId: "loop-d19-run1",
+        jobs: [],
+        dispatchTable: {
+          hello: { workflow: "apps/agentts/workflows/library/hello.ts", parallel: true },
+        },
+        maxIterations: 1,
+        now: "2026-11-21T12:00:00Z",
+      });
+      const out = driveLoop("loop-d19-run1", c.input);
+      if (out) {
+        check(out.verdict === "completed", `D19 verdict completed (got ${out.verdict})`);
+        check(fs.existsSync(archive2Path), "D19 new archive is .archive.2.json, not .archive.1.json again");
+        check(read(archive1Path) === archive1Before, "D19 archive 1's bytes are unchanged — the rotation did not overwrite it");
+        const archive2 = readJson(archive2Path);
+        check(archive2 !== null && (archive2.runs as unknown[]).length === 50, `D19 archive 2 holds the 50 rotated runs (got ${JSON.stringify((archive2?.runs as unknown[])?.length)})`);
+        const live = readJson(livePath);
+        check(
+          live !== null &&
+            (live.rotations as Record<string, unknown>[]).length === 1 &&
+            (live.rotations as Record<string, unknown>[])[0].archive === archive2Path &&
+            (live.rotations as Record<string, unknown>[])[0].count === 50,
+          "D19 live file records one rotation to .archive.2.json with count 50",
+        );
+        check(live !== null && (live.submittedRuns as unknown[]).length === 100, "D19 live file retains the most recent 100 collected runs");
+        check(
+          (out.notes as string[]).some((n) => n.includes("liveness rotated 50 collected runs") && n.includes(".archive.2.json")),
+          "D19 rotation is in the report's notes naming .archive.2.json",
+        );
       }
     }
   } finally {

@@ -186,7 +186,7 @@ async function main(): Promise<number> {
   const seeded = auditWorkflows(three, file1);
   const wallSeed = seeded.results.find((r) => r.metric === "wallMs")!;
   check(wallSeed.verdict === "seeded", `UNIT OK: 3 runs seed the wall baseline (verdict ${wallSeed.verdict})`);
-  check(wallSeed.baseline === 100 && wallSeed.threshold === 300, `UNIT OK: seeded baseline 100, threshold 300 (got ${wallSeed.baseline}/${wallSeed.threshold})`);
+  check(wallSeed.baseline === 100 && wallSeed.threshold === 400, `UNIT OK: seeded baseline 100, threshold 400 (got ${wallSeed.baseline}/${wallSeed.threshold})`);
   check(seeded.ok, "UNIT OK: seeding is not a failure");
   check(file1.metrics["wf::wallMs"]?.baseline === 100, "UNIT OK: the seeded baseline is stored in the file");
   check(file1.metrics["wf::tokens"] === undefined, "UNIT OK: no tokens baseline is created when nothing reports tokens");
@@ -221,7 +221,7 @@ async function main(): Promise<number> {
   }
   check(ratcheted, "UNIT OK: 5 decisive fast observations ratchet the baseline down");
   check(file2.metrics["wf::wallMs"]?.baseline === 100, `UNIT OK: ratcheted baseline is 100 (got ${file2.metrics["wf::wallMs"]?.baseline})`);
-  check(file2.metrics["wf::wallMs"]?.threshold === 300, `UNIT OK: ratcheted threshold is 300 (got ${file2.metrics["wf::wallMs"]?.threshold})`);
+  check(file2.metrics["wf::wallMs"]?.threshold === 400, `UNIT OK: ratcheted threshold is 400 (got ${file2.metrics["wf::wallMs"]?.threshold})`);
   check(file2.metrics["wf::wallMs"]?.greenStreak === 0, "UNIT OK: the streak resets after a ratchet");
   check(
     ratchetLines.some((l) => l.includes("AUDIT-RATCHET wf::wallMs baseline 600 -> 100")),
@@ -255,10 +255,51 @@ async function main(): Promise<number> {
   check(wallFail.verdict === "fail", `UNIT OK: a 4.5x regression fails (verdict ${wallFail.verdict})`);
   check(failed.ok === false && failed.failures === 1, `UNIT OK: one failure, ok=false (failures ${failed.failures})`);
   check(
-    wallFail.detail.includes("448") && wallFail.detail.includes("300") && wallFail.detail.includes("100"),
+    wallFail.detail.includes("448") && wallFail.detail.includes("400") && wallFail.detail.includes("100"),
     `UNIT OK: the FAIL line carries observed/baseline/threshold (got: ${wallFail.detail})`,
   );
   check(wallFail.confirmObserved === 448, `UNIT OK: the confirm median is the last 3 runs (got ${wallFail.confirmObserved})`);
+
+  // Load tolerance (defect 21 re-fix): the re-prime drive's recovery
+  // breach, pinned with its first-hand ledger walls — seed 85/90/82ms
+  // (unloaded), slow 1124/1172/1186ms, recovery 307/258/186ms
+  // (loaded). With the 3.0 multiple the recovery confirm median
+  // (258ms) exceeds the threshold (255ms) by 3ms and the audit fails
+  // on a recovered workflow; with the 4.0 multiple the threshold
+  // (340ms) covers the loaded recovery runs and the audit passes.
+  // The regression itself is detected under both multiples.
+  const fileR = emptyFile();
+  const seed85 = [mkEntry("s1", "wf", 85), mkEntry("s2", "wf", 90), mkEntry("s3", "wf", 82)];
+  auditWorkflows(seed85, fileR);
+  const slowR = [...seed85, mkEntry("r1", "wf", 1124), mkEntry("r2", "wf", 1172), mkEntry("r3", "wf", 1186)];
+  const regR = auditWorkflows(slowR, fileR);
+  check(
+    regR.results.find((r) => r.metric === "wallMs")?.verdict === "fail",
+    `UNIT OK: the re-prime regression (1124/1172/1186ms against an 85ms seed) fails (verdict ${regR.results.find((r) => r.metric === "wallMs")?.verdict})`,
+  );
+  const recR = [...slowR, mkEntry("f1", "wf", 307), mkEntry("f2", "wf", 258), mkEntry("f3", "wf", 186)];
+  const recRepR = auditWorkflows(recR, fileR);
+  const recWallR = recRepR.results.find((r) => r.metric === "wallMs")!;
+  check(
+    recWallR.verdict === "pass" || recWallR.verdict === "confirmed-pass",
+    `UNIT OK: the re-prime recovery (307/258/186ms against an 85ms seed) passes (got ${recWallR.verdict})`,
+  );
+
+  // Load tolerance (defect 21 re-fix): the redrive2's missed
+  // regression — seed 383ms (load-inflated), the 1000ms slow runs
+  // (median 1096ms) not clearing 3x383=1149ms, so the regression
+  // went undetected (3 failures). With the adaptive slow sleep (2000ms floor) the
+  // slow runs are ~2080ms, which clears even 4x383=1532ms. The
+  // numbers are the redrive2's first-hand audit figures.
+  const fileD = emptyFile();
+  const seed383 = [mkEntry("d1", "wf", 383), mkEntry("d2", "wf", 383), mkEntry("d3", "wf", 383)];
+  auditWorkflows(seed383, fileD);
+  const slow2080 = [...seed383, mkEntry("d4", "wf", 2080), mkEntry("d5", "wf", 2080), mkEntry("d6", "wf", 2080)];
+  const regD = auditWorkflows(slow2080, fileD);
+  check(
+    regD.results.find((r) => r.metric === "wallMs")?.verdict === "fail",
+    `UNIT OK: the redrive2 regression (2080ms slow runs against a 383ms seed) fails (verdict ${regD.results.find((r) => r.metric === "wallMs")?.verdict})`,
+  );
 
   // Stale breach: slow runs age out of the window and the workflow
   // already recovered — confirmed-pass, breaching observation discarded.
@@ -340,7 +381,7 @@ async function main(): Promise<number> {
   entryBefore.greenStreak = 2;
   const loosenLine = loosenAuditBaseline(file7, "wf::wallMs", 500, "workflow legitimately slower after the new judge step");
   check(file7.metrics["wf::wallMs"]?.baseline === 500, "UNIT OK: loosen sets the baseline");
-  check(file7.metrics["wf::wallMs"]?.threshold === 1500, "UNIT OK: loosen recomputes the threshold from the multiple");
+  check(file7.metrics["wf::wallMs"]?.threshold === 2000, "UNIT OK: loosen recomputes the threshold from the multiple");
   check(file7.metrics["wf::wallMs"]?.history.length === 0, "UNIT OK: loosen clears history");
   check(file7.metrics["wf::wallMs"]?.greenStreak === 0, "UNIT OK: loosen clears the streak");
   check(
@@ -394,20 +435,21 @@ async function main(): Promise<number> {
   const seedWall = seedRep.results.find((r) => r.metric === "wallMs")!;
   check(seedWall.verdict === "seeded", `INT OK: the audit seeds from real runs (verdict ${seedWall.verdict})`);
   check(
-    typeof seedWall.baseline === "number" && seedWall.baseline > 0 && seedWall.baseline < 500,
+    typeof seedWall.baseline === "number" && seedWall.baseline > 0 && seedWall.baseline < 1000,
     `INT OK: the seeded baseline is a plausible fast-run median (got ${seedWall.baseline}ms)`,
   );
   check(seedRep.results.find((r) => r.metric === "tokens")?.verdict === "unknown", "INT OK: tokens are unknown — the mock reports none");
   check(seedRep.ok, "INT OK: seeding is not a failure");
   check(fs.existsSync(workflowBaselinesFile(STATE_DIR)), "INT OK: the baselines file is written under the state dir ledger/");
   const seededBaseline = seedWall.baseline as number;
+  const slowSleep = Math.max(2000, 5 * seededBaseline);
 
-  await runFixture("run-bra166-slow-1", 1000);
-  await runFixture("run-bra166-slow-2", 1000);
-  await runFixture("run-bra166-slow-3", 1000);
+  await runFixture("run-bra166-slow-1", slowSleep);
+  await runFixture("run-bra166-slow-2", slowSleep);
+  await runFixture("run-bra166-slow-3", slowSleep);
   const regRep = runWorkflowAudit(STATE_DIR);
   const regWall = regRep.results.find((r) => r.metric === "wallMs")!;
-  check(regWall.verdict === "fail", `INT OK: three 1000ms runs fail against a ~${seededBaseline}ms baseline (verdict ${regWall.verdict})`);
+  check(regWall.verdict === "fail", `INT OK: three ${slowSleep}ms runs fail against a ~${seededBaseline}ms baseline (verdict ${regWall.verdict})`);
   check(regRep.ok === false && regRep.failures === 1, `INT OK: one failure, ok=false (failures ${regRep.failures})`);
   check(
     typeof regWall.observed === "number" && regWall.observed > 3 * seededBaseline,
@@ -419,19 +461,23 @@ async function main(): Promise<number> {
   await runFixture("run-bra166-fast-6", 30);
   const recRep = runWorkflowAudit(STATE_DIR);
   check(recRep.ok, "INT OK: three fast runs after the regression recover the audit to green");
-  // Load tolerance (defect 21): the recovery window (last 5) still
-  // holds 2 slow runs, so its median is the LARGEST fast run — a
-  // single stalled fast run (~1s, observed twice in tier-1s under
-  // load) flips it above the threshold. The audit's confirm-before-
-  // fail is the designed recovery detector: when the last 3 runs
-  // (all fast) are green, the breach was stale and the check passes
-  // as "confirmed-pass". Accepting confirmed-pass here is the
-  // recovery the audit defines — it still fails when the recovery
-  // is genuinely slow (2+ of the 3 fast runs slow makes the confirm
-  // median breach). Raising the multiple cannot fix this: the
-  // threshold would have to exceed a stalled fast run (~1036ms)
-  // and stay below a slow run (~1035ms) at once. The multiple stays
-  // 3.0 and the regression case is unchanged.
+  // Load tolerance (defect 21 re-fix): the recovery window (last 5)
+  // still holds 2 slow runs, so its median is the LARGEST fast run.
+  // Two load failure modes, both measured in tier-1s: (a) the
+  // re-prime drive — seed 85ms (unloaded), recovery 307/258/186ms
+  // (loaded), the confirm median (258ms) breaching the old 3.0
+  // threshold (255ms) by 3ms; the 4.0 multiple (threshold 340ms)
+  // covers the observed 3.6x load swing with margin. (b) the
+  // redrive2 — seed 383ms (load-inflated), the 1000ms slow runs
+  // (median 1096ms) not clearing 3x383=1149ms, so the regression
+  // went undetected; the adaptive slow sleep (>=2000ms, ~2080ms at the floor) clears even
+  // 4x383=1532ms. The audit's confirm-before-fail is still the
+  // designed recovery detector for a single stalled fast run: when
+  // the last 3 runs (all fast) are green, the breach was stale and
+  // the check passes as "confirmed-pass". Accepting confirmed-pass
+  // here is the recovery the audit defines — it still fails when
+  // the recovery is genuinely slow (2+ of the 3 fast runs slow
+  // makes the confirm median breach).
   const recWall = recRep.results.find((r) => r.metric === "wallMs")!;
   check(
     recWall.verdict === "pass" || recWall.verdict === "confirmed-pass",
@@ -491,8 +537,10 @@ async function main(): Promise<number> {
     check(e2eSeed.rc === 0, `E2E OK: audit CLI exits 0 after seeding (got ${e2eSeed.rc})${e2eSeed.rc !== 0 ? `: ${e2eSeed.err.slice(-300)}` : ""}`);
     check(e2eSeed.out.includes("SEEDED"), `E2E OK: the audit CLI reports SEEDED (got: ${e2eSeed.out.split("\n")[0] ?? ""})`);
     check(fs.existsSync(workflowBaselinesFile(E2E_REG_DIR)), "E2E OK: the audit CLI wrote the baselines file under the e2e state dir");
+    const e2eRegBase = loadWorkflowBaselines(E2E_REG_DIR).metrics[auditMetricId(WORKFLOW, "wallMs")]?.baseline;
+    const e2eSlowSleep = Math.max(2000, 5 * (typeof e2eRegBase === "number" ? e2eRegBase : 0));
     for (let i = 1; i <= 3; i++) {
-      const r = await cliRun(E2E_REG_DIR, 1000);
+      const r = await cliRun(E2E_REG_DIR, e2eSlowSleep);
       check(r.rc === 0, `E2E OK: CLI slow run ${i} exits 0 (got ${r.rc})`);
     }
     const e2eFail = await auditCli(E2E_REG_DIR);
@@ -503,7 +551,7 @@ async function main(): Promise<number> {
     // C2: ratchet — seed slow, then 5 fast runs with an audit after
     // each; the 5th audit ratchets the baseline down.
     for (let i = 1; i <= 3; i++) {
-      const r = await cliRun(E2E_RATCHET_DIR, 1000);
+      const r = await cliRun(E2E_RATCHET_DIR, 2000);
       check(r.rc === 0, `E2E OK: ratchet-dir CLI slow run ${i} exits 0 (got ${r.rc})`);
     }
     const ratchetSeed = await auditCli(E2E_RATCHET_DIR);
@@ -524,7 +572,7 @@ async function main(): Promise<number> {
     check(ratchetedOut.length > 0, "E2E OK: the 5th fast audit prints RATCHETED");
     const ratchetBase = loadWorkflowBaselines(E2E_RATCHET_DIR).metrics[auditMetricId(WORKFLOW, "wallMs")]?.baseline;
     check(
-      typeof ratchetBase === "number" && typeof seedBase === "number" && ratchetBase < seedBase && ratchetBase < 500,
+      typeof ratchetBase === "number" && typeof seedBase === "number" && ratchetBase < seedBase && ratchetBase < 1000,
       `E2E OK: the ratcheted baseline dropped below the slow seed (seed ${seedBase} -> ${ratchetBase})`,
     );
     const ratchetLog = fs.readFileSync(workflowRatchetLog(E2E_RATCHET_DIR), "utf8");

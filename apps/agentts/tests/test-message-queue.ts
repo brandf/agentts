@@ -1,34 +1,48 @@
 #!/usr/bin/env bun
 /**
  * Tests for the file-based message queue (workflows/library/message-queue.ts +
- * workflows/library/message-check.ts + the message-check periodic in each
- * role's loop config).
+ * workflows/library/message-check.ts + workflows/library/message-send.ts +
+ * the message-check periodic in each role's loop config + the
+ * message-send entry in each role's dispatch table).
  *
  *   A. The inventory check passes (suite-inventory.json agrees with
  *      run.sh's section definitions on slug + tier) + the new
  *      message-queue section is there with the right file, tier,
  *      area, and alwaysRun.
- *   B. `agentts check` passes on message-check.ts (the workflow's
- *      default entry function). message-queue.ts is a data/builder
- *      library, not a workflow — the gate refuses files with no
- *      default entry function — so it is covered by tsc + §C, not
- *      by `agentts check`.
+ *   B. `agentts check` passes on message-check.ts + message-send.ts
+ *      (the workflows' default entry functions). message-queue.ts is
+ *      a data/builder library, not a workflow — the gate refuses
+ *      files with no default entry function — so it is covered by
+ *      tsc + §C, not by `agentts check`.
  *   C. Pure unit checks: the message format (validateMessage — every
  *      guard), send (atomic write, naming, ordering, validation
- *      refusal), poll (recipient filter, move-on-read, exactly-once,
+ *      refusal, duplicate-id refusal — the sender-wiring decision,
+ *      with the first send intact + the original's seat named),
+ *      poll (recipient filter, move-on-read, exactly-once,
  *      invalid handling, empty inbox, missing dir creation, dry
  *      run), deliveryStatus, isQueueAvailable, resolveQueueDir
  *      (explicit wins, default is the documented path), the poll
  *      script (scripts/message-queue-poll.ts — direct runs: dry run
  *      moves nothing, unavailable queue returns the fallback note
- *      with rc 0, unknown recipient exits 2) + the workflow's pure
- *      helpers (pollScript command building, parsePollSummary), the
- *      configs (all six roles carry the dispatch entry + the
- *      @hourly periodic entry with the right recipient;
+ *      with rc 0, unknown recipient exits 2) + the send script
+ *      (scripts/message-queue-send.ts — direct runs: sent with id
+ *      + file, duplicate id exits 2 with error duplicate-id,
+ *      unknown sender/recipient exits 2, missing subject exits 2,
+ *      bad metadata-json exits 2, unavailable queue returns the
+ *      fallback note with rc 0, dry run writes nothing) + the
+ *      workflows' pure helpers (pollScript command building,
+ *      parsePollSummary, sendScript command building,
+ *      parseSendSummary), the configs (all six roles carry the
+ *      dispatch entry + the @hourly periodic entry with the right
+ *      recipient; all six roles carry the message-send dispatch
+ *      entry and NO message-send periodic — the send is on-demand;
  *      validateRoleLoopConfig clean on all six; buildRoleLoopInput
  *      carries the periodic through with its fields), dispatch
  *      (buildRouting message-check case: workflow path, runId
- *      derivation, recipient required, queueDir optional).
+ *      derivation, recipient required, queueDir optional;
+ *      message-send case: workflow path, runId derivation,
+ *      sender/recipient/subject/body required, id/queueDir
+ *      optional, metadata carried when an object).
  *   D. Live runs through the CLI on direct against scratch trees:
  *      D0 the workflow itself, driven through the CLI — the proof
  *      the thin workflow bundles clean for the C host and the
@@ -41,7 +55,17 @@
  *      periodic due fires the sub-run and the next run collects the
  *      message in its results; D4 the fallback trigger — a loop run
  *      whose queue is unavailable returns queueAvailable false and
- *      the loop does not die.
+ *      the loop does not die; D5 the send workflow, driven through
+ *      the CLI — the proof the thin send workflow bundles clean
+ *      and the exec-trap send script runs — then the message-check
+ *      workflow picks the sent message up (the end-to-end proof:
+ *      send through the entry point, poll through the other lead's
+ *      poll); D6 the self-poll notify — the first caller in its
+ *      real shape: the send script invoked from the shell (sender
+ *      landing, recipient implementation, an explicit id derived
+ *      from the runId), then the message-check workflow picks it
+ *      up; a re-invoked self-poll re-sending the same notify id
+ *      is refused (duplicate-id), never delivered twice.
  *
  * Hermetic: everything runs in MESSAGEQUEUE_WORKDIR (or a mkdtemp)
  * under ~/tmp/home-tmp (never /tmp — the 512 MB tmpfs fills);
@@ -59,6 +83,7 @@ import * as path from "node:path";
 import { spawn, type Subprocess } from "bun";
 import { spawnSync } from "node:child_process";
 import {
+  buildMessage,
   deliveryStatus,
   isQueueAvailable,
   messageFileName,
@@ -70,6 +95,7 @@ import {
   type QueueMessage,
 } from "../workflows/library/message-queue";
 import { parsePollSummary, pollScript } from "../workflows/library/message-check";
+import { parseSendSummary, sendScript } from "../workflows/library/message-send";
 import {
   FLEET_OPS_LOOP,
   IMPLEMENTATION_LOOP,
@@ -90,6 +116,7 @@ const ROOT = path.resolve(DIR, "..");
 const COPY_ROOT = path.resolve(ROOT, "..", "..");
 const LEAD_LOOP = path.join(ROOT, "workflows", "library", "lead-loop.ts");
 const MESSAGE_CHECK = path.join(ROOT, "workflows", "library", "message-check.ts");
+const MESSAGE_SEND = path.join(ROOT, "workflows", "library", "message-send.ts");
 const HOME_TMP = path.join(os.homedir(), "tmp", "home-tmp");
 fs.mkdirSync(HOME_TMP, { recursive: true });
 const WORKDIR = process.env.MESSAGEQUEUE_WORKDIR || fs.mkdtempSync(path.join(HOME_TMP, "message-queue-"));
@@ -158,14 +185,31 @@ function runPollScript(args: string[]): { rc: number; out: string; summary: Reco
   return { rc: r.status ?? 1, out: r.stdout ?? "", summary };
 }
 
-/** Drive one message-check input through the CLI (submit + queue run
+/** Run the send script directly (the workflow's engine, outside any
+ * host run) and parse its one-line JSON summary. */
+function runSendScript(args: string[]): { rc: number; out: string; summary: Record<string, any> | null } {
+  const r = spawnSync(BUN, [path.join(ROOT, "scripts", "message-queue-send.ts"), ...args], {
+    encoding: "utf8",
+    cwd: ROOT,
+    env: { ...process.env },
+  });
+  let summary: Record<string, any> | null = null;
+  try {
+    summary = JSON.parse((r.stdout ?? "").trim()) as Record<string, any>;
+  } catch {
+    // stays null — the check names the raw stdout.
+  }
+  return { rc: r.status ?? 1, out: r.stdout ?? "", summary };
+}
+
+/** Drive one message-check/message-send input through the CLI (submit + queue run
  * + result) and return the parsed result JSON, or null on a CLI
  * failure (the failure is already recorded as a check). */
-function driveRun(runId: string, input: unknown): Record<string, any> | null {
+function driveRun(runId: string, input: unknown, workflow: string = MESSAGE_CHECK): Record<string, any> | null {
   const inputFile = path.join(WORKDIR, `input-${runId}.json`);
   fs.writeFileSync(inputFile, JSON.stringify(input));
   const sub = cli([
-    "run", MESSAGE_CHECK,
+    "run", workflow,
     "--run-id", runId,
     "--input-file", inputFile,
     "--state-dir", STATE_DIR,
@@ -186,21 +230,32 @@ function driveRun(runId: string, input: unknown): Record<string, any> | null {
   }
 }
 
+const SERVER_UP_DEADLINE_MS = 120_000;
+async function waitForServer(url: string, deadlineMs: number): Promise<void> {
+  const deadline = Date.now() + deadlineMs;
+  for (;;) {
+    try {
+      const res = await fetch(`${url}/health`);
+      if (res.ok) return;
+    } catch { /* not up yet */ }
+    if (Date.now() > deadline) throw new Error(`message-queue server did not come up within ${deadlineMs}ms`);
+    await sleep(50);
+  }
+}
 let server: Subprocess | null = null;
-async function startServer(): Promise<void> {
+async function startServer(deadlineMs: number = SERVER_UP_DEADLINE_MS): Promise<void> {
   server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
     stdout: "ignore",
     stderr: "ignore",
     env: { ...process.env },
   });
-  const deadline = Date.now() + 10_000;
-  for (;;) {
-    try {
-      const res = await fetch(`${SERVER_URL}/health`);
-      if (res.ok) return;
-    } catch { /* not up yet */ }
-    if (Date.now() > deadline) throw new Error("message-queue server did not come up");
-    await sleep(50);
+  try {
+    await waitForServer(SERVER_URL, deadlineMs);
+  } catch (e) {
+    // Kill the spawned server before throwing: a leaked orphan adds
+    // to the load that starved this attempt (rotation 69 triage).
+    await stopServer();
+    throw e;
   }
 }
 async function stopServer(): Promise<void> {
@@ -335,7 +390,15 @@ function validMessage(over: Record<string, unknown> = {}): Record<string, unknow
 }
 
 async function main(): Promise<number> {
+  // Hostile: forced 1ms bound fails naming the bound and leaves no
+  // orphan server behind (the throw path kills the spawned child).
+  let hostileMsg = "";
+  try { await startServer(1); } catch (e) { hostileMsg = String(e); }
+  check(hostileMsg.includes("within 1ms") && server === null, `MARGIN OK: forced 1ms bound fails naming bound, no orphan server (got ${hostileMsg}, server ${server === null ? "null" : "alive"})`);
   await startServer();
+  // Cross-shift: the bound is finite/generous and the next attempt
+  // after a killed hostile attempt comes up clean on the same port.
+  check(Number.isFinite(SERVER_UP_DEADLINE_MS) && SERVER_UP_DEADLINE_MS >= 120_000 && server !== null, `MARGIN OK: server-up bound finite >=120s, server up after hostile attempt (got ${SERVER_UP_DEADLINE_MS}ms)`);
   try {
     // --------------------------------------------- §A inventory check
     console.log("\n=== §A inventory check ===");
@@ -366,6 +429,10 @@ async function main(): Promise<number> {
       check(r.rc === 0, `CHECK OK: agentts check exits 0 on message-check.ts (got ${r.rc}: ${(r.out + r.err).slice(0, 200)})`);
       check(r.out.includes("CHECK OK"), `CHECK OK: check prints CHECK OK (got ${JSON.stringify(r.out.slice(0, 160))})`);
       check(r.out.includes("checkMessages(MessageCheckInput)"), `CHECK OK: entry is checkMessages(MessageCheckInput) (got ${JSON.stringify(r.out.slice(0, 160))})`);
+      const s = cli(["check", MESSAGE_SEND, "--state-dir", STATE_DIR]);
+      check(s.rc === 0, `CHECK OK: agentts check exits 0 on message-send.ts (got ${s.rc}: ${(s.out + s.err).slice(0, 200)})`);
+      check(s.out.includes("CHECK OK"), `CHECK OK: check prints CHECK OK for message-send.ts (got ${JSON.stringify(s.out.slice(0, 160))})`);
+      check(s.out.includes("sendQueuedMessage(MessageSendInput)"), `CHECK OK: entry is sendQueuedMessage(MessageSendInput) (got ${JSON.stringify(s.out.slice(0, 160))})`);
     }
 
     // --------------------------------------------- §C pure unit checks
@@ -529,6 +596,15 @@ async function main(): Promise<number> {
           per.length === 1 && per[0].cron === "@hourly" && (per[0].fields as Record<string, JsonValue> | undefined)?.recipient === role,
           `C CONFIG OK: ${role} periodic carries one message-check entry @hourly for ${role}`,
         );
+        check(
+          config.dispatchTable["message-send"]?.workflow === "apps/agentts/workflows/library/message-send.ts" &&
+            config.dispatchTable["message-send"]?.parallel === true,
+          `C CONFIG OK: ${role} dispatch table carries message-send -> message-send.ts (parallel)`,
+        );
+        check(
+          (config.periodic ?? []).filter((p) => p.workflow === "message-send").length === 0,
+          `C CONFIG OK: ${role} carries NO message-send periodic entry — the send is on-demand, never scheduled`,
+        );
         check(validateRoleLoopConfig(config).length === 0, `C CONFIG OK: validateRoleLoopConfig is clean for ${role}`);
       }
       {
@@ -541,6 +617,7 @@ async function main(): Promise<number> {
         check(per.length === 1 && (per[0].fields as Record<string, JsonValue>)?.recipient === "implementation", `C CONFIG OK: buildRoleLoopInput carries the message-check periodic through with its fields`);
         check((implInput.run.periodic ?? []).length === 4, `C CONFIG OK: the Implementation input has 4 periodic entries (message-check + 3 leadJobs) (got ${(implInput.run.periodic ?? []).length})`);
         check(implInput.run.dispatchTable["message-check"] !== undefined, `C CONFIG OK: the built dispatch table carries message-check`);
+        check(implInput.run.dispatchTable["message-send"] !== undefined, `C CONFIG OK: the built dispatch table carries message-send`);
       }
 
       // ---- dispatch: the message-check case.
@@ -559,6 +636,118 @@ async function main(): Promise<number> {
           threwRoute = (e as Error).message;
         }
         check(threwRoute.includes("needs-workflow") && threwRoute.includes("recipient"), `C ROUTE OK: a missing recipient refuses with needs-workflow`);
+      }
+
+      // ---- send: a duplicate explicit id is REFUSED (the
+      // sender-wiring decision, BACKLOG.md line 3258 NOTE 2 —
+      // refuse, never overwrite, never generate a fresh id).
+      const qDup = path.join(WORKDIR, "q-dup");
+      const d1 = sendMessage(qDup, { sender: "implementation", recipient: "quality", subject: "first", body: "one", id: "dup-1", timestamp: "2026-11-27T22:00:00.000Z" });
+      check(d1.id === "dup-1", `C DUP OK: the first send with an explicit id lands (got ${d1.id})`);
+      check(deliveryStatus(qDup, "dup-1") === "inbox", `C DUP OK: the first send sits in the inbox`);
+      threw = "";
+      try {
+        sendMessage(qDup, { sender: "implementation", recipient: "quality", subject: "second", body: "two", id: "dup-1", timestamp: "2026-11-27T22:00:01.000Z" });
+      } catch (e) {
+        threw = (e as Error).message;
+      }
+      check(threw.includes("duplicate id") && threw.includes("dup-1") && threw.includes("inbox"), `C DUP OK: a re-send with the same id is refused, naming the id + the original's seat (got ${JSON.stringify(threw.slice(0, 160))})`);
+      const dupBack = readJson(path.join(qDup, d1.file));
+      check(dupBack !== null && (dupBack as any).body === "one", `C DUP OK: the refused re-send leaves the first send intact (the file still holds the first body)`);
+      check(deliveryStatus(qDup, "dup-1") === "inbox", `C DUP OK: the first send is still in the inbox after the refused re-send`);
+      pollMessages(qDup, "quality");
+      check(deliveryStatus(qDup, "dup-1") === "read", `C DUP OK: the first send is read after polling`);
+      threw = "";
+      try {
+        sendMessage(qDup, { sender: "implementation", recipient: "quality", subject: "third", body: "three", id: "dup-1", timestamp: "2026-11-27T22:00:02.000Z" });
+      } catch (e) {
+        threw = (e as Error).message;
+      }
+      check(threw.includes("duplicate id") && threw.includes("read"), `C DUP OK: the same id after delivery is still refused, naming read (got ${JSON.stringify(threw.slice(0, 160))})`);
+      const d2 = sendMessage(qDup, { sender: "implementation", recipient: "quality", subject: "second", body: "two", id: "dup-2", timestamp: "2026-11-27T22:00:01.000Z" });
+      check(d2.id === "dup-2" && deliveryStatus(qDup, "dup-2") === "inbox", `C DUP OK: a fresh id with the same content sends fine`);
+
+      // ---- buildMessage: the dry run validates the same message
+      // sendMessage would write.
+      const bm1 = buildMessage({ sender: "implementation", recipient: "quality", subject: "s", body: "b" });
+      const bm2 = buildMessage({ sender: "implementation", recipient: "quality", subject: "s", body: "b" });
+      check(bm1.version === 1 && bm1.id !== "" && bm1.id !== bm2.id, `C BUILD OK: a generated id defaults to a fresh uuid per send`);
+      check(!Number.isNaN(Date.parse(bm1.timestamp)), `C BUILD OK: a generated timestamp defaults to now (got ${bm1.timestamp})`);
+      check(buildMessage({ sender: "implementation", recipient: "quality", subject: "s", body: "b", id: "fixed", timestamp: "2026-11-27T22:00:00.000Z" }).id === "fixed", `C BUILD OK: an explicit id + timestamp ride through`);
+
+      // ---- the send script (the workflow's engine).
+      const qS = path.join(WORKDIR, "q-send-script");
+      const ss1 = runSendScript(["--sender", "implementation", "--recipient", "quality", "--subject", "s1", "--body", "one", "--id", "s-1", "--timestamp", "2026-11-27T22:00:00.000Z", "--queue-dir", qS]);
+      check(ss1.rc === 0 && ss1.summary !== null && ss1.summary.sent === true && ss1.summary.queueAvailable === true && ss1.summary.id === "s-1" && ss1.summary.file === "20261127T220000000Z-implementation-s-1.json", `C SEND-SCRIPT OK: the send script sends with id + file (got ${JSON.stringify(ss1.summary)})`);
+      check(!("body" in (ss1.summary ?? {})), `C SEND-SCRIPT OK: the summary never prints the body back`);
+      const sBack = readJson(path.join(qS, "20261127T220000000Z-implementation-s-1.json"));
+      check(sBack !== null && (sBack as any).subject === "s1" && (sBack as any).body === "one", `C SEND-SCRIPT OK: the written file parses to the sent message`);
+      const ssDup = runSendScript(["--sender", "implementation", "--recipient", "quality", "--subject", "s2", "--body", "two", "--id", "s-1", "--timestamp", "2026-11-27T22:00:01.000Z", "--queue-dir", qS]);
+      check(ssDup.rc === 2 && ssDup.summary !== null && ssDup.summary.error === "duplicate-id" && (ssDup.summary.message ?? "").includes("s-1") && (ssDup.summary.message ?? "").includes("inbox"), `C SEND-SCRIPT OK: a duplicate id exits 2 with error duplicate-id, naming the id + the original's seat (got rc ${ssDup.rc}: ${JSON.stringify(ssDup.summary)})`);
+      const sBack2 = readJson(path.join(qS, "20261127T220000000Z-implementation-s-1.json"));
+      check(sBack2 !== null && (sBack2 as any).body === "one", `C SEND-SCRIPT OK: the refused duplicate leaves the first send intact`);
+      const ssBadSender = runSendScript(["--sender", "director", "--recipient", "quality", "--subject", "x", "--body", "y", "--queue-dir", qS]);
+      check(ssBadSender.rc === 2 && ssBadSender.summary !== null && ssBadSender.summary.error === "args" && (ssBadSender.summary.message ?? "").includes("unknown sender"), `C SEND-SCRIPT OK: an unknown sender exits 2 (got rc ${ssBadSender.rc}: ${JSON.stringify(ssBadSender.summary)})`);
+      const ssBadRecipient = runSendScript(["--sender", "implementation", "--recipient", "director", "--subject", "x", "--body", "y", "--queue-dir", qS]);
+      check(ssBadRecipient.rc === 2 && ssBadRecipient.summary !== null && ssBadRecipient.summary.error === "args" && (ssBadRecipient.summary.message ?? "").includes("unknown recipient"), `C SEND-SCRIPT OK: an unknown recipient exits 2`);
+      const ssNoSubject = runSendScript(["--sender", "implementation", "--recipient", "quality", "--body", "y", "--queue-dir", qS]);
+      check(ssNoSubject.rc === 2 && ssNoSubject.summary !== null && ssNoSubject.summary.error === "args", `C SEND-SCRIPT OK: a missing --subject exits 2`);
+      const ssBadMeta = runSendScript(["--sender", "implementation", "--recipient", "quality", "--subject", "x", "--body", "y", "--metadata-json", "[1,2]", "--queue-dir", qS]);
+      check(ssBadMeta.rc === 2 && ssBadMeta.summary !== null && ssBadMeta.summary.error === "args", `C SEND-SCRIPT OK: a non-object --metadata-json exits 2`);
+      const ssBadMetaJson = runSendScript(["--sender", "implementation", "--recipient", "quality", "--subject", "x", "--body", "y", "--metadata-json", "{nope", "--queue-dir", qS]);
+      check(ssBadMetaJson.rc === 2 && ssBadMetaJson.summary !== null && ssBadMetaJson.summary.error === "args", `C SEND-SCRIPT OK: malformed --metadata-json exits 2`);
+      const ssMeta = runSendScript(["--sender", "implementation", "--recipient", "quality", "--subject", "meta", "--body", "m", "--id", "s-meta", "--timestamp", "2026-11-27T22:00:02.000Z", "--metadata-json", "{\"runId\":\"r-1\"}", "--queue-dir", qS]);
+      check(ssMeta.rc === 0 && ssMeta.summary !== null && ssMeta.summary.sent === true, `C SEND-SCRIPT OK: a send with --metadata-json exits 0`);
+      const metaBack = readJson(path.join(qS, "20261127T220002000Z-implementation-s-meta.json"));
+      check(metaBack !== null && (metaBack as any).metadata?.runId === "r-1", `C SEND-SCRIPT OK: the metadata rides in the file`);
+      const ssDown = runSendScript(["--sender", "implementation", "--recipient", "quality", "--subject", "x", "--body", "y", "--queue-dir", fileAsDir]);
+      check(ssDown.rc === 0 && ssDown.summary !== null && ssDown.summary.queueAvailable === false && ssDown.summary.sent === false && (ssDown.summary.note ?? "").includes("platform handoff"), `C SEND-SCRIPT OK: an unavailable queue returns the fallback note with rc 0, sent false (got ${JSON.stringify(ssDown.summary)})`);
+      const ssDry = runSendScript(["--sender", "implementation", "--recipient", "quality", "--subject", "dry", "--body", "d", "--id", "dry-s-1", "--timestamp", "2026-11-27T22:00:03.000Z", "--queue-dir", qS, "--dry-run"]);
+      check(ssDry.rc === 0 && ssDry.summary !== null && ssDry.summary.sent === false && ssDry.summary.queueAvailable === true && ssDry.summary.id === "dry-s-1" && (ssDry.summary.note ?? "").includes("dry run"), `C SEND-SCRIPT OK: a dry run reports the would-be send and writes nothing (got ${JSON.stringify(ssDry.summary)})`);
+      check(!fs.existsSync(path.join(qS, "20261127T220003000Z-implementation-dry-s-1.json")), `C SEND-SCRIPT OK: the dry-run file does not exist`);
+      check(deliveryStatus(qS, "dry-s-1") === "unknown", `C SEND-SCRIPT OK: deliveryStatus is unknown for the dry-run id`);
+      const ssDryDup = runSendScript(["--sender", "implementation", "--recipient", "quality", "--subject", "dry", "--body", "d", "--id", "s-1", "--timestamp", "2026-11-27T22:00:03.000Z", "--queue-dir", qS, "--dry-run"]);
+      check(ssDryDup.rc === 2 && ssDryDup.summary !== null && ssDryDup.summary.error === "duplicate-id", `C SEND-SCRIPT OK: a dry run with a duplicate id exits 2 with duplicate-id`);
+
+      // The send workflow's pure helpers: the send command and the
+      // summary parser.
+      const scmd = sendScript({ bunPath: "/opt/hatch-image/bin/bun", scriptPath: COPY_ROOT + "/apps/agentts/scripts/message-queue-send.ts", sender: "implementation", recipient: "quality", subject: "s", body: "b", metadata: { runId: "r-1" }, id: "m-1", timestamp: "2026-11-27T22:00:00.000Z", queueDir: qS, dryRun: true });
+      check(scmd.includes("message-queue-send.ts") && scmd.includes("--sender") && scmd.includes("'implementation'") && scmd.includes("--recipient") && scmd.includes("'quality'") && scmd.includes("--subject") && scmd.includes("--body") && scmd.includes("--id") && scmd.includes("--metadata-json") && scmd.includes("--queue-dir") && scmd.includes("--dry-run"), `C SEND-WORKFLOW OK: sendScript builds the bun + script + sender/recipient/subject/body + id + metadata + queue-dir + dry-run command (got ${JSON.stringify(scmd)})`);
+      const sParsed = parseSendSummary(JSON.stringify({ sent: true, queueAvailable: true, id: "x", file: "f.json", note: null }) + "\n");
+      check(sParsed.sent && sParsed.queueAvailable && sParsed.id === "x" && sParsed.file === "f.json", `C SEND-WORKFLOW OK: parseSendSummary parses the script's one-line summary`);
+      threw = "";
+      try {
+        parseSendSummary("not json\n");
+      } catch (e) {
+        threw = (e as Error).message;
+      }
+      check(threw.includes("not JSON"), `C SEND-WORKFLOW OK: parseSendSummary throws on malformed script output`);
+      threw = "";
+      try {
+        parseSendSummary(JSON.stringify({ queueAvailable: true }) + "\n");
+      } catch (e) {
+        threw = (e as Error).message;
+      }
+      check(threw.includes("missing queueAvailable / sent"), `C SEND-WORKFLOW OK: parseSendSummary throws when sent is missing`);
+
+      // ---- dispatch: the message-send case.
+      {
+        const project: DispatchProjectConfig = { linearProject: "P-BRA-2", repo: COPY_ROOT, stateDir: "/state", roster: { implementation: OWNER }, thresholds: {} };
+        const routedS = buildRouting({ taskId: "t-ms", tag: "message-send", bucket: "ready", fields: { sender: "implementation", recipient: "quality", subject: "s", body: "b", id: "m-1", queueDir: "/q", metadata: { runId: "r-1" } } }, "D-1", project, "/w", OWNER, "test-director");
+        check(routedS.workflow === "apps/agentts/workflows/library/message-send.ts", `C ROUTE OK: message-send routes to library/message-send.ts (got ${routedS.workflow})`);
+        check(((routedS.input as any).run as any).runId === "D-1-t-ms", `C ROUTE OK: message-send runId derives from dispatchId-taskId`);
+        check(((routedS.input as any).run as any).sender === "implementation" && ((routedS.input as any).run as any).recipient === "quality" && ((routedS.input as any).run as any).subject === "s" && ((routedS.input as any).run as any).body === "b", `C ROUTE OK: message-send input carries sender + recipient + subject + body`);
+        check(((routedS.input as any).run as any).id === "m-1" && ((routedS.input as any).run as any).queueDir === "/q", `C ROUTE OK: message-send input carries id + queueDir`);
+        check(JSON.stringify(((routedS.input as any).run as any).metadata) === JSON.stringify({ runId: "r-1" }), `C ROUTE OK: message-send input carries metadata when an object`);
+        const routedSNoDir = buildRouting({ taskId: "t-ms2", tag: "message-send", bucket: "ready", fields: { sender: "implementation", recipient: "quality", subject: "s", body: "b" } }, "D-1", project, "/w", OWNER);
+        check(((routedSNoDir.input as any).run as any).queueDir === undefined && ((routedSNoDir.input as any).run as any).metadata === undefined, `C ROUTE OK: queueDir + metadata are optional (absent: the module default)`);
+        let threwRouteS = "";
+        try {
+          buildRouting({ taskId: "t-ms3", tag: "message-send", bucket: "ready", fields: { sender: "implementation", recipient: "quality", body: "b" } }, "D-1", project, "/w", OWNER);
+        } catch (e) {
+          threwRouteS = (e as Error).message;
+        }
+        check(threwRouteS.includes("needs-workflow") && threwRouteS.includes("subject"), `C ROUTE OK: a missing subject refuses with needs-workflow`);
       }
     }
 
@@ -647,6 +836,79 @@ async function main(): Promise<number> {
         check(got !== undefined, `D4 OK: run 2 collects the poll's sub-run`);
         check(got?.result?.queueAvailable === false && (got?.result?.note ?? "").includes("platform handoff"), `D4 OK: the collected result says the queue is unavailable and names the platform handoff fallback`);
       }
+
+      // ---- D5: the send workflow, driven through the CLI — the
+      // proof the thin send workflow bundles clean for the C host
+      // and the exec-trap send script runs — then the message-check
+      // workflow picks the sent message up (the end-to-end proof:
+      // send through the entry point, poll through the other
+      // lead's poll).
+      const qD5 = path.join(WORKDIR, "q-d5");
+      const r5 = driveRun("message-send-d5", {
+        project: { linearProject: "P-BRA-2", repo: COPY_ROOT, stateDir: STATE_DIR, roster: {} },
+        run: { sender: "implementation", recipient: "quality", subject: "d5", body: "through the host", id: "d5-1", timestamp: "2026-11-27T22:00:00.000Z", queueDir: qD5, runId: "message-send-d5" },
+        launchedBy: "test-director",
+        owner: OWNER,
+      }, MESSAGE_SEND);
+      if (r5) {
+        check(r5.workflow === "message-send" && r5.verdict === "completed", `D5 OK: the send workflow run completes through the host (got ${r5.workflow}/${r5.verdict})`);
+        check(r5.queueAvailable === true && r5.sent === true && r5.id === "d5-1" && r5.file === "20261127T220000000Z-implementation-d5-1.json", `D5 OK: the send workflow reports sent with id + file (got sent=${r5.sent} id=${r5.id} file=${r5.file})`);
+        check(r5.cancelChecked === true && r5.cancelled === false, `D5 OK: the cancel check ran and the run was not cancelled`);
+      }
+      check(deliveryStatus(qD5, "d5-1") === "inbox", `D5 OK: the sent message sits in the inbox after the send workflow run`);
+      const r5p = driveRun("message-check-d5", {
+        project: { linearProject: "P-BRA-2", repo: COPY_ROOT, stateDir: STATE_DIR, roster: {} },
+        run: { recipient: "quality", queueDir: qD5, runId: "message-check-d5" },
+        launchedBy: "test-director",
+        owner: OWNER,
+      });
+      if (r5p) {
+        check(r5p.workflow === "message-check" && r5p.verdict === "completed", `D5 OK: the poll workflow run completes (got ${r5p.workflow}/${r5p.verdict})`);
+        check(r5p.queueAvailable === true && r5p.receivedCount === 1 && r5p.received?.[0]?.id === "d5-1", `D5 OK: the poll picks the sent message up (got ${JSON.stringify(r5p.received)})`);
+      }
+      check(deliveryStatus(qD5, "d5-1") === "read", `D5 OK: the message is in read/ after the poll`);
+      // A duplicate send through the workflow is refused.
+      const r5d = driveRun("message-send-d5dup", {
+        project: { linearProject: "P-BRA-2", repo: COPY_ROOT, stateDir: STATE_DIR, roster: {} },
+        run: { sender: "implementation", recipient: "quality", subject: "d5 again", body: "second", id: "d5-1", timestamp: "2026-11-27T22:00:01.000Z", queueDir: qD5, runId: "message-send-d5dup" },
+        launchedBy: "test-director",
+        owner: OWNER,
+      }, MESSAGE_SEND);
+      if (r5d) {
+        check(r5d.workflow === "message-send" && r5d.verdict === "failed", `D5 OK: the duplicate send through the workflow refuses (got ${r5d.workflow}/${r5d.verdict})`);
+        check((r5d.note ?? "").includes("duplicate id") && (r5d.note ?? "").includes("d5-1") && (r5d.note ?? "").includes("read"), `D5 OK: the refusal names the duplicate id + the original's seat (got ${JSON.stringify(r5d.note)})`);
+        check(r5d.sent === false, `D5 OK: the refused send reports sent false`);
+      }
+
+      // ---- D6: the self-poll notify — the first caller in its
+      // real shape: the send script invoked from the shell, then
+      // the message-check workflow picks it up.
+      const qD6 = path.join(WORKDIR, "q-d6");
+      const n6 = runSendScript(["--sender", "landing", "--recipient", "implementation", "--subject", "order d6 landed", "--body", "Landing detected the d6 landing at 2026-11-27T22:00:00Z (delivery reviewpush2-d6-merge.json, verdict=merged).", "--id", "landing-detected-reviewpush2-d6-merge", "--timestamp", "2026-11-27T22:00:00.000Z", "--metadata-json", "{\"runId\":\"reviewpush2-d6-merge\",\"mergeId\":\"REVIEWPUSH2-D6-MERGE\"}", "--queue-dir", qD6]);
+      check(n6.rc === 0 && n6.summary !== null && n6.summary.sent === true && n6.summary.id === "landing-detected-reviewpush2-d6-merge", `D6 OK: the self-poll notify sends from the shell (got ${JSON.stringify(n6.summary)})`);
+      check(deliveryStatus(qD6, "landing-detected-reviewpush2-d6-merge") === "inbox", `D6 OK: the notify sits in Implementation's inbox`);
+      const r6p = driveRun("message-check-d6", {
+        project: { linearProject: "P-BRA-2", repo: COPY_ROOT, stateDir: STATE_DIR, roster: {} },
+        run: { recipient: "implementation", queueDir: qD6, runId: "message-check-d6" },
+        launchedBy: "test-director",
+        owner: OWNER,
+      });
+      if (r6p) {
+        check(r6p.receivedCount === 1 && r6p.received?.[0]?.id === "landing-detected-reviewpush2-d6-merge" && r6p.received?.[0]?.sender === "landing", `D6 OK: Implementation's poll picks the notify up (got ${JSON.stringify(r6p.received)})`);
+      }
+      // A re-invoked self-poll re-sending the same notify id is
+      // refused — the first send already landed.
+      const n6b = runSendScript(["--sender", "landing", "--recipient", "implementation", "--subject", "order d6 landed", "--body", "Landing detected the d6 landing at 2026-11-27T22:00:00Z (delivery reviewpush2-d6-merge.json, verdict=merged).", "--id", "landing-detected-reviewpush2-d6-merge", "--timestamp", "2026-11-27T22:00:01.000Z", "--metadata-json", "{\"runId\":\"reviewpush2-d6-merge\",\"mergeId\":\"REVIEWPUSH2-D6-MERGE\"}", "--queue-dir", qD6]);
+      check(n6b.rc === 2 && n6b.summary !== null && n6b.summary.error === "duplicate-id", `D6 OK: the re-invoked self-poll's re-send is refused with duplicate-id (got rc ${n6b.rc}: ${JSON.stringify(n6b.summary)})`);
+      const r6b = driveRun("message-check-d6b", {
+        project: { linearProject: "P-BRA-2", repo: COPY_ROOT, stateDir: STATE_DIR, roster: {} },
+        run: { recipient: "implementation", queueDir: qD6, runId: "message-check-d6b" },
+        launchedBy: "test-director",
+        owner: OWNER,
+      });
+      if (r6b) {
+        check(r6b.receivedCount === 0, `D6 OK: the second poll receives nothing — the notify was delivered exactly once (got ${r6b.receivedCount})`);
+      }
     }
   } finally {
     await stopServer();
@@ -658,7 +920,7 @@ async function main(): Promise<number> {
     for (const f of FAILURES) console.log(`  - ${f}`);
     return 1;
   }
-  console.log("PASS message-queue file-based message queue suite (format, send, poll, workflow, configs, dispatch, drill, down-lead hold, loop run, fallback trigger)");
+  console.log("PASS message-queue file-based message queue suite (format, send, poll, workflow, configs, dispatch, drill, down-lead hold, loop run, fallback trigger, send workflow, self-poll notify)");
   return 0;
 }
 

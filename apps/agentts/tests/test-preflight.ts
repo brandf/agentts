@@ -8,8 +8,10 @@
  *      in it; bra176 reads suite-inventory.json (the transitive
  *      case — via a spawned `scripts/suite-inventory.ts check` —
  *      which a literal grep misses, and which is what makes the
- *      defect-28 proof case work); the unresolved bucket holds only
- *      the documented residual gaps.
+ *      defect-28 proof case work); the reader counts derive from
+ *      the fresh re-scan, not from fixed literals, so a section
+ *      addition that regenerates the map needs no test update; the
+ *      unresolved bucket holds only the documented residual gaps.
  *   B. Overlap selection on a loops-batch-shaped input: the files
  *      modified by 2+ items are the overlap set; the readers of
  *      suite-inventory.json include bra176; a file modified by one
@@ -27,6 +29,21 @@
  *      a conflicting later report, wrong driver arithmetic, and an
  *      unparseable note all refuse with the item, slug, driver
  *      value, and report value named.
+ *   F. Verdict attribution for a crashed section (log, no journal
+ *      row, no .done marker): the verdict still names the section,
+ *      the overlap files it reads, and the overlapping items.
+ *   G. The `check` subcommand: a current map passes; an inventory
+ *      section with no reads entry is named and refused; stale
+ *      reads are named and refused.
+ *   H. [R-run-end-row-names-cause] run.sh run-end rows name their
+ *      cause (section-chunk-complete / failure / interrupted);
+ *      pre-cause rows still parse.
+ *   I. [R-failed-section-row] failed/killed sections write their
+ *      own section row (rc, ok-so-far, cause); defect-18 grep
+ *      requires rc 0.
+ *   J. Section-level rc137 retry (BACKLOG heading 12521): the leaf
+ *      retries a SIGKILLed section exactly once after a bounded
+ *      memory-headroom wait; real failures and TERM never retry.
  *
  * Hermetic: everything runs in PREFLIGHT_WORKDIR (or a mkdtemp);
  * no run.sh tier-1 is invoked (the only `run` call has an empty
@@ -125,19 +142,31 @@ async function main(): Promise<number> {
     invReaders.includes("bra159"),
     `A MAP OK: bra159 reads suite-inventory.json (the merge section runs the inventory check)`,
   );
-  // The counts include the message-queue and two-phase sections
-  // (each reads the inventory and spawns run.sh) — 28 and 32,
-  // not 27/31.
+  // The reader counts derive from the fresh re-scan, not from fixed
+  // literals: when a section that reads the inventory (or run.sh)
+  // is added and the map is regenerated, the counts move with it
+  // and this check still passes — no test update is owed. A stale
+  // map fails the byte-match above; a map whose counts disagree
+  // with the tree fails here, naming both counts.
+  const fresh = JSON.parse(fs.readFileSync(rescanned, "utf8")) as {
+    sections: Record<string, string[]>;
+  };
+  const freshInvReaders = Object.entries(fresh.sections)
+    .filter(([, reads]) => reads.includes("apps/agentts/suite-inventory.json"))
+    .map(([slug]) => slug);
+  const freshRunShReaders = Object.entries(fresh.sections)
+    .filter(([, reads]) => reads.includes("apps/agentts/run.sh"))
+    .map(([slug]) => slug);
   check(
-    invReaders.length === 28,
-    `A MAP OK: exactly 28 sections read suite-inventory.json (got ${invReaders.length})`,
+    invReaders.length === freshInvReaders.length,
+    `A MAP OK: the checked-in map's suite-inventory.json reader count matches the fresh re-scan (${invReaders.length} vs ${freshInvReaders.length})`,
   );
   const runShReaders = Object.entries(map.sections)
     .filter(([, reads]) => reads.includes("apps/agentts/run.sh"))
     .map(([slug]) => slug);
   check(
-    runShReaders.length === 32,
-    `A MAP OK: exactly 32 sections read run.sh (got ${runShReaders.length})`,
+    runShReaders.length === freshRunShReaders.length,
+    `A MAP OK: the checked-in map's run.sh reader count matches the fresh re-scan (${runShReaders.length} vs ${freshRunShReaders.length})`,
   );
   const dispatchReaders = Object.entries(map.sections)
     .filter(([, reads]) => reads.includes("apps/agentts/workflows/library/dispatch.ts"))
@@ -194,8 +223,8 @@ async function main(): Promise<number> {
       `B OVERLAP OK: bra176 is selected as a tier-1 reader of the overlap (tier-1 readers: ${ovJson.tier1Readers.join(", ")})`,
     );
     check(
-      ovJson.readersByFile["apps/agentts/suite-inventory.json"]?.length === 28,
-      `B OVERLAP OK: all 28 readers of suite-inventory.json are selected (got ${ovJson.readersByFile["apps/agentts/suite-inventory.json"]?.length})`,
+      ovJson.readersByFile["apps/agentts/suite-inventory.json"]?.length === invReaders.length,
+      `B OVERLAP OK: all ${invReaders.length} readers of suite-inventory.json are selected (got ${ovJson.readersByFile["apps/agentts/suite-inventory.json"]?.length})`,
     );
     check(
       JSON.stringify(ovJson.readersByFile["apps/agentts/tests/test-bra176.ts"]) === JSON.stringify(["bra176"]),
@@ -518,13 +547,557 @@ async function main(): Promise<number> {
     `F VERDICT OK: a run with no journal and no logs keeps the before-first-section fallback (got ${JSON.stringify(fv4.failing)})`,
   );
 
+  // ------------------------------------------------------------ §G check
+  // The `check` subcommand on synthetic mini trees: a current map
+  // passes; an inventory section with no reads entry is named and
+  // refused; stale reads (the test file gains a resolving read
+  // after the map was recorded) are named and refused.
+  console.log("\n=== G. reads-map check subcommand ===");
+  const gRoot = path.join(WORKDIR, "check-tree");
+  const gApps = path.join(gRoot, "apps", "agentts");
+  const gInv = { sections: [{ slug: "alpha", file: "tests/test-alpha.ts", tier: 1 }] };
+  write(path.join(gApps, "suite-inventory.json"), JSON.stringify(gInv, null, 2) + "\n");
+  write(
+    path.join(gApps, "tests", "test-alpha.ts"),
+    `import * as fs from "node:fs";\nconst inv = fs.readFileSync("suite-inventory.json", "utf8");\nconsole.log(inv.length);\n`,
+  );
+  write(path.join(gApps, "run.sh"), "#!/bin/sh\n# minimal run.sh for the scanner (no section calls)\n");
+  const gScan = preflight(["scan-reads", "--tree", gRoot, "--out", path.join(gApps, "section-reads.json")]);
+  check(
+    gScan.rc === 0,
+    `G CHECK OK: scan-reads builds the mini-tree map (got rc ${gScan.rc}: ${(gScan.out + gScan.err).slice(0, 200)})`,
+  );
+  const gCheck = (): { rc: number; out: string; err: string } => preflight(["check", "--tree", gRoot]);
+  const g1 = gCheck();
+  check(
+    g1.rc === 0 && g1.out.includes("passed"),
+    `G CHECK OK: a current map passes (got rc ${g1.rc}: ${JSON.stringify(g1.out.slice(0, 200))})`,
+  );
+  // A section with no reads entry: add beta to the inventory
+  // without regenerating the map.
+  const gInv2 = {
+    sections: [...gInv.sections, { slug: "beta", file: "tests/test-beta.ts", tier: 1 }],
+  };
+  write(path.join(gApps, "suite-inventory.json"), JSON.stringify(gInv2, null, 2) + "\n");
+  write(path.join(gApps, "tests", "test-beta.ts"), `console.log("beta");\n`);
+  const g2 = gCheck();
+  check(
+    g2.rc === 1 && g2.out.includes("beta") && g2.out.includes("no reads entry"),
+    `G CHECK OK: an inventory section with no reads entry is named and refused (got rc ${g2.rc}: ${JSON.stringify(g2.out.slice(0, 200))})`,
+  );
+  // Regenerate the map (beta now covered) and confirm it passes
+  // again — the regeneration path is the recovery from G2.
+  const gScan2 = preflight(["scan-reads", "--tree", gRoot, "--out", path.join(gApps, "section-reads.json")]);
+  check(
+    gScan2.rc === 0,
+    `G CHECK OK: re-scan after adding beta succeeds (got rc ${gScan2.rc})`,
+  );
+  const g2b = gCheck();
+  check(
+    g2b.rc === 0 && g2b.out.includes("passed"),
+    `G CHECK OK: the regenerated map passes again (got rc ${g2b.rc})`,
+  );
+  // Stale reads: alpha's test gains a resolving read of run.sh
+  // after the map was recorded, so the map no longer matches the
+  // tree. (run.sh exists in the mini tree and is on the scanner's
+  // well-known-name list, so the new read resolves.)
+  write(
+    path.join(gApps, "tests", "test-alpha.ts"),
+    `import * as fs from "node:fs";\nconst inv = fs.readFileSync("suite-inventory.json", "utf8");\nconst sh = fs.readFileSync("run.sh", "utf8");\nconsole.log(inv.length + sh.length);\n`,
+  );
+  const g3 = gCheck();
+  check(
+    g3.rc === 1 && g3.out.includes("alpha") && g3.out.includes("stale"),
+    `G CHECK OK: stale reads are named and refused (got rc ${g3.rc}: ${JSON.stringify(g3.out.slice(0, 200))})`,
+  );
+
+  // ------------------------------------------------- §H run-end cause
+  // [R-run-end-row-names-cause] progress.jsonl run-end rows name
+  // their cause at write time (section-chunk-complete / failure /
+  // interrupted), not just rc, so rc counters read directly instead
+  // of mixing chunk completions with kills. Simulated by extracting
+  // run.sh's record_attempt/cleanup/on_kill block verbatim and
+  // driving each exit path in sh with stubbed jsonl/clock/boot.
+  console.log("\n=== H. run-end rows name their cause ===");
+  const runSh = fs.readFileSync(path.join(ROOT, "run.sh"), "utf8");
+  const blockStart = runSh.indexOf("RECORDED=0");
+  const blockEndMarker = "trap 'on_kill 130' INT";
+  const blockEnd = runSh.indexOf(blockEndMarker);
+  check(
+    blockStart >= 0 && blockEnd > blockStart,
+    `H CAUSE OK: run.sh carries the record_attempt trap block (start ${blockStart}, end ${blockEnd})`,
+  );
+  const block = runSh.slice(blockStart, blockEnd + blockEndMarker.length);
+  const hDir = path.join(WORKDIR, "run-end-cause");
+  fs.mkdirSync(hDir, { recursive: true });
+  const causeRun = (name: string, body: string): Record<string, unknown>[] => {
+    const journal = path.join(hDir, `${name}.jsonl`);
+    const script = [
+      `BOOT_ID=test-boot`,
+      `PROC1_START=1`,
+      `TIER=1`,
+      `RESUME_DIR=${hDir}`,
+      `SCRATCH=`,
+      `TS_NOW() { echo 2026-12-09T00:00:00Z; }`,
+      `jsonl() { echo "$1" >> ${journal}; }`,
+      block,
+      body,
+    ].join("\n");
+    const scriptPath = path.join(hDir, `${name}.sh`);
+    fs.writeFileSync(scriptPath, script + "\n");
+    spawnSync("sh", [scriptPath], { encoding: "utf8", env: { ...process.env } });
+    if (!fs.existsSync(journal)) return [];
+    return fs
+      .readFileSync(journal, "utf8")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+  };
+  const complete = causeRun("complete", "exit 0");
+  check(
+    complete.length === 1 && complete[0].event === "run-end" && complete[0].rc === 0 &&
+      complete[0].cause === "section-chunk-complete",
+    `H CAUSE OK: clean exit writes one run-end row, cause section-chunk-complete (got ${JSON.stringify(complete)})`,
+  );
+  const failure = causeRun("failure", "exit 1");
+  check(
+    failure.length === 1 && failure[0].rc === 1 && failure[0].cause === "failure",
+    `H CAUSE OK: nonzero exit writes cause failure, distinct from a kill (got ${JSON.stringify(failure)})`,
+  );
+  // Hostile: a killed run must name interrupted, never failure, and
+  // the TERM handler exiting through the EXIT trap must not double
+  // the row.
+  const killed = causeRun("killed", "kill -TERM $$");
+  check(
+    killed.length === 1 && killed[0].rc === 143 && killed[0].cause === "interrupted",
+    `H CAUSE OK: TERM-killed run writes exactly one run-end row, cause interrupted (got ${JSON.stringify(killed)})`,
+  );
+  const interrupted = causeRun("int", "kill -INT $$");
+  check(
+    interrupted.length === 1 && interrupted[0].rc === 130 && interrupted[0].cause === "interrupted",
+    `H CAUSE OK: INT-interrupted run writes cause interrupted (got ${JSON.stringify(interrupted)})`,
+  );
+  // Cross-shift: rows written before the cause field existed still
+  // parse, and a cause counter over a mixed journal reads directly.
+  const mixed = [
+    `{"event":"run-end","rc":0,"boot":"b","proc1":1,"tier":1,"ts":"2026-12-08T00:00:00Z"}`,
+    `{"event":"run-end","rc":143,"boot":"b","proc1":1,"tier":1,"ts":"2026-12-08T01:00:00Z"}`,
+    ...complete.map((r) => JSON.stringify(r)),
+    ...killed.map((r) => JSON.stringify(r)),
+  ].map((l) => JSON.parse(l) as Record<string, unknown>);
+  const byCause = (c: string) => mixed.filter((r) => r.cause === c).length;
+  check(
+    mixed.length === 4 && mixed[0].cause === undefined &&
+      byCause("section-chunk-complete") === 1 && byCause("interrupted") === 1,
+    `H CAUSE OK: pre-cause rows still parse; mixed journal counters read by cause (complete ${byCause("section-chunk-complete")}, interrupted ${byCause("interrupted")})`,
+  );
+
+  // ------------------------------------------------- §I failed rows
+  // [R-failed-section-row] A failed section writes its own section
+  // row (rc≠0, ok-so-far, cause failure); a section killed
+  // mid-flight writes cause interrupted, distinct from failure,
+  // before the run-end row; no section in flight writes none.
+  // Simulated like §H: extract record_section_row + the trap
+  // block verbatim, stub jsonl/clock.
+  console.log("\n=== I. failed sections write their own row ===");
+  const recStart = runSh.indexOf("record_section_row() {");
+  const recEnd = runSh.indexOf("\n}", recStart);
+  check(
+    recStart >= 0 && recEnd > recStart,
+    `I ROW OK: run.sh carries record_section_row (start ${recStart}, end ${recEnd})`,
+  );
+  const recBlock = runSh.slice(recStart, recEnd + 2);
+  const iDir = path.join(WORKDIR, "failed-section-row");
+  fs.mkdirSync(iDir, { recursive: true });
+  const iLog = path.join(iDir, "alpha.log");
+  fs.writeFileSync(iLog, "one OK: a\ntwo OK: b\nFAIL: c\n");
+  const rowRun = (name: string, body: string): Record<string, unknown>[] => {
+    const journal = path.join(iDir, `${name}.jsonl`);
+    const script = [
+      `BOOT_ID=test-boot`,
+      `PROC1_START=1`,
+      `TIER=1`,
+      `RESUME_DIR=${iDir}`,
+      `SCRATCH=`,
+      `CURRENT_SLUG=""`,
+      `CURRENT_LOG=""`,
+      `CURRENT_START=0`,
+      `TS_NOW() { echo 2026-12-09T00:00:00Z; }`,
+      `jsonl() { echo "$1" >> ${journal}; }`,
+      recBlock,
+      block,
+      body,
+    ].join("\n");
+    const scriptPath = path.join(iDir, `${name}.sh`);
+    fs.writeFileSync(scriptPath, script + "\n");
+    spawnSync("sh", [scriptPath], { encoding: "utf8", env: { ...process.env } });
+    if (!fs.existsSync(journal)) return [];
+    return fs
+      .readFileSync(journal, "utf8")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+  };
+  const failed = rowRun("failed", `record_section_row alpha 2 7 1 failure; exit 1`);
+  check(
+    failed.length === 2 && failed[0].event === "section" && failed[0].section === "alpha" &&
+      failed[0].ok === 2 && failed[0].rc === 1 && failed[0].cause === "failure" &&
+      failed[1].event === "run-end" && failed[1].cause === "failure",
+    `I ROW OK: failed section writes its own row (rc 1, ok-so-far 2) before run-end (got ${JSON.stringify(failed)})`,
+  );
+  const success = rowRun("success", `record_section_row alpha 9 3 0 section-complete; exit 0`);
+  check(
+    success.length === 2 && success[0].rc === 0 && success[0].cause === "section-complete",
+    `I ROW OK: success row carries cause section-complete (got ${JSON.stringify(success)})`,
+  );
+  // Hostile: killed mid-section is interrupted, never failure, and
+  // its section row precedes the run-end row with ok-so-far counted
+  // from the section log.
+  const killedMid = rowRun(
+    "killed-mid",
+    `CURRENT_SLUG=alpha; CURRENT_LOG=${iLog}; CURRENT_START=$(( $(date +%s) - 5 )); kill -TERM $$`,
+  );
+  check(
+    killedMid.length === 2 && killedMid[0].event === "section" && killedMid[0].rc === 143 &&
+      killedMid[0].cause === "interrupted" && killedMid[0].ok === 2 &&
+      killedMid[1].event === "run-end" && killedMid[1].cause === "interrupted",
+    `I ROW OK: killed section writes interrupted row (ok-so-far 2) before run-end, distinct from failure (got ${JSON.stringify(killedMid)})`,
+  );
+  const killedIdle = rowRun("killed-idle", `kill -TERM $$`);
+  check(
+    killedIdle.length === 1 && killedIdle[0].event === "run-end",
+    `I ROW OK: kill with no section in flight writes no section row (got ${JSON.stringify(killedIdle)})`,
+  );
+  // Cross-shift: pre-rule journals (success rows only, no cause)
+  // parse; a failed counter over a mixed journal reads directly.
+  const mixedRows = [
+    `{"event":"section","section":"alpha","ok":9,"elapsed_s":3,"rc":0,"ts":"2026-12-08T00:00:00Z"}`,
+    ...failed.map((r) => JSON.stringify(r)),
+    ...killedMid.map((r) => JSON.stringify(r)),
+  ].map((l) => JSON.parse(l) as Record<string, unknown>);
+  const sectionRows = mixedRows.filter((r) => r.event === "section");
+  check(
+    sectionRows.length === 3 && sectionRows[0].cause === undefined &&
+      sectionRows.filter((r) => r.rc !== 0).length === 2,
+    `I ROW OK: pre-rule rows parse; mixed journal failed counter reads 2 of 3 section rows`,
+  );
+  // The defect-18 completion grep must require rc 0: a journal
+  // holding only a failed row never satisfies it.
+  const grepLine = runSh.split("\n").find((l) => l.includes("grep -q -E")) ?? "";
+  const patStart = grepLine.indexOf('grep -q -E "') + 'grep -q -E "'.length;
+  const patEnd = grepLine.indexOf('" "$RESUME_DIR/progress.jsonl"');
+  const pattern = grepLine.slice(patStart, patEnd).replaceAll('\\"', '"').replaceAll("$slug", "alpha");
+  const failedJournal = path.join(iDir, "failed.jsonl");
+  const grepFailed = spawnSync("grep", ["-q", "-E", pattern, failedJournal], { encoding: "utf8" });
+  const successJournal = path.join(iDir, "success.jsonl");
+  const grepSuccess = spawnSync("grep", ["-q", "-E", pattern, successJournal], { encoding: "utf8" });
+  check(
+    pattern.includes('"rc":0,') && grepFailed.status === 1 && grepSuccess.status === 0,
+    `I ROW OK: defect-18 grep requires rc 0 — failed-only journal refused, success journal accepted (pattern ${JSON.stringify(pattern)})`,
+  );
+
+  // ------------------------------------------------- §J rc137 retry
+  // Section-level bounded rc137 retry (BACKLOG heading 12521,
+  // widened Dec 11): the section process itself SIGKILLed
+  // mid-section (bare `Killed` after passing checks) never runs
+  // test-internal retry code, and the workflow driver never
+  // retries a section that produced a verdict — so the leaf
+  // (run.sh section(), shared by both drivers) retries exactly
+  // once, only on rc 137, after a bounded memory-headroom wait.
+  // Simulated like §H/§I: extract the wait + section() verbatim,
+  // stub globals, drive stub section commands that really kill
+  // themselves (forced regime, not a classifier pin).
+  console.log("\n=== J. section-level rc137 retry ===");
+  const waitStart = runSh.indexOf("SECTION_RC137_WAIT_BUDGET_S=");
+  const secStart = runSh.indexOf("\nsection() {");
+  const secEndMarker = "\n}\n\n# --- per-attempt record";
+  const secEnd = runSh.indexOf(secEndMarker);
+  const waitBlock = runSh.slice(waitStart, secStart);
+  const sectionBlock = runSh.slice(secStart + 1, secEnd + 2);
+  const jDir = path.join(WORKDIR, "section-rc137-retry");
+  fs.mkdirSync(jDir, { recursive: true });
+  const stubCmd = (name: string, body: string): string => {
+    const cmdPath = path.join(jDir, `${name}.sh`);
+    fs.writeFileSync(cmdPath, body + "\n");
+    return cmdPath;
+  };
+  const countOf = (name: string): number => {
+    const f = path.join(jDir, `${name}.count`);
+    return fs.existsSync(f) ? fs.readFileSync(f, "utf8").trim().split("\n").filter(Boolean).length : 0;
+  };
+  const sectionRun = (name: string, cmdPath: string, mode: "reachable" | "unreachable" | "descend" | "sustain-refuse" | "sustain-pass" = "reachable"): { rc: number; out: string; rows: Record<string, unknown>[]; resume: string } => {
+    const resume = path.join(jDir, name);
+    fs.mkdirSync(path.join(resume, "logs"), { recursive: true });
+    fs.mkdirSync(path.join(resume, ".done"), { recursive: true });
+    const scratch = path.join(jDir, `${name}-scratch`);
+    fs.mkdirSync(scratch, { recursive: true });
+    const script = [
+      `ONLY=""`,
+      `TIER=1`,
+      `RESUME_DIR=${resume}`,
+      `SCRATCH=${scratch}`,
+      `REFDIR=${resume}/work/ref`,
+      `MOCKDIR=${resume}/work/mock`,
+      `HOSTDIR=${resume}/work/host`,
+      `RAN=0`,
+      `SKIPPED_RESUME=0`,
+      `SKIPPED_TIER=0`,
+      `TOTAL_OK=0`,
+      `RAN_SLUGS=""`,
+      `CURRENT_SLUG=""`,
+      `CURRENT_LOG=""`,
+      `CURRENT_START=0`,
+      `TS_NOW() { echo 2026-12-11T00:00:00Z; }`,
+      `jsonl() { echo "$1" >> "$RESUME_DIR/progress.jsonl"; }`,
+      recBlock,
+      waitBlock,
+      sectionBlock,
+      // Injection flip (staged headroom): retry-allowed cases use
+      // reachable floors (0) at every stage; "unreachable" forces
+      // below-final-floor expiry (refusal); "descend" expires the
+      // first stage of each retry then meets the floor later.
+      `SECTION_RC137_RETRY_POLL_S=1`,
+      `SECTION_RC137_WAIT_BUDGET_S=3600`,
+      // Injection flip (recurrence-raised sustain): existing cases
+      // inject sustain=0 (named); sustain modes inject real windows.
+      ...(mode === "sustain-refuse"
+        ? [`SECTION_RC137_RETRY1_SUSTAIN_S=10`, `SECTION_RC137_RETRY2_SUSTAIN_S=10`]
+        : mode === "sustain-pass"
+          ? [`SECTION_RC137_RETRY1_SUSTAIN_S=2`, `SECTION_RC137_RETRY2_SUSTAIN_S=3`]
+          : [`SECTION_RC137_RETRY1_SUSTAIN_S=0`, `SECTION_RC137_RETRY2_SUSTAIN_S=0`]),
+      `SECTION_RC137_RETRY1_STAGE1_DEADLINE_S=${mode === "sustain-pass" ? 15 : 1}`,
+      `SECTION_RC137_RETRY1_STAGE2_DEADLINE_S=${mode === "sustain-pass" ? 15 : 1}`,
+      `SECTION_RC137_RETRY2_STAGE1_DEADLINE_S=${mode === "sustain-pass" ? 15 : 1}`,
+      `SECTION_RC137_RETRY2_STAGE2_DEADLINE_S=${mode === "sustain-pass" ? 15 : 1}`,
+      `SECTION_RC137_RETRY2_STAGE3_DEADLINE_S=${mode === "sustain-pass" ? 15 : 1}`,
+      ...(mode === "unreachable"
+        ? [
+            `SECTION_RC137_RETRY1_STAGE1_FLOOR_KB=999999999`,
+            `SECTION_RC137_RETRY1_STAGE2_FLOOR_KB=999999999`,
+            `SECTION_RC137_RETRY2_STAGE1_FLOOR_KB=999999999`,
+            `SECTION_RC137_RETRY2_STAGE2_FLOOR_KB=999999999`,
+            `SECTION_RC137_RETRY2_STAGE3_FLOOR_KB=999999999`,
+          ]
+        : mode === "descend"
+          ? [
+              `SECTION_RC137_RETRY1_STAGE1_FLOOR_KB=999999999`,
+              `SECTION_RC137_RETRY1_STAGE2_FLOOR_KB=0`,
+              `SECTION_RC137_RETRY2_STAGE1_FLOOR_KB=999999999`,
+              `SECTION_RC137_RETRY2_STAGE2_FLOOR_KB=0`,
+              `SECTION_RC137_RETRY2_STAGE3_FLOOR_KB=0`,
+            ]
+          : [
+              `SECTION_RC137_RETRY1_STAGE1_FLOOR_KB=0`,
+              `SECTION_RC137_RETRY1_STAGE2_FLOOR_KB=0`,
+              `SECTION_RC137_RETRY2_STAGE1_FLOOR_KB=0`,
+              `SECTION_RC137_RETRY2_STAGE2_FLOOR_KB=0`,
+              `SECTION_RC137_RETRY2_STAGE3_FLOOR_KB=0`,
+            ]),
+      `section alpha 1 "alpha label" sh ${cmdPath}`,
+    ].join("\n");
+    const scriptPath = path.join(jDir, `${name}-run.sh`);
+    fs.writeFileSync(scriptPath, script + "\n");
+    const r = spawnSync("sh", [scriptPath], { encoding: "utf8", env: { ...process.env } });
+    const journal = path.join(resume, "progress.jsonl");
+    const rows = fs.existsSync(journal)
+      ? fs.readFileSync(journal, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>)
+      : [];
+    return { rc: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? ""), rows, resume };
+  };
+  // Hostile: a real failure (rc 1 + FAIL line) and a TERM death
+  // (rc 143) never retry; a section SIGKILLed twice retries
+  // exactly once and then fails with both kills named as rows.
+  const failCmd = stubCmd("fail", `echo x >> ${jDir}/fail.count\necho "one OK: a"\necho "FAIL: b"\nexit 1`);
+  const termCmd = stubCmd("term", `echo x >> ${jDir}/term.count\necho "one OK: a"\nkill -TERM $$`);
+  const killCmd = stubCmd("kill9", `echo x >> ${jDir}/kill9.count\necho "one OK: a"\nkill -9 $$`);
+  const failRun = sectionRun("fail", failCmd);
+  const termRun = sectionRun("term", termCmd);
+  const killRun = sectionRun("kill9", killCmd);
+  check(
+    waitStart >= 0 && secStart > waitStart && secEnd > secStart &&
+      failRun.rc === 1 && countOf("fail") === 1 && failRun.rows.length === 1 && failRun.rows[0].rc === 1 &&
+      termRun.rc === 1 && countOf("term") === 1 && termRun.rows.length === 1 && termRun.rows[0].rc === 143 &&
+      killRun.rc === 1 && countOf("kill9") === 3 && killRun.rows.length === 3 &&
+      killRun.rows[0].rc === 137 && killRun.rows[0].cause === "failure" &&
+      killRun.rows[1].rc === 137 && killRun.rows[1].cause === "failure" &&
+      killRun.rows[2].rc === 137 && killRun.rows[2].cause === "failure",
+    `J RETRY OK: hostile — rc1/FAIL and rc143 never retry (1 attempt each), triple SIGKILL exhausts at exactly 3 attempts (rows ${JSON.stringify(killRun.rows)})`,
+  );
+  // Cross-shift: SIGKILLed first attempt, passing retry — the kill
+  // is named in progress (rc 137 failure row, ok-so-far, attempt-1
+  // log preserved), the retry's marker + rc 0 row are the latest
+  // record a fresh reader (resume-green / merge) sees, and the ok
+  // count is the retry's alone, never summed across attempts.
+  const flakyCmd = stubCmd(
+    "flaky",
+    `echo x >> ${jDir}/flaky.count\nn=$(wc -l < ${jDir}/flaky.count)\necho "one OK: a"\nif [ "$n" -eq 1 ]; then kill -9 $$; fi\necho "two OK: b"\nexit 0`,
+  );
+  const flakyRun = sectionRun("flaky", flakyCmd);
+  const marker = fs.existsSync(path.join(flakyRun.resume, ".done", "alpha"))
+    ? fs.readFileSync(path.join(flakyRun.resume, ".done", "alpha"), "utf8")
+    : "";
+  const attempt1Log = path.join(flakyRun.resume, "logs", "alpha.rc137-attempt1.log");
+  const latest = flakyRun.rows[flakyRun.rows.length - 1];
+  check(
+    flakyRun.rc === 0 && countOf("flaky") === 2 && flakyRun.rows.length === 2 &&
+      flakyRun.rows[0].rc === 137 && flakyRun.rows[0].cause === "failure" && flakyRun.rows[0].ok === 1 &&
+      latest !== undefined && latest.rc === 0 && latest.cause === "section-complete" && latest.ok === 2 &&
+      marker.includes("ok=2") &&
+      fs.existsSync(attempt1Log) && fs.readFileSync(attempt1Log, "utf8").includes("one OK: a") &&
+      flakyRun.out.includes("SIGKILLed (rc=137"),
+    `J RETRY OK: cross-shift — killed attempt named in progress, passing retry is the latest record (rows ${JSON.stringify(flakyRun.rows)}, marker ${JSON.stringify(marker)})`,
+  );
+  // Hostile +2: budget named 3, second-retry escalation named.
+  check(
+    runSh.includes("SECTION_RC137_MAX_ATTEMPTS=3") &&
+      runSh.includes("SECTION_RC137_WAIT_BUDGET_S=3600") &&
+      runSh.includes("SECTION_RC137_RETRY2_STAGE1_DEADLINE_S=600") &&
+      runSh.includes("SECTION_RC137_RETRY1_STAGE1_FLOOR_KB=2097152") &&
+      runSh.includes("SECTION_RC137_RETRY2_STAGE1_FLOOR_KB=3145728") &&
+      runSh.includes("SECTION_RC137_RETRY2_STAGE2_FLOOR_KB=2097152") &&
+      runSh.includes("SECTION_RC137_RETRY1_SUSTAIN_S=60") &&
+      runSh.includes("SECTION_RC137_RETRY2_SUSTAIN_S=120") &&
+      runSh.includes("SECTION_RC137_RETRY2_STAGE3_FLOOR_KB=1048576") &&
+      !runSh.includes("retrying anyway") &&
+      !runSh.includes("rc137-attempt2.log"),
+    `J RETRY OK: hostile — budget 3 + second-retry escalation named, no attempt2 log namespace`,
+  );
+  // Cross-shift +2: kill, kill, pass.
+  const flaky2Cmd = stubCmd(
+    "flaky2",
+    `echo x >> ${jDir}/flaky2.count\nn=$(wc -l < ${jDir}/flaky2.count)\necho "one OK: a"\nif [ "$n" -le 2 ]; then kill -9 $$; fi\necho "two OK: b"\nexit 0`,
+  );
+  const flaky2Run = sectionRun("flaky2", flaky2Cmd);
+  const marker2 = fs.existsSync(path.join(flaky2Run.resume, ".done", "alpha"))
+    ? fs.readFileSync(path.join(flaky2Run.resume, ".done", "alpha"), "utf8") : "";
+  const attempt1Log2 = path.join(flaky2Run.resume, "logs", "alpha.rc137-attempt1.log");
+  const latest2 = flaky2Run.rows[flaky2Run.rows.length - 1];
+  check(
+    flaky2Run.rc === 0 && countOf("flaky2") === 3 && flaky2Run.rows.length === 3 &&
+      latest2 !== undefined && latest2.rc === 0 && latest2.ok === 2 && marker2.includes("ok=2") &&
+      fs.existsSync(attempt1Log2) && fs.readFileSync(attempt1Log2, "utf8").includes("rc137 attempt 2 log"),
+    `J RETRY OK: cross-shift — kill,kill,pass latest rc0 ok alone, preserved log has both kills (rows ${JSON.stringify(flaky2Run.rows)})`,
+  );
+
+  // Hostile +2 (staged headroom): below-final-floor expiry at
+  // every stage refuses — no re-run, named refusal, exit rc137,
+  // telemetry in the preserved log asserted from file.
+  const refuseCmd = stubCmd("killrefuse", `echo x >> ${jDir}/killrefuse.count\necho "one OK: a"\nkill -9 $$`);
+  const refuseRun = sectionRun("killrefuse", refuseCmd, "unreachable");
+  const refuseLogPath = path.join(refuseRun.resume, "logs", "alpha.rc137-attempt1.log");
+  const refuseLog = fs.existsSync(refuseLogPath) ? fs.readFileSync(refuseLogPath, "utf8") : "";
+  const refuseTelemetry = refuseLog.split("\n").filter((l) => l.includes("rc137 wait telemetry:"));
+  fs.rmSync(path.join(jDir, "killrefuse-scratch"), { recursive: true, force: true });
+  const refuseLogAfterWipe = fs.existsSync(refuseLogPath) ? fs.readFileSync(refuseLogPath, "utf8") : "";
+  check(
+    refuseRun.rc === 137 && countOf("killrefuse") === 1 &&
+      refuseRun.rows.length === 1 && refuseRun.rows[0].rc === 137 && refuseRun.rows[0].cause === "failure" &&
+      refuseRun.out.includes("rc137 retry refused") && !refuseRun.out.includes("retrying anyway") &&
+      refuseTelemetry.length === 2 &&
+      refuseTelemetry[0].includes("attempt=1 retry=1 stage=1") && refuseTelemetry[0].includes("outcome=stage-expired-descend") &&
+      refuseTelemetry[1].includes("attempt=1 retry=1 stage=2") && refuseTelemetry[1].includes("outcome=final-expiry-refusal") &&
+      refuseTelemetry[1].includes("next_attempt=none") && refuseTelemetry[1].includes("floor_kb=999999999") &&
+      refuseTelemetry[1].includes("cumulative_wait_s=") && refuseTelemetry[1].includes("mem_available_start_kb=") &&
+      refuseLog.includes("rc137 retry refused") && refuseLogAfterWipe === refuseLog,
+    `J RETRY OK: hostile — below-final-floor expiry refuses, no re-run, rc137, telemetry in preserved log (telemetry ${JSON.stringify(refuseTelemetry)})`,
+  );
+  // Cross-shift +2 (staged headroom): kill,kill,pass with floor
+  // met on a later stage each retry; attempt env 1->2->3;
+  // telemetry survives chunk-state wipe + skip-as-done re-invoke
+  // byte-identical.
+  const flaky3Cmd = stubCmd(
+    "flaky3",
+    `echo "$AGENTTS_SECTION_ATTEMPT" >> ${jDir}/flaky3.count\nn=$(wc -l < ${jDir}/flaky3.count)\necho "one OK: a"\nif [ "$n" -le 2 ]; then kill -9 $$; fi\necho "two OK: b"\nexit 0`,
+  );
+  const flaky3Run = sectionRun("flaky3", flaky3Cmd, "descend");
+  const marker3 = fs.existsSync(path.join(flaky3Run.resume, ".done", "alpha"))
+    ? fs.readFileSync(path.join(flaky3Run.resume, ".done", "alpha"), "utf8") : "";
+  const attempt1Log3 = path.join(flaky3Run.resume, "logs", "alpha.rc137-attempt1.log");
+  const preserved3 = fs.existsSync(attempt1Log3) ? fs.readFileSync(attempt1Log3, "utf8") : "";
+  const telemetry3 = preserved3.split("\n").filter((l) => l.includes("rc137 wait telemetry:"));
+  const attemptsSeen = fs.existsSync(path.join(jDir, "flaky3.count"))
+    ? fs.readFileSync(path.join(jDir, "flaky3.count"), "utf8").trim().split("\n") : [];
+  const latest3 = flaky3Run.rows[flaky3Run.rows.length - 1];
+  fs.rmSync(path.join(jDir, "flaky3-scratch"), { recursive: true, force: true });
+  const flaky3Rerun = sectionRun("flaky3", flaky3Cmd, "descend");
+  const preserved3After = fs.existsSync(attempt1Log3) ? fs.readFileSync(attempt1Log3, "utf8") : "";
+  const telemetry3After = preserved3After.split("\n").filter((l) => l.includes("rc137 wait telemetry:"));
+  check(
+    flaky3Run.rc === 0 && attemptsSeen.join(",") === "1,2,3" &&
+      flaky3Run.rows.length === 3 && latest3 !== undefined && latest3.rc === 0 && latest3.ok === 2 &&
+      marker3.includes("ok=2") && preserved3.includes("rc137 attempt 2 log") &&
+      !fs.readdirSync(path.join(flaky3Run.resume, "logs")).some((f) => f.includes("rc137-attempt2")) &&
+      telemetry3.length === 4 &&
+      telemetry3[0].includes("outcome=stage-expired-descend") && telemetry3[1].includes("outcome=floor-met") &&
+      telemetry3[1].includes("stage=2") && telemetry3[2].includes("outcome=stage-expired-descend") &&
+      telemetry3[3].includes("outcome=floor-met") && telemetry3[3].includes("next_attempt=3") &&
+      flaky3Rerun.rc === 0 && flaky3Rerun.out.includes("SKIP alpha") &&
+      telemetry3After.length === telemetry3.length && preserved3After === preserved3,
+    `J RETRY OK: cross-shift — kill,kill,pass floor met later stage, attempt env 1->2->3, telemetry survives wipe+skip byte-identical (telemetry ${JSON.stringify(telemetry3)})`,
+  );
+
+  // Hostile +2 (recurrence-raised sustain): floor met from wait
+  // start but sustain window unelapsed at every stage deadline —
+  // descend then final refusal, no re-run, rc137, telemetry
+  // sustain_s below the required window in the preserved log.
+  const sustainRefuseCmd = stubCmd("killsustain", `echo x >> ${jDir}/killsustain.count\necho "one OK: a"\nkill -9 $$`);
+  const sustainRefuseRun = sectionRun("killsustain", sustainRefuseCmd, "sustain-refuse");
+  const sustainRefuseLogPath = path.join(sustainRefuseRun.resume, "logs", "alpha.rc137-attempt1.log");
+  const sustainRefuseLog = fs.existsSync(sustainRefuseLogPath) ? fs.readFileSync(sustainRefuseLogPath, "utf8") : "";
+  const sustainRefuseTelemetry = sustainRefuseLog.split("\n").filter((l) => l.includes("rc137 wait telemetry:"));
+  check(
+    sustainRefuseRun.rc === 137 && countOf("killsustain") === 1 &&
+      sustainRefuseRun.rows.length === 1 && sustainRefuseRun.rows[0].rc === 137 &&
+      sustainRefuseRun.out.includes("rc137 retry refused") &&
+      sustainRefuseTelemetry.length === 2 &&
+      sustainRefuseTelemetry[0].includes("outcome=stage-expired-descend") &&
+      sustainRefuseTelemetry[1].includes("outcome=final-expiry-refusal") &&
+      sustainRefuseTelemetry.every((l) => /sustain_s=\d+/.test(l) && Number(/sustain_s=(\d+)/.exec(l)?.[1]) < 10),
+    `J RETRY OK: hostile — floor met but sustain unelapsed refuses, no instant re-entry (telemetry ${JSON.stringify(sustainRefuseTelemetry)})`,
+  );
+  // Cross-shift +2 (recurrence-raised sustain): kill,kill,pass
+  // with sustain windows elapsed per retry; telemetry wait_s >=
+  // sustain per retry; attempt env 1->2->3; wipe + skip-as-done
+  // re-invoke byte-identical.
+  const flaky4Cmd = stubCmd(
+    "flaky4",
+    `echo "$AGENTTS_SECTION_ATTEMPT" >> ${jDir}/flaky4.count\nn=$(wc -l < ${jDir}/flaky4.count)\necho "one OK: a"\nif [ "$n" -le 2 ]; then kill -9 $$; fi\necho "two OK: b"\nexit 0`,
+  );
+  const flaky4Run = sectionRun("flaky4", flaky4Cmd, "sustain-pass");
+  const marker4 = fs.existsSync(path.join(flaky4Run.resume, ".done", "alpha"))
+    ? fs.readFileSync(path.join(flaky4Run.resume, ".done", "alpha"), "utf8") : "";
+  const attempt1Log4 = path.join(flaky4Run.resume, "logs", "alpha.rc137-attempt1.log");
+  const preserved4 = fs.existsSync(attempt1Log4) ? fs.readFileSync(attempt1Log4, "utf8") : "";
+  const telemetry4 = preserved4.split("\n").filter((l) => l.includes("rc137 wait telemetry:"));
+  const attemptsSeen4 = fs.existsSync(path.join(jDir, "flaky4.count"))
+    ? fs.readFileSync(path.join(jDir, "flaky4.count"), "utf8").trim().split("\n") : [];
+  const latest4 = flaky4Run.rows[flaky4Run.rows.length - 1];
+  fs.rmSync(path.join(jDir, "flaky4-scratch"), { recursive: true, force: true });
+  const flaky4Rerun = sectionRun("flaky4", flaky4Cmd, "sustain-pass");
+  const preserved4After = fs.existsSync(attempt1Log4) ? fs.readFileSync(attempt1Log4, "utf8") : "";
+  check(
+    flaky4Run.rc === 0 && attemptsSeen4.join(",") === "1,2,3" &&
+      flaky4Run.rows.length === 3 && latest4 !== undefined && latest4.rc === 0 && latest4.ok === 2 &&
+      marker4.includes("ok=2") && telemetry4.length === 2 &&
+      telemetry4.every((l) => l.includes("outcome=floor-met")) &&
+      Number(/sustain_s=(\d+)/.exec(telemetry4[0])?.[1]) >= 2 &&
+      Number(/sustain_s=(\d+)/.exec(telemetry4[1])?.[1]) >= 3 &&
+      Number(/wait_s=(\d+)/.exec(telemetry4[0])?.[1]) >= 2 &&
+      Number(/wait_s=(\d+)/.exec(telemetry4[1])?.[1]) >= 3 &&
+      flaky4Rerun.rc === 0 && flaky4Rerun.out.includes("SKIP alpha") &&
+      preserved4After === preserved4,
+    `J RETRY OK: cross-shift — kill,kill,pass sustain elapsed per retry, telemetry survives wipe+skip byte-identical (telemetry ${JSON.stringify(telemetry4)})`,
+  );
+
   console.log("");
   if (FAILURES.length) {
     console.log(`PREFLIGHT FAIL: ${FAILURES.length} check(s) failed`);
     for (const f of FAILURES) console.log(`  - ${f}`);
     return 1;
   }
-  console.log("PASS preflight batch pre-flight suite (reads map, overlap selection, empty set, drive-time diff, expected-additions check, verdict attribution)");
+  console.log("PASS preflight batch pre-flight suite (reads map, overlap selection, empty set, drive-time diff, expected-additions check, verdict attribution, reads-map check, run-end cause, failed-section row, section rc137 retry)");
   return 0;
 }
 

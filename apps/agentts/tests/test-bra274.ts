@@ -1300,6 +1300,9 @@ async function main(): Promise<number> {
       if (bOut) {
         check(bOut.verdict === "dry-run", `D7 OK: brief dry-run verdict (got ${bOut.verdict})`);
         check((bOut.notes as string[]).some((n) => n.includes("would write")), "D7 OK: brief dry-run lists the HTML it would write");
+        check(bOut.deliveryPayload === undefined, "D7 OK: brief dry-run carries no sendable payload");
+        check(bOut.plannedDelivery?.briefPath === c.briefPath, "D7 OK: brief dry-run plans the delivery (brief path)");
+        check(typeof bOut.plannedDelivery?.mustKnow === "string" && (bOut.plannedDelivery?.mustKnow?.length ?? 0) > 0, "D7 OK: brief dry-run plans the delivery (must-know line)");
       }
       check(!fs.existsSync(c.logPath) && !fs.existsSync(c.briefPath), "D7 OK: dry-run writes no log and no HTML across all three phases (the fixture aggregation is a test input, not a workflow output)");
     }

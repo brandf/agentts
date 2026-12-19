@@ -201,22 +201,42 @@ function track(runId: string): string[] {
   return [...submittedRunIds];
 }
 
+// Named generous finite bound (BACKLOG 12750): the fixed unnamed
+// 10s deadline expired under drive load (inner suite of bra263's
+// proof), and a child killed before answering /health was
+// indistinguishable from slow startup. Capture the child exit;
+// retry once on child death.
+const SERVER_UP_DEADLINE_MS = 300_000;
 let server: Subprocess | null = null;
-async function startServer(): Promise<void> {
-  server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
-    stdout: "ignore",
-    stderr: "ignore",
-    env: { ...process.env },
-  });
-  const deadline = Date.now() + 10_000;
-  for (;;) {
-    try {
-      const res = await fetch(`${SERVER_URL}/health`);
-      if (res.ok) return;
-    } catch { /* not up yet */ }
-    if (Date.now() > deadline) throw new Error("land-queue server did not come up");
-    await sleep(50);
+async function startServer(boundMs: number = SERVER_UP_DEADLINE_MS): Promise<void> {
+  let lastDetail = "";
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
+      stdout: "ignore",
+      stderr: "ignore",
+      env: { ...process.env },
+    });
+    const child = server;
+    const deadline = Date.now() + boundMs;
+    for (;;) {
+      try {
+        const res = await fetch(`${SERVER_URL}/health`);
+        if (res.ok) return;
+      } catch { /* not up yet */ }
+      if (child.exitCode !== null || child.signalCode !== null) {
+        lastDetail = `attempt ${attempt} child exited exitCode=${child.exitCode} signalCode=${child.signalCode}`;
+        break;
+      }
+      if (Date.now() > deadline) {
+        const detail = `attempt ${attempt} child exitCode=${child.exitCode} signalCode=${child.signalCode}`;
+        await stopServer();
+        throw new Error(`land-queue server did not come up within ${boundMs}ms (SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS}; ${detail})`);
+      }
+      await sleep(50);
+    }
+    await stopServer();
   }
+  throw new Error(`land-queue server did not come up within ${boundMs}ms (SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS}; ${lastDetail})`);
 }
 async function stopServer(): Promise<void> {
   if (!server) return;
@@ -513,7 +533,16 @@ function validInput(): LandQueueInput {
 }
 
 async function main(): Promise<number> {
+  // MARGIN hostile + cross-shift (BACKLOG 12750): forced 1ms
+  // bound expires naming the bound, child killed, no orphan; then
+  // the real start comes up clean through the same state dir.
+  {
+    let hostileErr = "";
+    try { await startServer(1); } catch (e) { hostileErr = e instanceof Error ? e.message : String(e); }
+    check(hostileErr.includes("within 1ms") && server === null, `MARGIN HOSTILE OK: forced 1ms server-up bound expires naming the bound, child killed, no orphan (err ${JSON.stringify(hostileErr)})`);
+  }
   await startServer();
+  check(Number.isFinite(SERVER_UP_DEADLINE_MS) && SERVER_UP_DEADLINE_MS >= 300_000 && server !== null, `MARGIN CROSS-SHIFT OK: shipped bound finite >=300s (${SERVER_UP_DEADLINE_MS}ms) and the server comes up clean after the killed hostile attempt`);
   try {
     // --------------------------------------------- §A inventory check
     console.log("\n=== §A inventory check ===");

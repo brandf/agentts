@@ -46,8 +46,10 @@
  *     (real-manifest size), flat 1,000,000 (hostile size, must pass);
  *     hostile stale-binary + manifest 64,111 (must fail LOUDLY with
  *     the mismatch, zero SyntaxError lines); cross-shift kill-and-
- *     resume on a sleep-5 exec (the run is stranded "running" after
- *     the kill and completes on the re-drive, the trap running twice).
+ *     resume on a sleep-20 exec (kill only after the journal's
+ *     trap-dispatch row establishes the premise, BACKLOG 12752; the
+ *     run is stranded "running" after the kill and completes on the
+ *     re-drive, the trap running twice).
  *
  * Run: DQUICKTS=$HOME/workspace/dquickts-build-minimal bun tests/test-bra214.ts
  * (under run.sh, DURABLETS_HOST + AGENTTS_DURABLETS_DIR are already
@@ -154,26 +156,128 @@ function cli(
   return { rc: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "" };
 }
 
+// Named generous finite bounds (BACKLOG 12724): fixed unnamed
+// 10s/15s deadlines around real spawns expire under drive load.
+const SERVER_UP_DEADLINE_MS = 300_000;
+const TRAP_WAIT_DEADLINE_MS = 120_000;
+// Dispatch premise (BACKLOG 12752): the trap journal row lands
+// ~80ms before the registry entry is saved and dispatch happens
+// on a later drive step, so trap-row + fixed sleep does not
+// establish "dispatched" — under closure73 load the kill landed
+// in the suspend window and repair took the never-dispatched
+// path. Wait for the trap-dispatch row itself; dispatch starts
+// the 20s exec sleep, which is the kill window.
+const DISPATCH_WAIT_DEADLINE_MS = 120_000;
+const KILL_EXIT_DEADLINE_MS = 60_000;
+
+// Child-exit capture (BACKLOG 12750): a child killed before
+// answering /health fails fast naming exitCode/signalCode so
+// startServer can retry once on child death; expiry returns
+// false with the child state in lastServerUpDetail.
+let lastServerUpDetail = "";
+async function waitForServer(url: string, boundMs: number, child?: Subprocess): Promise<boolean> {
+  const deadline = Date.now() + boundMs;
+  for (;;) {
+    try {
+      const res = await fetch(`${url}/health`);
+      if (res.ok) return true;
+    } catch {
+      /* not up yet */
+    }
+    if (child && (child.exitCode !== null || child.signalCode !== null)) {
+      lastServerUpDetail = `child exited before coming up exitCode=${child.exitCode} signalCode=${child.signalCode}`;
+      return false;
+    }
+    if (Date.now() > deadline) {
+      lastServerUpDetail = `child exitCode=${child?.exitCode} signalCode=${child?.signalCode}`;
+      return false;
+    }
+    await sleep(50);
+  }
+}
+
 async function startServer(
   stateDir: string,
   port: number,
   envOverride: Record<string, string> = {},
 ): Promise<Subprocess> {
-  const server = spawn(
-    [BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", stateDir, "--port", String(port)],
-    { stdout: "ignore", stderr: "ignore", env: { ...process.env, ...envOverride } },
-  );
   const url = `http://127.0.0.1:${port}`;
-  const deadline = Date.now() + 10_000;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const server = spawn(
+      [BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", stateDir, "--port", String(port)],
+      { stdout: "ignore", stderr: "ignore", env: { ...process.env, ...envOverride } },
+    );
+    if (await waitForServer(url, SERVER_UP_DEADLINE_MS, server)) return server;
+    // Kill the spawned child before throwing/retrying: an
+    // orphaned server leaks load into every later section.
+    const childDied = lastServerUpDetail.includes("child exited before coming up");
+    try {
+      server.kill(9);
+    } catch {
+      /* already dead */
+    }
+    await server.exited;
+    if (!childDied || attempt === 2) {
+      throw new Error(
+        `bra214 server did not come up on ${port} within SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS}ms (attempt ${attempt}; ${lastServerUpDetail})`,
+      );
+    }
+  }
+  throw new Error(`bra214 server did not come up on ${port} (${lastServerUpDetail})`);
+}
+
+/** Poll the journal for one event row of trap-0 under a named
+ * bound. Reports journal existence so a FAIL names whether the
+ * driver ever created it. */
+async function waitForJournalEvent(
+  journal: string,
+  runId: string,
+  event: string,
+  boundMs: number,
+): Promise<{ found: boolean; journalExists: boolean }> {
+  const deadline = Date.now() + boundMs;
+  let journalExists = false;
   for (;;) {
     try {
-      const res = await fetch(`${url}/health`);
-      if (res.ok) return server;
+      const text = fs.readFileSync(journal, "utf8");
+      journalExists = true;
+      if (text.includes(`"event":"${event}"`) && text.includes(`${runId}/trap-0`))
+        return { found: true, journalExists };
     } catch {
-      /* not up yet */
+      /* journal not written yet */
     }
-    if (Date.now() > deadline) throw new Error(`bra214 server did not come up on ${port}`);
-    await sleep(50);
+    if (Date.now() > deadline) return { found: false, journalExists };
+    await sleep(100);
+  }
+}
+
+/** Poll the journal for the trap-0 suspension row. */
+async function waitForTrap(
+  journal: string,
+  runId: string,
+  boundMs: number,
+): Promise<{ trapped: boolean; journalExists: boolean }> {
+  const r = await waitForJournalEvent(journal, runId, "trap", boundMs);
+  return { trapped: r.found, journalExists: r.journalExists };
+}
+
+/** Poll the journal for the trap-0 dispatch row — the real
+ * kill premise (BACKLOG 12752): only dispatch proves the exec
+ * started (and its 20s sleep is the kill window). */
+async function waitForTrapDispatch(
+  journal: string,
+  runId: string,
+  boundMs: number,
+): Promise<{ dispatched: boolean; journalExists: boolean }> {
+  const r = await waitForJournalEvent(journal, runId, "trap-dispatch", boundMs);
+  return { dispatched: r.found, journalExists: r.journalExists };
+}
+
+function readTextOrNull(file: string): string | null {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
   }
 }
 async function stopServer(server: Subprocess | null): Promise<void> {
@@ -313,6 +417,8 @@ async function main(): Promise<number> {
   const sharedPort = 20000 + Math.floor(Math.random() * 20000);
   process.env.AGENTTS_WORKER_SERVER = `http://127.0.0.1:${sharedPort}`;
   const sharedServer = await startServer(STATE_DIR, sharedPort);
+  check(SERVER_UP_DEADLINE_MS >= 300_000, `MARGIN HOSTILE OK: shipped server-up bound widened past the rotation-72-exceeded 120s (SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS}ms)`);
+  check(sharedServer.exitCode === null && sharedServer.signalCode === null, `MARGIN CROSS-SHIFT OK: live child state captured (exitCode=${sharedServer.exitCode} signalCode=${sharedServer.signalCode}) at shared start`);
   try {
     // --------------------------------------------- §A inventory check
     console.log("\n=== §A inventory check ===");
@@ -697,7 +803,7 @@ async function main(): Promise<number> {
         const inputFile = path.join(caseDir, "input.json");
         fs.writeFileSync(
           inputFile,
-          JSON.stringify({ bytes: 70000, shape: "flat", sleepSec: 5 }),
+          JSON.stringify({ bytes: 70000, shape: "flat", sleepSec: 20 }),
         );
         const sub = cli(
           [
@@ -733,76 +839,154 @@ async function main(): Promise<number> {
             stdio: ["ignore", outFd, errFd],
           },
         );
-        // Wait for the trap to suspend (the journal records it),
-        // then kill mid-exec: the exec is still in its 5 s sleep.
+        // Wait for the trap to suspend AND dispatch (the journal
+        // records both) under named generous bounds, then kill
+        // mid-exec: dispatch starts the 20 s sleep, which is the
+        // kill window. The trap row alone is not the premise
+        // (BACKLOG 12752): it lands ~80ms before the registry
+        // entry is saved, dispatch on a later drive step, so a
+        // fixed sleep after the trap row can still kill in the
+        // suspend window — repair then takes the
+        // never-dispatched path and the resume assertions fail
+        // on correct product behavior. Never kill on an
+        // unestablished premise (BACKLOG 12724): if either row
+        // never lands, the leg records named FAILs instead of
+        // SIGKILLing a driver still in its startup window.
         const journal = path.join(sd, "journals", `${runId}.journal`);
-        const deadline = Date.now() + 15_000;
-        let trapped = false;
-        while (Date.now() < deadline) {
-          try {
-            const text = fs.readFileSync(journal, "utf8");
-            if (text.includes(`"event":"trap"`) && text.includes(`${runId}/trap-0`)) {
-              trapped = true;
-              break;
+        const trapWait = await waitForTrap(journal, runId, TRAP_WAIT_DEADLINE_MS);
+        const dispatchWait = trapWait.trapped
+          ? await waitForTrapDispatch(journal, runId, DISPATCH_WAIT_DEADLINE_MS)
+          : { dispatched: false, journalExists: trapWait.journalExists };
+        const premiseEstablished = trapWait.trapped && dispatchWait.dispatched;
+        check(
+          premiseEstablished,
+          `D7 KILL OK: the exec trap suspended and dispatched (journal holds the trap-0 trap + trap-dispatch rows) before the kill within TRAP_WAIT_DEADLINE_MS=${TRAP_WAIT_DEADLINE_MS}ms + DISPATCH_WAIT_DEADLINE_MS=${DISPATCH_WAIT_DEADLINE_MS}ms (trapped: ${trapWait.trapped}, dispatched: ${dispatchWait.dispatched}, journal exists: ${dispatchWait.journalExists})`,
+        );
+        const killChild = async (): Promise<boolean> => {
+          if (child.pid !== undefined) {
+            try {
+              process.kill(-child.pid, "SIGKILL");
+            } catch {
+              /* already dead */
             }
-          } catch {
-            /* journal not written yet */
           }
-          await sleep(100);
-        }
-        check(trapped, `D7 KILL OK: the exec trap suspended (journal holds the trap-0 row) before the kill`);
-        await sleep(1000);
-        if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-        const killed = await new Promise<boolean>((resolve) => {
-          const t = setTimeout(() => resolve(false), 10_000);
-          child.on("exit", (code, signal) => {
-            clearTimeout(t);
-            resolve(signal === "SIGKILL" || (code !== null && code !== 0));
+          return new Promise<boolean>((resolve) => {
+            const t = setTimeout(() => resolve(false), KILL_EXIT_DEADLINE_MS);
+            child.on("exit", (code, signal) => {
+              clearTimeout(t);
+              resolve(signal === "SIGKILL" || (code !== null && code !== 0));
+            });
           });
-        });
-        check(killed, `D7 KILL OK: the driver died by the kill`);
-        const q = JSON.parse(fs.readFileSync(path.join(sd, "queue.json"), "utf8")) as Array<{
-          runId: string;
-          status: string;
-        }>;
-        const entry = q.find((e) => e.runId === runId);
-        check(
-          entry?.status === "running",
-          `D7 KILL OK: the run is stranded as "running" after the kill (got ${entry?.status})`,
-        );
-        const redrive = cli(["queue", "run", "--state-dir", sd, "--gates", "hold"], envOverride);
-        check(
-          redrive.rc === 0,
-          `D7 RESUME OK: the re-drive exits 0 (got ${redrive.rc}: ${(redrive.out + redrive.err).slice(0, 300)})`,
-        );
-        const res = cli(["result", runId, "--state-dir", sd], envOverride);
-        let parsed: Record<string, any> | null = null;
-        try {
-          parsed = JSON.parse(res.out) as Record<string, any>;
-        } catch {
-          /* recorded below */
+        };
+        if (!premiseEstablished) {
+          await killChild(); // cleanup only, not a mid-exec kill claim
+          const premise = `premise not established within TRAP_WAIT_DEADLINE_MS=${TRAP_WAIT_DEADLINE_MS}ms + DISPATCH_WAIT_DEADLINE_MS=${DISPATCH_WAIT_DEADLINE_MS}ms (trapped: ${trapWait.trapped}, dispatched: ${dispatchWait.dispatched}, journal exists: ${dispatchWait.journalExists})`;
+          check(false, `D7 KILL OK: the driver died by the kill (${premise})`);
+          check(false, `D7 KILL OK: the run is stranded as "running" after the kill (${premise})`);
+          check(false, `D7 RESUME OK: the re-drive exits 0 (${premise})`);
+          check(false, `D7 RESUME OK: the resumed run completes with stdoutLen 70000 (${premise})`);
+          check(false, `D7 RESUME OK: the exec trap was dispatched twice across the kill (${premise})`);
+          check(false, `D7 RESUME OK: the journal records the repair of the stranded entry (queue-repaired) (${premise})`);
+          check(false, `D7 RESUME OK: no SyntaxError anywhere in the resumed run's slice log (${premise})`);
+        } else {
+          // No fixed sleep: the dispatch row is the premise and
+          // the 20s exec sleep it started is the kill window.
+          const killed = await killChild();
+          check(killed, `D7 KILL OK: the driver died by the kill`);
+          const queueText = readTextOrNull(path.join(sd, "queue.json"));
+          let entry: { runId: string; status: string } | undefined;
+          try {
+            const q = JSON.parse(queueText ?? "[]") as Array<{
+              runId: string;
+              status: string;
+            }>;
+            entry = q.find((e) => e.runId === runId);
+          } catch {
+            /* recorded below */
+          }
+          check(
+            entry?.status === "running",
+            `D7 KILL OK: the run is stranded as "running" after the kill (got ${entry?.status}, queue.json exists: ${queueText !== null})`,
+          );
+          const redrive = cli(["queue", "run", "--state-dir", sd, "--gates", "hold"], envOverride);
+          check(
+            redrive.rc === 0,
+            `D7 RESUME OK: the re-drive exits 0 (got ${redrive.rc}: ${(redrive.out + redrive.err).slice(0, 300)})`,
+          );
+          const res = cli(["result", runId, "--state-dir", sd], envOverride);
+          let parsed: Record<string, any> | null = null;
+          try {
+            parsed = JSON.parse(res.out) as Record<string, any>;
+          } catch {
+            /* recorded below */
+          }
+          check(
+            parsed?.stdoutLen === 70000,
+            `D7 RESUME OK: the resumed run completes with stdoutLen 70000 (got ${JSON.stringify(parsed)})`,
+          );
+          const journalText = readTextOrNull(journal);
+          const dispatchRows = (journalText ?? "")
+            .split("\n")
+            .filter((l) => l.includes(`"event":"trap-dispatch"`) && l.includes(`${runId}/trap-0`))
+            .length;
+          check(
+            dispatchRows >= 2,
+            `D7 RESUME OK: the exec trap was dispatched twice across the kill (journal holds ${dispatchRows} trap-dispatch rows for trap-0, journal exists: ${journalText !== null})`,
+          );
+          check(
+            (journalText ?? "").includes(`"event":"queue-repaired"`),
+            `D7 RESUME OK: the journal records the repair of the stranded entry (queue-repaired, journal exists: ${journalText !== null})`,
+          );
+          const logText = readTextOrNull(path.join(sd, "slices", `${runId}.log`));
+          check(
+            logText !== null && !logText.includes("SyntaxError"),
+            `D7 RESUME OK: no SyntaxError anywhere in the resumed run's slice log (slice log exists: ${logText !== null})`,
+          );
         }
+        // Hostile + cross-shift (BACKLOG 12724): a forced 1ms
+        // trap-wait bound on a nonexistent journal expires naming
+        // the bound with journal-absent detail (never a crash);
+        // the shipped bound is finite and generous, and the real
+        // trap wait lands on the D7 journal after that expiry.
+        const hostile = await waitForTrap(path.join(sd, "journals", "no-such.journal"), runId, 1);
         check(
-          parsed?.stdoutLen === 70000,
-          `D7 RESUME OK: the resumed run completes with stdoutLen 70000 (got ${JSON.stringify(parsed)})`,
+          !hostile.trapped && !hostile.journalExists,
+          `D8 HOSTILE OK: forced 1ms trap-wait bound expires with journal-absent detail, no crash (trapped: ${hostile.trapped}, journal exists: ${hostile.journalExists})`,
         );
-        const journalText = fs.readFileSync(journal, "utf8");
-        const dispatchRows = journalText
-          .split("\n")
-          .filter((l) => l.includes(`"event":"trap-dispatch"`) && l.includes(`${runId}/trap-0`))
-          .length;
+        const crossShift = await waitForTrap(journal, runId, TRAP_WAIT_DEADLINE_MS);
         check(
-          dispatchRows >= 2,
-          `D7 RESUME OK: the exec trap was dispatched twice across the kill (journal holds ${dispatchRows} trap-dispatch rows for trap-0)`,
+          Number.isFinite(TRAP_WAIT_DEADLINE_MS) &&
+            TRAP_WAIT_DEADLINE_MS >= 120_000 &&
+            Number.isFinite(SERVER_UP_DEADLINE_MS) &&
+            SERVER_UP_DEADLINE_MS >= 120_000 &&
+            crossShift.trapped,
+          `D8 CROSS-SHIFT OK: shipped bounds finite and >=120s (TRAP_WAIT_DEADLINE_MS=${TRAP_WAIT_DEADLINE_MS}, SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS}) and the real trap wait lands after the hostile expiry (trapped: ${crossShift.trapped})`,
+        );
+        // Hostile + cross-shift (BACKLOG 12752): a forced 1ms
+        // dispatch-wait bound on a nonexistent journal expires
+        // naming the bound with journal-absent detail (never a
+        // crash, never a kill premise); the shipped bound is
+        // finite and generous, and the real dispatch wait lands
+        // on the D7 journal after that expiry.
+        const hostileDispatch = await waitForTrapDispatch(
+          path.join(sd, "journals", "no-such.journal"),
+          runId,
+          1,
         );
         check(
-          journalText.includes(`"event":"queue-repaired"`),
-          `D7 RESUME OK: the journal records the repair of the stranded entry (queue-repaired)`,
+          !hostileDispatch.dispatched && !hostileDispatch.journalExists,
+          `D9 HOSTILE OK: forced 1ms dispatch-wait bound expires with journal-absent detail, no crash (dispatched: ${hostileDispatch.dispatched}, journal exists: ${hostileDispatch.journalExists})`,
         );
-        const logText = fs.readFileSync(path.join(sd, "slices", `${runId}.log`), "utf8");
+        const crossShiftDispatch = await waitForTrapDispatch(
+          journal,
+          runId,
+          DISPATCH_WAIT_DEADLINE_MS,
+        );
         check(
-          !logText.includes("SyntaxError"),
-          `D7 RESUME OK: no SyntaxError anywhere in the resumed run's slice log`,
+          Number.isFinite(DISPATCH_WAIT_DEADLINE_MS) &&
+            DISPATCH_WAIT_DEADLINE_MS >= 120_000 &&
+            crossShiftDispatch.dispatched,
+          `D9 CROSS-SHIFT OK: shipped dispatch bound finite and >=120s (DISPATCH_WAIT_DEADLINE_MS=${DISPATCH_WAIT_DEADLINE_MS}) and the real dispatch wait lands after the hostile expiry (dispatched: ${crossShiftDispatch.dispatched})`,
         );
       } finally {
         await stopServer(server);

@@ -530,8 +530,8 @@ async function main(): Promise<number> {
   check(FLEET_OPS_LOOP.onDemand.every((o) => !(o.kind in FLEET_OPS_LOOP.dispatchTable)),
     "C OK: no on-demand kind is in the dispatch table — the loop never calls them");
   const tableKinds = Object.keys(FLEET_OPS_LOOP.dispatchTable);
-  check(JSON.stringify(tableKinds.sort()) === JSON.stringify(["bottleneck-detect", "message-check", "throughput-report"]),
-    `C OK: dispatch table carries exactly throughput-report/bottleneck-detect + message-check (got ${tableKinds.join(",")})`);
+  check(JSON.stringify(tableKinds.sort()) === JSON.stringify(["bottleneck-detect", "message-check", "message-send", "throughput-report"]),
+    `C OK: dispatch table carries exactly throughput-report/bottleneck-detect + message-check + message-send (got ${tableKinds.join(",")})`);
   check(FLEET_OPS_LOOP.dispatchTable["throughput-report"].parallel === false && FLEET_OPS_LOOP.dispatchTable["bottleneck-detect"].parallel === false,
     "C OK: both kinds are parallel=false (single-writer report file / BACKLOG.md append)");
   check(FLEET_OPS_LOOP.periodic.length === 1 && FLEET_OPS_LOOP.periodic[0].workflow === "message-check" && FLEET_OPS_LOOP.periodic[0].cron === "@hourly" && (FLEET_OPS_LOOP.periodic[0].fields as Record<string, unknown>)?.recipient === "fleet-ops", `C OK: FLEET_OPS_LOOP carries exactly one extra periodic entry — the message-check poll (got ${FLEET_OPS_LOOP.periodic.length})`);

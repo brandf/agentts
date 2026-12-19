@@ -58,6 +58,13 @@
  *   — the production server — and test events must never land
  *   there (BRA-133). The state dir is wiped at startup so re-runs
  *   are hermetic (the queue registry keeps run IDs forever).
+ *   The D-leg state dirs (state-d1..state-d5) persist under
+ *   WORKDIR across a section-level rc137 retry, so they carry a
+ *   per-attempt identity suffix derived from prior-attempt state
+ *   (first unused of "", "-a2", "-a3", ... probing state-d1):
+ *   attempt 1 keeps today's exact names, a retry's fixed runIds
+ *   (d1-job etc.) land in fresh dirs and cannot collide with a
+ *   queued run attempt 1 already submitted (closure73 triage 3).
  * - The live runs' leaf execs inherit this process's env, so
  *   DQUICKTS and TMPDIR must be set (run.sh sets DQUICKTS when
  *   it runs this test; TMPDIR is set here when absent).
@@ -80,7 +87,9 @@
  * Tier-1 delta (measured in the copy, post-Worker-A baseline
  * 48 sections / 1896 OK): +1 section (bra211b), +60 OK — the
  * standalone count and the tier-1 delta agree (60 ` OK:` lines in
- * the copy's tier-1 bra211b.log).
+ * the copy's tier-1 bra211b.log). Per-attempt identity prime
+ * (closure73 triage 3) adds hostile + cross-shift +2: 62 OK
+ * expected vs record 60.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -99,6 +108,23 @@ const WORKDIR = process.env.BRA211B_WORKDIR || fs.mkdtempSync(path.join(os.tmpdi
 fs.mkdirSync(WORKDIR, { recursive: true });
 fs.mkdirSync(path.join(WORKDIR, "tmp"), { recursive: true });
 if (!process.env.TMPDIR) process.env.TMPDIR = path.join(WORKDIR, "tmp");
+// Per-attempt identity (BACKLOG 12472/12533, closure73 triage 3):
+// state-d1..state-d5 persist under WORKDIR across a section-level
+// rc137 retry; attempt 1's D1 submit landed in state-d1 before the
+// kill, so the retry re-submitting fixed runId d1-job collided
+// ("already queued/running/held"). Derive the attempt suffix from
+// prior-attempt state: first unused of "", "-a2", "-a3", ...
+// probing state-d1<suffix>; the first attempt keeps today's exact
+// names. State-dir namespacing alone suffices — the fixed runIds
+// live inside those dirs, so literal assertions are unchanged
+// (233rd P1 pattern, test-bra211a D8).
+function deriveAttemptSuffix(workdir: string): string {
+  for (let n = 1; ; n++) {
+    const suffix = n === 1 ? "" : `-a${n}`;
+    if (!fs.existsSync(path.join(workdir, `state-d1${suffix}`))) return suffix;
+  }
+}
+const ATTEMPT_SUFFIX = deriveAttemptSuffix(WORKDIR);
 const STATE_DIR = path.join(WORKDIR, "state");
 fs.rmSync(STATE_DIR, { recursive: true, force: true });
 fs.mkdirSync(STATE_DIR, { recursive: true });
@@ -124,13 +150,32 @@ function check(cond: boolean, msg: string): void {
 }
 const sleep = (ms: number): Promise<void> => Bun.sleep(ms);
 
+// Named bounds + capture (BACKLOG 12391): an unnamed spawnSync
+// collapses a signal kill to rc1 and drops signal/error/elapsed,
+// so a CLI leg dying under drive load is unnameable. Capture is
+// appended to err ONLY on signal/error — clean-run text is
+// unchanged, so every existing literal assertion still reads the
+// same bytes.
+const CLI_TIMEOUT_MS = 900_000;
+const CLI_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
+const SERVER_UP_DEADLINE_MS = 120_000;
+
 function cli(args: string[]): { rc: number; out: string; err: string } {
+  const t0 = Date.now();
   const r = spawnSync(BUN, [path.join(ROOT, "src", "cli.ts"), ...args], {
     encoding: "utf8",
     cwd: ROOT,
     env: { ...process.env },
+    timeout: CLI_TIMEOUT_MS,
+    maxBuffer: CLI_MAX_BUFFER_BYTES,
   });
-  return { rc: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "" };
+  const elapsedMs = Date.now() - t0;
+  let err = r.stderr ?? "";
+  if (r.signal || r.error) {
+    const error = r.error ? String((r.error as any).code ?? r.error.message ?? r.error) : "none";
+    err += `\n[cli capture] rc=${r.status ?? "null"} signal=${r.signal ?? "none"} error=${error} elapsedMs=${elapsedMs} boundMs=${CLI_TIMEOUT_MS} stdoutTail=${JSON.stringify((r.stdout ?? "").slice(-200))} stderrTail=${JSON.stringify((r.stderr ?? "").slice(-200))}`;
+  }
+  return { rc: r.status ?? 1, out: r.stdout ?? "", err };
 }
 
 let server: Subprocess | null = null;
@@ -140,13 +185,19 @@ async function startServer(): Promise<void> {
     stderr: "ignore",
     env: { ...process.env },
   });
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + SERVER_UP_DEADLINE_MS;
   for (;;) {
     try {
       const res = await fetch(`${SERVER_URL}/health`);
       if (res.ok) return;
     } catch { /* not up yet */ }
-    if (Date.now() > deadline) throw new Error("bra211b server did not come up");
+    if (server.exitCode !== null) {
+      throw new Error(`bra211b server exited before coming up (exitCode=${server.exitCode}, SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS})`);
+    }
+    if (Date.now() > deadline) {
+      try { server.kill(9); } catch { /* already dead */ }
+      throw new Error(`bra211b server did not come up within SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS}`);
+    }
     await sleep(50);
   }
 }
@@ -184,6 +235,8 @@ async function main(): Promise<number> {
         encoding: "utf8",
         cwd: ROOT,
         env: { ...process.env },
+        timeout: CLI_TIMEOUT_MS,
+        maxBuffer: CLI_MAX_BUFFER_BYTES,
       });
       check(r.status === 0, `INVENTORY OK: suite-inventory check exits 0 (got ${r.status}: ${(r.stdout + r.stderr).slice(0, 200)})`);
       check(
@@ -204,6 +257,8 @@ async function main(): Promise<number> {
         encoding: "utf8",
         cwd: ROOT,
         env: { ...process.env },
+        timeout: CLI_TIMEOUT_MS,
+        maxBuffer: CLI_MAX_BUFFER_BYTES,
       });
       check(r.status === 0, `TSC OK: tsc --noEmit exits 0 (got ${r.status}: ${(r.stdout + r.stderr).slice(0, 500)})`);
     }
@@ -297,7 +352,7 @@ async function main(): Promise<number> {
       // waitForJobSync (no worker ever takes the job), so it
       // runs in a child process; the test polls /jobs for the
       // tag, then cancels the run as its owner.
-      const dir1 = path.join(WORKDIR, "state-d1");
+      const dir1 = path.join(WORKDIR, `state-d1${ATTEMPT_SUFFIX}`);
       fs.mkdirSync(dir1, { recursive: true });
       const sub = cli(["run", JOB_OWNER, "--run-id", "d1-job", "--input", '{"value":"hi"}', "--state-dir", dir1, "--adapter", "muse", "--clock", "real", "--launched-by", "session-d", "--owner", "session-l1"]);
       check(sub.rc === 0, `D1 OK: submit with --launched-by + --owner exits 0 (got ${sub.rc}: ${(sub.out + sub.err).slice(0, 200)})`);
@@ -343,7 +398,7 @@ async function main(): Promise<number> {
       // D2: no owner → the run fails loudly at dispatch and
       // enqueues nothing. The drive is synchronous: the trap
       // throws before the adapter is called, so nothing blocks.
-      const dir2 = path.join(WORKDIR, "state-d2");
+      const dir2 = path.join(WORKDIR, `state-d2${ATTEMPT_SUFFIX}`);
       fs.mkdirSync(dir2, { recursive: true });
       const sub = cli(["run", JOB_OWNER, "--run-id", "d2-job", "--input", '{"value":"hi"}', "--state-dir", dir2, "--adapter", "muse", "--clock", "real", "--launched-by", "session-d"]);
       check(sub.rc === 0, `D2 OK: legacy-ownerless submit exits 0 (got ${sub.rc})`);
@@ -355,7 +410,7 @@ async function main(): Promise<number> {
     {
       // D3: named target → the run fails loudly at dispatch and
       // enqueues nothing.
-      const dir3 = path.join(WORKDIR, "state-d3");
+      const dir3 = path.join(WORKDIR, `state-d3${ATTEMPT_SUFFIX}`);
       fs.mkdirSync(dir3, { recursive: true });
       const sub = cli(["run", JOB_NAMED, "--run-id", "d3-job", "--input", '{"value":"hi"}', "--state-dir", dir3, "--adapter", "muse", "--clock", "real", "--launched-by", "session-d", "--owner", "session-l1"]);
       check(sub.rc === 0, `D3 OK: named-target submit exits 0 (got ${sub.rc})`);
@@ -403,14 +458,14 @@ async function main(): Promise<number> {
       // journal and the run completes in-process; there is no
       // dispatch choice to enforce. The echo worker is written
       // by the test and registered via --workers-config.
-      const dir5 = path.join(WORKDIR, "state-d5");
+      const dir5 = path.join(WORKDIR, `state-d5${ATTEMPT_SUFFIX}`);
       fs.mkdirSync(dir5, { recursive: true });
-      const workerScript = path.join(WORKDIR, "echo-worker.ts");
+      const workerScript = path.join(WORKDIR, `echo-worker${ATTEMPT_SUFFIX}.ts`);
       fs.writeFileSync(
         workerScript,
         `#!/usr/bin/env bun\n// Echo worker for BRA-211b D5: returns { value: input.value }.\nimport * as fs from "node:fs";\nfunction readPayloadArg(raw) { const t = raw ?? "{}"; if (!t.startsWith("agentts-file:")) return JSON.parse(t); return JSON.parse(fs.readFileSync(t.slice("agentts-file:".length), "utf8")); }\nconst payload = readPayloadArg(process.argv[2]);\nconst input = payload.input ?? {};\nconsole.log(JSON.stringify({ value: typeof input.value === "string" ? input.value : "" }));\n`,
       );
-      const workersJson = path.join(WORKDIR, "workers-d5.json");
+      const workersJson = path.join(WORKDIR, `workers-d5${ATTEMPT_SUFFIX}.json`);
       fs.writeFileSync(workersJson, JSON.stringify({ "bra211b-echo": workerScript }));
       const sub = cli(["run", JOB_OWNER, "--run-id", "d5-job", "--input", '{"value":"hi"}', "--state-dir", dir5, "--adapter", "direct", "--clock", "real", "--workers-config", workersJson, "--launched-by", "session-d", "--owner", "session-l1"]);
       check(sub.rc === 0, `D5 OK: direct submit exits 0 (got ${sub.rc}: ${(sub.out + sub.err).slice(0, 200)})`);
@@ -422,6 +477,32 @@ async function main(): Promise<number> {
       const evs = reader.journal("d5-job").filter((e: any) => e.event === "job-owner-resolved");
       check(evs.length === 1, `D5 OK: exactly one job-owner-resolved event (got ${evs.length})`);
       check(evs[0]?.targetSession === "session-l1", `D5 OK: the event names targetSession session-l1`);
+    }
+    {
+      // Identity hostile + cross-shift (+2): seeded prior-attempt
+      // dirs derive the next unused suffix; empty derives "".
+      const probe = fs.mkdtempSync(path.join(WORKDIR, "identity-probe-"));
+      const emptyDerives = deriveAttemptSuffix(probe) === "";
+      fs.mkdirSync(path.join(probe, "state-d1"));
+      fs.mkdirSync(path.join(probe, "state-d1-a2"));
+      check(
+        emptyDerives && deriveAttemptSuffix(probe) === "-a3",
+        `IDENTITY HOSTILE OK: seeded state-d1+state-d1-a2 derives -a3, empty derives ""`,
+      );
+      // Cross-shift: this attempt's namespaced dirs are distinct
+      // and all exist under the carried WORKDIR, re-derivation
+      // over that WORKDIR moves to the next suffix (a retry never
+      // reuses this attempt's dirs), and the fixed runId literal
+      // inside the namespaced dir is unchanged.
+      const dirs = ["state-d1", "state-d2", "state-d3", "state-d5"].map((d) => `${d}${ATTEMPT_SUFFIX}`);
+      const reader = new Host({ stateDir: path.join(WORKDIR, dirs[0]), adapter: new MockAdapter({ gates: "hold" }) });
+      check(
+        new Set(dirs).size === dirs.length &&
+          dirs.every((d) => fs.existsSync(path.join(WORKDIR, d))) &&
+          deriveAttemptSuffix(WORKDIR) !== ATTEMPT_SUFFIX &&
+          reader.result("d1-job").status === "cancelled",
+        `IDENTITY CROSS-SHIFT OK: namespaced dirs ${JSON.stringify(dirs)} distinct+present, next derivation differs from ${JSON.stringify(ATTEMPT_SUFFIX)}, runId d1-job literal unchanged (cancelled)`,
+      );
     }
   } finally {
     await stopServer();

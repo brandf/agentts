@@ -147,20 +147,33 @@ function cli(args: string[]): { rc: number; out: string; err: string } {
 }
 
 let server: Subprocess | null = null;
-async function startServer(): Promise<void> {
-  server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
-    stdout: "ignore",
-    stderr: "ignore",
-    env: { ...process.env },
-  });
-  const deadline = Date.now() + 10_000;
+/** Named generous finite server-up bound (BACKLOG 12740): the fixed
+ * unnamed 10s deadline failed under drive load and the throw orphaned
+ * the spawned worker. Expiry names the bound; the child is killed
+ * before rethrow. */
+const SERVER_UP_DEADLINE_MS = 120_000;
+async function waitForServer(deadlineMs: number): Promise<void> {
+  const deadline = Date.now() + deadlineMs;
   for (;;) {
     try {
       const res = await fetch(`${SERVER_URL}/health`);
       if (res.ok) return;
     } catch { /* not up yet */ }
-    if (Date.now() > deadline) throw new Error("bra251 server did not come up");
+    if (Date.now() > deadline) throw new Error("bra251 server did not come up within " + deadlineMs + "ms");
     await sleep(50);
+  }
+}
+async function startServer(deadlineMs: number = SERVER_UP_DEADLINE_MS): Promise<void> {
+  server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
+    stdout: "ignore",
+    stderr: "ignore",
+    env: { ...process.env },
+  });
+  try {
+    await waitForServer(deadlineMs);
+  } catch (e) {
+    await stopServer();
+    throw e;
   }
 }
 async function stopServer(): Promise<void> {
@@ -311,7 +324,27 @@ function buildCase(name: string, queue: RankedQueue = fixtureQueue()): {
 }
 
 async function main(): Promise<number> {
+  // Hostile: a forced 1ms bound must fail naming the bound and leave
+  // no orphaned child (server === null after the kill-before-rethrow).
+  {
+    let hostileErr = "";
+    try {
+      await startServer(1);
+    } catch (e) {
+      hostileErr = String(e);
+    }
+    check(
+      hostileErr.includes("within 1ms") && server === null,
+      `SERVER-UP HOSTILE OK: forced 1ms bound fails naming the bound, no orphan (got ${JSON.stringify(hostileErr.slice(0, 120))}, server=${server === null ? "null" : "set"})`,
+    );
+  }
   await startServer();
+  // Cross-shift: the real bound is finite and generous, and the server
+  // is up after the hostile attempt carried through the same state dir.
+  check(
+    Number.isFinite(SERVER_UP_DEADLINE_MS) && SERVER_UP_DEADLINE_MS >= 120_000 && server !== null,
+    `SERVER-UP CROSS-SHIFT OK: bound finite >=120s and server up after hostile attempt (bound=${SERVER_UP_DEADLINE_MS}ms)`,
+  );
   try {
     // --------------------------------------------- §A inventory check
     console.log("\n=== §A inventory check ===");

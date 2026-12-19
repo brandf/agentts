@@ -27,7 +27,12 @@
 //      D-260g a blocked queue entry refuses with the failure
 //        named;
 //      D-260h a real push without an authorization refuses
-//        before the push step.
+//        before the push step;
+//      D-260i a retry after a failed push succeeds against the
+//        same checkout (commit-fail-then-retry): the first run
+//        commits locally and its push fails (push URL points at
+//        a destination that does not exist); the retry finds
+//        nothing to commit, reuses the local HEAD, and pushes it.
 //   Every passing check prints a line containing " OK:" — run.sh
 //   counts those lines for the tier-1 OK total, so every check
 //   must print exactly one such line. A failing check prints
@@ -64,6 +69,9 @@ import {
   parseCopiedLines,
   commitScript,
   pushScript,
+  localHeadCheckScript,
+  parseLocalHeadCheck,
+  localHeadMatchesManifest,
   lsRemoteScript,
   refsVerifyScript,
   parseRefBlobLines,
@@ -121,21 +129,198 @@ function check(cond: boolean, msg: string): void {
 }
 const sleep = (ms: number): Promise<void> => Bun.sleep(ms);
 
-function cli(args: string[], stdinText?: string): { rc: number; out: string; err: string } {
-  const r = spawnSync(BUN, [path.join(ROOT, "src", "cli.ts"), ...args], {
+// CLI-leg capture (BACKLOG 12391): a CLI child killed under drive
+// load used to read as a bare rc1 with empty stderr (spawnSync
+// signal/error dropped by `status ?? 1`), so the death class was
+// unnameable mid-drive and downstream verdicts cascaded undefined.
+// Every leg now captures signal+error+elapsed+stdout/stderr tails
+// under a named bound; detail is appended to err only on
+// signal/error, so clean-path text is unchanged. Retry exactly
+// once, only on the external-SIGKILL signature (rc!=0, SIGKILL,
+// no spawn error, elapsed strictly inside the bound — a timeout
+// kill carries an error and never retries), after a bounded
+// headroom wait. Check/result/queue-run legs re-enter directly
+// (read-only / resume). Submit legs never blindly re-submit a
+// settled runId: retry only when no queue entry exists for the
+// runId (child died before enqueue, same identity safe); if an
+// entry appeared during the killed attempt, the submit is proven
+// by that durable evidence and RUN is reconstructed from it,
+// with the kill named in err — never a fabricated success (an
+// entry that already existed before the attempt proves nothing).
+const CLI_TIMEOUT_MS = 900_000;
+const CLI_MAX_BUFFER = 16 * 1024 * 1024;
+const HEADROOM_WAIT_MS = 180_000;
+const HEADROOM_FLOOR_BYTES = 1024 * 1024 * 1024;
+type LegResult = { rc: number; out: string; err: string; signal: string | null; error?: string; elapsedMs: number };
+function legDetail(r: LegResult): string {
+  const tail = (s: string) => JSON.stringify(s.slice(-300));
+  return `signal=${r.signal ?? "none"} error=${r.error ?? "none"} elapsedMs=${r.elapsedMs} boundMs=${CLI_TIMEOUT_MS} stdoutTail=${tail(r.out)} stderrTail=${tail(r.err)}`;
+}
+function isExternalSigkill(r: LegResult): boolean {
+  return r.rc !== 0 && r.signal === "SIGKILL" && !r.error && r.elapsedMs < CLI_TIMEOUT_MS;
+}
+function waitForHeadroom(): void {
+  const deadline = Date.now() + HEADROOM_WAIT_MS;
+  for (;;) {
+    let available = -1;
+    try {
+      const m = fs.readFileSync("/proc/meminfo", "utf8").match(/MemAvailable:\s+(\d+) kB/);
+      if (m) available = Number(m[1]) * 1024;
+    } catch { /* guarded: expiry retries anyway */ }
+    if (available >= HEADROOM_FLOOR_BYTES || Date.now() >= deadline) return;
+    try {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+    } catch { return; }
+  }
+}
+type QueueEvidence =
+  | { kind: "present"; status: string }
+  | { kind: "absent" }
+  | { kind: "missing" }
+  | { kind: "corrupt" };
+function queueEntryEvidence(stateDir: string, runId: string): QueueEvidence {
+  const p = path.join(stateDir, "queue.json");
+  let text: string;
+  try {
+    text = fs.readFileSync(p, "utf8");
+  } catch {
+    return { kind: "missing" };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { kind: "corrupt" };
+  }
+  if (!Array.isArray(parsed)) return { kind: "corrupt" };
+  const entry = parsed.find((e: any) => e && e.runId === runId);
+  return entry ? { kind: "present", status: String(entry.status ?? "unknown") } : { kind: "absent" };
+}
+function argValue(args: string[], flag: string): string | undefined {
+  const i = args.indexOf(flag);
+  return i >= 0 ? args[i + 1] : undefined;
+}
+function runLegOnce(command: string, args: string[], opts: { cwd?: string; env?: Record<string, string | undefined>; input?: string }): LegResult {
+  const started = Date.now();
+  const r = spawnSync(command, args, {
     encoding: "utf8",
-    cwd: ROOT,
-    env: { ...process.env },
-    input: stdinText,
-    maxBuffer: 64 * 1024 * 1024,
+    cwd: opts.cwd,
+    env: opts.env,
+    input: opts.input,
+    timeout: CLI_TIMEOUT_MS,
+    maxBuffer: CLI_MAX_BUFFER,
   });
-  return { rc: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "" };
+  const out = r.stdout ?? "";
+  let err = r.stderr ?? "";
+  const result: LegResult = {
+    rc: r.status ?? 1,
+    out,
+    err,
+    signal: r.signal ?? null,
+    error: r.error ? String((r.error as any).code ?? r.error.message ?? r.error) : undefined,
+    elapsedMs: Date.now() - started,
+  };
+  if (result.signal || result.error) {
+    err += `${err && !err.endsWith("\n") ? "\n" : ""}[capture] leg death: ${legDetail(result)}\n`;
+    result.err = err;
+  }
+  return result;
+}
+function capturedLeg(command: string, args: string[], opts: { cwd?: string; env?: Record<string, string | undefined>; input?: string }, retryOnSigkill: boolean): LegResult {
+  const first = runLegOnce(command, args, opts);
+  if (!retryOnSigkill || !isExternalSigkill(first)) return first;
+  waitForHeadroom();
+  const second = runLegOnce(command, args, opts);
+  if (isExternalSigkill(second)) {
+    second.err += `[capture] first attempt also SIGKILLed: ${legDetail(first)}\n`;
+  } else if (second.rc === 0) {
+    second.err += `[capture] recovered after external SIGKILL on first attempt: ${legDetail(first)}\n`;
+  }
+  return second;
 }
 
-/** Run a shell script through /bin/sh and return its output. */
+function cli(args: string[], stdinText?: string): { rc: number; out: string; err: string } {
+  const opts = { cwd: ROOT, env: { ...process.env }, input: stdinText };
+  const command = [path.join(ROOT, "src", "cli.ts"), ...args];
+  const runId = args[0] === "run" ? argValue(args, "--run-id") : undefined;
+  const stateDir = argValue(args, "--state-dir");
+  if (!runId || !stateDir) {
+    const r = capturedLeg(BUN, command, opts, true);
+    return { rc: r.rc, out: r.out, err: r.err };
+  }
+  const before = queueEntryEvidence(stateDir, runId);
+  const proven = (dead: LegResult, ev: QueueEvidence, prior?: LegResult) => ({
+    rc: 0,
+    out: dead.out.includes(`RUN ${runId}`) ? dead.out : `RUN ${runId}\n${dead.out}`,
+    err: dead.err +
+      (prior ? `[capture] first attempt also SIGKILLed: ${legDetail(prior)}\n` : "") +
+      `[capture] submit proven by queue entry for ${runId} (status=${ev.kind === "present" ? ev.status : ev.kind}); no re-submit\n`,
+  });
+  const first = runLegOnce(BUN, command, opts);
+  if (!isExternalSigkill(first)) return { rc: first.rc, out: first.out, err: first.err };
+  const afterFirst = queueEntryEvidence(stateDir, runId);
+  if (before.kind !== "present" && afterFirst.kind === "present") return proven(first, afterFirst);
+  if (afterFirst.kind === "corrupt" || before.kind === "present") {
+    return { rc: first.rc, out: first.out, err: first.err + `[capture] no submit retry: queue evidence before=${before.kind} after=${afterFirst.kind}\n` };
+  }
+  waitForHeadroom();
+  const second = runLegOnce(BUN, command, opts);
+  if (isExternalSigkill(second)) {
+    const afterSecond = queueEntryEvidence(stateDir, runId);
+    if (afterSecond.kind === "present") return proven(second, afterSecond, first);
+    second.err += `[capture] first attempt also SIGKILLed: ${legDetail(first)}\n`;
+    return { rc: second.rc, out: second.out, err: second.err };
+  }
+  if (second.rc === 0) second.err += `[capture] recovered after external SIGKILL on first attempt: ${legDetail(first)}\n`;
+  return { rc: second.rc, out: second.out, err: second.err };
+}
+
+function captureChecks(): void {
+  // Hostile: the classifier pins every neighbouring death — only
+  // the external-SIGKILL signature retries; timeout kills (error
+  // set), other signals, clean exits, and at-bound elapsed do not.
+  const leg = (over: Partial<LegResult>): LegResult => ({ rc: 1, out: "o-tail", err: "e-tail", signal: "SIGKILL", elapsedMs: 1000, ...over });
+  const cases: Array<[LegResult, boolean]> = [
+    [leg({}), true],
+    [leg({ error: "ETIMEDOUT" }), false],
+    [leg({ signal: "SIGTERM" }), false],
+    [leg({ signal: null, rc: 1 }), false],
+    [leg({ rc: 0 }), false],
+    [leg({ elapsedMs: CLI_TIMEOUT_MS }), false],
+    [leg({ elapsedMs: CLI_TIMEOUT_MS - 1 }), true],
+  ];
+  const detail = legDetail(leg({}));
+  check(
+    cases.every(([r, want]) => isExternalSigkill(r) === want) &&
+      detail.includes("signal=SIGKILL") && detail.includes("elapsedMs=1000") &&
+      detail.includes(`boundMs=${CLI_TIMEOUT_MS}`) && detail.includes("o-tail") && detail.includes("e-tail"),
+    "CAPTURE OK: only the external-SIGKILL signature retries (timeout/other-signal/clean/at-bound pinned) and the death detail names signal, elapsed, bound, and both tails",
+  );
+  // Cross-shift: queue-entry evidence is re-read from durable
+  // state — present (with status) / absent / missing / corrupt
+  // are distinguished and guarded, never a crash or a guess.
+  const dir = path.join(WORKDIR, "capture-cross-shift");
+  fs.mkdirSync(dir, { recursive: true });
+  const missing = queueEntryEvidence(path.join(dir, "no-such"), "run-x");
+  fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify([{ runId: "run-x", status: "queued" }]));
+  const present = queueEntryEvidence(dir, "run-x");
+  const absent = queueEntryEvidence(dir, "run-y");
+  fs.writeFileSync(path.join(dir, "queue.json"), "{not json");
+  const corrupt = queueEntryEvidence(dir, "run-x");
+  check(
+    missing.kind === "missing" && present.kind === "present" && present.status === "queued" &&
+      absent.kind === "absent" && corrupt.kind === "corrupt",
+    "CAPTURE CROSS-SHIFT OK: queue-entry evidence re-read from durable state distinguishes present/absent/missing/corrupt (guarded)",
+  );
+}
+
+/** Run a shell script through /bin/sh and return its output.
+ * Captured like every leg (signal/error/elapsed/tails, named
+ * bound) but never retried: sh() also drives mutating git
+ * fixture setup, where a blind re-run is not idempotent. */
 function sh(script: string): { rc: number; out: string; err: string } {
-  const r = spawnSync("/bin/sh", ["-c", script], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  return { rc: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "" };
+  const r = capturedLeg("/bin/sh", ["-c", script], {}, false);
+  return { rc: r.rc, out: r.out, err: r.err };
 }
 
 /** Every runId this test submits, in submit order. */
@@ -145,21 +330,38 @@ function track(runId: string): string[] {
   return [...submittedRunIds];
 }
 
+const SERVER_UP_DEADLINE_MS = 120_000;
+async function waitForServer(url: string, boundMs: number, label: string): Promise<void> {
+  const deadline = Date.now() + boundMs;
+  for (;;) {
+    try {
+      const res = await fetch(`${url}/health`);
+      if (res.ok) return;
+    } catch { /* not up yet */ }
+    if (Date.now() > deadline) {
+      throw new Error(`${label} did not come up within ${boundMs}ms (SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS})`);
+    }
+    await sleep(50);
+  }
+}
+
 let server: Subprocess | null = null;
-async function startServer(): Promise<void> {
+async function startServer(boundMs: number = SERVER_UP_DEADLINE_MS): Promise<void> {
   server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
     stdout: "ignore",
     stderr: "ignore",
     env: { ...process.env },
   });
-  const deadline = Date.now() + 10_000;
-  for (;;) {
-    try {
-      const res = await fetch(`${SERVER_URL}/health`);
-      if (res.ok) return;
-    } catch { /* not up yet */ }
-    if (Date.now() > deadline) throw new Error("push test server did not come up");
-    await sleep(50);
+  try {
+    await waitForServer(SERVER_URL, boundMs, "push test server");
+  } catch (e) {
+    // Kill the spawned child before rethrowing: an expiry must not
+    // orphan a slow-starting server holding the port (BACKLOG 12734).
+    const s = server;
+    server = null;
+    try { s?.kill(9); } catch { /* already dead */ }
+    if (s) await s.exited;
+    throw e;
   }
 }
 async function stopServer(): Promise<void> {
@@ -360,6 +562,7 @@ function validInput(f: PushFixture, overrides: Record<string, any> = {}): PushIn
 }
 
 async function main(): Promise<number> {
+  captureChecks();
   // --------------------------------------------- §A inventory
   console.log("=== §A inventory ===");
   {
@@ -496,6 +699,35 @@ async function main(): Promise<number> {
     check(curlContentsScript("brandf", "agentts", "a.txt", "dev").includes("GH_TOKEN"), "C OK: the curl script reads the token from the environment");
     check(commitScript("/c", ["a.txt"], "msg", { name: "N", email: "e@x" }).includes("user.name"), "C OK: the commit script sets the author");
     check(pushScript("/c", "dev").includes("push origin"), "C OK: the push script pushes to origin");
+
+    // Local-HEAD retry check: script, parser, matcher.
+    const headScript = localHeadCheckScript("/c", ["a.txt"], "d".repeat(40));
+    check(headScript.includes("rev-parse HEAD") && headScript.includes("rev-list --count") && headScript.includes("diff-tree") && headScript.includes("ls-tree HEAD"), "C OK: the local-HEAD check script reads HEAD, its ahead-count, its files, and its blobs");
+    const headText = "HEAD " + "d".repeat(40) + "\nSUBJECT Push BRA-260 (BRA-260-FIXTURE) to dev\nPARENTS 1\nAHEAD 1\nCOMMITFILE a.txt\n100644 blob " + blob + "\ta.txt\n";
+    const headCheck = parseLocalHeadCheck(headText);
+    check(headCheck.head === "d".repeat(40) && headCheck.subject === "Push BRA-260 (BRA-260-FIXTURE) to dev" && headCheck.parents === 1 && headCheck.ahead === 1, "C OK: the local-HEAD check output parses to HEAD + subject + parents + ahead");
+    check(headCheck.headBlobs["a.txt"] === blob && headCheck.commitFiles[0] === "a.txt", "C OK: the local-HEAD check output parses to the blob map + the commit files");
+    try {
+      parseLocalHeadCheck("SUBJECT x\nPARENTS 1\nAHEAD 1\n");
+      fail("C OK: a local-HEAD check with no HEAD line throws");
+    } catch {
+      ok("C OK: a local-HEAD check with no HEAD line throws");
+    }
+    try {
+      parseLocalHeadCheck("HEAD " + "d".repeat(40) + "\nSUBJECT x\nPARENTS one\nAHEAD 1\n");
+      fail("C OK: a local-HEAD check with a malformed PARENTS line throws");
+    } catch {
+      ok("C OK: a local-HEAD check with a malformed PARENTS line throws");
+    }
+    const retryEntries = [{ path: "a.txt", sha256: sha, blobSha: blob, status: "to-push" as const }];
+    const retrySubject = "Push BRA-260 (BRA-260-FIXTURE) to dev";
+    check(localHeadMatchesManifest({ check: headCheck, entries: retryEntries, expectedSubject: retrySubject }).matches, "C OK: a one-commit-ahead HEAD with this push's subject, only manifest files, and matching blobs is reusable");
+    check(!localHeadMatchesManifest({ check: { ...headCheck, subject: "Push OTHER (BRA-260-FIXTURE) to dev" }, entries: retryEntries, expectedSubject: retrySubject }).matches, "C OK: a HEAD with another push's subject is not reusable");
+    check(!localHeadMatchesManifest({ check: { ...headCheck, ahead: 2 }, entries: retryEntries, expectedSubject: retrySubject }).matches, "C OK: a HEAD two commits ahead of the dev tip is not reusable");
+    check(!localHeadMatchesManifest({ check: { ...headCheck, parents: 2 }, entries: retryEntries, expectedSubject: retrySubject }).matches, "C OK: a merge HEAD is not reusable");
+    check(!localHeadMatchesManifest({ check: { ...headCheck, commitFiles: ["a.txt", "other.txt"] }, entries: retryEntries, expectedSubject: retrySubject }).matches, "C OK: a HEAD touching a non-manifest file is not reusable");
+    check(!localHeadMatchesManifest({ check: { ...headCheck, headBlobs: { "a.txt": "c".repeat(40) } }, entries: retryEntries, expectedSubject: retrySubject }).matches, "C OK: a HEAD whose blob does not match the manifest is not reusable");
+    check(!localHeadMatchesManifest({ check: { ...headCheck, commitFiles: [] }, entries: retryEntries, expectedSubject: retrySubject }).matches, "C OK: a HEAD commit touching no files is not reusable");
     check(checkoutValidateScript("/c", "/w/tmp").includes("/w/tmp"), "C OK: the checkout script uses the workDir temp dir, not /tmp");
 
     // Manifest build: to-push vs already-on-dev.
@@ -535,7 +767,17 @@ async function main(): Promise<number> {
 
   // --------------------------------------------- §D live CLI runs
   console.log("\n=== §D live CLI runs ===");
+  // MARGIN hostile + cross-shift (BACKLOG 12734): a forced 1ms
+  // server-up bound expires naming the bound and kills the child
+  // (no orphan); the shipped bound is finite >=120s and the real
+  // start comes up clean on the next attempt.
+  {
+    let hostileErr = "";
+    try { await startServer(1); } catch (e) { hostileErr = e instanceof Error ? e.message : String(e); }
+    check(hostileErr.includes("within 1ms") && server === null, `MARGIN HOSTILE OK: forced 1ms server-up bound expires naming the bound, child killed, no orphan (err ${JSON.stringify(hostileErr)})`);
+  }
   await startServer();
+  check(Number.isFinite(SERVER_UP_DEADLINE_MS) && SERVER_UP_DEADLINE_MS >= 120_000 && server !== null, `MARGIN CROSS-SHIFT OK: shipped bound finite >=120s (${SERVER_UP_DEADLINE_MS}ms) and the server comes up clean after the killed hostile attempt`);
   try {
     // ---- D-260a landed change pushed (manifest rebuilt, files
     // verified against origin, pushed, verified via the refs
@@ -668,6 +910,41 @@ async function main(): Promise<number> {
         check(out.verdict === "failed", `D-260h OK: verdict failed (got ${out.verdict})`);
         check(JSON.stringify(out.notes).includes("no landing authorization"), `D-260h OK: the refusal names the missing authorization (got ${JSON.stringify(out.notes)})`);
         check(devTip(fh.bare) === fh.initialTip, "D-260h OK: nothing was pushed (the dev tip is unchanged)");
+      }
+    }
+
+    // ---- D-260i a retry after a failed push succeeds against
+    // the same checkout (commit-fail-then-retry): the checkout's
+    // push URL points at a destination that does not exist, so
+    // the first run commits locally and its push fails while the
+    // fetch (which uses the valid fetch URL) succeeds; the push
+    // URL is then restored and the retry — same pushId, same
+    // checkout — finds nothing to commit, reuses the local HEAD,
+    // and pushes it. (A pre-receive hook cannot inject the
+    // failure here: the VM's git wrapper moves repo hooks aside,
+    // so they never run.)
+    const fi = makeFixture("d-260i");
+    {
+      git(`-C ${JSON.stringify(fi.checkout)} remote set-url --push origin /nonexistent/push-dest.git`);
+      const first = drivePush("push-d260i-first", validInput(fi));
+      if (first) {
+        check(first.verdict === "failed", `D-260i OK: the first run fails on the rejected push (got ${first.verdict})`);
+        check(JSON.stringify(first.notes).includes("push to origin/dev failed"), `D-260i OK: the first failure names the push (got ${JSON.stringify(first.notes)})`);
+        check(devTip(fi.bare) === fi.initialTip, "D-260i OK: nothing was pushed on the first run (the dev tip is unchanged)");
+        const localHead = git(`-C ${JSON.stringify(fi.checkout)} rev-parse HEAD`).out.trim();
+        check(localHead !== fi.initialTip, "D-260i OK: the first run's commit landed in the checkout");
+        // The push destination exists again; the retry reuses the
+        // local commit and pushes it.
+        git(`-C ${JSON.stringify(fi.checkout)} remote set-url --push origin ${JSON.stringify(fi.bare)}`);
+        const retry = drivePush("push-d260i-retry", validInput(fi));
+        if (retry) {
+          check(retry.verdict === "pushed", `D-260i OK: the retry pushes (got ${retry.verdict})`);
+          check(retry.commit === localHead, `D-260i OK: the retry pushed the first run's commit (got ${retry.commit}, want ${localHead})`);
+          check(JSON.stringify(retry.notes).includes("reuses it"), `D-260i OK: the retry names the reused commit (got ${JSON.stringify(retry.notes)})`);
+          check(devTip(fi.bare) === localHead, "D-260i OK: the bare repo's dev tip is the reused commit");
+          check(devFile(fi.bare, "a.txt") === "a new\n", "D-260i OK: dev has a.txt with the landed content");
+          check(retry.verification?.confirmed === true, "D-260i OK: the retry's verification confirmed");
+        }
       }
     }
   } finally {

@@ -29,6 +29,7 @@ import { Host } from "../src/host";
 import { decideLocal } from "../src/decision-model";
 import { MockAdapter } from "../plugins/mock/src/mock-adapter";
 import { DirectAdapter } from "../plugins/direct/src/direct-adapter";
+import { resolveRubric } from "../workflows/library/presentations";
 
 const DIR = path.dirname(new URL(import.meta.url).pathname);
 const ROOT = path.resolve(DIR, "..");
@@ -240,6 +241,42 @@ async function testMockBadRubric(): Promise<void> {
   );
 }
 
+async function testMockBadInlineRubric(): Promise<void> {
+  console.log("\n=== presentations: malformed inline rubric fails loudly ===");
+  // Pinned at the resolveRubric level, not through the host: the host
+  // input schema already refuses a malformed inline rubric at submit
+  // (PresentationInput's rubric is anyOf [PresentationRubric,
+  // PresentationRubricFileRef], so criteria must be an array and
+  // threshold a number before the workflow runs) — no malformed inline
+  // rubric can reach resolveRubric through the host, so a host-level
+  // test would crash in submit validation instead of exercising the
+  // new check. The workflow calls this same resolveRubric on
+  // input.rubric, and the daily briefing calls the shared check on
+  // its code-constructed rubric, so the direct call pins the fix.
+  const cases: { name: string; rubric: unknown; needle: string }[] = [
+    { name: "criteria-string", rubric: { criteria: "one-idea", threshold: 0.8 }, needle: "criteria is not an array" },
+    { name: "threshold-string", rubric: { criteria: ["one-idea"], threshold: "0.8" }, needle: "threshold is not a number" },
+    { name: "criteria-missing", rubric: { threshold: 0.8 }, needle: "criteria is not an array" },
+  ];
+  for (const c of cases) {
+    let err = "";
+    try {
+      resolveRubric(c.rubric as Parameters<typeof resolveRubric>[0]);
+    } catch (e) {
+      err = e instanceof Error ? e.message : String(e);
+    }
+    check(
+      err.includes("inline rubric") && err.includes(c.needle),
+      `BAD-INLINE-${c.name.toUpperCase()} OK: resolveRubric throws naming the defect (${err.slice(0, 160)})`,
+    );
+  }
+  const good = resolveRubric({ criteria: ["one-idea"], threshold: 0.8 });
+  check(
+    good.criteria[0] === "one-idea" && good.threshold === 0.8,
+    "BAD-INLINE-GOOD OK: well-shaped inline rubric passes through unchanged",
+  );
+}
+
 async function testRealWorkers(): Promise<void> {
   console.log("\n=== presentations real workers (direct adapter, worker processes) ===");
   const stateDir = path.join(WORKDIR, "real-converging");
@@ -281,6 +318,7 @@ async function main(): Promise<number> {
   await testMockStubborn();
   await testMockBadInputs();
   await testMockBadRubric();
+  await testMockBadInlineRubric();
   await testRealWorkers();
   console.log();
   if (FAILURES.length) {
@@ -289,7 +327,7 @@ async function main(): Promise<number> {
     return 1;
   }
   console.log(
-    "PASS presentations (mock converging 2 loops + trim/evidence/shorten + mean 0.98, mock weak all-four fixed in 2 loops, mock stubborn 3-loop cap + unrevised, invalid inputs + bad rubric fail loudly, real workers + files written)",
+    "PASS presentations (mock converging 2 loops + trim/evidence/shorten + mean 0.98, mock weak all-four fixed in 2 loops, mock stubborn 3-loop cap + unrevised, invalid inputs + bad rubric fail loudly, malformed inline rubric fails loudly with the defect named, real workers + files written)",
   );
   return 0;
 }

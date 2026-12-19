@@ -131,15 +131,189 @@ function check(cond: boolean, msg: string): void {
 }
 const sleep = (ms: number): Promise<void> => Bun.sleep(ms);
 
-function cli(args: string[], stdinText?: string): { rc: number; out: string; err: string } {
-  const r = spawnSync(BUN, [path.join(ROOT, "src", "cli.ts"), ...args], {
+// CLI-leg capture (BACKLOG 12391): a CLI child killed under drive
+// load used to read as a bare rc1 with empty stderr (spawnSync
+// signal/error dropped by `status ?? 1`), so the death class was
+// unnameable mid-drive and downstream verdicts cascaded undefined.
+// Every leg now captures signal+error+elapsed+stdout/stderr tails
+// under a named bound; detail is appended to err only on
+// signal/error, so clean-path text is unchanged. Retry exactly
+// once, only on the external-SIGKILL signature (rc!=0, SIGKILL,
+// no spawn error, elapsed strictly inside the bound — a timeout
+// kill carries an error and never retries), after a bounded
+// headroom wait. Check/result/queue-run legs re-enter directly
+// (read-only / resume). Submit legs never blindly re-submit a
+// settled runId: retry only when no queue entry exists for the
+// runId (child died before enqueue, same identity safe); if an
+// entry appeared during the killed attempt, the submit is proven
+// by that durable evidence and RUN is reconstructed from it,
+// with the kill named in err — never a fabricated success (an
+// entry that already existed before the attempt proves nothing).
+const CLI_TIMEOUT_MS = 900_000;
+const CLI_MAX_BUFFER = 16 * 1024 * 1024;
+const HEADROOM_WAIT_MS = 180_000;
+const HEADROOM_FLOOR_BYTES = 1024 * 1024 * 1024;
+type LegResult = { rc: number; out: string; err: string; signal: string | null; error?: string; elapsedMs: number };
+function legDetail(r: LegResult): string {
+  const tail = (s: string) => JSON.stringify(s.slice(-300));
+  return `signal=${r.signal ?? "none"} error=${r.error ?? "none"} elapsedMs=${r.elapsedMs} boundMs=${CLI_TIMEOUT_MS} stdoutTail=${tail(r.out)} stderrTail=${tail(r.err)}`;
+}
+function isExternalSigkill(r: LegResult): boolean {
+  return r.rc !== 0 && r.signal === "SIGKILL" && !r.error && r.elapsedMs < CLI_TIMEOUT_MS;
+}
+function waitForHeadroom(): void {
+  const deadline = Date.now() + HEADROOM_WAIT_MS;
+  for (;;) {
+    let available = -1;
+    try {
+      const m = fs.readFileSync("/proc/meminfo", "utf8").match(/MemAvailable:\s+(\d+) kB/);
+      if (m) available = Number(m[1]) * 1024;
+    } catch { /* guarded: expiry retries anyway */ }
+    if (available >= HEADROOM_FLOOR_BYTES || Date.now() >= deadline) return;
+    try {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+    } catch { return; }
+  }
+}
+type QueueEvidence =
+  | { kind: "present"; status: string }
+  | { kind: "absent" }
+  | { kind: "missing" }
+  | { kind: "corrupt" };
+function queueEntryEvidence(stateDir: string, runId: string): QueueEvidence {
+  const p = path.join(stateDir, "queue.json");
+  let text: string;
+  try {
+    text = fs.readFileSync(p, "utf8");
+  } catch {
+    return { kind: "missing" };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { kind: "corrupt" };
+  }
+  if (!Array.isArray(parsed)) return { kind: "corrupt" };
+  const entry = parsed.find((e: any) => e && e.runId === runId);
+  return entry ? { kind: "present", status: String(entry.status ?? "unknown") } : { kind: "absent" };
+}
+function argValue(args: string[], flag: string): string | undefined {
+  const i = args.indexOf(flag);
+  return i >= 0 ? args[i + 1] : undefined;
+}
+function runLegOnce(command: string, args: string[], opts: { cwd?: string; env?: Record<string, string | undefined>; input?: string }): LegResult {
+  const started = Date.now();
+  const r = spawnSync(command, args, {
     encoding: "utf8",
-    cwd: ROOT,
-    env: { ...process.env },
-    input: stdinText,
-    maxBuffer: 64 * 1024 * 1024,
+    cwd: opts.cwd,
+    env: opts.env,
+    input: opts.input,
+    timeout: CLI_TIMEOUT_MS,
+    maxBuffer: CLI_MAX_BUFFER,
   });
-  return { rc: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "" };
+  const out = r.stdout ?? "";
+  let err = r.stderr ?? "";
+  const result: LegResult = {
+    rc: r.status ?? 1,
+    out,
+    err,
+    signal: r.signal ?? null,
+    error: r.error ? String((r.error as any).code ?? r.error.message ?? r.error) : undefined,
+    elapsedMs: Date.now() - started,
+  };
+  if (result.signal || result.error) {
+    err += `${err && !err.endsWith("\n") ? "\n" : ""}[capture] leg death: ${legDetail(result)}\n`;
+    result.err = err;
+  }
+  return result;
+}
+function capturedLeg(command: string, args: string[], opts: { cwd?: string; env?: Record<string, string | undefined>; input?: string }, retryOnSigkill: boolean): LegResult {
+  const first = runLegOnce(command, args, opts);
+  if (!retryOnSigkill || !isExternalSigkill(first)) return first;
+  waitForHeadroom();
+  const second = runLegOnce(command, args, opts);
+  if (isExternalSigkill(second)) {
+    second.err += `[capture] first attempt also SIGKILLed: ${legDetail(first)}\n`;
+  } else if (second.rc === 0) {
+    second.err += `[capture] recovered after external SIGKILL on first attempt: ${legDetail(first)}\n`;
+  }
+  return second;
+}
+
+function cli(args: string[], stdinText?: string): { rc: number; out: string; err: string } {
+  const opts = { cwd: ROOT, env: { ...process.env }, input: stdinText };
+  const command = [path.join(ROOT, "src", "cli.ts"), ...args];
+  const runId = args[0] === "run" ? argValue(args, "--run-id") : undefined;
+  const stateDir = argValue(args, "--state-dir");
+  if (!runId || !stateDir) {
+    const r = capturedLeg(BUN, command, opts, true);
+    return { rc: r.rc, out: r.out, err: r.err };
+  }
+  const before = queueEntryEvidence(stateDir, runId);
+  const proven = (dead: LegResult, ev: QueueEvidence, prior?: LegResult) => ({
+    rc: 0,
+    out: dead.out.includes(`RUN ${runId}`) ? dead.out : `RUN ${runId}\n${dead.out}`,
+    err: dead.err +
+      (prior ? `[capture] first attempt also SIGKILLed: ${legDetail(prior)}\n` : "") +
+      `[capture] submit proven by queue entry for ${runId} (status=${ev.kind === "present" ? ev.status : ev.kind}); no re-submit\n`,
+  });
+  const first = runLegOnce(BUN, command, opts);
+  if (!isExternalSigkill(first)) return { rc: first.rc, out: first.out, err: first.err };
+  const afterFirst = queueEntryEvidence(stateDir, runId);
+  if (before.kind !== "present" && afterFirst.kind === "present") return proven(first, afterFirst);
+  if (afterFirst.kind === "corrupt" || before.kind === "present") {
+    return { rc: first.rc, out: first.out, err: first.err + `[capture] no submit retry: queue evidence before=${before.kind} after=${afterFirst.kind}\n` };
+  }
+  waitForHeadroom();
+  const second = runLegOnce(BUN, command, opts);
+  if (isExternalSigkill(second)) {
+    const afterSecond = queueEntryEvidence(stateDir, runId);
+    if (afterSecond.kind === "present") return proven(second, afterSecond, first);
+    second.err += `[capture] first attempt also SIGKILLed: ${legDetail(first)}\n`;
+    return { rc: second.rc, out: second.out, err: second.err };
+  }
+  if (second.rc === 0) second.err += `[capture] recovered after external SIGKILL on first attempt: ${legDetail(first)}\n`;
+  return { rc: second.rc, out: second.out, err: second.err };
+}
+
+function captureChecks(): void {
+  // Hostile: the classifier pins every neighbouring death — only
+  // the external-SIGKILL signature retries; timeout kills (error
+  // set), other signals, clean exits, and at-bound elapsed do not.
+  const leg = (over: Partial<LegResult>): LegResult => ({ rc: 1, out: "o-tail", err: "e-tail", signal: "SIGKILL", elapsedMs: 1000, ...over });
+  const cases: Array<[LegResult, boolean]> = [
+    [leg({}), true],
+    [leg({ error: "ETIMEDOUT" }), false],
+    [leg({ signal: "SIGTERM" }), false],
+    [leg({ signal: null, rc: 1 }), false],
+    [leg({ rc: 0 }), false],
+    [leg({ elapsedMs: CLI_TIMEOUT_MS }), false],
+    [leg({ elapsedMs: CLI_TIMEOUT_MS - 1 }), true],
+  ];
+  const detail = legDetail(leg({}));
+  check(
+    cases.every(([r, want]) => isExternalSigkill(r) === want) &&
+      detail.includes("signal=SIGKILL") && detail.includes("elapsedMs=1000") &&
+      detail.includes(`boundMs=${CLI_TIMEOUT_MS}`) && detail.includes("o-tail") && detail.includes("e-tail"),
+    "CAPTURE OK: only the external-SIGKILL signature retries (timeout/other-signal/clean/at-bound pinned) and the death detail names signal, elapsed, bound, and both tails",
+  );
+  // Cross-shift: queue-entry evidence is re-read from durable
+  // state — present (with status) / absent / missing / corrupt
+  // are distinguished and guarded, never a crash or a guess.
+  const dir = path.join(WORKDIR, "capture-cross-shift");
+  fs.mkdirSync(dir, { recursive: true });
+  const missing = queueEntryEvidence(path.join(dir, "no-such"), "run-x");
+  fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify([{ runId: "run-x", status: "queued" }]));
+  const present = queueEntryEvidence(dir, "run-x");
+  const absent = queueEntryEvidence(dir, "run-y");
+  fs.writeFileSync(path.join(dir, "queue.json"), "{not json");
+  const corrupt = queueEntryEvidence(dir, "run-x");
+  check(
+    missing.kind === "missing" && present.kind === "present" && present.status === "queued" &&
+      absent.kind === "absent" && corrupt.kind === "corrupt",
+    "CAPTURE CROSS-SHIFT OK: queue-entry evidence re-read from durable state distinguishes present/absent/missing/corrupt (guarded)",
+  );
 }
 
 /** Every runId this test submits, in submit order. */
@@ -420,18 +594,15 @@ function validInput(): ThroughputReportInput {
 async function main(): Promise<number> {
   await startServer();
   try {
+    captureChecks();
     // --------------------------------------------- §A inventory check
     console.log("\n=== §A inventory check ===");
     {
-      const r = spawnSync(BUN, [path.join(ROOT, "scripts", "suite-inventory.ts"), "check"], {
-        encoding: "utf8",
-        cwd: ROOT,
-        env: { ...process.env },
-      });
-      check(r.status === 0, `INVENTORY OK: suite-inventory check exits 0 (got ${r.status}: ${(r.stdout + r.stderr).slice(0, 200)})`);
+      const r = capturedLeg(BUN, [path.join(ROOT, "scripts", "suite-inventory.ts"), "check"], { cwd: ROOT, env: { ...process.env } }, true);
+      check(r.rc === 0, `INVENTORY OK: suite-inventory check exits 0 (got ${r.rc}: ${(r.out + r.err).slice(0, 200)})`);
       check(
-        /inventory check passed: \d+ sections, run\.sh agrees/.test(r.stdout ?? ""),
-        `INVENTORY OK: check prints the agreement line (got ${JSON.stringify((r.stdout ?? "").slice(0, 120))})`,
+        /inventory check passed: \d+ sections, run\.sh agrees/.test(r.out),
+        `INVENTORY OK: check prints the agreement line (got ${JSON.stringify(r.out.slice(0, 120))})`,
       );
     }
 
@@ -592,24 +763,24 @@ async function main(): Promise<number> {
         const copyDir = path.join(WORKDIR, "copy-fixture");
         fs.mkdirSync(copyDir, { recursive: true });
         fs.writeFileSync(path.join(copyDir, COPY_MANIFEST_NAME), JSON.stringify({ copiedAt: "2026-11-22T08:00:00Z", root: copyDir, files: {} }, null, 2) + "\n");
-        const manifestRun = spawnSync("/bin/sh", ["-c", copyCreatedScript(copyDir)], { encoding: "utf8" });
-        check(manifestRun.status === 0, `C OK: copy-created script exits 0 with a manifest (got ${manifestRun.status})`);
-        const manifestCreated = parseCopyCreated(manifestRun.stdout ?? "");
+        const manifestRun = capturedLeg("/bin/sh", ["-c", copyCreatedScript(copyDir)], {}, false);
+        check(manifestRun.rc === 0, `C OK: copy-created script exits 0 with a manifest (got ${manifestRun.rc})`);
+        const manifestCreated = parseCopyCreated(manifestRun.out);
         check(manifestCreated.createdAt === "2026-11-22T08:00:00+00:00" && manifestCreated.source === "manifest", `C OK: manifest copy resolves to copiedAt + manifest source (got ${JSON.stringify(manifestCreated)})`);
         const noManifestDir = path.join(WORKDIR, "copy-no-manifest");
         fs.mkdirSync(noManifestDir, { recursive: true });
-        const mtimeRun = spawnSync("/bin/sh", ["-c", copyCreatedScript(noManifestDir)], { encoding: "utf8" });
-        check(mtimeRun.status === 0, `C OK: copy-created script exits 0 without a manifest (got ${mtimeRun.status})`);
-        const mtimeCreated = parseCopyCreated(mtimeRun.stdout ?? "");
+        const mtimeRun = capturedLeg("/bin/sh", ["-c", copyCreatedScript(noManifestDir)], {}, false);
+        check(mtimeRun.rc === 0, `C OK: copy-created script exits 0 without a manifest (got ${mtimeRun.rc})`);
+        const mtimeCreated = parseCopyCreated(mtimeRun.out);
         check(mtimeCreated.source === "mtime" && !Number.isNaN(new Date(mtimeCreated.createdAt).getTime()), `C OK: manifest-less copy falls back to dir mtime (got ${JSON.stringify(mtimeCreated)})`);
         const corruptDir = path.join(WORKDIR, "copy-corrupt-manifest");
         fs.mkdirSync(corruptDir, { recursive: true });
         fs.writeFileSync(path.join(corruptDir, COPY_MANIFEST_NAME), "{not json\n");
-        const corruptRun = spawnSync("/bin/sh", ["-c", copyCreatedScript(corruptDir)], { encoding: "utf8" });
-        const corruptCreated = parseCopyCreated(corruptRun.stdout ?? "");
+        const corruptRun = capturedLeg("/bin/sh", ["-c", copyCreatedScript(corruptDir)], {}, false);
+        const corruptCreated = parseCopyCreated(corruptRun.out);
         check(corruptCreated.source === "mtime" && (corruptCreated.note ?? "").includes("manifest unusable"), `C OK: corrupt manifest falls back to mtime with the reason named (got ${JSON.stringify(corruptCreated)})`);
-        const missingRun = spawnSync("/bin/sh", ["-c", copyCreatedScript(path.join(WORKDIR, "no-such-copy"))], { encoding: "utf8" });
-        check(missingRun.status === 2 && (missingRun.stdout ?? "").includes("CREATED-MISSING"), `C OK: missing copy dir exits 2 with CREATED-MISSING (got ${missingRun.status})`);
+        const missingRun = capturedLeg("/bin/sh", ["-c", copyCreatedScript(path.join(WORKDIR, "no-such-copy"))], {}, false);
+        check(missingRun.rc === 2 && (missingRun.out).includes("CREATED-MISSING"), `C OK: missing copy dir exits 2 with CREATED-MISSING (got ${missingRun.rc})`);
         let threw = false;
         try {
           parseCopyCreated("garbage\n");
@@ -826,14 +997,14 @@ async function main(): Promise<number> {
         const lines = Array.from({ length: 25 }, (_, i) => "line-" + (i + 1));
         fs.writeFileSync(tailFile, lines.join("\n") + "\n");
         const script = boundedTailScript(tailFile, 20, 16 * 1024);
-        const r = spawnSync("/bin/sh", ["-c", script], { encoding: "utf8" });
-        check(r.status === 0, `C OK: bounded tail script exits 0 (got ${r.status}: ${(r.stderr ?? "").slice(0, 200)})`);
-        const tail = parseBoundedTail(r.stdout ?? "");
+        const r = capturedLeg("/bin/sh", ["-c", script], {}, false);
+        check(r.rc === 0, `C OK: bounded tail script exits 0 (got ${r.status}: ${r.err.slice(0, 200)})`);
+        const tail = parseBoundedTail(r.out);
         check(tail.printed === 20 && tail.total === 25, `C OK: tail prints 20 of 25 lines (got ${tail.printed}/${tail.total})`);
         check(tail.lines[0] === "line-6" && tail.lines[19] === "line-25", `C OK: tail keeps the last 20 lines (got ${tail.lines[0]}..${tail.lines[19]})`);
         const missingScript = boundedTailScript(path.join(WORKDIR, "no-such-file.txt"), 20, 16 * 1024);
-        const missing = spawnSync("/bin/sh", ["-c", missingScript], { encoding: "utf8" });
-        check(missing.status === 2 && (missing.stdout ?? "").includes("BTAIL-MISSING"), `C OK: missing tail file exits 2 with BTAIL-MISSING (got ${missing.status}: ${JSON.stringify((missing.stdout ?? "").slice(0, 80))})`);
+        const missing = capturedLeg("/bin/sh", ["-c", missingScript], {}, false);
+        check(missing.rc === 2 && (missing.out).includes("BTAIL-MISSING"), `C OK: missing tail file exits 2 with BTAIL-MISSING (got ${missing.rc}: ${JSON.stringify((missing.out).slice(0, 80))})`);
         let threw = false;
         try {
           parseBoundedTail("garbage\nline-1\n");

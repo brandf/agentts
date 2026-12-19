@@ -11,8 +11,10 @@
  * in workflows/library/role-loops.ts (IMPLEMENTATION_LOOP), its
  * boot skill in docs/skills/implementation.md. The loop calls
  * into no focused workflow — all three threads are lead jobs,
- * so the dispatch table carries only message-check, and the loop
- * dispatches nothing but the hourly inbox poll.
+ * so the dispatch table carries message-check + message-send,
+ * and the loop dispatches nothing but the hourly inbox poll on
+ * its own cadence (message-send is dispatched on demand by a
+ * lead's workflow, never by the loop).
  * The workers the loop spawns (the build worker, the fix-round
  * worker, the driver-skeleton worker) are spawned BY the lead's
  * jobs, not loop threads.
@@ -28,8 +30,8 @@
  *   C. Pure unit checks: IMPLEMENTATION_LOOP config shape (3
  *      lead-job threads: prime + verify + self-review, all
  *      parallel, all on the round cron; no waitsOn; on-demand
- *      items out of the loop; the dispatch table carries only
- *      message-check),
+ *      items out of the loop; the dispatch table carries
+ *      message-check + message-send),
  *      validateRoleLoopConfig (every guard, including the
  *      lead-job/worker-thread distinction being the table, not
  *      the kind name), buildRoleLoopInput (0 jobs + the
@@ -538,8 +540,8 @@ async function main(): Promise<number> {
     `C OK: on-demand kinds are fix-round + driver-skeleton (got ${onDemandKinds.join(",")})`);
   check(IMPLEMENTATION_LOOP.onDemand.every((o) => !(o.kind in IMPLEMENTATION_LOOP.dispatchTable)),
     "C OK: no on-demand kind is in the dispatch table — the loop never calls them");
-  check(JSON.stringify(Object.keys(IMPLEMENTATION_LOOP.dispatchTable)) === JSON.stringify(["message-check"]),
-    `C OK: the dispatch table carries only message-check — no thread calls into a focused workflow (got ${Object.keys(IMPLEMENTATION_LOOP.dispatchTable).join(",")})`);
+  check(JSON.stringify(Object.keys(IMPLEMENTATION_LOOP.dispatchTable)) === JSON.stringify(["message-check", "message-send"]),
+    `C OK: the dispatch table carries message-check + message-send — no thread calls into a focused workflow (got ${Object.keys(IMPLEMENTATION_LOOP.dispatchTable).join(",")})`);
   check(IMPLEMENTATION_LOOP.periodic.length === 1 && IMPLEMENTATION_LOOP.periodic[0].workflow === "message-check" && IMPLEMENTATION_LOOP.periodic[0].cron === "@hourly" && (IMPLEMENTATION_LOOP.periodic[0].fields as Record<string, unknown>)?.recipient === "implementation", `C OK: IMPLEMENTATION_LOOP carries exactly one extra periodic entry — the message-check poll (got ${IMPLEMENTATION_LOOP.periodic.length})`);
 
   // --- C2: validateRoleLoopConfig guards ---
@@ -585,8 +587,8 @@ async function main(): Promise<number> {
     { workflow: "self-review", cron: ROUND_CRON, leadJob: true },
   ]),
     `C OK: buildRoleLoopInput carries the message-check periodic entry from the config, then derives exactly three periodic entries — the prime/verify/self-review leadJobs on the round cron (got ${JSON.stringify(implInput.run.periodic)})`);
-  check(JSON.stringify(Object.keys(implInput.run.dispatchTable)) === JSON.stringify(["message-check"]),
-    `C OK: the built dispatch table carries only message-check (got ${JSON.stringify(Object.keys(implInput.run.dispatchTable))})`);
+  check(JSON.stringify(Object.keys(implInput.run.dispatchTable)) === JSON.stringify(["message-check", "message-send"]),
+    `C OK: the built dispatch table carries message-check + message-send (got ${JSON.stringify(Object.keys(implInput.run.dispatchTable))})`);
   {
     const broken: RoleLoopConfig = { ...IMPLEMENTATION_LOOP, threads: IMPLEMENTATION_LOOP.threads.map((t) => (t.id === "implementation-verify" ? { ...t, waitsOn: ["implementation-999"] } : t)) };
     let threw = "";

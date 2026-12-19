@@ -12,6 +12,8 @@
 //     violations.
 // §C pure units: validateBatchTestsInput (null run, empty
 //     changes, a change with no suites, a duplicate changeId,
+//     a duplicate suite within one change, the same suite in
+//     two different changes (passes — the scope is per change),
 //     missing owner — all refused loudly; a valid input passes);
 //     appendSuiteResult (appends; a duplicate (changeId, suite)
 //     throws); parseBatchState (round-trips; malformed text
@@ -137,22 +139,41 @@ function cli(args: string[], stdinText?: string): { rc: number; out: string; err
   return { rc: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "" };
 }
 
+// Named generous finite bound (BACKLOG 12750): the fixed unnamed
+// 10s deadline expired under rotation-72 drive load, and a child
+// killed before answering /health was indistinguishable from slow
+// startup. Capture the child exit; retry once on child death.
+const SERVER_UP_DEADLINE_MS = 300_000;
 let server: Subprocess | null = null;
-async function startServer(): Promise<void> {
-  server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
-    stdout: "ignore",
-    stderr: "ignore",
-    env: { ...process.env },
-  });
-  const deadline = Date.now() + 10_000;
-  for (;;) {
-    try {
-      const res = await fetch(`${SERVER_URL}/health`);
-      if (res.ok) return;
-    } catch { /* not up yet */ }
-    if (Date.now() > deadline) throw new Error("test-batching server did not come up");
-    await sleep(50);
+async function startServer(boundMs: number = SERVER_UP_DEADLINE_MS): Promise<void> {
+  let lastDetail = "";
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
+      stdout: "ignore",
+      stderr: "ignore",
+      env: { ...process.env },
+    });
+    const child = server;
+    const deadline = Date.now() + boundMs;
+    for (;;) {
+      try {
+        const res = await fetch(`${SERVER_URL}/health`);
+        if (res.ok) return;
+      } catch { /* not up yet */ }
+      if (child.exitCode !== null || child.signalCode !== null) {
+        lastDetail = `attempt ${attempt} child exited exitCode=${child.exitCode} signalCode=${child.signalCode}`;
+        break;
+      }
+      if (Date.now() > deadline) {
+        const detail = `attempt ${attempt} child exitCode=${child.exitCode} signalCode=${child.signalCode}`;
+        await stopServer();
+        throw new Error(`test-batching server did not come up within ${boundMs}ms (SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS}; ${detail})`);
+      }
+      await sleep(50);
+    }
+    await stopServer();
   }
+  throw new Error(`test-batching server did not come up within ${boundMs}ms (SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS}; ${lastDetail})`);
 }
 
 async function stopServer(): Promise<void> {
@@ -290,6 +311,29 @@ async function main(): Promise<number> {
       "C a duplicate changeId is refused",
     );
     check(
+      validateBatchTestsInput({
+        ...valid,
+        run: {
+          ...valid.run,
+          changes: [{ changeId: "c1", copyRoot: "/tmp/c", suites: ["bra159", "bra159"] }],
+        },
+      }).some((e) => /duplicate suite bra159/.test(e)),
+      "C a duplicate suite within one change is refused",
+    );
+    check(
+      validateBatchTestsInput({
+        ...valid,
+        run: {
+          ...valid.run,
+          changes: [
+            { changeId: "c1", copyRoot: "/tmp/c", suites: ["bra159"] },
+            { changeId: "c2", copyRoot: "/tmp/d", suites: ["bra159"] },
+          ],
+        },
+      }).length === 0,
+      "C the same suite in two different changes passes validation",
+    );
+    check(
       validateBatchTestsInput({ ...valid, owner: "" }).some((e) => /no owner string/.test(e)),
       "C missing owner is refused",
     );
@@ -384,7 +428,16 @@ async function main(): Promise<number> {
 
   // --------------------------------------------- §D live CLI runs
   console.log("\n=== §D live CLI runs ===");
+  // MARGIN hostile + cross-shift (BACKLOG 12750): forced 1ms
+  // bound expires naming the bound, child killed, no orphan; then
+  // the real start comes up clean through the same state dir.
+  {
+    let hostileErr = "";
+    try { await startServer(1); } catch (e) { hostileErr = e instanceof Error ? e.message : String(e); }
+    check(hostileErr.includes("within 1ms") && server === null, `MARGIN HOSTILE OK: forced 1ms server-up bound expires naming the bound, child killed, no orphan (err ${JSON.stringify(hostileErr)})`);
+  }
   await startServer();
+  check(Number.isFinite(SERVER_UP_DEADLINE_MS) && SERVER_UP_DEADLINE_MS >= 300_000 && server !== null, `MARGIN CROSS-SHIFT OK: shipped bound finite >=300s (${SERVER_UP_DEADLINE_MS}ms) and the server comes up clean after the killed hostile attempt`);
   try {
     const badCopy = sabotagedCopy(path.join(WORKDIR, "cases", "A-stack"));
     const changesA = [

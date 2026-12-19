@@ -83,13 +83,35 @@ function check(cond: boolean, msg: string): void {
 }
 const sleep = (ms: number): Promise<void> => Bun.sleep(ms);
 
-function cli(args: string[]): { rc: number; out: string; err: string } {
+interface CliResult { rc: number; out: string; err: string; signal: string | null; error: string | null }
+function cli(args: string[]): CliResult {
   const r = spawnSync(BUN, [path.join(ROOT, "src", "cli.ts"), ...args], {
     encoding: "utf8",
     cwd: ROOT,
     env: { ...process.env },
   });
-  return { rc: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "" };
+  return { rc: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "", signal: r.signal ?? null, error: r.error ? String((r.error as any).code ?? r.error.message ?? r.error) : null };
+}
+/** Failure detail naming rc/signal/error + output tails, so an
+ * empty-stderr CLI leg killed under load names itself. */
+function cliFailureDetail(r: CliResult): string {
+  return `rc ${r.rc}, signal ${r.signal ?? "none"}, error ${r.error ?? "none"}, stdout tail ${JSON.stringify(r.out.slice(-200))}, stderr tail ${JSON.stringify(r.err.slice(-200))}`;
+}
+
+/** Generous named finite bound: the fixed unnamed 10s server-up
+ * deadline failed deterministically under tier-1 load (same margin
+ * class as bra138/bra50/bra217). Error names the bound. */
+const SERVER_UP_DEADLINE_MS = 120_000;
+async function waitForServer(url: string, boundMs: number): Promise<void> {
+  const deadline = Date.now() + boundMs;
+  for (;;) {
+    try {
+      const res = await fetch(`${url}/health`);
+      if (res.ok) return;
+    } catch { /* not up yet */ }
+    if (Date.now() > deadline) throw new Error(`bra139 server did not come up within bound ${boundMs}ms`);
+    await sleep(50);
+  }
 }
 
 let server: Subprocess | null = null;
@@ -99,15 +121,7 @@ async function startServer(): Promise<void> {
     stderr: "ignore",
     env: { ...process.env },
   });
-  const deadline = Date.now() + 10_000;
-  for (;;) {
-    try {
-      const res = await fetch(`${SERVER_URL}/health`);
-      if (res.ok) return;
-    } catch { /* not up yet */ }
-    if (Date.now() > deadline) throw new Error("bra139 server did not come up");
-    await sleep(50);
-  }
+  await waitForServer(SERVER_URL, SERVER_UP_DEADLINE_MS);
 }
 async function stopServer(): Promise<void> {
   if (!server) return;
@@ -142,13 +156,13 @@ function readHost(): Host {
  * the parsed result output (or null, with a FAIL recorded). */
 function runParent(workflow: string, runId: string): any | null {
   const sub = cli(["run", workflow, "--run-id", runId, "--adapter", "direct", "--state-dir", STATE_DIR, "--gates", "hold"]);
-  check(sub.rc === 0, `SUBMIT OK: CLI run exits 0 for ${runId} (got ${sub.rc}: ${(sub.out + sub.err).slice(0, 200)})`);
+  check(sub.rc === 0, `SUBMIT OK: CLI run exits 0 for ${runId} (${cliFailureDetail(sub)})`);
   check(sub.out.includes(`RUN ${runId}`), `SUBMIT OK: submit prints RUN ${runId}`);
   const drive = cli(["queue", "run", "--state-dir", STATE_DIR, "--gates", "hold"]);
-  check(drive.rc === 0, `DRIVE OK: queue run exits 0 for ${runId} (got ${drive.rc}: ${(drive.out + drive.err).slice(0, 200)})`);
+  check(drive.rc === 0, `DRIVE OK: queue run exits 0 for ${runId} (${cliFailureDetail(drive)})`);
   check(queueStatus(runId) === "done", `DONE OK: ${runId} done (got ${queueStatus(runId) ?? "missing"})`);
   const res = cli(["result", runId, "--state-dir", STATE_DIR]);
-  check(res.rc === 0, `RESULT OK: result exits 0 for ${runId} (got ${res.rc})`);
+  check(res.rc === 0, `RESULT OK: result exits 0 for ${runId} (${cliFailureDetail(res)})`);
   try {
     return JSON.parse(res.out);
   } catch {
@@ -158,6 +172,17 @@ function runParent(workflow: string, runId: string): any | null {
 }
 
 async function main(): Promise<number> {
+  // Hostile: a killed empty-stderr CLI leg names signal/error/tails.
+  {
+    const detail = cliFailureDetail({ rc: 1, out: "", err: "", signal: "SIGKILL", error: null });
+    check(detail.includes("signal SIGKILL") && detail.includes("stdout tail") && detail.includes("stderr tail"), `HOSTILE OK: empty-stderr CLI failure detail names signal and tails (${detail})`);
+  }
+  // Cross-shift: forced 1ms bound against a dead port names the bound.
+  {
+    let msg = "";
+    try { await waitForServer("http://127.0.0.1:1", 1); } catch (e) { msg = String((e as Error).message ?? e); }
+    check(Number.isFinite(SERVER_UP_DEADLINE_MS) && SERVER_UP_DEADLINE_MS >= 120_000 && msg.includes("bound 1ms"), `CROSS-SHIFT OK: server-up bound finite >=120s and forced expiry names bound (${msg})`);
+  }
   await startServer();
   try {
     // A. Value through the trap.

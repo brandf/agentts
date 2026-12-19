@@ -9,7 +9,8 @@
  * two judges run in parallel, scorecards get aggregated/deduped/
  * filtered, the decide job drives fix-or-stop, fixes are applied
  * before the next round, early stop when no fixes are needed, hard
- * stop at 3 rounds, and the final report lists changes + why.
+ * stop at 3 rounds, and the final report lists changes + why and
+ * carries the minor/nit findings deferred at the cap.
  *
  * Fixtures live in tests/fixtures/improve-loop/ (rubric.json,
  * input-converging.json, input-stubborn.json, input-inline.json,
@@ -22,6 +23,7 @@ import * as os from "node:os";
 import { Host } from "../src/host";
 import { MockAdapter } from "../plugins/mock/src/mock-adapter";
 import { DirectAdapter } from "../plugins/direct/src/direct-adapter";
+import { resolveRubric } from "../workflows/library/improve-loop";
 
 const DIR = path.dirname(new URL(import.meta.url).pathname);
 const ROOT = path.resolve(DIR, "..");
@@ -171,6 +173,25 @@ async function testMockStubborn(): Promise<void> {
     out.report.outstanding.length === 1 && out.report.outstanding[0].id === "finding-concise",
     `STUBBORN OK: outstanding is the concise finding (got ${JSON.stringify(out.report.outstanding.map((f: any) => f.id))})`,
   );
+  // Acceptance (b): the 3-round cap with a minor finding in the last
+  // aggregate shows it in the report. The round-3 aggregate filtered
+  // the three addressed-criteria nits into `dropped` ("nit filtered:
+  // higher-severity findings present") — the report carries them in
+  // `deferred`, and the summary names them.
+  check(
+    out.report.deferred.length === 3 &&
+      out.report.deferred.map((f: any) => f.id).join(",") ===
+        "finding-concrete-numbers,finding-worked-example,finding-clear-recommendation",
+    `STUBBORN OK: deferred carries the 3 minor/nit findings from the last aggregate (got ${JSON.stringify(out.report.deferred.map((f: any) => f.id))})`,
+  );
+  check(
+    out.report.deferred.every((f: any) => f.severity === "nit"),
+    `STUBBORN OK: deferred findings are all nit severity (got ${JSON.stringify(out.report.deferred.map((f: any) => f.severity))})`,
+  );
+  check(
+    out.report.summary.includes("3 minor/nit finding(s) deferred"),
+    `STUBBORN OK: summary names the deferred minors (${out.report.summary})`,
+  );
   check(out.report.finalMeanScore === 0.8, `STUBBORN OK: final mean score 0.8 (got ${out.report.finalMeanScore})`);
   check(out.report.summary.includes("3-round cap"), `STUBBORN OK: summary names the cap (${out.report.summary})`);
   const counts = trapCounts(allEvents(host, "run-improve-stubborn"));
@@ -201,6 +222,44 @@ async function testMockBadRubric(): Promise<void> {
   check(
     (res.error ?? "").includes("rubric") || (res.error ?? "").includes("no-such-rubric"),
     `BAD-RUBRIC OK: error names the rubric file (${res.error ?? ""})`,
+  );
+}
+
+async function testMockBadInlineRubric(): Promise<void> {
+  console.log("\n=== improve-loop: malformed inline rubric fails loudly ===");
+  // Pinned at the resolveRubric level, not through the host: the host
+  // input schema already refuses a malformed inline rubric at submit
+  // (ImproveLoopInput's rubric is anyOf [Rubric, RubricFileRef], so
+  // criteria must be an array and threshold a number before the
+  // workflow runs) — no malformed inline rubric can reach
+  // resolveRubric through the host, so a host-level test would crash
+  // in submit validation instead of exercising the new check. The
+  // workflow calls this same resolveRubric on input.rubric, so the
+  // direct call pins the fix.
+  const cases: { name: string; rubric: unknown; needle: string }[] = [
+    { name: "criteria-string", rubric: { criteria: "concrete numbers", threshold: 0.8 }, needle: "criteria is not an array" },
+    { name: "threshold-string", rubric: { criteria: [{ name: "concrete numbers", description: "d" }], threshold: "0.8" }, needle: "threshold is not a number" },
+    { name: "criteria-missing", rubric: { threshold: 0.8 }, needle: "criteria is not an array" },
+  ];
+  for (const c of cases) {
+    let err = "";
+    try {
+      resolveRubric(c.rubric as Parameters<typeof resolveRubric>[0]);
+    } catch (e) {
+      err = e instanceof Error ? e.message : String(e);
+    }
+    check(
+      err.includes("inline rubric") && err.includes(c.needle),
+      `BAD-INLINE-${c.name.toUpperCase()} OK: resolveRubric throws naming the defect (${err.slice(0, 160)})`,
+    );
+  }
+  const good = resolveRubric({
+    criteria: [{ name: "concrete numbers", description: "d" }],
+    threshold: 0.8,
+  });
+  check(
+    good.criteria[0].name === "concrete numbers" && good.threshold === 0.8,
+    "BAD-INLINE-GOOD OK: well-shaped inline rubric passes through unchanged",
   );
 }
 
@@ -256,6 +315,7 @@ async function main(): Promise<number> {
   await testMockStubborn();
   await testMockInline();
   await testMockBadRubric();
+  await testMockBadInlineRubric();
   await testEntryGuard();
   await testRealWorkers();
   console.log();
@@ -265,7 +325,7 @@ async function main(): Promise<number> {
     return 1;
   }
   console.log(
-    "PASS improve-loop (mock converging 2 rounds + 3 changes + mean 1.0, mock stubborn 3-round cap + concise outstanding + mean 0.8, inline rubric, bad rubric fails loudly, entry guard, real workers)",
+    "PASS improve-loop (mock converging 2 rounds + 3 changes + mean 1.0, mock stubborn 3-round cap + concise outstanding + 3 deferred nits + mean 0.8, inline rubric, bad rubric fails loudly, malformed inline rubric fails loudly with the defect named, entry guard, real workers)",
   );
   return 0;
 }

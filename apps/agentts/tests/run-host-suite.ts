@@ -50,6 +50,28 @@ function check(cond: boolean, msg: string): void {
   else fail(msg);
 }
 
+// Virtual-time wall bound (BACKLOG 5636): 2h of virtual sleeps must
+// complete far faster than real waiting, but the old fixed 10s bound
+// failed under drive load three times (10,393 / 16,465 / 28,381ms).
+// 120s is >4x the worst load reading and 60x below the 2h real-wait
+// floor, so a genuinely real-waiting regression still fails loudly.
+const VIRTUAL_TIME_WALL_BOUND_MS = 120_000;
+function virtualTimeWithinBound(wallMs: number, boundMs: number = VIRTUAL_TIME_WALL_BOUND_MS): boolean {
+  return Number.isFinite(wallMs) && wallMs >= 0 && wallMs < boundMs;
+}
+
+// Real-clock wall bound (BACKLOG 5636 margin class): the real-clock
+// section waits ~2.1s by design (100ms sleep + 2s cron) plus bundle /
+// drive overhead, but the old fixed 30s hang bound failed under
+// rotation-71 drive load at 41,977ms — the run waited correctly and
+// completed, it was not hung. 180s is >4x that worst load reading, so
+// load alone cannot trip it, while a genuinely hung run (minutes past
+// its 2.1s design wait) still fails loudly.
+const REAL_TIME_WALL_BOUND_MS = 180_000;
+function realTimeWithinBound(wallMs: number, boundMs: number = REAL_TIME_WALL_BOUND_MS): boolean {
+  return Number.isFinite(wallMs) && wallMs >= 0 && wallMs < boundMs;
+}
+
 function parseOutLines(outPath: string): Record<string, string> {
   const lines: Record<string, string> = {};
   if (!fs.existsSync(outPath)) return lines;
@@ -1091,7 +1113,9 @@ async function testVirtualClock(): Promise<void> {
     fail(`clock: run exited ${rc}` + ` (status ${res.status}: ${res.error ?? ""})`);
     return;
   }
-  check(wallMs < 10000, `VIRTUAL TIME OK: 2h of sleeps + months of cron jumps completed in ${wallMs}ms wall time (no real waiting)`);
+  check(virtualTimeWithinBound(wallMs), `VIRTUAL TIME OK: 2h of sleeps + months of cron jumps completed in ${wallMs}ms wall time within bound ${VIRTUAL_TIME_WALL_BOUND_MS}ms (no real waiting)`);
+  check(Number.isFinite(VIRTUAL_TIME_WALL_BOUND_MS) && VIRTUAL_TIME_WALL_BOUND_MS > 4 * 28_381 && !virtualTimeWithinBound(VIRTUAL_TIME_WALL_BOUND_MS), `MARGIN HOSTILE OK: bound finite, >4x worst load reading 28381ms, at-bound reading rejected (bound ${VIRTUAL_TIME_WALL_BOUND_MS}ms)`);
+  check(virtualTimeWithinBound(28_381) && !virtualTimeWithinBound(7_200_000), "MARGIN CROSS-SHIFT OK: worst historical load reading passes, 2h real-wait reading fails");
   const lines = parseOutLines(outPathFor(runId));
   check(lines["after sleep 1"] === "2027-01-01T01:00:00.000Z", `CLOCK OK: first sleep advanced the clock 1h (got ${lines["after sleep 1"]})`);
   check(lines["after sleep 2"] === "2027-01-01T02:00:00.000Z", `CLOCK OK: second sleep advanced the clock another 1h — sleeps sum (got ${lines["after sleep 2"]})`);
@@ -1766,8 +1790,31 @@ async function testQueue(): Promise<void> {
   } catch (e) {
     threw = e;
   }
-  // Re-enqueueing a DONE run is allowed (it is no longer queued/running/held).
-  check(threw === null, "QUEUE OK: re-enqueueing a finished run is allowed");
+  // Defect 20 (BACKLOG 2165): re-enqueueing a DONE runId is REFUSED
+  // loudly at submit time — the completed run's report is settled and
+  // a same-runId re-submit would make it ambiguous. (This check
+  // previously asserted the pre-defect-20 "allowed" contract and
+  // failed every host proof once the guard landed in host.ts;
+  // test-bra153 section G pins the same refusal.) Re-drive uses
+  // carryForwardResume or a fresh runId.
+  check(
+    threw instanceof HostRefusalError && String(threw.message).includes("already done — cannot re-submit a completed runId"),
+    `QUEUE OK: HOSTILE re-enqueueing a finished run is refused, naming the settled report (got ${threw?.constructor?.name ?? "no throw"}: ${String(threw?.message ?? "").slice(0, 120)})`,
+  );
+  const afterRefusal = JSON.parse(fs.readFileSync(path.join(qState, "queue.json"), "utf8"));
+  const aEntries = (Array.isArray(afterRefusal) ? afterRefusal : afterRefusal.entries ?? []).filter((e: any) => e.runId === "run-queue-a");
+  check(
+    aEntries.length === 1 && aEntries[0].status === "done",
+    `QUEUE OK: HOSTILE refusal created no queued shadow entry (run-queue-a entries=${aEntries.length}, status=${aEntries[0]?.status})`,
+  );
+  // Cross-shift: state carried across the refusal — a fresh runId
+  // still enqueues and drives to done in the same queue.
+  host.enqueue(path.join(TESTS, "workflow-clock.ts"), "run-queue-c");
+  const doneC = await host.runQueue();
+  check(
+    doneC.some((e) => e.runId === "run-queue-c" && e.status === "done") && host.output("run-queue-c").includes("done"),
+    "QUEUE OK: CROSS-SHIFT fresh runId enqueues and completes after the refusal",
+  );
 }
 
 async function testTaskBackendLocal(): Promise<void> {
@@ -1919,7 +1966,9 @@ async function testRealClock(): Promise<void> {
     return;
   }
   check(wallMs >= 2000, `REAL TIME OK: the run actually waited ${wallMs}ms wall time (>= 2000ms for the 100ms sleep + 2s cron)`);
-  check(wallMs < 30000, `REAL TIME OK: the run did not hang (${wallMs}ms)`);
+  check(realTimeWithinBound(wallMs), `REAL TIME OK: the run did not hang (${wallMs}ms within bound ${REAL_TIME_WALL_BOUND_MS}ms)`);
+  check(Number.isFinite(REAL_TIME_WALL_BOUND_MS) && REAL_TIME_WALL_BOUND_MS > 4 * 41_977 && !realTimeWithinBound(REAL_TIME_WALL_BOUND_MS), `REAL MARGIN HOSTILE OK: bound finite, >4x worst load reading 41977ms, at-bound reading rejected (bound ${REAL_TIME_WALL_BOUND_MS}ms)`);
+  check(realTimeWithinBound(41_977) && !realTimeWithinBound(600_000), "REAL MARGIN CROSS-SHIFT OK: worst historical load reading passes, 600s hung-run reading fails");
   const lines = parseOutLines(outPathFor(runId));
   const start = Date.parse(lines["start"]);
   const afterSleep = Date.parse(lines["after sleep"]);

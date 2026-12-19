@@ -39,6 +39,14 @@
 //   W4 cancelled run (failed, nothing written; the queue entry is
 //     seeded like test-bra251 case H).
 //   W5 run not found (failed).
+//   W6 null run (failed, no throw — the line-4610 filing): a direct
+//     call with run: null returns a failed report naming the missing
+//     run object, and a run missing a field with workDir set is
+//     refused without the workDir being created (the mkdir moved
+//     after validation). Driven direct, not through the CLI: the
+//     engine refuses run: null at submit ("$.run: must be object"),
+//     so the CLI path cannot reach reassignRun — the direct call is
+//     the workflow-level contract, and it returns before any trap.
 //
 // Run: bun tests/test-bra160.ts — run from apps/agentts.
 // Exit 0 = all checks pass; any failure exits 1. A failed check
@@ -57,6 +65,7 @@ import {
   type OwnerLivenessSignal,
   type SelectionOptions,
 } from "../src/scheduler";
+import reassignRun from "../workflows/library/scheduler";
 import {
   reassignScript,
   parseReassignSummary,
@@ -107,36 +116,226 @@ function eq(actual: unknown, expected: unknown, label: string): void {
   );
 }
 
-function cli(args: string[], extraEnv: Record<string, string> = {}): { rc: number; out: string; err: string } {
-  const r = spawnSync(BUN, [path.join(ROOT, "src", "cli.ts"), ...args], {
+// CLI-leg capture (BACKLOG 12391): a CLI child killed under drive
+// load used to read as a bare rc1 with empty stderr (spawnSync
+// signal/error dropped by `status ?? 1`), so the death class was
+// unnameable mid-drive and downstream verdicts cascaded undefined.
+// Every leg now captures signal+error+elapsed+stdout/stderr tails
+// under a named bound; detail is appended to err only on
+// signal/error, so clean-path text is unchanged. Retry exactly
+// once, only on the external-SIGKILL signature (rc!=0, SIGKILL,
+// no spawn error, elapsed strictly inside the bound — a timeout
+// kill carries an error and never retries), after a bounded
+// headroom wait. Check/result/queue-run legs re-enter directly
+// (read-only / resume). Submit legs never blindly re-submit a
+// settled runId: retry only when no queue entry exists for the
+// runId (child died before enqueue, same identity safe); if an
+// entry appeared during the killed attempt, the submit is proven
+// by that durable evidence and RUN is reconstructed from it,
+// with the kill named in err — never a fabricated success (an
+// entry that already existed before the attempt proves nothing).
+const CLI_TIMEOUT_MS = 900_000;
+const CLI_MAX_BUFFER = 16 * 1024 * 1024;
+const HEADROOM_WAIT_MS = 180_000;
+const HEADROOM_FLOOR_BYTES = 1024 * 1024 * 1024;
+type LegResult = { rc: number; out: string; err: string; signal: string | null; error?: string; elapsedMs: number };
+function legDetail(r: LegResult): string {
+  const tail = (s: string) => JSON.stringify(s.slice(-300));
+  return `signal=${r.signal ?? "none"} error=${r.error ?? "none"} elapsedMs=${r.elapsedMs} boundMs=${CLI_TIMEOUT_MS} stdoutTail=${tail(r.out)} stderrTail=${tail(r.err)}`;
+}
+function isExternalSigkill(r: LegResult): boolean {
+  return r.rc !== 0 && r.signal === "SIGKILL" && !r.error && r.elapsedMs < CLI_TIMEOUT_MS;
+}
+function waitForHeadroom(): void {
+  const deadline = Date.now() + HEADROOM_WAIT_MS;
+  for (;;) {
+    let available = -1;
+    try {
+      const m = fs.readFileSync("/proc/meminfo", "utf8").match(/MemAvailable:\s+(\d+) kB/);
+      if (m) available = Number(m[1]) * 1024;
+    } catch { /* guarded: expiry retries anyway */ }
+    if (available >= HEADROOM_FLOOR_BYTES || Date.now() >= deadline) return;
+    try {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+    } catch { return; }
+  }
+}
+type QueueEvidence =
+  | { kind: "present"; status: string }
+  | { kind: "absent" }
+  | { kind: "missing" }
+  | { kind: "corrupt" };
+function queueEntryEvidence(stateDir: string, runId: string): QueueEvidence {
+  const p = path.join(stateDir, "queue.json");
+  let text: string;
+  try {
+    text = fs.readFileSync(p, "utf8");
+  } catch {
+    return { kind: "missing" };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { kind: "corrupt" };
+  }
+  if (!Array.isArray(parsed)) return { kind: "corrupt" };
+  const entry = parsed.find((e: any) => e && e.runId === runId);
+  return entry ? { kind: "present", status: String(entry.status ?? "unknown") } : { kind: "absent" };
+}
+function argValue(args: string[], flag: string): string | undefined {
+  const i = args.indexOf(flag);
+  return i >= 0 ? args[i + 1] : undefined;
+}
+function runLegOnce(command: string, args: string[], opts: { cwd?: string; env?: Record<string, string | undefined>; input?: string }): LegResult {
+  const started = Date.now();
+  const r = spawnSync(command, args, {
     encoding: "utf8",
-    cwd: ROOT,
-    env: {
-      ...process.env,
-      AGENTTS_WORKER_SERVER: SERVER_URL,
-      DQUICKTS: process.env.DQUICKTS ?? `${process.env.HOME}/workspace/dquickts-build-minimal`,
-      ...extraEnv,
-    },
+    cwd: opts.cwd,
+    env: opts.env,
+    input: opts.input,
+    timeout: CLI_TIMEOUT_MS,
+    maxBuffer: CLI_MAX_BUFFER,
   });
-  return { rc: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "" };
+  const out = r.stdout ?? "";
+  let err = r.stderr ?? "";
+  const result: LegResult = {
+    rc: r.status ?? 1,
+    out,
+    err,
+    signal: r.signal ?? null,
+    error: r.error ? String((r.error as any).code ?? r.error.message ?? r.error) : undefined,
+    elapsedMs: Date.now() - started,
+  };
+  if (result.signal || result.error) {
+    err += `${err && !err.endsWith("\n") ? "\n" : ""}[capture] leg death: ${legDetail(result)}\n`;
+    result.err = err;
+  }
+  return result;
+}
+function capturedLeg(command: string, args: string[], opts: { cwd?: string; env?: Record<string, string | undefined>; input?: string }, retryOnSigkill: boolean): LegResult {
+  const first = runLegOnce(command, args, opts);
+  if (!retryOnSigkill || !isExternalSigkill(first)) return first;
+  waitForHeadroom();
+  const second = runLegOnce(command, args, opts);
+  if (isExternalSigkill(second)) {
+    second.err += `[capture] first attempt also SIGKILLed: ${legDetail(first)}\n`;
+  } else if (second.rc === 0) {
+    second.err += `[capture] recovered after external SIGKILL on first attempt: ${legDetail(first)}\n`;
+  }
+  return second;
+}
+
+function cli(args: string[], extraEnv: Record<string, string> = {}): { rc: number; out: string; err: string } {
+  const opts = { cwd: ROOT, env: { ...process.env, AGENTTS_WORKER_SERVER: SERVER_URL, DQUICKTS: process.env.DQUICKTS ?? `${process.env.HOME}/workspace/dquickts-build-minimal`, ...extraEnv } };
+  const command = [path.join(ROOT, "src", "cli.ts"), ...args];
+  const runId = args[0] === "run" ? argValue(args, "--run-id") : undefined;
+  const stateDir = argValue(args, "--state-dir");
+  if (!runId || !stateDir) {
+    const r = capturedLeg(BUN, command, opts, true);
+    return { rc: r.rc, out: r.out, err: r.err };
+  }
+  const before = queueEntryEvidence(stateDir, runId);
+  const proven = (dead: LegResult, ev: QueueEvidence, prior?: LegResult) => ({
+    rc: 0,
+    out: dead.out.includes(`RUN ${runId}`) ? dead.out : `RUN ${runId}\n${dead.out}`,
+    err: dead.err +
+      (prior ? `[capture] first attempt also SIGKILLed: ${legDetail(prior)}\n` : "") +
+      `[capture] submit proven by queue entry for ${runId} (status=${ev.kind === "present" ? ev.status : ev.kind}); no re-submit\n`,
+  });
+  const first = runLegOnce(BUN, command, opts);
+  if (!isExternalSigkill(first)) return { rc: first.rc, out: first.out, err: first.err };
+  const afterFirst = queueEntryEvidence(stateDir, runId);
+  if (before.kind !== "present" && afterFirst.kind === "present") return proven(first, afterFirst);
+  if (afterFirst.kind === "corrupt" || before.kind === "present") {
+    return { rc: first.rc, out: first.out, err: first.err + `[capture] no submit retry: queue evidence before=${before.kind} after=${afterFirst.kind}\n` };
+  }
+  waitForHeadroom();
+  const second = runLegOnce(BUN, command, opts);
+  if (isExternalSigkill(second)) {
+    const afterSecond = queueEntryEvidence(stateDir, runId);
+    if (afterSecond.kind === "present") return proven(second, afterSecond, first);
+    second.err += `[capture] first attempt also SIGKILLed: ${legDetail(first)}\n`;
+    return { rc: second.rc, out: second.out, err: second.err };
+  }
+  if (second.rc === 0) second.err += `[capture] recovered after external SIGKILL on first attempt: ${legDetail(first)}\n`;
+  return { rc: second.rc, out: second.out, err: second.err };
+}
+
+function captureChecks(): void {
+  // Hostile: the classifier pins every neighbouring death — only
+  // the external-SIGKILL signature retries; timeout kills (error
+  // set), other signals, clean exits, and at-bound elapsed do not.
+  const leg = (over: Partial<LegResult>): LegResult => ({ rc: 1, out: "o-tail", err: "e-tail", signal: "SIGKILL", elapsedMs: 1000, ...over });
+  const cases: Array<[LegResult, boolean]> = [
+    [leg({}), true],
+    [leg({ error: "ETIMEDOUT" }), false],
+    [leg({ signal: "SIGTERM" }), false],
+    [leg({ signal: null, rc: 1 }), false],
+    [leg({ rc: 0 }), false],
+    [leg({ elapsedMs: CLI_TIMEOUT_MS }), false],
+    [leg({ elapsedMs: CLI_TIMEOUT_MS - 1 }), true],
+  ];
+  const detail = legDetail(leg({}));
+  check(
+    cases.every(([r, want]) => isExternalSigkill(r) === want) &&
+      detail.includes("signal=SIGKILL") && detail.includes("elapsedMs=1000") &&
+      detail.includes(`boundMs=${CLI_TIMEOUT_MS}`) && detail.includes("o-tail") && detail.includes("e-tail"),
+    "CAPTURE OK: only the external-SIGKILL signature retries (timeout/other-signal/clean/at-bound pinned) and the death detail names signal, elapsed, bound, and both tails",
+  );
+  // Cross-shift: queue-entry evidence is re-read from durable
+  // state — present (with status) / absent / missing / corrupt
+  // are distinguished and guarded, never a crash or a guess.
+  const dir = path.join(WORKDIR, "capture-cross-shift");
+  fs.mkdirSync(dir, { recursive: true });
+  const missing = queueEntryEvidence(path.join(dir, "no-such"), "run-x");
+  fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify([{ runId: "run-x", status: "queued" }]));
+  const present = queueEntryEvidence(dir, "run-x");
+  const absent = queueEntryEvidence(dir, "run-y");
+  fs.writeFileSync(path.join(dir, "queue.json"), "{not json");
+  const corrupt = queueEntryEvidence(dir, "run-x");
+  check(
+    missing.kind === "missing" && present.kind === "present" && present.status === "queued" &&
+      absent.kind === "absent" && corrupt.kind === "corrupt",
+    "CAPTURE CROSS-SHIFT OK: queue-entry evidence re-read from durable state distinguishes present/absent/missing/corrupt (guarded)",
+  );
 }
 
 let server: ReturnType<typeof spawn> | null = null;
-async function startServer(): Promise<void> {
+// Named generous finite bounds (BACKLOG 12740): under drive load a
+// slow-starting worker blew the old fixed unnamed 10s server-up
+// deadline and the throw orphaned the spawned child (rotation 71
+// triage 6). Expiry names the bound; the child is killed before
+// rethrowing, never orphaned holding the port.
+const SERVER_UP_DEADLINE_MS = 120_000;
+const LEASE_EXPIRY_POLL_DEADLINE_MS = 120_000;
+async function waitForServer(boundMs: number): Promise<void> {
+  const deadline = Date.now() + boundMs;
+  for (;;) {
+    try {
+      const res = await fetch(`${SERVER_URL}/health`);
+      if (res.ok) return;
+    } catch { /* not up yet */ }
+    if (Date.now() > deadline) {
+      throw new Error(`bra160 server did not come up within ${boundMs}ms (SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS})`);
+    }
+    await sleep(50);
+  }
+}
+async function startServer(boundMs: number = SERVER_UP_DEADLINE_MS): Promise<void> {
   fs.mkdirSync(STATE_DIR, { recursive: true });
   server = spawn(BUN, [path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", SERVER_DIR, "--port", String(PORT)], {
     stdout: "ignore",
     stderr: "ignore",
     env: { ...process.env },
   });
-  const deadline = Date.now() + 10_000;
-  for (;;) {
-    try {
-      const res = await fetch(`${SERVER_URL}/health`);
-      if (res.ok) return;
-    } catch { /* not up yet */ }
-    if (Date.now() > deadline) throw new Error("bra160 server did not come up");
-    await sleep(50);
+  try {
+    await waitForServer(boundMs);
+  } catch (e) {
+    // Kill the spawned child before rethrowing: an expiry must not
+    // orphan a slow-starting server holding the port (BACKLOG 12740).
+    await stopServer();
+    throw e;
   }
 }
 async function stopServer(): Promise<void> {
@@ -307,15 +506,11 @@ function sectionA(): void {
 
 // ------------------------------------------------------------------ §B
 function sectionB(): void {
-  const r = spawnSync(BUN, [path.join(ROOT, "src", "cli.ts"), "check", SCHEDULER_WF], {
-    encoding: "utf8",
-    cwd: ROOT,
-    env: { ...process.env },
-  });
-  check(r.status === 0, `B check: agentts check exits 0 on scheduler.ts (got ${r.status}: ${(r.stdout + r.stderr).slice(0, 300)})`);
+  const r = cli(["check", SCHEDULER_WF]);
+  check(r.rc === 0, `B check: agentts check exits 0 on scheduler.ts (got ${r.rc}: ${(r.out + r.err).slice(0, 300)})`);
   check(
-    r.stdout.includes("CHECK OK") && r.stdout.includes("entry reassignRun(SchedulerInput)"),
-    `B check: entry is reassignRun(SchedulerInput) (got ${JSON.stringify(r.stdout.slice(0, 200))})`,
+    r.out.includes("CHECK OK") && r.out.includes("entry reassignRun(SchedulerInput)"),
+    `B check: entry is reassignRun(SchedulerInput) (got ${JSON.stringify(r.out.slice(0, 200))})`,
   );
 }
 
@@ -622,7 +817,18 @@ function sectionC(): void {
 
 // ------------------------------------------------------------------ §D
 async function sectionD(): Promise<void> {
+  // MARGIN hostile + cross-shift (BACKLOG 12740): a forced 1ms
+  // server-up bound expires naming the bound and kills the child
+  // (no orphan holding the port); the shipped bound is finite
+  // >=120s and the real start comes up clean on the same port
+  // after the killed hostile attempt.
+  {
+    let hostileErr = "";
+    try { await startServer(1); } catch (e) { hostileErr = e instanceof Error ? e.message : String(e); }
+    check(hostileErr.includes("within 1ms") && server === null, `MARGIN HOSTILE: forced 1ms server-up bound expires naming the bound, child killed, no orphan (err ${JSON.stringify(hostileErr)})`);
+  }
   await startServer();
+  check(Number.isFinite(SERVER_UP_DEADLINE_MS) && SERVER_UP_DEADLINE_MS >= 120_000 && server !== null && typeof server.pid === "number" && server.pid > 0, `MARGIN CROSS-SHIFT: shipped bound finite >=120s (${SERVER_UP_DEADLINE_MS}ms) and the server comes up clean on the same port after the killed hostile attempt`);
   try {
     // The gate fixture workflow, written once here and reused by
     // the W1 setup (the target run parks at its gate, so its
@@ -742,7 +948,7 @@ async function sectionD(): Promise<void> {
       // 300ms, so this is fast — the poll is robustness, not a
       // fixed sleep).
       let signal: any = null;
-      const deadline = Date.now() + 8_000;
+      const deadline = Date.now() + LEASE_EXPIRY_POLL_DEADLINE_MS;
       while (Date.now() < deadline) {
         const o = await owners();
         signal = (o.body?.owners as any[] | undefined)?.find((x) => x.ownerSession === "owner-dead");
@@ -926,6 +1132,54 @@ async function sectionD(): Promise<void> {
       );
     }
 
+    // W6 null run: a direct call with run: null returns a failed
+    // report naming the missing run object — no throw. The ids are
+    // the honest empty (""), because there is no run to read them
+    // from. No trap runs, so the direct call is safe in-process.
+    {
+      let threw: unknown = null;
+      let res: Record<string, any> | null = null;
+      try {
+        res = reassignRun({
+          project: { linearProject: "P-BRA-2", repo: REPO, stateDir: STATE_DIR, roster: {} },
+          run: null,
+          launchedBy: "director",
+          owner: "owner-x",
+        } as any) as unknown as Record<string, any>;
+      } catch (e) {
+        threw = e;
+      }
+      check(threw === null, "W6 null-run: no throw", threw ? String(threw) : "");
+      eq(res?.verdict, "failed", "W6 null-run: verdict failed", JSON.stringify(res)?.slice(0, 300));
+      check(
+        (res?.notes as string[] | undefined)?.some((n) => n.includes("no run object")),
+        "W6 null-run: the failure names the missing run object",
+      );
+      eq(res?.reassignId, "", "W6 null-run: reassignId is the honest empty");
+      eq(res?.targetRunId, "", "W6 null-run: targetRunId is the honest empty");
+      eq(res?.newOwner, "", "W6 null-run: newOwner is the honest empty");
+      eq(res?.cancelChecked, false, "W6 null-run: the cancel check did not run");
+    }
+
+    // W6b refused input writes nothing: a run with workDir set but
+    // serverUrl missing is refused, and the workDir is NOT created —
+    // the mkdir moved after validation.
+    {
+      const w6bDir = path.join(WORKDIR, "w6b");
+      const res = reassignRun({
+        project: { linearProject: "P-BRA-2", repo: REPO, stateDir: STATE_DIR, roster: {} },
+        run: { reassignId: "BRA-160-W6b", targetRunId: "run-bra160-W2", newOwner: "owner-newW2", workDir: w6bDir },
+        launchedBy: "director",
+        owner: "owner-newW2",
+      } as any) as unknown as Record<string, any>;
+      eq(res?.verdict, "failed", "W6b refused: verdict failed", JSON.stringify(res)?.slice(0, 300));
+      check(
+        (res?.notes as string[] | undefined)?.some((n) => n.includes("no serverUrl")),
+        "W6b refused: the failure names the missing serverUrl",
+      );
+      check(!fs.existsSync(w6bDir), "W6b refused: the workDir was NOT created — nothing was written");
+    }
+
     // D-G gate frees the thread: a gate-held run parks (held /
     // suspended); another run completes and a pool job is claimed
     // meanwhile. Reuses the fixture written at the top of §D.
@@ -969,8 +1223,32 @@ async function sectionD(): Promise<void> {
       // hold expires — wait it out so the claim proves the pool
       // serves other runs, not the hold.
       await sleep(2_200);
-      const claim = await getJob("W-G", undefined, 0);
-      eq(claim.body?.job?.jobId, e.body.jobId, "D-G gate: a pool job is claimed while the probe is parked");
+      // Drain-to-fresh: earlier §D cases leave jobs in the shared
+      // pool. Once §D runs past the 300s lease/aging threshold,
+      // those leftovers are lease-requeued and aged ahead of the
+      // fresh priority-3 job, so a single claim returns a leftover
+      // instead of the fresh job (the D-G flake, BACKLOG heading
+      // 6370). The property under test is that the fresh job is
+      // claimed while the probe is parked, not that it is claimed
+      // first — claim until the fresh job is reached, naming any
+      // leftovers drained on failure.
+      const drained: string[] = [];
+      let claimedFresh = false;
+      for (let attempt = 0; attempt < 32; attempt++) {
+        const claim = await getJob("W-G", undefined, 0);
+        const claimedId = claim.body?.job?.jobId as string | undefined;
+        if (claimedId === undefined) break;
+        if (claimedId === e.body.jobId) {
+          claimedFresh = true;
+          break;
+        }
+        drained.push(claimedId);
+      }
+      check(
+        claimedFresh,
+        "D-G gate: a pool job is claimed while the probe is parked",
+        `fresh job ${JSON.stringify(e.body.jobId)} not claimed; drained leftovers ${JSON.stringify(drained)}`,
+      );
     }
 
     // D6 stdout cap: the §D responses/summaries stay well under
@@ -998,6 +1276,7 @@ async function sectionD(): Promise<void> {
 async function main(): Promise<void> {
   sectionA();
   sectionB();
+  captureChecks();
   sectionC();
   await sectionD();
   console.log(`bra160: ${passed} passed, ${failed} failed`);

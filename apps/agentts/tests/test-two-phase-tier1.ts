@@ -23,7 +23,8 @@
  *      complete and exits 1; a complete passing run exits 0.
  *   C. The phase-field shape: report-tier1.json carries exactly
  *      the settled keys (phase, phase1 with failedSlugs, phase2
- *      with status, plus the old fields unchanged).
+ *      with status, resumed skipped-via-resume count, plus the
+ *      old fields unchanged).
  *   D. Validation probes: run.sh --phase1 with a bogus slug
  *      refuses loudly before driving any chunk; --phase1 with
  *      --only, and --phase1 with --tier 2, both refuse with
@@ -391,7 +392,7 @@ async function main(): Promise<number> {
   console.log("\n=== C. the phase-field shape ===");
   const stoppedKeys = Object.keys(stoppedReport).sort();
   check(
-    JSON.stringify(stoppedKeys) === JSON.stringify(["failed", "failedSlugs", "flaky", "passed", "phase", "phase1", "phase2", "ran", "tier", "totalOk"]),
+    JSON.stringify(stoppedKeys) === JSON.stringify(["failed", "failedSlugs", "flaky", "passed", "phase", "phase1", "phase2", "ran", "resumed", "tier", "totalOk"]),
     `C SHAPE OK: report-tier1.json carries exactly the settled keys (got ${JSON.stringify(stoppedKeys)})`,
   );
   check(

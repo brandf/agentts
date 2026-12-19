@@ -33,6 +33,9 @@
 //     collection (nothing collected, cancelChecked true on the
 //     cancelled path; the no-entry refusal reports cancelChecked
 //     false — the triage refused() lesson).
+//   D7c a cancelled entry for this runId in the SWEPT queue does
+//     NOT trigger the refusal — the check reads the project queue
+//     (the queue the run was submitted into), not the swept queue.
 //   D8 a corrupt journal entry in the set refuses the WHOLE run
 //     and nothing is deleted (and a corrupt queue entry does the
 //     same).
@@ -882,8 +885,10 @@ async function sectionD(): Promise<void> {
       });
       const res = driveGc("run-bra178-D6", input, driveState);
       eq(res?.verdict, "dry-run", "D6 dry-run: verdict dry-run", JSON.stringify(res)?.slice(0, 300));
-      eq((res?.collected as any[])?.length, 1, "D6 dry-run: exactly one run is planned");
-      eq((res?.collected as any[])?.[0]?.runId, "run-dry-old", "D6 dry-run: the old run is the planned one");
+      eq((res?.collected as any[])?.length, 0, "D6 dry-run: nothing is collected");
+      eq(res?.archived, 0, "D6 dry-run: archived is 0");
+      eq((res?.planned as any[])?.length, 1, "D6 dry-run: exactly one run is planned");
+      eq((res?.planned as any[])?.[0]?.runId, "run-dry-old", "D6 dry-run: the old run is the planned one");
       const skipped = (res?.skipped as any[]) ?? [];
       eq(skipped.find((s: any) => s.runId === "run-dry-kept")?.reason, "kept", "D6 dry-run: the kept run is planned as skipped");
       eq(skipped.find((s: any) => s.runId === "run-dry-young")?.reason, "too-young", "D6 dry-run: the young run is planned as skipped");
@@ -938,6 +943,33 @@ async function sectionD(): Promise<void> {
       check(((resB?.notes as string[]) ?? []).some((n) => n.includes("no queue entry")), "D7 no-entry: the failure names the missing queue entry");
       eq(snapshot(sweptB), beforeB, "D7 no-entry: the swept dir is unchanged");
       assertJournalBounded(driveStateB, "run-bra178-D7B");
+      // D7c: a cancelled entry for this runId in the SWEPT queue
+      // does NOT trigger the refusal — the cancel check reads the
+      // project queue (the queue the run was submitted into), not
+      // the swept queue. Regression guard for the 4694 filing: the
+      // check must not follow the run.stateDir override. The swept
+      // queue's cancelled entry is skipped as undated (no journal),
+      // the old run is still collected, and the swept queue still
+      // holds the cancelled entry afterwards.
+      const sweptC = path.join(WORKDIR, "d7c-swept");
+      const driveStateC = path.join(WORKDIR, "d7c-drive");
+      seedSweptDir(sweptC, [
+        { runId: "run-d7c-old", status: "done", finishedAt: daysAgo(40) },
+        { runId: "run-bra178-D7C", status: "cancelled", noJournal: true },
+      ]);
+      const inputC = gcInput({
+        project: { stateDir: driveStateC },
+        run: { gcId: "BRA-178-D7C", stateDir: sweptC, archiveDir: path.join(sweptC, "archive"), runId: "run-bra178-D7C" },
+      });
+      const resC = driveGc("run-bra178-D7C", inputC, driveStateC);
+      eq(resC?.verdict, "done", "D7c swept-cancelled: verdict done", JSON.stringify(resC)?.slice(0, 300));
+      eq(resC?.cancelled, false, "D7c swept-cancelled: cancelled is false — the swept queue is not the cancel source");
+      eq(resC?.cancelChecked, true, "D7c swept-cancelled: the cancel check ran (against the project queue)");
+      eq((resC?.collected as any[])?.length, 1, "D7c swept-cancelled: exactly one run collected");
+      eq((resC?.collected as any[])?.[0]?.runId, "run-d7c-old", "D7c swept-cancelled: run-d7c-old collected");
+      check(readQueue(sweptC).some((e) => e.runId === "run-bra178-D7C" && e.status === "cancelled"), "D7c swept-cancelled: the swept queue still holds the cancelled entry for this runId");
+      check(readQueue(sweptC).find((e) => e.runId === "run-d7c-old") === undefined, "D7c swept-cancelled: the collected run's queue entry is gone");
+      assertJournalBounded(driveStateC, "run-bra178-D7C");
     }
 
     // D8: a corrupt journal — and a corrupt queue entry — in the set

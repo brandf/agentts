@@ -11,8 +11,10 @@
  * workflows/library/role-loops.ts (QUALITY_LOOP), its boot
  * skill in docs/skills/quality.md. The loop calls into no
  * focused workflow — both threads are lead jobs, so the
- * dispatch table carries only message-check, and the loop
- * dispatches nothing but the hourly inbox poll.
+ * dispatch table carries message-check + message-send, and the
+ * loop dispatches nothing but the hourly inbox poll on its own
+ * cadence (message-send is dispatched on demand by a lead's
+ * workflow, never by the loop).
  * The section re-run is part of the verify thread's lead
  * work: Quality runs it as part of its independent read,
  * it is not a dispatched workflow.
@@ -28,8 +30,8 @@
  *   C. Pure unit checks: QUALITY_LOOP config shape (2
  *      lead-job threads: verify-build + self-review, both
  *      parallel, both on the round cron; no waitsOn; on-demand
- *      items out of the loop; the dispatch table carries only
- *      message-check),
+ *      items out of the loop; the dispatch table carries
+ *      message-check + message-send),
  *      validateRoleLoopConfig (every guard, including the
  *      lead-job/worker-thread distinction being the table, not
  *      the kind name), buildRoleLoopInput (0 jobs + the
@@ -93,6 +95,13 @@
  *   the PM / Landing / Fleet Ops tests, which own the chain
  *   machinery; this test proves the all-lead-job shape works
  *   through the same skeleton.
+ * - Server-up + CLI legs carry the margin/capture machinery
+ *   (BACKLOG 12762/12391): named 300s server-up bound with
+ *   child-exit capture, kill-before-throw (no orphan), retry
+ *   once on child death; CLI legs capture
+ *   signal+error+elapsed+tails under a named 900s bound and
+ *   retry once only on the external-SIGKILL signature (submit
+ *   legs prove by queue entry, never blindly re-submit).
  * - The verification protocol is a lead judgment, not a workflow
  *   step: the loop records the verify thread as due and the lead
  *   does the verification. §C8 asserts the thread table + the
@@ -178,15 +187,114 @@ function check(cond: boolean, msg: string): void {
 }
 const sleep = (ms: number): Promise<void> => Bun.sleep(ms);
 
-function cli(args: string[], stdinText?: string): { rc: number; out: string; err: string } {
-  const r = spawnSync(BUN, [path.join(ROOT, "src", "cli.ts"), ...args], {
+// CLI legs run under a named finite bound with full death
+// capture: a spawnSync signal kill leaves status null and often
+// empty stdout/stderr, so `status ?? 1` collapses an external
+// SIGKILL (the OOM/load class) into a clean rc1 with empty text
+// (the capture gap, BACKLOG 12391). Capture
+// signal+error+elapsed+tails on every leg and name them in the
+// failure detail — never a bare rc.
+const CLI_TIMEOUT_MS = 900_000;
+const CLI_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
+// After an external SIGKILL, wait bounded for memory headroom
+// before re-entering — an immediate retry re-enters the same
+// pressure that killed the first attempt. Deadline expiry
+// retries anyway; the retry is the remedy, the wait only
+// improves its odds.
+const OOM_RETRY_WAIT_DEADLINE_MS = 180_000;
+const OOM_RETRY_POLL_MS = 5_000;
+const OOM_RETRY_MIN_AVAILABLE_BYTES = 1024 * 1024 * 1024;
+
+interface CliResult {
+  rc: number;
+  out: string;
+  err: string;
+  signal: string | null;
+  error: string | null;
+  timeoutMs: number;
+  elapsedMs: number;
+}
+function cliFailureDetail(r: CliResult): string {
+  const tail = (s: string): string => {
+    const t = s.trim().split("\n").slice(-2).join(" | ").slice(0, 200);
+    return t.length ? t : "(empty)";
+  };
+  return (
+    `rc ${r.rc}, bound ${r.timeoutMs}ms, elapsed ${r.elapsedMs}ms, ` +
+    `signal ${r.signal ?? "none"}, error ${r.error ?? "none"}, ` +
+    `stdout tail: ${tail(r.out)}, stderr tail: ${tail(r.err)}`
+  );
+}
+// External-kill signature: SIGKILL, no spawn error, elapsed
+// strictly inside the bound — the kernel/load kill. Bound
+// expiry (SIGTERM + ETIMEDOUT), spawn-error SIGKILL, SIGKILL
+// at/after the bound, plain nonzero exit, and clean exit never
+// retry, so wedges and real failures are not masked.
+function isExternalSigkill(r: CliResult): boolean {
+  return r.rc !== 0 && r.signal === "SIGKILL" && r.error === null && r.elapsedMs < r.timeoutMs;
+}
+function availableMemoryBytes(): number {
+  try {
+    const m = fs.readFileSync("/proc/meminfo", "utf8").match(/^MemAvailable:\s+(\d+)\s+kB/m);
+    if (m) return Number(m[1]) * 1024;
+  } catch {
+    // fall through to os.freemem()
+  }
+  return os.freemem();
+}
+function waitForMemoryHeadroom(): number {
+  const started = Date.now();
+  while (
+    availableMemoryBytes() < OOM_RETRY_MIN_AVAILABLE_BYTES &&
+    Date.now() - started < OOM_RETRY_WAIT_DEADLINE_MS
+  ) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, OOM_RETRY_POLL_MS);
+  }
+  return Date.now() - started;
+}
+function spawnCaptured(argv: string[], stdinText?: string): CliResult {
+  const started = Date.now();
+  const r = spawnSync(BUN, argv, {
     encoding: "utf8",
     cwd: ROOT,
     env: { ...process.env },
     input: stdinText,
-    maxBuffer: 64 * 1024 * 1024,
+    timeout: CLI_TIMEOUT_MS,
+    maxBuffer: CLI_MAX_BUFFER_BYTES,
   });
-  return { rc: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "" };
+  return {
+    rc: r.status ?? 1,
+    out: r.stdout ?? "",
+    err: r.stderr ?? "",
+    signal: r.signal ?? null,
+    error: r.error ? `${(r.error as NodeJS.ErrnoException).code ?? "error"}: ${r.error.message}` : null,
+    timeoutMs: CLI_TIMEOUT_MS,
+    elapsedMs: Date.now() - started,
+  };
+}
+function cli(args: string[], stdinText?: string): CliResult {
+  return spawnCaptured([path.join(ROOT, "src", "cli.ts"), ...args], stdinText);
+}
+// A CLI leg retries exactly once, only on the external-SIGKILL
+// signature, after the bounded headroom wait. Used directly for
+// legs that re-enter the same identity safely: `check` and
+// `result` (read-only), `queue run` (the product's resume
+// path), and the inventory check. Submit legs go through
+// driveLoop's queue-entry proof instead — a killed submit may
+// or may not have enqueued its fixed runId, and blindly
+// re-submitting a settled runId is the collision to avoid. A
+// second SIGKILL fails the leg with both kills named.
+function cliWithRetry(label: string, attempt: () => CliResult): CliResult {
+  const first = attempt();
+  if (!isExternalSigkill(first)) return first;
+  console.log(`${label} RETRY: external SIGKILL (${cliFailureDetail(first)}); waiting for memory headroom, then one retry`);
+  const waited = waitForMemoryHeadroom();
+  console.log(`${label} RETRY: waited ${waited}ms for headroom; re-running`);
+  const second = attempt();
+  if (isExternalSigkill(second)) {
+    console.log(`${label} RETRY: second external SIGKILL (${cliFailureDetail(second)}); first kill was (${cliFailureDetail(first)})`);
+  }
+  return second;
 }
 
 /** Every runId this test submits, in submit order. */
@@ -197,21 +305,60 @@ function track(runId: string): string[] {
 }
 
 let server: Subprocess | null = null;
-async function startServer(): Promise<void> {
-  server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
-    stdout: "ignore",
-    stderr: "ignore",
-    env: { ...process.env },
-  });
-  const deadline = Date.now() + 10_000;
+// Named generous server-up bound (BACKLOG 12762): the old
+// unnamed fixed 10s deadline expired under drive load before
+// the first check (closure73 attempt 1: ok 0, rc1, 11s) and
+// the throw orphaned the spawned server. 120s was itself
+// exceeded in-drive rotation 72 (P3/235th), so 300s.
+const SERVER_UP_DEADLINE_MS = 300_000;
+async function waitForServer(boundMs: number, child: Subprocess): Promise<void> {
+  const deadline = Date.now() + boundMs;
   for (;;) {
     try {
-      const res = await fetch(`${SERVER_URL}/health`);
+      const res = await fetch(`${SERVER_URL}/health`, { signal: AbortSignal.timeout(5_000) });
       if (res.ok) return;
     } catch { /* not up yet */ }
-    if (Date.now() > deadline) throw new Error("role-loop-quality server did not come up");
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`role-loop-quality server child exited before coming up exitCode=${child.exitCode} signalCode=${child.signalCode} (bound ${boundMs}ms, SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS})`);
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`role-loop-quality server did not come up within ${boundMs}ms (SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS}; child exitCode=${child.exitCode} signalCode=${child.signalCode})`);
+    }
     await sleep(50);
   }
+}
+async function startServer(
+  stateDir: string = STATE_DIR,
+  boundMs: number = SERVER_UP_DEADLINE_MS,
+): Promise<void> {
+  let lastErr: unknown = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const child = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", stateDir, "--port", String(PORT)], {
+      stdout: "ignore",
+      stderr: "ignore",
+      env: { ...process.env },
+    });
+    server = child;
+    try {
+      await waitForServer(boundMs, child);
+      return;
+    } catch (e) {
+      lastErr = e;
+      // Kill the spawned child before retry/rethrow: an expiry
+      // must not orphan a slow-starting server holding the
+      // port (the closure73 attempt-1 orphan).
+      try {
+        child.kill(9);
+      } catch { /* already dead */ }
+      await child.exited;
+      if (server === child) server = null;
+      // Retry exactly once, only on the child-death signature
+      // (killed before coming up); a bound expiry rethrows.
+      if (!String(e instanceof Error ? e.message : e).includes("child exited before coming up")) throw e;
+      console.log(`SERVER RETRY: child died before coming up (${e instanceof Error ? e.message : e}); one retry with a fresh spawn`);
+    }
+  }
+  throw lastErr;
 }
 async function stopServer(): Promise<void> {
   if (!server) return;
@@ -256,9 +403,10 @@ function queueEntry(runId: string): Record<string, any> | null {
  * entry failed — the per-run signal is the run's own result,
  * not the exit code). */
 function driveQueue(): number {
-  const drive = cli(["queue", "run", "--state-dir", STATE_DIR, "--clock", "real", "--gates", "hold"]);
+  const drive = cliWithRetry("DRIVE", () =>
+    cli(["queue", "run", "--state-dir", STATE_DIR, "--clock", "real", "--gates", "hold"]));
   if (drive.rc !== 0 && drive.rc !== 1) {
-    fail(`DRIVE: queue run exits ${drive.rc} (expected 0 or 1): ${(drive.out + drive.err).slice(0, 300)}`);
+    fail(`DRIVE: queue run exits ${drive.rc} (expected 0 or 1): ${cliFailureDetail(drive)}`);
   }
   return drive.rc;
 }
@@ -270,19 +418,43 @@ function driveLoop(runId: string, input: LeadLoopInput): Record<string, any> | n
   track(runId);
   const inputFile = path.join(WORKDIR, `input-${runId}.json`);
   fs.writeFileSync(inputFile, JSON.stringify(input));
-  const sub = cli([
+  const submitArgs = [
     "run", LEAD_LOOP,
     "--run-id", runId,
     "--input-file", inputFile,
     "--state-dir", STATE_DIR,
     "--adapter", "direct", "--clock", "real", "--gates", "hold",
-  ]);
-  check(sub.rc === 0, `SUBMIT OK: CLI run exits 0 for ${runId} (got ${sub.rc}: ${(sub.out + sub.err).slice(0, 200)})`);
-  check(sub.out.includes(`RUN ${runId}`), `SUBMIT OK: submit prints RUN ${runId} (got ${JSON.stringify(sub.out.slice(0, 120))})`);
-  if (sub.rc !== 0) return null;
+  ];
+  let sub = cli(submitArgs);
+  let submitProvenByQueue = false;
+  if (isExternalSigkill(sub)) {
+    // A killed submit may or may not have enqueued the fixed
+    // runId. Never blindly re-submit: a queue entry for the
+    // runId proves the submit from durable evidence; only with
+    // no entry does the leg retry (exactly once, after the
+    // bounded headroom wait). State dir is wiped at startup, so
+    // a pre-existing entry can only be this attempt's.
+    console.log(`SUBMIT ${runId} RETRY: external SIGKILL (${cliFailureDetail(sub)}); waiting for memory headroom, then queue-entry proof or one retry`);
+    const waited = waitForMemoryHeadroom();
+    console.log(`SUBMIT ${runId} RETRY: waited ${waited}ms for headroom`);
+    if (queueEntry(runId) !== null) {
+      submitProvenByQueue = true;
+      console.log(`SUBMIT ${runId} RETRY: queue entry present — submit proven from durable evidence, no re-submit`);
+    } else {
+      const second = cli(submitArgs);
+      if (isExternalSigkill(second)) {
+        console.log(`SUBMIT ${runId} RETRY: second external SIGKILL (${cliFailureDetail(second)}); first kill was (${cliFailureDetail(sub)})`);
+        if (queueEntry(runId) !== null) submitProvenByQueue = true;
+      }
+      sub = second;
+    }
+  }
+  check(submitProvenByQueue || sub.rc === 0, `SUBMIT OK: CLI run exits 0 for ${runId} (got ${sub.rc}: ${cliFailureDetail(sub)})`);
+  check(submitProvenByQueue || sub.out.includes(`RUN ${runId}`), `SUBMIT OK: submit prints RUN ${runId} (got ${JSON.stringify(sub.out.slice(0, 120))}; ${cliFailureDetail(sub)})`);
+  if (!submitProvenByQueue && sub.rc !== 0) return null;
   driveQueue();
-  const res = cli(["result", runId, "--state-dir", STATE_DIR]);
-  check(res.rc === 0, `RESULT OK: result exits 0 for ${runId} (got ${res.rc}: ${(res.out + res.err).slice(0, 300)})`);
+  const res = cliWithRetry(`RESULT ${runId}`, () => cli(["result", runId, "--state-dir", STATE_DIR]));
+  check(res.rc === 0, `RESULT OK: result exits 0 for ${runId} (got ${res.rc}: ${cliFailureDetail(res)})`);
   if (res.rc !== 0) return null;
   try {
     return JSON.parse(res.out) as Record<string, any>;
@@ -413,7 +585,49 @@ function validInterrupt(loopId: string, id: string, level: string, order: string
 }
 
 async function main(): Promise<number> {
+  // Hostile + cross-shift (+2): a forced 1ms server-up bound
+  // expires naming the bound and kills the child (no orphan
+  // holding the port — the closure73 attempt-1 shape), and the
+  // CLI classifier retries the external SIGKILL only. Then the
+  // shipped bound brings the real server up clean on the same
+  // port after the killed hostile attempt.
+  {
+    const hostileDir = path.join(WORKDIR, "margin-hostile-state");
+    fs.mkdirSync(hostileDir, { recursive: true });
+    let hostileErr = "";
+    try {
+      await startServer(hostileDir, 1);
+    } catch (e) {
+      hostileErr = e instanceof Error ? e.message : String(e);
+    }
+    let orphanUp = false;
+    try {
+      const res = await fetch(`${SERVER_URL}/health`, { signal: AbortSignal.timeout(2_000) });
+      orphanUp = res.ok;
+    } catch { /* no orphan answering */ }
+    const base: CliResult = { rc: 1, out: "out-tail", err: "err-tail", signal: "SIGKILL", error: null, timeoutMs: CLI_TIMEOUT_MS, elapsedMs: 259_000 };
+    const detail = cliFailureDetail(base);
+    check(
+      hostileErr.includes("within 1ms") && !orphanUp && server === null &&
+        isExternalSigkill(base) &&
+        !isExternalSigkill({ ...base, signal: "SIGTERM", error: "ETIMEDOUT: timed out", elapsedMs: CLI_TIMEOUT_MS }) &&
+        !isExternalSigkill({ ...base, error: "ENOENT: spawn failed" }) &&
+        !isExternalSigkill({ ...base, elapsedMs: CLI_TIMEOUT_MS }) &&
+        !isExternalSigkill({ ...base, signal: null }) &&
+        !isExternalSigkill({ ...base, rc: 0 }) &&
+        CLI_TIMEOUT_MS >= 900_000 && CLI_MAX_BUFFER_BYTES === 16 * 1024 * 1024 &&
+        detail.includes("SIGKILL") && detail.includes("elapsed 259000ms") &&
+        detail.includes("out-tail") && detail.includes("err-tail"),
+      `MARGIN HOSTILE OK: forced 1ms server-up bound expires naming the bound, child killed, no orphan; classifier retries external SIGKILL only, detail names signal/elapsed/tails (err ${JSON.stringify(hostileErr)}; got ${detail})`,
+    );
+  }
   await startServer();
+  check(
+    Number.isFinite(SERVER_UP_DEADLINE_MS) && SERVER_UP_DEADLINE_MS >= 300_000 &&
+      server !== null && typeof server.pid === "number" && server.pid > 0 &&
+      server.exitCode === null && server.signalCode === null,
+    `MARGIN CROSS-SHIFT OK: shipped bound finite >=300s (${SERVER_UP_DEADLINE_MS}ms) and the server comes up clean on the same port after the killed hostile attempt, live child state captured (exitCode=${server?.exitCode} signalCode=${server?.signalCode})`,
+  );
   try {
   /* ---------------- §A: the inventory check ---------------- */
   // The inventory is the authoritative section list; run.sh's
@@ -421,15 +635,12 @@ async function main(): Promise<number> {
   // bra176 inventory check). The new section must be there
   // with the right file, tier, area, and alwaysRun.
   {
-    const r = spawnSync(BUN, [path.join(ROOT, "scripts", "suite-inventory.ts"), "check"], {
-      encoding: "utf8",
-      cwd: ROOT,
-      env: { ...process.env },
-    });
-    check(r.status === 0, `A OK: suite-inventory check exits 0 (got ${r.status}: ${(r.stdout + r.stderr).slice(0, 200)})`);
+    const r = cliWithRetry("A INVENTORY", () =>
+      spawnCaptured([path.join(ROOT, "scripts", "suite-inventory.ts"), "check"]));
+    check(r.rc === 0, `A OK: suite-inventory check exits 0 (got ${r.rc}: ${cliFailureDetail(r)})`);
     check(
-      /inventory check passed: \d+ sections, run\.sh agrees/.test(r.stdout ?? ""),
-      `A OK: check prints the agreement line (got ${JSON.stringify((r.stdout ?? "").slice(0, 120))})`,
+      /inventory check passed: \d+ sections, run\.sh agrees/.test(r.out),
+      `A OK: check prints the agreement line (got ${JSON.stringify(r.out.slice(0, 120))})`,
     );
     const inv = readJson(path.join(COPY_ROOT, "apps", "agentts", "suite-inventory.json"));
     check(inv !== null && Array.isArray((inv as any).sections), "A OK: suite-inventory.json parses with a sections array");
@@ -466,8 +677,8 @@ async function main(): Promise<number> {
   /* ---------------- §B: the agentts check ---------------- */
   {
     for (const f of [LEAD_LOOP, path.join(ROOT, "workflows", "library", "dispatch.ts")]) {
-      const out = cli(["check", f, "--allow-unknown-exports"]);
-      check(out.rc === 0, `B OK: agentts check passes for ${path.basename(f)} (rc ${out.rc}: ${(out.out + out.err).slice(0, 200)})`);
+      const out = cliWithRetry(`B CHECK ${path.basename(f)}`, () => cli(["check", f, "--allow-unknown-exports"]));
+      check(out.rc === 0, `B OK: agentts check passes for ${path.basename(f)} (rc ${out.rc}: ${cliFailureDetail(out)})`);
     }
     // role-loops.ts is a data/builder library with no default
     // entry function: `agentts check` refuses it, as it refuses
@@ -532,8 +743,8 @@ async function main(): Promise<number> {
     `C OK: on-demand kinds are verify-batch + fix-round-verify (got ${onDemandKinds.join(",")})`);
   check(QUALITY_LOOP.onDemand.every((o) => !(o.kind in QUALITY_LOOP.dispatchTable)),
     "C OK: no on-demand kind is in the dispatch table — the loop never calls them");
-  check(JSON.stringify(Object.keys(QUALITY_LOOP.dispatchTable)) === JSON.stringify(["message-check"]),
-    `C OK: the dispatch table carries only message-check — no thread calls into a focused workflow (got ${Object.keys(QUALITY_LOOP.dispatchTable).join(",")})`);
+  check(JSON.stringify(Object.keys(QUALITY_LOOP.dispatchTable)) === JSON.stringify(["message-check", "message-send"]),
+    `C OK: the dispatch table carries message-check + message-send — no thread calls into a focused workflow (got ${Object.keys(QUALITY_LOOP.dispatchTable).join(",")})`);
   check(QUALITY_LOOP.periodic.length === 1 && QUALITY_LOOP.periodic[0].workflow === "message-check" && QUALITY_LOOP.periodic[0].cron === "@hourly" && (QUALITY_LOOP.periodic[0].fields as Record<string, unknown>)?.recipient === "quality", `C OK: QUALITY_LOOP carries exactly one extra periodic entry — the message-check poll (got ${QUALITY_LOOP.periodic.length})`);
 
   // --- C2: validateRoleLoopConfig guards ---
@@ -579,8 +790,8 @@ async function main(): Promise<number> {
     { workflow: "self-review", cron: ROUND_CRON, leadJob: true },
   ]),
     `C OK: buildRoleLoopInput carries the message-check periodic entry from the config, then derives exactly two periodic entries — the verify-build/self-review leadJobs on the round cron (got ${JSON.stringify(qualityInput.run.periodic)})`);
-  check(JSON.stringify(Object.keys(qualityInput.run.dispatchTable)) === JSON.stringify(["message-check"]),
-    `C OK: the built dispatch table carries only message-check (got ${JSON.stringify(Object.keys(qualityInput.run.dispatchTable))})`);
+  check(JSON.stringify(Object.keys(qualityInput.run.dispatchTable)) === JSON.stringify(["message-check", "message-send"]),
+    `C OK: the built dispatch table carries message-check + message-send (got ${JSON.stringify(Object.keys(qualityInput.run.dispatchTable))})`);
   {
     const broken: RoleLoopConfig = { ...QUALITY_LOOP, threads: QUALITY_LOOP.threads.map((t) => (t.id === "quality-verify-build" ? { ...t, waitsOn: ["quality-999"] } : t)) };
     let threw = "";

@@ -81,6 +81,10 @@
  *        verified only (restarted false, the same pid alive,
  *        no restart log, the note names the already-up state
  *        — decision 5: do not restart a running server).
+ *      D-246m deadline margins: the wait bounds are finite and
+ *        named (a never-true condition expires at its bound,
+ *        it does not hang), and a pre-rule journal row (no rc,
+ *        no cause) still parses and matches.
  *
  *   DQUICKTS=$HOME/workspace/dquickts-build-minimal
  *   bun tests/test-bra246.ts
@@ -164,6 +168,49 @@ function check(cond: boolean, msg: string): void {
 }
 const sleep = (ms: number): Promise<void> => Bun.sleep(ms);
 
+/**
+ * Wait bounds for the live §D cases. These are generous finite
+ * bounds, sized from measured loaded elapsed, not from the
+ * fast regime: in the rotation-62 full tier-1 the D-246l
+ * fixture's re-runs took profiler 17s + layering 20s + bra88
+ * 174s (≈212s of work) against the old 120s deadline — every
+ * skip/re-run decision was correct, the orphaned bra88
+ * completed PASS 92s after the deadline expired, and the
+ * section still failed 4 checks downstream of the one expiry.
+ * The same signature recurred in rotation 63, and the D-246k
+ * fixture server missed its old 10s health deadline under the
+ * same load, truncating the section. A standalone run of this
+ * section took ~13 min under load 15–38. The bounds below are
+ * ~3× the measured loaded need; they stay finite and named so
+ * a genuinely stuck fixture still fails (D-246m pins that).
+ */
+const SERVER_UP_BOUND_MS = 120_000;
+const D246J_BOUND_MS = 300_000;
+const D246L_BOUND_MS = 600_000;
+
+/**
+ * Poll `cond` until it holds or `boundMs` expires. Returns
+ * whether it held and how long was waited; on expiry the
+ * bound is named in the log so a failure reads as a bound
+ * expiry, not a hang.
+ */
+async function waitUntil(
+  label: string,
+  boundMs: number,
+  pollMs: number,
+  cond: () => boolean,
+): Promise<{ done: boolean; waitedMs: number }> {
+  const start = Date.now();
+  for (;;) {
+    if (cond()) return { done: true, waitedMs: Date.now() - start };
+    if (Date.now() - start >= boundMs) {
+      console.log(`${label}: bound ${boundMs}ms expired after ${Date.now() - start}ms`);
+      return { done: false, waitedMs: Date.now() - start };
+    }
+    await sleep(pollMs);
+  }
+}
+
 function cli(args: string[], stdinText?: string): { rc: number; out: string; err: string } {
   const r = spawnSync(BUN, [path.join(ROOT, "src", "cli.ts"), ...args], {
     encoding: "utf8",
@@ -195,13 +242,13 @@ async function startServer(): Promise<void> {
     stderr: "ignore",
     env: { ...process.env },
   });
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + SERVER_UP_BOUND_MS;
   for (;;) {
     try {
       const res = await fetch(`${SERVER_URL}/health`);
       if (res.ok) return;
     } catch { /* not up yet */ }
-    if (Date.now() > deadline) throw new Error("vm-recovery test server did not come up");
+    if (Date.now() > deadline) throw new Error(`vm-recovery test server did not come up within ${SERVER_UP_BOUND_MS}ms`);
     await sleep(50);
   }
 }
@@ -790,7 +837,8 @@ async function main(): Promise<number> {
         check(!fs.existsSync(path.join(f.dir, VM_RECOVERY_UNIT_FILE)), "D-246e OK: the unit file is NOT written");
         check(out.server?.restarted === false, `D-246e OK: the server was NOT started (got ${out.server?.restarted})`);
         check(!(await healthOk(f.serverUrl)), "D-246e OK: /health is still down after the dry-run");
-        check((out.resumed as { runId: string }[]).some((r) => r.runId === "run-wf-9"), "D-246e OK: the dry-run still computes the classification");
+        check((out.resumed as { runId: string }[]).length === 0, "D-246e OK: nothing is resumed on a dry-run");
+        check(((out.plannedResumed ?? []) as { runId: string }[]).some((r) => r.runId === "run-wf-9"), "D-246e OK: the dry-run still computes the classification (planned)");
         check((out.deliveryPayloads as unknown[]).length === 0, "D-246e OK: no delivery payload for a dry-run");
       }
     }
@@ -900,20 +948,19 @@ async function main(): Promise<number> {
         cwd: ROOT,
         env: { ...process.env, DQUICKTS: process.env.DQUICKTS ?? path.join(os.homedir(), "workspace", "dquickts-build-minimal") },
       });
-      const deadline = Date.now() + 60_000;
-      let sawSkips = false;
-      let sawNextLog = false;
-      while (Date.now() < deadline) {
-        await sleep(500);
+      await waitUntil("D-246j", D246J_BOUND_MS, 500, () => {
         const captured = read(runLogPath) ?? "";
-        if (doneSlugs.every((s) => captured.includes(`SKIP ${s} (done,`))) sawSkips = true;
-        if (fs.existsSync(path.join(resumeDir, "logs", nextSlug + ".log"))) sawNextLog = true;
-        if (sawSkips && sawNextLog) break;
-      }
+        return (
+          doneSlugs.every((s) => captured.includes(`SKIP ${s} (done,`)) &&
+          fs.existsSync(path.join(resumeDir, "logs", nextSlug + ".log"))
+        );
+      });
       try { proc.kill(9); } catch { /* already dead */ }
       await proc.exited;
       fs.closeSync(runLogFd);
       const captured = read(runLogPath) ?? "";
+      const sawSkips = doneSlugs.every((s) => captured.includes(`SKIP ${s} (done,`));
+      const sawNextLog = fs.existsSync(path.join(resumeDir, "logs", nextSlug + ".log"));
       check(sawSkips, `D-246j OK: run.sh skips the marked sections (saw ${doneSlugs.map((s) => captured.includes(`SKIP ${s}`)).join(",")})`);
       check(sawNextLog, `D-246j OK: run.sh starts the next section (${nextSlug}) after the skips — its log file exists`);
     }
@@ -970,22 +1017,19 @@ async function main(): Promise<number> {
         cwd: ROOT,
         env: { ...process.env, DQUICKTS: process.env.DQUICKTS ?? path.join(os.homedir(), "workspace", "dquickts-build-minimal") },
       });
-      const deadline = Date.now() + 120_000;
-      let done = false;
-      while (Date.now() < deadline) {
-        await sleep(500);
+      const { done } = await waitUntil("D-246l", D246L_BOUND_MS, 500, () => {
         const captured = read(runLogPath) ?? "";
         const journal = read(path.join(resumeDir, "progress.jsonl")) ?? "";
         const markerHasOk = (s: string) => /^ok=\d+\n/.test(read(markerOk(s)) ?? "");
         const hasRow = (s: string) => journal.includes(`"event":"section","section":"${s}"`);
-        if (
+        return (
           captured.includes(`SKIP ${skipA} (done,`) && captured.includes(`SKIP ${skipB} (done,`) && captured.includes(`SKIP ${skipC} (done,`) &&
           !captured.includes(`SKIP ${rerunZero}`) && !captured.includes(`SKIP ${rerunNoRow}`) && !captured.includes(`SKIP ${rerunTorn}`) &&
           markerHasOk(rerunZero) && markerHasOk(rerunNoRow) && markerHasOk(rerunTorn) &&
           hasRow(rerunZero) && hasRow(rerunNoRow) && hasRow(rerunTorn) &&
           fs.existsSync(path.join(resumeDir, "logs", nextSlug + ".log"))
-        ) { done = true; break; }
-      }
+        );
+      });
       try { proc.kill(9); } catch { /* already dead */ }
       await proc.exited;
       fs.closeSync(runLogFd);
@@ -993,7 +1037,7 @@ async function main(): Promise<number> {
       const journal = read(path.join(resumeDir, "progress.jsonl")) ?? "";
       const markerHasOk = (s: string) => /^ok=\d+\n/.test(read(markerOk(s)) ?? "");
       const hasRow = (s: string) => journal.includes(`"event":"section","section":"${s}"`);
-      check(done, `D-246l OK: all outcomes observed within the deadline (skips ${skipA}/${skipB}/${skipC}, re-runs ${rerunZero}/${rerunNoRow}/${rerunTorn}, next ${nextSlug} started)`);
+      check(done, `D-246l OK: all outcomes observed within the ${D246L_BOUND_MS}ms bound (skips ${skipA}/${skipB}/${skipC}, re-runs ${rerunZero}/${rerunNoRow}/${rerunTorn}, next ${nextSlug} started)`);
       check(
         captured.includes(`SKIP ${skipA} (done,`) && captured.includes(`SKIP ${skipB} (done,`) && captured.includes(`SKIP ${skipC} (done,`),
         `D-246l OK: run.sh still skips sections with a complete record (SKIP ${skipA}/${skipB}/${skipC})`,
@@ -1022,6 +1066,29 @@ async function main(): Promise<number> {
       );
     }
 
+    // ---- D-246m deadline margins: the wait bounds are finite
+    // and named, and pre-rule journal rows still parse. Hostile:
+    // a never-true condition expires at its bound instead of
+    // hanging — widening the margins must not turn a genuinely
+    // stuck fixture into an unbounded wait. Cross-shift: a
+    // journal row written before the rc/cause fields existed
+    // still parses and still matches the section-row shape the
+    // resume cases read.
+    {
+      const hostile = await waitUntil("D-246m hostile", 300, 50, () => false);
+      check(
+        !hostile.done && hostile.waitedMs >= 300 && hostile.waitedMs < 30_000,
+        `D-246m OK: a never-true condition expires at its named bound, it does not hang (waited ${hostile.waitedMs}ms of 300ms)`,
+      );
+      const oldRow = JSON.stringify({ event: "section", section: "mock", ok: 10, elapsed_s: 1, ts: "2026-11-26T00:00:00.000000+00:00" });
+      const parsed = JSON.parse(oldRow) as Record<string, unknown>;
+      check(
+        parsed.event === "section" && parsed.section === "mock" && parsed.ok === 10 &&
+          oldRow.includes(`"event":"section","section":"mock"`),
+        "D-246m OK: a pre-rule journal row (no rc, no cause) still parses and matches the section-row shape",
+      );
+    }
+
     // ---- D-246k replacement, server ALREADY UP → recovered,
     // verified only: restarted false, the same pid alive, no
     // restart log, the note names the already-up state
@@ -1040,10 +1107,10 @@ async function main(): Promise<number> {
       });
       const fixturePid = fixtureServer.pid;
       try {
-        const deadline = Date.now() + 10_000;
+        const deadline = Date.now() + SERVER_UP_BOUND_MS;
         for (;;) {
           if (await healthOk(f.serverUrl)) break;
-          if (Date.now() > deadline) throw new Error("D-246k fixture server did not come up");
+          if (Date.now() > deadline) throw new Error(`D-246k fixture server did not come up within ${SERVER_UP_BOUND_MS}ms`);
           await sleep(50);
         }
         check(fixturePid !== undefined && pidAlive(fixturePid), `D-246k OK: the fixture server pid is alive before the drive (got ${fixturePid})`);

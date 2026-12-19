@@ -53,6 +53,7 @@ import {
   validateRegistration,
   type RegistryWorkerRecord,
 } from "../src/worker-registry";
+import { heartbeatIntervalMs } from "../src/heartbeat-interval";
 import {
   lifecycleScript,
   parseLifecycleSummary,
@@ -115,23 +116,42 @@ function cli(args: string[], extraEnv: Record<string, string> = {}): { rc: numbe
   return { rc: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "" };
 }
 
+// Named generous finite bound (BACKLOG 12750): the fixed unnamed
+// 10s deadline expired under rotation-72 drive load, and a child
+// killed before answering /health was indistinguishable from slow
+// startup. Capture the child exit; retry once on child death.
+const SERVER_UP_DEADLINE_MS = 300_000;
 let server: ReturnType<typeof spawn> | null = null;
-async function startServer(): Promise<void> {
+async function startServer(boundMs: number = SERVER_UP_DEADLINE_MS): Promise<void> {
   fs.mkdirSync(STATE_DIR, { recursive: true });
-  server = spawn(BUN, [path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", SERVER_DIR, "--port", String(PORT)], {
-    stdout: "ignore",
-    stderr: "ignore",
-    env: { ...process.env },
-  });
-  const deadline = Date.now() + 10_000;
-  for (;;) {
-    try {
-      const res = await fetch(`${SERVER_URL}/health`);
-      if (res.ok) return;
-    } catch { /* not up yet */ }
-    if (Date.now() > deadline) throw new Error("bra213 server did not come up");
-    await sleep(50);
+  let lastDetail = "";
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    server = spawn(BUN, [path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", SERVER_DIR, "--port", String(PORT)], {
+      stdout: "ignore",
+      stderr: "ignore",
+      env: { ...process.env },
+    });
+    const child = server;
+    const deadline = Date.now() + boundMs;
+    for (;;) {
+      try {
+        const res = await fetch(`${SERVER_URL}/health`);
+        if (res.ok) return;
+      } catch { /* not up yet */ }
+      if (child.exitCode !== null || child.signalCode !== null) {
+        lastDetail = `attempt ${attempt} child exited exitCode=${child.exitCode} signalCode=${child.signalCode}`;
+        break;
+      }
+      if (Date.now() > deadline) {
+        const detail = `attempt ${attempt} child exitCode=${child.exitCode} signalCode=${child.signalCode}`;
+        await stopServer();
+        throw new Error(`bra213 server did not come up within ${boundMs}ms (SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS}; ${detail})`);
+      }
+      await sleep(50);
+    }
+    await stopServer();
   }
+  throw new Error(`bra213 server did not come up within ${boundMs}ms (SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS}; ${lastDetail})`);
 }
 async function stopServer(): Promise<void> {
   if (!server) return;
@@ -338,6 +358,17 @@ function sectionA(): void {
   eq(DEFAULT_WORKER_IDLE_TIMEOUT_MS, 30 * 60 * 1000, "A policy: the idle-timeout default is 30 minutes");
   eq(WORKER_DEAD_AFTER_MS, 300_000, "A policy: the dead-after window is 300s (one lease window)");
 
+  // Heartbeat interval (defect 29): the renewal must beat the lease —
+  // the interval is at most leaseMs/3 for every lease the server
+  // grants, so the first renewal lands well inside the lease.
+  for (const lease of [300, 1000, 3000, 7000, 300_000]) {
+    check(
+      heartbeatIntervalMs(lease) <= lease / 3,
+      `A heartbeat: interval for a ${lease}ms lease is at most lease/3`,
+      `interval was ${heartbeatIntervalMs(lease)}ms, lease/3 is ${lease / 3}ms`,
+    );
+  }
+
   // Lifecycle parsers + report + script builder.
   {
     const s = parseLifecycleSummary('{"ok":true,"operation":"register","workerId":"w-1","ownerSession":"L-A","status":"idle"}');
@@ -476,7 +507,16 @@ function sectionC(): void {
 
 // ------------------------------------------------------------------ §D
 async function sectionD(): Promise<void> {
+  // MARGIN hostile + cross-shift (BACKLOG 12750): forced 1ms
+  // bound expires naming the bound, child killed, no orphan; then
+  // the real start comes up clean through the same state dir.
+  {
+    let hostileErr = "";
+    try { await startServer(1); } catch (e) { hostileErr = e instanceof Error ? e.message : String(e); }
+    check(hostileErr.includes("within 1ms") && server === null, `MARGIN HOSTILE OK: forced 1ms server-up bound expires naming the bound, child killed, no orphan (err ${JSON.stringify(hostileErr)})`);
+  }
   await startServer();
+  check(Number.isFinite(SERVER_UP_DEADLINE_MS) && SERVER_UP_DEADLINE_MS >= 300_000 && server !== null, `MARGIN CROSS-SHIFT OK: shipped bound finite >=300s (${SERVER_UP_DEADLINE_MS}ms) and the server comes up clean after the killed hostile attempt`);
   try {
     // Worker scripts for the loop cases: fast (immediate result)
     // and slow (sleeps input.sleepMs, then results). The loop
@@ -538,7 +578,7 @@ async function sectionD(): Promise<void> {
       for (;;) {
         const v = await fn();
         if (v !== null && v !== undefined) return v;
-        if (Date.now() > deadline) throw new Error(`bra213: timed out waiting for ${what}`);
+        if (Date.now() > deadline) throw new Error(`bra213: timed out after ${timeoutMs}ms waiting for ${what}`);
         await sleep(100);
       }
     }
@@ -686,9 +726,26 @@ async function sectionD(): Promise<void> {
       const res = driveLifecycle("run-bra213-W7", input, w7State);
       eq(res?.verdict, "dry-run", "W7 dry-run: verdict dry-run", JSON.stringify(res)?.slice(0, 300));
       check(!fs.existsSync(path.join(WORKDIR, "w7", "lifecycle-response.json")), "W7 dry-run: no response file — the script never ran");
+      // Refresh W-L1's sighting before the idle assertion. W-L1
+      // registered in W1 and never heartbeats, so under tier-1
+      // load the W1→W7 span crosses WORKER_DEAD_AFTER_MS (300s)
+      // and the status derives "dead" — the dry-run closed
+      // nothing, only the word moved (BACKLOG 10737). Re-register
+      // refreshes lastSeenAt for a live worker and is refused 409
+      // for a closed one (closed is terminal), so this cannot
+      // mask a real close: had the dry-run closed W-L1, the
+      // refresh would refuse and the listing would read "closed".
+      await registerWorker("W-L1", "L-A");
       const after = await listWorkers("L-A");
       const wL1 = (after.body?.workers as any[] | undefined)?.find((w) => w.workerId === "W-L1");
       eq(wL1?.status, "idle", "W7 dry-run: W-L1 is still idle — the dry-run closed nothing");
+      // Hostile: the refresh must not resurrect a genuinely
+      // closed worker (W-B1, closed in W3).
+      const resurrect = await registerWorker("W-B1", "L-B");
+      eq(resurrect.status, 409, "W7 hostile: re-registering a closed worker is refused 409", JSON.stringify(resurrect.body)?.slice(0, 200));
+      const allAfter = await listWorkers();
+      const wB1 = (allAfter.body?.workers as any[] | undefined)?.find((w) => w.workerId === "W-B1");
+      eq(wB1?.status, "closed", "W7 hostile: a genuinely closed worker still reads closed after a refresh attempt");
     }
 
     // ---- Loop cases.
@@ -718,6 +775,12 @@ async function sectionD(): Promise<void> {
     // D-K the kill test: spawn a worker, give it a job, kill the
     // worker mid-job, confirm the job re-queues after lease expiry
     // and completes on another worker.
+    // Named generous bound for every D-K wait (BACKLOG 12714): the
+    // second worker must not exit before claiming — it runs with
+    // --idle-exit-ms 0 (no --max-jobs cap it could spend on another
+    // queued job) and the test polls for completion under this
+    // bound instead of exit-then-assert, which raced under load.
+    const DK_COMPLETION_DEADLINE_MS = 120_000;
     {
       const { proc, out } = startLoop(["--worker-id", "W-K", "--owner-session", "L-A", "--idle-exit-ms", "0"]);
       loopOutArrays.push(out);
@@ -727,7 +790,7 @@ async function sectionD(): Promise<void> {
       await waitFor(async () => {
         const j = await jobById(jobId);
         return j?.status === "running" && j?.workerId === "W-K" ? j : null;
-      }, 10_000, "W-K to claim the job");
+      }, DK_COMPLETION_DEADLINE_MS, "W-K to claim the job");
       check(true, "D-K kill: W-K claimed the job and is mid-job");
       // SIGKILL the whole process group: the loop AND its child
       // script die together, so no completion can land.
@@ -741,15 +804,36 @@ async function sectionD(): Promise<void> {
       await waitFor(async () => {
         const j = await jobById(jobId);
         return j?.status === "queued" ? j : null;
-      }, 10_000, "the job to re-queue after lease expiry");
+      }, DK_COMPLETION_DEADLINE_MS, "the job to re-queue after lease expiry");
       check(true, "D-K kill: the job re-queued after lease expiry");
-      const { proc: proc2, out: out2 } = startLoop(["--worker-id", "W-K2", "--owner-session", "L-A", "--max-jobs", "1"]);
+      const { proc: proc2, out: out2 } = startLoop(["--worker-id", "W-K2", "--owner-session", "L-A", "--idle-exit-ms", "0"]);
       loopOutArrays.push(out2);
-      const rc2 = await waitExit(proc2, 30_000);
-      eq(rc2, 0, "D-K kill: the second worker exits 0 after its job", `exit was ${rc2}`);
-      const j = await jobById(jobId);
+      const j = await waitFor(async () => {
+        const jj = await jobById(jobId);
+        return jj?.status === "completed" ? jj : null;
+      }, DK_COMPLETION_DEADLINE_MS, "the job to complete on W-K2");
       eq(j?.status, "completed", "D-K kill: the job completed on another worker");
       eq(j?.workerId, "W-K2", "D-K kill: the completing worker is W-K2, not the killed W-K");
+      await closeWorker("W-K2");
+      const rc2 = await waitExit(proc2, 60_000);
+      eq(rc2, 0, "D-K kill: the second worker exits 0 after close", `exit was ${rc2}`);
+      // Hostile: a forced 1ms bound expires and the error names it.
+      let hostileMsg = "";
+      try {
+        await waitFor(async () => {
+          await sleep(5);
+          return null;
+        }, 1, "hostile never-true condition");
+      } catch (err) {
+        hostileMsg = String(err);
+      }
+      check(hostileMsg.includes("timed out after 1ms"), "D-K hostile: forced 1ms bound expiry throws naming the bound", hostileMsg);
+      // Cross-shift: the shipped bound is finite and generous, and
+      // completion landed after re-queue under it (asserted above).
+      check(
+        Number.isFinite(DK_COMPLETION_DEADLINE_MS) && DK_COMPLETION_DEADLINE_MS >= 120_000,
+        `D-K cross-shift: completion bound is finite and >=120s (${DK_COMPLETION_DEADLINE_MS}ms)`,
+      );
     }
 
     // D2 idle timeout ends the worker at the override (and not

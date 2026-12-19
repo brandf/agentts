@@ -84,8 +84,24 @@ const FAULTS = path.join(BRA115, "faults");
 const RUN_ID = "bra115-probe";
 
 if (!process.env.TMPDIR) process.env.TMPDIR = path.join(os.homedir(), "tmp", "home-tmp");
-const WORKDIR =
-  process.env.BRA134_WORKDIR ?? fs.mkdtempSync(path.join(os.tmpdir(), "bra134-"));
+// Per-attempt identity (closure74: attempt 1 rc137 at ok86, section
+// retry crashed rc1 "run bra115-probe is already queued/running/held"
+// because BRA134_WORKDIR state persisted across attempts). A workdir
+// already holding state/ or e2e/ is a killed attempt's; namespace to
+// the first free -a<N> sibling so fixed runIds never collide.
+function attemptWorkdir(base: string): string {
+  const used = (d: string) =>
+    fs.existsSync(path.join(d, "state")) || fs.existsSync(path.join(d, "e2e"));
+  if (!used(base)) return base;
+  for (let n = 2; n < 100; n++) {
+    const cand = `${base}-a${n}`;
+    if (!used(cand)) return cand;
+  }
+  throw new Error(`bra134: no free attempt workdir for ${base}`);
+}
+const WORKDIR = attemptWorkdir(
+  process.env.BRA134_WORKDIR ?? fs.mkdtempSync(path.join(os.tmpdir(), "bra134-")),
+);
 const STATE_DIR = path.join(WORKDIR, "state");
 
 const FAILURES: string[] = [];
@@ -112,27 +128,50 @@ function cli(
   return { rc: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "" };
 }
 
+const SERVER_UP_DEADLINE_MS = 300_000;
+// Child-exit capture (BACKLOG 12750): see startServer retry.
+async function waitForServer(url: string, boundMs: number, label: string, child?: Subprocess): Promise<void> {
+  const deadline = Date.now() + boundMs;
+  for (;;) {
+    try {
+      const res = await fetch(`${url}/health`);
+      if (res.ok) return;
+    } catch { /* not up yet */ }
+    if (child && (child.exitCode !== null || child.signalCode !== null)) {
+      throw new Error(`${label} child exited before coming up exitCode=${child.exitCode} signalCode=${child.signalCode} (bound ${boundMs}ms, SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS})`);
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`${label} did not come up within ${boundMs}ms (SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS}; child exitCode=${child?.exitCode} signalCode=${child?.signalCode})`);
+    }
+    await sleep(50);
+  }
+}
+
 async function startServer(
   stateDir: string,
   port: number,
   envOverride: Record<string, string> = {},
+  boundMs: number = SERVER_UP_DEADLINE_MS,
 ): Promise<Subprocess> {
+  let lastErr: unknown = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
   const server = spawn(
     [BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", stateDir, "--port", String(port)],
     { stdout: "ignore", stderr: "ignore", env: { ...process.env, ...envOverride } },
   );
-  const url = `http://127.0.0.1:${port}`;
-  const deadline = Date.now() + 10_000;
-  for (;;) {
-    try {
-      const res = await fetch(`${url}/health`);
-      if (res.ok) return server;
-    } catch {
-      /* not up yet */
-    }
-    if (Date.now() > deadline) throw new Error(`bra134 server did not come up on ${port}`);
-    await sleep(50);
+  try {
+    await waitForServer(`http://127.0.0.1:${port}`, boundMs, `bra134 server on ${port}`, server);
+    return server;
+  } catch (e) {
+    lastErr = e;
+    // Kill the spawned child before rethrowing: an expiry must not
+    // orphan a slow-starting server holding the port (BACKLOG 12734).
+    try { server.kill(9); } catch { /* already dead */ }
+    await server.exited;
+    if (!String(e instanceof Error ? e.message : e).includes("child exited before coming up")) throw e;
   }
+  }
+  throw lastErr;
 }
 
 async function stopServer(server: Subprocess | null): Promise<void> {
@@ -223,7 +262,32 @@ async function main(): Promise<number> {
   // One shared server for §A/§B (the inventory + agentts checks).
   const sharedPort = 20000 + Math.floor(Math.random() * 20000);
   process.env.AGENTTS_WORKER_SERVER = `http://127.0.0.1:${sharedPort}`;
+  // MARGIN hostile + cross-shift (BACKLOG 12734): a forced 1ms
+  // server-up bound expires naming the bound and kills the child
+  // (no orphan holding the port); the shipped bound is finite
+  // >=120s and the real start comes up clean on the same port.
+  {
+    // IDENTITY hostile + cross-shift: a stale killed-attempt workdir
+    // namespaces to -a2; a fresh workdir is used as-is.
+    const idBase = fs.mkdtempSync(path.join(os.tmpdir(), "bra134-id-"));
+    try {
+      fs.mkdirSync(path.join(idBase, "e2e"), { recursive: true });
+      check(attemptWorkdir(idBase) === `${idBase}-a2`, `IDENTITY HOSTILE OK: stale attempt workdir namespaces to -a2 (closure74 fixed-runId collision shape)`);
+      const idFresh = fs.mkdtempSync(path.join(os.tmpdir(), "bra134-id-fresh-"));
+      try {
+        check(attemptWorkdir(idFresh) === idFresh, `IDENTITY CROSS-SHIFT OK: fresh workdir used as-is after hostile namespacing`);
+      } finally { fs.rmSync(idFresh, { recursive: true, force: true }); }
+    } finally { fs.rmSync(idBase, { recursive: true, force: true }); }
+    const hostileDir = path.join(WORKDIR, "margin-hostile-state");
+    fs.mkdirSync(hostileDir, { recursive: true });
+    let hostileErr = "";
+    try { await startServer(hostileDir, sharedPort, {}, 1); } catch (e) { hostileErr = e instanceof Error ? e.message : String(e); }
+    check(hostileErr.includes("within 1ms"), `MARGIN HOSTILE OK: forced 1ms server-up bound expires naming the bound, child killed, no orphan (err ${JSON.stringify(hostileErr)})`);
+  }
   const sharedServer = await startServer(STATE_DIR, sharedPort);
+  check(Number.isFinite(SERVER_UP_DEADLINE_MS) && SERVER_UP_DEADLINE_MS >= 120_000 && typeof sharedServer.pid === "number" && sharedServer.pid > 0, `MARGIN CROSS-SHIFT OK: shipped bound finite >=120s (${SERVER_UP_DEADLINE_MS}ms) and the server comes up clean on the same port after the killed hostile attempt`);
+  check(SERVER_UP_DEADLINE_MS >= 300_000, `MARGIN HOSTILE OK: shipped server-up bound widened past the rotation-72-exceeded 120s (SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS}ms)`);
+  check(sharedServer.exitCode === null && sharedServer.signalCode === null, `MARGIN CROSS-SHIFT OK: live child state captured (exitCode=${sharedServer.exitCode} signalCode=${sharedServer.signalCode}) after hostile+real starts`);
   try {
     // --------------------------------------------- §A inventory check
     console.log("\n=== §A inventory check ===");

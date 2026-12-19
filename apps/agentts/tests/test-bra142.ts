@@ -187,6 +187,39 @@ console.log("\n=== §A diagnosePhaseReview ===");
   );
 }
 {
+  // SHORT-SINGLE-WORD: the pin for the short-single-word case
+  // (third-batch item 5, BACKLOG.md heading 6441). The diagnosis
+  // fallback (second-batch item 5) gives a short-only acceptance
+  // a subject when its key term is meaningful, so "Fix" with
+  // unrelated evidence fires the workflow level alongside work
+  // and rubric — pinned here as FIRING, deliberately. The
+  // multi-level rule ("several can fire at once") settles it: no
+  // special rule for the single-word case — the evidence really
+  // is about a different subject (workflow signal is genuine)
+  // and the criterion really is a single uncheckable word
+  // (rubric signal is genuine). Gating the fallback on
+  // multi-word acceptances would re-introduce the asymmetry the
+  // fallback fixed (the work branch uses the first word
+  // regardless of length). A stopword-first acceptance ("the
+  // fix") still gets no fallback — pinned by NO-CONTENT-WORDS.
+  const d = diagnosePhaseReview({
+    evidence: "The quarterback threw a touchdown pass on Sunday",
+    acceptance: "Fix",
+    loops: 1,
+    converged: false,
+    finalMeanScore: 0.4,
+    threshold: 0.8,
+  });
+  check(
+    same(d?.levels, ["work", "workflow", "rubric"]) &&
+      (d?.reasons[1] ?? "").includes("fix") &&
+      (d?.reasons[2] ?? "").includes('single word ("Fix")') &&
+      d!.reasons.length === 3 &&
+      d!.fixRouting.length === 3,
+    "A SHORT-SINGLE-WORD OK: short single-word acceptance + unrelated evidence -> work + workflow + rubric, workflow reason names the fallback subject 'fix', rubric reason names the word",
+  );
+}
+{
   const d = diagnosePhaseReview({
     evidence: "The quarterly report is ready for review today",
     acceptance: "The report is complete",
@@ -253,9 +286,12 @@ console.log("\n=== §A diagnosePhaseReview ===");
   );
 }
 {
-  // An acceptance with no content words at all ("the fix": a
-  // stopword + a 3-letter word) cannot trigger the workflow level —
-  // there is no content word to share — but the rubric level fires.
+  // An acceptance whose key term is a stopword ("the fix": a
+  // stopword-first criterion + a 3-letter word) gets no subject-word
+  // fallback — its key term carries no subject — so it cannot
+  // trigger the workflow level, but the rubric level fires. (A
+  // short-only acceptance with a meaningful key term, e.g. "Fix the
+  // API", DOES get the fallback — see SHORT-ONLY-WORKFLOW below.)
   const d = diagnosePhaseReview({
     evidence: "The quarterly report is ready for review today",
     acceptance: "the fix",
@@ -267,6 +303,98 @@ console.log("\n=== §A diagnosePhaseReview ===");
   check(
     same(d?.levels, ["work", "rubric"]),
     "A NO-CONTENT-WORDS OK: acceptance with no content words -> rubric, never workflow",
+  );
+}
+{
+  // Short-only acceptance ("Fix the API": a 3-letter verb + a
+  // stopword + a 3-letter acronym) has no long content word, so the
+  // old rule left the workflow level unreachable for it. The
+  // fallback subject words are its short non-stopwords (fix, api),
+  // and unrelated evidence shares neither — so workflow fires.
+  const d = diagnosePhaseReview({
+    evidence: "The quarterly report is ready for review today",
+    acceptance: "Fix the API",
+    loops: 1,
+    converged: false,
+    finalMeanScore: 0.4,
+    threshold: 0.8,
+  });
+  check(
+    same(d?.levels, ["work", "workflow"]) &&
+      (d?.reasons[1] ?? "").includes("fix, api"),
+    "A SHORT-ONLY-WORKFLOW OK: short-only acceptance + unrelated evidence -> work + workflow, reason names the fallback subject words",
+  );
+}
+{
+  // The fallback is still a subject match, not a free pass: evidence
+  // that mentions "api" in passing shares a subject word, so the
+  // workflow level does not fire.
+  const d = diagnosePhaseReview({
+    evidence: "The API gateway timed out twice today",
+    acceptance: "Fix the API",
+    loops: 1,
+    converged: false,
+    finalMeanScore: 0.4,
+    threshold: 0.8,
+  });
+  check(
+    same(d?.levels, ["work"]),
+    "A SHORT-ONLY-ON-SUBJECT OK: short-only acceptance + evidence mentioning 'api' -> work only, the passing mention shares the subject",
+  );
+}
+{
+  // Empty acceptance: no key term, no fallback — the workflow level
+  // never fires, and the rubric level still names the emptiness.
+  const d = diagnosePhaseReview({
+    evidence: "The quarterly report is ready for review today",
+    acceptance: "",
+    loops: 1,
+    converged: false,
+    finalMeanScore: 0.4,
+    threshold: 0.8,
+  });
+  check(
+    same(d?.levels, ["work", "rubric"]) &&
+      (d?.reasons[d.levels.indexOf("rubric")] ?? "").includes("empty"),
+    "A EMPTY-ACCEPTANCE-NO-WORKFLOW OK: empty acceptance -> work + rubric only, never workflow",
+  );
+}
+{
+  // The fallback is floored at 3 letters: "Go to bed" has no long
+  // content word, so the fallback subject is its short non-stopwords
+  // of length >= 3 — "bed" only, not "go". Evidence about a good
+  // report shares no subject word with it (the promiscuous "go" ⊂
+  // "good" match no longer suppresses), so workflow fires — and the
+  // work level still fires for the acceptance.
+  const d = diagnosePhaseReview({
+    evidence: "The report looks good",
+    acceptance: "Go to bed",
+    loops: 1,
+    converged: false,
+    finalMeanScore: 0.4,
+    threshold: 0.8,
+  });
+  check(
+    same(d?.levels, ["work", "workflow"]) &&
+      (d?.reasons[1] ?? "").includes("(bed)"),
+    "A FALLBACK-FLOOR-TWO-LETTER-EXCLUDED OK: 'Go to bed' + evidence about a good report -> work + workflow, reason names the subject list '(bed)' only ('go' no longer suppresses)",
+  );
+}
+{
+  // The floor does not empty the fallback: "Go to bed" against
+  // unrelated evidence still fires workflow on "bed"'s absence.
+  const d = diagnosePhaseReview({
+    evidence: "The quarterly report is ready for review today",
+    acceptance: "Go to bed",
+    loops: 1,
+    converged: false,
+    finalMeanScore: 0.4,
+    threshold: 0.8,
+  });
+  check(
+    same(d?.levels, ["work", "workflow"]) &&
+      (d?.reasons[1] ?? "").includes("(bed)"),
+    "A FALLBACK-FLOOR-SHORT-ONLY-STILL-FIRES OK: 'Go to bed' + unrelated evidence -> work + workflow, the floor keeps the fallback alive on 'bed'",
   );
 }
 {

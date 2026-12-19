@@ -22,7 +22,8 @@
 //     18741): D-262a clean rebase (new manifest against current
 //     live, copy's changes intact, live untouched); D-262b
 //     conflicting rebase refusal (files named, manifest
-//     byte-identical); D-262c dry-run writes nothing; D-262d
+//     byte-identical, the clean files carried in rebasedFiles);
+//     D-262c dry-run writes nothing; D-262d
 //     already-current (manifest already matches live) writes
 //     nothing; D-262e cancel; D-262f idempotent re-run;
 //     D-262g already-applied. Every §D case asserts the report
@@ -184,22 +185,41 @@ function cli(args: string[], stdinText?: string): { rc: number; out: string; err
   return { rc: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "" };
 }
 
+// Named generous finite bound (BACKLOG 12750): the fixed unnamed
+// 10s deadline expired under rotation-72 drive load, and a child
+// killed before answering /health was indistinguishable from slow
+// startup. Capture the child exit; retry once on child death.
+const SERVER_UP_DEADLINE_MS = 300_000;
 let server: Subprocess | null = null;
-async function startServer(): Promise<void> {
-  server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
-    stdout: "ignore",
-    stderr: "ignore",
-    env: { ...process.env },
-  });
-  const deadline = Date.now() + 10_000;
-  for (;;) {
-    try {
-      const res = await fetch(`${SERVER_URL}/health`);
-      if (res.ok) return;
-    } catch { /* not up yet */ }
-    if (Date.now() > deadline) throw new Error("rebase server did not come up");
-    await sleep(50);
+async function startServer(boundMs: number = SERVER_UP_DEADLINE_MS): Promise<void> {
+  let lastDetail = "";
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    server = spawn([BUN, path.join(ROOT, "src", "agentts-worker.ts"), "--state-dir", STATE_DIR, "--port", String(PORT)], {
+      stdout: "ignore",
+      stderr: "ignore",
+      env: { ...process.env },
+    });
+    const child = server;
+    const deadline = Date.now() + boundMs;
+    for (;;) {
+      try {
+        const res = await fetch(`${SERVER_URL}/health`);
+        if (res.ok) return;
+      } catch { /* not up yet */ }
+      if (child.exitCode !== null || child.signalCode !== null) {
+        lastDetail = `attempt ${attempt} child exited exitCode=${child.exitCode} signalCode=${child.signalCode}`;
+        break;
+      }
+      if (Date.now() > deadline) {
+        const detail = `attempt ${attempt} child exitCode=${child.exitCode} signalCode=${child.signalCode}`;
+        await stopServer();
+        throw new Error(`rebase server did not come up within ${boundMs}ms (SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS}; ${detail})`);
+      }
+      await sleep(50);
+    }
+    await stopServer();
   }
+  throw new Error(`rebase server did not come up within ${boundMs}ms (SERVER_UP_DEADLINE_MS=${SERVER_UP_DEADLINE_MS}; ${lastDetail})`);
 }
 
 async function stopServer(): Promise<void> {
@@ -370,6 +390,24 @@ async function main(): Promise<number> {
       previousManifestCopiedAt: "2026-11-22T07:00:00.000000+00:00",
     });
     check(rep.verdict === "failed", "C buildRebaseReport keeps the failed verdict");
+    check(JSON.stringify(rep.rebasedFiles) === JSON.stringify([]), "C the failed report as built here carries no rebased files");
+    const repClean = buildRebaseReport({
+      rebaseId: "BRA-262",
+      verdict: "failed",
+      dryRun: false,
+      owner: "test-session",
+      cancelChecked: true,
+      cancelled: false,
+      copyRoot: "/tmp/c",
+      liveRoot: "/tmp/l",
+      rebasedFiles: ["c.txt"],
+      alreadyApplied: ["d.txt"],
+      conflicts: [{ file: "a.txt", reason: "both live and the copy changed a.txt differently" }],
+      manifestCopiedAt: "",
+      previousManifestCopiedAt: "2026-11-22T07:00:00.000000+00:00",
+    });
+    check(JSON.stringify(repClean.rebasedFiles) === JSON.stringify(["c.txt"]), "C a failed report keeps its computed rebasedFiles (got " + JSON.stringify(repClean.rebasedFiles) + ")");
+    check(JSON.stringify(repClean.alreadyApplied) === JSON.stringify(["d.txt"]), "C a failed report keeps its alreadyApplied alongside rebasedFiles");
     check(rep.notes.some((n) => /conflict on a\.txt/.test(n)), "C the conflict is named in the report notes");
     check(rep.knownLimit === REBASE_KNOWN_LIMIT, "C the known limit is carried verbatim");
     const ok = buildRebaseReport({
@@ -392,7 +430,16 @@ async function main(): Promise<number> {
 
   // --------------------------------------------- §D live CLI runs
   console.log("\n=== §D live CLI runs ===");
+  // MARGIN hostile + cross-shift (BACKLOG 12750): forced 1ms
+  // bound expires naming the bound, child killed, no orphan; then
+  // the real start comes up clean through the same state dir.
+  {
+    let hostileErr = "";
+    try { await startServer(1); } catch (e) { hostileErr = e instanceof Error ? e.message : String(e); }
+    check(hostileErr.includes("within 1ms") && server === null, `MARGIN HOSTILE OK: forced 1ms server-up bound expires naming the bound, child killed, no orphan (err ${JSON.stringify(hostileErr)})`);
+  }
   await startServer();
+  check(Number.isFinite(SERVER_UP_DEADLINE_MS) && SERVER_UP_DEADLINE_MS >= 300_000 && server !== null, `MARGIN CROSS-SHIFT OK: shipped bound finite >=300s (${SERVER_UP_DEADLINE_MS}ms) and the server comes up clean after the killed hostile attempt`);
   try {
     const BASE = { "a.txt": "a1\n", "b.txt": "b1\n", "c.txt": "c1\n" };
 
@@ -426,11 +473,14 @@ async function main(): Promise<number> {
 
     // ---- D-262b: conflicting rebase. Live also changed a.txt,
     // differently — the rebase refuses before writing anything.
+    // The copy also changed c.txt, which live did not touch, so
+    // the refused report still carries c.txt in rebasedFiles
+    // (the clean list, not applied) alongside the conflict.
     {
       const dir = path.join(WORKDIR, "cases", "B-conflict");
       const { copyRoot, liveRoot, manifestPath } = threeTreeFixture(dir, {
         base: BASE,
-        copy: { ...BASE, "a.txt": "a2\n" },
+        copy: { ...BASE, "a.txt": "a2\n", "c.txt": "c2\n" },
         live: { ...BASE, "a.txt": "aLIVE\n" },
       });
       const beforeManifest = read(manifestPath);
@@ -439,9 +489,13 @@ async function main(): Promise<number> {
       if (out) {
         check(out.verdict === "failed", `B verdict failed (got ${out.verdict})`);
         check(out.conflicts.length === 1 && out.conflicts[0].file === "a.txt", `B the conflict names a.txt (got ${JSON.stringify(out.conflicts)})`);
+        check(JSON.stringify(out.rebasedFiles) === JSON.stringify(["c.txt"]), `B the refused report still carries the clean file c.txt in rebasedFiles (got ${JSON.stringify(out.rebasedFiles)})`);
+        check(out.alreadyApplied.length === 0, `B no already-applied files in this case (got ${JSON.stringify(out.alreadyApplied)})`);
+        check(out.notes.some((n) => /not applied/.test(n)), `B the refusal note says the clean files were not applied`);
         check(out.notes.some((n) => /conflict on a\.txt/.test(n)), `B the conflict is named in the notes`);
         check(read(manifestPath) === beforeManifest, `B the manifest is byte-identical after the refusal`);
         check(read(path.join(copyRoot, "a.txt")) === "a2\n", `B the copy's change is intact after the refusal`);
+        check(read(path.join(copyRoot, "c.txt")) === "c2\n", `B the copy's clean change is intact after the refusal`);
         check(JSON.stringify(hashTree(liveRoot)) === JSON.stringify(beforeLive), `B live is untouched`);
       }
     }
