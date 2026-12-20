@@ -919,13 +919,6 @@
     ],
     "bra89": [
       "unresolved const path: workerSpec = bra89-s7-workspaces/specs/improve-judge.md"
-    ],
-    "host": [
-      "unresolved const path: blobFile = blobs/run-trap-types.snap",
-      "unresolved const path: journalFile = journals/run-trap-types.journal"
-    ],
-    "ref": [
-      "unresolved path segments: core-only/w.blob"
     ]
   },
   "scratch": {
@@ -2254,8 +2247,10 @@
       "dynamic read arg: outPath",
       "dynamic read arg: snap",
       "dynamic read arg: workflowPath",
+      "unresolved const path: blobFile = blobs/run-trap-types.snap",
       "unresolved const path: cacheDir = cache",
       "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved const path: journalFile = journals/run-trap-types.journal",
       "unresolved const path: queuePath = cli-state/queue.json",
       "unresolved path segments: cli-state/blobs/run-cli-gate.snap",
       "unresolved path segments: cli-state/journals/run-cli-gate.journal",
@@ -2493,6 +2488,7 @@
       "dynamic read arg: logPath",
       "dynamic read arg: outPath",
       "dynamic read arg: p",
+      "unresolved path segments: core-only/w.blob",
       "unresolved read arg: REGISTRY.get(runId)?.out ?? journalPath(runId).replace(\".journal\", \".out\")",
       "unresolved read arg: path.join(WORKDIR, d + \".out\")",
       "unresolved read arg: path.join(WORKDIR, p + \".out\")",

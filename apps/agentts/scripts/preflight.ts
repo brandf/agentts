@@ -153,6 +153,22 @@ function loadInventory(tree: string): InventorySection[] {
 // copy-only file: a full-tree copy-vs-live diff shows nothing else).
 // hashTree below special-cases the manifest at the root for the same reason.
 const PRUNE = new Set(["node_modules", ".agentts-state", ".agentts-scratch", ".git", ".agentts-copy-manifest.json"]);
+// Gitignored runtime/build dirs (see .gitignore; zero tracked files
+// under any of them) must never be indexed either: they exist in a
+// tree that has run the suite but not in a clean checkout, so
+// indexing them makes the map depend on run history. Concretely,
+// test-runs artifacts sharing a basename with a scratch path flip
+// that path from `scratch` to `unresolved` (host's trap-types
+// journal/blob and ref's core-only blob, both WORKDIR scratch) —
+// a map generated in a dirty tree then fails the §A byte-match in
+// a clean tree, and vice versa. Pruning by repo-relative path, not
+// by name, so a tracked dir that happens to share the name
+// elsewhere is still indexed.
+const PRUNE_PATHS = new Set([
+  "packages/durablets/test-runs",
+  "packages/durablets/out",
+  "packages/durablets/vendor",
+]);
 interface RepoIndex {
   files: Set<string>; // repo-relative posix paths
   byBasename: Map<string, string[]>;
@@ -162,8 +178,8 @@ function buildRepoIndex(tree: string): RepoIndex {
   const byBasename = new Map<string, string[]>();
   const walk = (dir: string, rel: string): void => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (PRUNE.has(e.name)) continue;
       const r = rel ? `${rel}/${e.name}` : e.name;
+      if (PRUNE.has(e.name) || PRUNE_PATHS.has(r)) continue;
       if (e.isDirectory()) walk(path.join(dir, e.name), r);
       else if (e.isFile()) {
         files.add(r);

@@ -183,11 +183,18 @@ async function main(): Promise<number> {
   const unresolvedSections = Object.keys(map.unresolved).sort();
   check(
     JSON.stringify(unresolvedSections) ===
-      // bra159 was in this list only for the copy-manifest path segment
-      // (`cases/K-size/copy/.agentts-copy-manifest.json`), a copy-only
-      // artifact the scanner no longer indexes — the scanner fix drops
-      // bra159 from `unresolved` entirely (it has no other entry).
-      JSON.stringify(["bench", "bra132", "bra138", "bra178", "bra179", "bra89", "host", "ref"]),
+      // Dropped from this list as false positives, not lost reads:
+      // bra159 (copy-manifest path segment — a copy-only artifact the
+      // scanner no longer indexes); bra138 (its only entry was the
+      // WORKDIR scratch copy of the plan fixture, whose basename
+      // matched the fixture — the fixture itself is in bra138's
+      // reads, and the identity-suffixed scratch name no longer
+      // collides); host and ref (WORKDIR scratch journal/blob paths
+      // classified unresolved only because gitignored test-runs
+      // runtime artifacts shared their basenames — the scanner now
+      // prunes those dirs, so they land in `scratch` in clean and
+      // dirty trees alike).
+      JSON.stringify(["bench", "bra132", "bra178", "bra179", "bra89"]),
     `A MAP OK: the unresolved bucket holds only the documented residual gaps (got ${JSON.stringify(unresolvedSections)})`,
   );
 
