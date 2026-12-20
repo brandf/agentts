@@ -139,7 +139,34 @@ function check(cond: boolean, msg: string): void {
 // load headroom the absolute 500ms never had (588ms in the
 // rotation-69 drive; 1082ms at load ~36 in prime proof — the
 // 4000ms/1000ms first cut still broke, hence 8000/2000).
+//
+// Margin, recovery side (r2 release tier1c, Dec 19 2026): the
+// seed runs slept 30ms, so the seeded baseline was host-overhead
+// noise, not sleep (122ms in that drive — threshold 488ms). The
+// recovery runs also slept 30ms, but under tier-1 load their
+// median wall breached 488ms (and the last-3 confirm median too),
+// so the recovery audit FAILed: no helped close, and the proposer
+// appended a NEW stage-split (proposalId carries the observed
+// median) — exactly the 3 INT FAILs, with the proposals file
+// still at 3 lines and the dispatch-rule still proposed at
+// openCycles 2. The audit's 4.0x multiple sits just above the
+// documented ~3.6x tier-1 median swing (workflow-audit.ts), so a
+// noise-scaled threshold has no recovery margin. Fix: seed with
+// a deterministic sleep that dominates the overhead, so the
+// threshold scales with sleep. SEED_SLEEP_MS=500: nominal
+// baseline ~590ms in-process (threshold ~2360ms; recovery wall
+// 30ms + overhead must median above that to fail — ~5x the
+// headroom of the 488ms threshold), and at the load-~36 overhead
+// class (~1052ms over the sleep) the baseline is ~1552ms, still
+// under the 2000ms bound with threshold ~6208ms < 8000ms slow
+// sleep, so derivation keeps its margin too. Recovery runs stay
+// at 30ms — recovered means back within threshold, not back to
+// the seed sleep. Same seed sleep in the E2E CLI section (its
+// baseline was ~300ms of CLI overhead, threshold 1200ms — the
+// same latent breach).
 const SLOW_SLEEP_MS = 8_000;
+const SEED_SLEEP_MS = 500;
+const RECOVERY_SLEEP_MS = 30;
 const SEEDED_BASELINE_PLAUSIBLE_MAX_MS = SLOW_SLEEP_MS / 4;
 function seededBaselineVerdict(
   baseline: number | null,
@@ -488,9 +515,9 @@ async function main(): Promise<number> {
     await host.runQueue();
   }
   const fixtureBefore = fs.readFileSync(WORKFLOW, "utf8");
-  await runFixture("run-bra170-fast-1", 30);
-  await runFixture("run-bra170-fast-2", 30);
-  await runFixture("run-bra170-fast-3", 30);
+  await runFixture("run-bra170-fast-1", SEED_SLEEP_MS);
+  await runFixture("run-bra170-fast-2", SEED_SLEEP_MS);
+  await runFixture("run-bra170-fast-3", SEED_SLEEP_MS);
   const intCyc1 = runLoopCycle(STATE_DIR);
   check(!intCyc1.noNewData, "INT OK: the seed cycle has new data");
   check(intCyc1.proposerResult !== null && intCyc1.proposerResult.proposals.length === 0, `INT OK: the seed cycle derives no proposals (got ${intCyc1.proposerResult?.proposals.length ?? 0})`);
@@ -503,18 +530,28 @@ async function main(): Promise<number> {
     hostileVerdict !== null && hostileVerdict.includes(`${SEEDED_BASELINE_PLAUSIBLE_MAX_MS}ms`),
     `MARGIN OK: an over-bound seeded baseline fails naming the bound (got: ${hostileVerdict})`,
   );
-  // Cross-shift: an in-bound baseline (the 588ms load class that
-  // broke the old absolute bound) is admitted, and the bound
-  // keeps the next cycle's regression detectable: bound x the
-  // audit's 4.0 latency multiple never exceeds the slow sleep.
+  // Cross-shift: an in-bound baseline at the load-~36 overhead
+  // class (seed sleep + ~1052ms overhead = 1552ms) is admitted,
+  // and the bound keeps the next cycle's regression detectable:
+  // bound x the audit's 4.0 latency multiple never exceeds the
+  // slow sleep.
   check(
-    seededBaselineVerdict(588) === null &&
+    seededBaselineVerdict(SEED_SLEEP_MS + 1052) === null &&
       SEEDED_BASELINE_PLAUSIBLE_MAX_MS * 4 <= SLOW_SLEEP_MS,
-    `MARGIN OK: a 588ms load-class baseline is plausible under the ${SEEDED_BASELINE_PLAUSIBLE_MAX_MS}ms bound and bound x4 <= slow sleep ${SLOW_SLEEP_MS}ms, so the regression cycle still derives`,
+    `MARGIN OK: a ${SEED_SLEEP_MS + 1052}ms load-class baseline is plausible under the ${SEEDED_BASELINE_PLAUSIBLE_MAX_MS}ms bound and bound x4 <= slow sleep ${SLOW_SLEEP_MS}ms, so the regression cycle still derives`,
   );
   check(
     seededBaselineVerdict(intSeed.baseline) === null,
-    `INT OK: the seeded baseline is a plausible fast-run median (got ${intSeed.baseline}ms, bound ${SEEDED_BASELINE_PLAUSIBLE_MAX_MS}ms)`,
+    `INT OK: the seeded baseline is a plausible seed-run median (got ${intSeed.baseline}ms, bound ${SEEDED_BASELINE_PLAUSIBLE_MAX_MS}ms)`,
+  );
+  // Recovery-side margin: the baseline is sleep-dominated, so
+  // the threshold the recovery median must stay under is at
+  // least 4x the seed sleep — never the 488ms noise threshold
+  // the tier1c recovery median breached.
+  check(
+    intSeed.baseline !== null && intSeed.baseline >= SEED_SLEEP_MS &&
+      intSeed.threshold !== null && intSeed.threshold >= SEED_SLEEP_MS * 4,
+    `MARGIN OK: the seeded threshold is sleep-scaled, not noise-scaled (baseline ${intSeed.baseline}ms, threshold ${intSeed.threshold}ms, seed sleep ${SEED_SLEEP_MS}ms)`,
   );
 
   await runFixture("run-bra170-slow-1", SLOW_SLEEP_MS);
@@ -544,20 +581,23 @@ async function main(): Promise<number> {
   // Recovery: five fast runs — the stage-split is closed helped
   // (applied), the dispatch-rule stays open (its workflow still
   // has 2 failed runs in the window).
-  await runFixture("run-bra170-fast-4", 30);
-  await runFixture("run-bra170-fast-5", 30);
-  await runFixture("run-bra170-fast-6", 30);
-  await runFixture("run-bra170-fast-7", 30);
-  await runFixture("run-bra170-fast-8", 30);
+  await runFixture("run-bra170-fast-4", RECOVERY_SLEEP_MS);
+  await runFixture("run-bra170-fast-5", RECOVERY_SLEEP_MS);
+  await runFixture("run-bra170-fast-6", RECOVERY_SLEEP_MS);
+  await runFixture("run-bra170-fast-7", RECOVERY_SLEEP_MS);
+  await runFixture("run-bra170-fast-8", RECOVERY_SLEEP_MS);
   const intCyc3 = runLoopCycle(STATE_DIR);
+  const intRecovery = intCyc3.auditReport!.results.find(
+    (r) => r.metric === "wallMs" && r.workflow === stageSplit?.workflow,
+  );
   check(
     intCyc3.closedHelped.length === 1 && intCyc3.closedHelped[0]?.proposalId === stageSplit?.proposalId,
-    "INT OK: the recovery cycle closes the stage-split helped",
+    `INT OK: the recovery cycle closes the stage-split helped (got closedHelped [${intCyc3.closedHelped.map((p) => p.proposalId).join(", ")}], recovery audit ${intRecovery?.verdict} observed ${intRecovery?.observed}ms threshold ${intRecovery?.threshold}ms)`,
   );
   check(intCyc3.closePending.length === 0, "INT OK: nothing is pending — the helped close was applied");
   check(
     intCyc3.stillOpen.length === 1 && intCyc3.stillOpen[0]?.proposalId === dispatchRule?.proposalId,
-    "INT OK: the dispatch-rule stays open — its workflow still has failed runs in the window",
+    `INT OK: the dispatch-rule stays open — its workflow still has failed runs in the window (got stillOpen [${intCyc3.stillOpen.map((p) => p.proposalId).join(", ")}])`,
   );
   check(intCyc3.cycle.openCycles[dispatchRule?.proposalId ?? ""] === 2, `INT OK: the dispatch-rule counts openCycles 2 (got ${intCyc3.cycle.openCycles[dispatchRule?.proposalId ?? ""]})`);
   check(loadProposals(proposalsFile(STATE_DIR)).proposals.length === 3, "INT OK: the proposals file holds exactly 3 lines — the 2 originals plus the close line");
@@ -565,7 +605,7 @@ async function main(): Promise<number> {
   check(
     foldedInt.find((p) => p.proposalId === stageSplit?.proposalId)?.status === "closed" &&
       foldedInt.find((p) => p.proposalId === stageSplit?.proposalId)?.closure?.outcome === "helped",
-    "INT OK: the folded view reads the stage-split closed helped",
+    `INT OK: the folded view reads the stage-split closed helped (got ${foldedInt.find((p) => p.proposalId === stageSplit?.proposalId)?.status}/${foldedInt.find((p) => p.proposalId === stageSplit?.proposalId)?.closure?.outcome ?? "no closure"}, folded [${foldedInt.map((p) => `${p.kind}:${p.status}`).join(", ")}])`,
   );
   check(
     foldedInt.find((p) => p.proposalId === dispatchRule?.proposalId)?.status === "proposed",
@@ -604,8 +644,8 @@ async function main(): Promise<number> {
     }
 
     for (let i = 1; i <= 3; i++) {
-      const r = await cliRun(E2E_DIR, 30);
-      check(r.rc === 0, `E2E OK: fast CLI run ${i} exits 0 (got ${r.rc})`);
+      const r = await cliRun(E2E_DIR, SEED_SLEEP_MS);
+      check(r.rc === 0, `E2E OK: seed CLI run ${i} exits 0 (got ${r.rc})`);
     }
     const e2eCyc1 = await loopCli(E2E_DIR);
     check(e2eCyc1.rc === 0, `E2E OK: the seed loop CLI exits 0 (got ${e2eCyc1.rc})`);
@@ -622,7 +662,7 @@ async function main(): Promise<number> {
     check(e2eCyc2b.rc === 0, `E2E OK: the immediate re-run exits 0 (got ${e2eCyc2b.rc})`);
     check(e2eCyc2b.out.includes("NO NEW DATA"), `E2E OK: the immediate re-run reports NO NEW DATA (got: ${e2eCyc2b.out.split("\n")[0]})`);
     for (let i = 1; i <= 5; i++) {
-      const r = await cliRun(E2E_DIR, 30);
+      const r = await cliRun(E2E_DIR, RECOVERY_SLEEP_MS);
       check(r.rc === 0, `E2E OK: recovery CLI run ${i} exits 0 (got ${r.rc})`);
     }
     const e2eCyc3 = await loopCli(E2E_DIR);
