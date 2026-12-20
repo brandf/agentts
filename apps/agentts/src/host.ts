@@ -4454,6 +4454,7 @@ export class Host {
   prepareRun(workflowPath: string, runId: string): { extraction: Extraction } {
     this.ensureCompiler();
     this.workflowPaths.set(runId, path.resolve(workflowPath));
+    const gateRunsBefore = this.gateRuns;
     const extraction = extractWorkflow(workflowPath, this.cacheDir, {
       onFirstRun: (program) => {
         this.gateRuns++;
@@ -4472,6 +4473,24 @@ export class Host {
       },
     });
     this.extractions.set(runId, extraction);
+    // Footprint (bra143 kill-class): a gate/extraction cache miss
+    // builds one or more full TypeScript programs (gate program +
+    // per-file schema generators). The programs are dead once the
+    // extraction returns — the cached entry is plain JSON — but the
+    // heap they grew is retained while this process blocks in
+    // spawnSync driving nested worker/CLI processes, so nested
+    // hosts stack retained gate heaps (~1.65GiB RSS measured for
+    // one leg-A child; tree peak 2.35GiB) and the OOM killer picks
+    // the largest. A synchronous full GC after a cache-miss gate
+    // releases the dead programs before the drive spawns anything.
+    // Cache hits never built a program, so they never pay for GC.
+    if (this.gateRuns !== gateRunsBefore) {
+      try {
+        (globalThis as any).Bun?.gc?.(true);
+      } catch {
+        // GC is a footprint hint only; never fail a prepared run.
+      }
+    }
     return { extraction };
   }
 

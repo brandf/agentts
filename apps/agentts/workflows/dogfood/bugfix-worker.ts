@@ -94,6 +94,53 @@ function buildHost(coreDir: string, outDir: string): SpawnResult {
   return spawn("make", ["-C", coreDir, `OUT_DIR=${outDir}`, "durablets"], { timeoutMs: 300_000 });
 }
 
+/** Make the runnable copy's deps available without a per-reproduce
+ * `bun install` when the target repo already has them installed:
+ * symlink repoRoot/node_modules into the copy (the copy's sources
+ * are what get edited/run; deps are read-only inputs, and the
+ * lockfile is copied with the sources, so the linked tree is the
+ * locked tree). A fresh install per reproduce spawns a second
+ * heavy Bun process and writes ~48MB of node_modules into scratch
+ * (tmpfs RAM when TMPDIR is unset) while the parent hosts retain
+ * their gate heaps — footprint the bra143 kill-class showed this
+ * VM cannot afford. Falls back to a real install when the target
+ * has no installed deps. Returns an error string, "" on success. */
+function ensureDeps(runnable: string, repoRoot: string): string {
+  const linked = path.join(repoRoot, "node_modules");
+  const dest = path.join(runnable, "node_modules");
+  try {
+    if (fs.existsSync(linked) && !fs.existsSync(dest)) {
+      fs.symlinkSync(linked, dest, "dir");
+      return "";
+    }
+  } catch {
+    // Symlink refused (cross-device policy, fs without links):
+    // fall through to the real install below.
+  }
+  if (fs.existsSync(dest)) return "";
+  const install = spawn(BUN, ["install"], { cwd: runnable, timeoutMs: 180_000 });
+  return install.status === 0 ? "" : `bun install failed: ${(install.stderr || install.error).slice(0, 300)}`;
+}
+
+/** The C host binary for the inner CLI run: reuse $DURABLETS_HOST
+ * when the caller already built one (run.sh exports its cached,
+ * hash-verified build) instead of recompiling durablets.c with
+ * cc -O2 inside every reproduce — another heavy process tree
+ * stacked on the retained gate heaps. Builds into scratch only
+ * when no usable binary was provided. Returns {hostBin, error}. */
+function resolveHostBin(repoRoot: string, scratch: string): { hostBin: string; error: string } {
+  const provided = process.env.DURABLETS_HOST;
+  if (provided && fs.existsSync(provided)) return { hostBin: provided, error: "" };
+  const hostBinDir = path.join(scratch, "host-bin");
+  const hostBin = path.join(hostBinDir, "durablets");
+  const coreDir = path.resolve(repoRoot, "..", "..", "packages", "durablets");
+  const built = buildHost(coreDir, hostBinDir);
+  if (built.status !== 0 || !fs.existsSync(hostBin)) {
+    return { hostBin, error: `C host build failed: ${(built.stderr || built.error).slice(0, 300)}` };
+  }
+  return { hostBin, error: "" };
+}
+
 /** Run the CLI mock path on the JFL workflow from a runnable copy.
  * The workflow requires a JudgeFixLoopInput — the canonical fixture
  * (tests/fixtures/judge-fix-loop-input.json, the same input the
@@ -193,19 +240,18 @@ function reproduce(input: any, opts: RunOptions): any {
   }
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bugfix-repro-"));
   const runnable = path.join(scratch, "runnable");
-  const hostBinDir = path.join(scratch, "host-bin");
-  const hostBin = path.join(hostBinDir, "durablets");
   const stateDir = path.join(scratch, "state");
+  let hostBin = path.join(scratch, "host-bin", "durablets");
   try {
     syncRunnableCopy(repoRoot, runnable);
-    const install = spawn(BUN, ["install"], { cwd: runnable, timeoutMs: 180_000 });
-    if (install.status !== 0) {
-      return { reproduced: false, loops: 0, converged: false, mean: 0, evidence: "", runnableCopy: runnable, hostBin, error: `bun install failed: ${(install.stderr || install.error).slice(0, 300)}`, simulated: false };
+    const depsError = ensureDeps(runnable, repoRoot);
+    if (depsError) {
+      return { reproduced: false, loops: 0, converged: false, mean: 0, evidence: "", runnableCopy: runnable, hostBin, error: depsError, simulated: false };
     }
-    const coreDir = path.resolve(repoRoot, "..", "..", "packages", "durablets");
-    const built = buildHost(coreDir, hostBinDir);
-    if (built.status !== 0 || !fs.existsSync(hostBin)) {
-      return { reproduced: false, loops: 0, converged: false, mean: 0, evidence: "", runnableCopy: runnable, hostBin, error: `C host build failed: ${(built.stderr || built.error).slice(0, 300)}`, simulated: false };
+    const resolved = resolveHostBin(repoRoot, scratch);
+    hostBin = resolved.hostBin;
+    if (resolved.error) {
+      return { reproduced: false, loops: 0, converged: false, mean: 0, evidence: "", runnableCopy: runnable, hostBin, error: resolved.error, simulated: false };
     }
     const cli = runCliMock(runnable, hostBin, workflowRel, stateDir, "repro-bra54");
     const parsed = parseJflResult(cli.stdout);
@@ -388,10 +434,13 @@ function verify(input: any, opts: RunOptions): any {
   }
   try {
     // Re-sync the runnable copy with the (now fixed) staged sources.
+    // syncRunnableCopy replaces only REPO_ENTRIES, so a linked
+    // node_modules survives; ensureDeps re-links or installs only
+    // when deps are actually missing.
     syncRunnableCopy(repoRoot, runnable);
-    const install = spawn(BUN, ["install"], { cwd: runnable, timeoutMs: 180_000 });
-    if (install.status !== 0) {
-      return { converged: false, loops: 0, mean: 0, evidence: "", error: `bun install failed: ${(install.stderr || install.error).slice(0, 300)}`, simulated: false };
+    const depsError = ensureDeps(runnable, repoRoot);
+    if (depsError) {
+      return { converged: false, loops: 0, mean: 0, evidence: "", error: depsError, simulated: false };
     }
     const stateDir = path.join(path.dirname(runnable), "state-verify");
     const cli = runCliMock(runnable, hostBin, workflowRel, stateDir, "verify-bra54");

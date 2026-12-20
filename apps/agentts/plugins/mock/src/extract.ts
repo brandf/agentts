@@ -1718,7 +1718,17 @@ export function extractWorkflow(
   // functions:"fail" so a function anywhere in a contract type is a
   // loud generator error.
   const schemas = new Map<string, any>();
-  const genByFile = new Map<string, any>();
+  // One live generator at a time (bra143 kill-class footprint):
+  // each createGenerator builds its own TypeScript program, and
+  // retaining one per source file stacked them on the gate program
+  // — measured extraction peak 1.72GiB RSS for the bugfix workflow
+  // (gate program alone: 329MiB), retained while the host blocked
+  // driving nested processes, until the OOM killer took the leg.
+  // Generated schemas are plain JSON and stay cached; the
+  // generator (and its program) is dropped + GC'd when the file
+  // changes. Interleaved files recreate a generator — time, not
+  // correctness — and site order groups most same-file types.
+  let currentGen: { file: string; gen: any } | null = null;
   // genName is the type the generator must generate: the type name
   // itself, except for BRA-106 specialized sites, where it is the
   // synthetic alias name in the alias file (the generator resolves
@@ -1727,8 +1737,16 @@ export function extractWorkflow(
   function schemaFor(typeName: string, file: string, genName: string = typeName): any {
     const cacheKey = `${file}\0${genName}`;
     if (schemas.has(cacheKey)) return schemas.get(cacheKey);
-    let gen = genByFile.get(file);
+    let gen = currentGen?.file === file ? currentGen.gen : null;
     if (!gen) {
+      if (currentGen) {
+        currentGen = null;
+        try {
+          (globalThis as any).Bun?.gc?.(true);
+        } catch {
+          // GC is a footprint hint only; extraction proceeds either way.
+        }
+      }
       try {
         gen = createGenerator({
           path: file,
@@ -1746,7 +1764,7 @@ export function extractWorkflow(
           // the empty-schema check below still catches unknown/any.
           skipTypeCheck: true,
         });
-        genByFile.set(file, gen);
+        currentGen = { file, gen };
       } catch (e: any) {
         throw new ExtractionError([
           `could not start the type extractor over ${file}: ${String(e?.message ?? e).split("\n")[0]}`,

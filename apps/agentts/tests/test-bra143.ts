@@ -120,6 +120,21 @@
  *      section retry, or the derived identity suffix) starts at
  *      the raised requirement.
  *
+ *   J. Footprint (the tier1c attempt-3 kill): retries cannot fix
+ *      a leg whose own tree peak exceeds the VM's headroom.
+ *      Measured standalone: leg-A child RSS 1.65GiB, tree peak
+ *      2.35GiB, MemAvailable floor 336MiB, two OOM kills — each
+ *      Host retains its gate/extraction TypeScript-program heap
+ *      while blocked in spawnSync on the next nested host, and
+ *      reproduce stacked a `bun install` + a cc -O2 host build on
+ *      top. The fix cuts the footprint, not the retry budget:
+ *      prepareRun full-GCs after a gate cache miss (the programs
+ *      are dead; the cached extraction is plain JSON), and
+ *      reproduce links the target's installed node_modules and
+ *      reuses a provided $DURABLETS_HOST instead of reinstalling
+ *      and recompiling per leg (real install/build remain the
+ *      fallback when neither is available).
+ *
  * Notes, stated plainly:
  * - Each section runs its own full reproduce (~30s: copy + bun
  *   install + C host build + CLI mock run), so this test takes
@@ -710,8 +725,10 @@ function runDirectLeg(stateDir: string, runId: string): LegAResult {
   );
   check(
     repro !== null && typeof repro.runnableCopy === "string" && repro.runnableCopy.length > 0 &&
-      typeof repro.hostBin === "string" && repro.hostBin.endsWith("durablets"),
-    `A REAL OK: reproduce built a runnable copy + a real C host binary (runnableCopy ${repro?.runnableCopy}, hostBin ${repro?.hostBin})`, legAFailureKind,
+      typeof repro.hostBin === "string" && repro.hostBin.endsWith("durablets") &&
+      fs.existsSync(repro.hostBin) &&
+      fs.existsSync(path.join(repro.runnableCopy, "node_modules", "typescript", "package.json")),
+    `A REAL OK: reproduce built a runnable copy (deps linked from the target's installed tree or installed) + a real C host binary (provided $DURABLETS_HOST reused or built in scratch) (runnableCopy ${repro?.runnableCopy}, hostBin ${repro?.hostBin})`, legAFailureKind,
   );
 }
 
