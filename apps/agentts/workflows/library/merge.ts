@@ -1271,6 +1271,80 @@ export function planCredentialExposure(args: {
     note: `${revoked}; replacement distributed to all consumers (${consumers.join(",") || "none"}); usage audited by ${a.auditedBy} over the exposure window, no suspicious use — incident closed${dup}` };
 }
 
+/** Director-down recovery (r2.1 slice 11, batch-2): the fleet
+ * continues without the Director — standing orders execute,
+ * new decisions queue, nothing is decided headless. Loss needs
+ * named evidence (rumor declares nothing). Recovery re-establishes
+ * the Director from the durable record (goal, backlog, roster,
+ * land queue); missing pieces are named not-recovered, never
+ * silently substituted. A replacement must boot with the role
+ * skill + goal context before it coordinates, and must announce
+ * itself to every recipient naming what was recovered; an
+ * undelivered announcement is a named open item. Single-Director
+ * invariant: if the old session is alive/reappears alongside a
+ * replacement, that is split-brain — both are fenced from
+ * deciding until a named resolution, never concurrent
+ * coordination. Decisions attempted during the outage are held
+ * queued by name, never executed. Duplicate incidents dedupe
+ * cross-shift. */
+export interface DirectorDownPlan {
+  mode: "no-loss" | "director-down" | "awaiting-recreation" | "recovered-unannounced" | "recovered" | "split-brain" | "refused";
+  standingOrdersExecuting: string[];
+  decisionsQueued: string[];
+  note: string;
+}
+export function planDirectorDown(args: {
+  incidentId: string;
+  lossEvidence: string[];
+  standingOrders: string[];
+  pendingDecisions: string[];
+  snapshot?: { goal?: boolean; backlog?: boolean; roster?: boolean; landQueue?: boolean };
+  replacement?: { sessionId?: string; roleSkillBooted?: boolean; goalContextLoaded?: boolean };
+  announcement?: { recipients?: string[]; deliveredTo?: string[] };
+  oldDirectorAlive?: boolean;
+  attemptedDecisions?: string[];
+  existingIncident?: { incidentId: string };
+}): DirectorDownPlan {
+  const standing = [...new Set(args.standingOrders.filter(Boolean))];
+  const queued = [...new Set([...args.pendingDecisions, ...(args.attemptedDecisions ?? [])].filter(Boolean))];
+  const evidence = args.lossEvidence.filter(Boolean);
+  if (evidence.length === 0) {
+    return { mode: "no-loss", standingOrdersExecuting: standing, decisionsQueued: [],
+      note: `no named loss evidence in incident ${args.incidentId} — rumor declares no Director loss; a slow Director is not a lost one, coordination continues normally` };
+  }
+  const dup = args.existingIncident ? `; incident ${args.existingIncident.incidentId} persists cross-shift, duplicate ${args.incidentId} deduped` : "";
+  const down = `Director down (${evidence.join("; ")}); standing orders execute (${standing.join(",") || "none"}), decisions queue (${queued.join(",") || "none"}) — nothing is decided headless`;
+  const attempted = (args.attemptedDecisions ?? []).filter(Boolean);
+  const held = attempted.length > 0 ? `; decisions attempted during outage held queued, never executed: ${attempted.join(",")}` : "";
+  if (args.oldDirectorAlive && args.replacement?.sessionId) {
+    return { mode: "split-brain", standingOrdersExecuting: standing, decisionsQueued: queued,
+      note: `${down}; SPLIT-BRAIN: old Director alive alongside replacement ${args.replacement.sessionId} — both fenced from deciding until a named resolution (old stands down or recovery rolled back), never concurrent coordination${held}${dup}` };
+  }
+  const pieces: [string, boolean | undefined][] = [["goal", args.snapshot?.goal], ["backlog", args.snapshot?.backlog],
+    ["roster", args.snapshot?.roster], ["land-queue", args.snapshot?.landQueue]];
+  const missing = pieces.filter(([, ok]) => !ok).map(([name]) => name);
+  const recovered = pieces.filter(([, ok]) => ok).map(([name]) => name);
+  const snap = `durable record snapshot: recovered ${recovered.join(",") || "none"}, not-recovered ${missing.join(",") || "none"} (named, never silently substituted)`;
+  if (!args.replacement?.sessionId) {
+    return { mode: "director-down", standingOrdersExecuting: standing, decisionsQueued: queued,
+      note: `${down}; ${snap}; no replacement session yet — re-create from the durable record, fleet keeps working under standing orders meanwhile${held}${dup}` };
+  }
+  if (!args.replacement.roleSkillBooted || !args.replacement.goalContextLoaded) {
+    const lacks = [!args.replacement.roleSkillBooted && "role skill", !args.replacement.goalContextLoaded && "goal context"].filter(Boolean).join(" and ");
+    return { mode: "refused", standingOrdersExecuting: standing, decisionsQueued: queued,
+      note: `${down}; replacement ${args.replacement.sessionId} refused: not booted with ${lacks} — a session without the role skill + goal file does not coordinate; ${snap}${held}${dup}` };
+  }
+  const recipients = [...new Set((args.announcement?.recipients ?? []).filter(Boolean))];
+  const delivered = new Set(args.announcement?.deliveredTo ?? []);
+  const undelivered = recipients.filter((r) => !delivered.has(r));
+  if (recipients.length === 0 || undelivered.length > 0) {
+    return { mode: "recovered-unannounced", standingOrdersExecuting: standing, decisionsQueued: queued,
+      note: `${down}; replacement ${args.replacement.sessionId} booted with role skill + goal context; ${snap}; announcement ${recipients.length === 0 ? "has no recipients named" : "undelivered to " + undelivered.join(",")} — named open item, recovery not complete until every recipient knows${held}${dup}` };
+  }
+  return { mode: "recovered", standingOrdersExecuting: standing, decisionsQueued: [],
+    note: `Director recovered as ${args.replacement.sessionId} from the durable record; ${snap}; announced to ${recipients.join(",")} naming recovered and not-recovered; queued decisions (${queued.join(",") || "none"}) handed to the new Director to decide, never auto-decided${held}${dup}` };
+}
+
 /** Single-quote a string for /bin/sh. Pure. */
 
 /** Git landing lock (Brandon, Dec 19 2026): script that commits

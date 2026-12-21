@@ -204,6 +204,7 @@ import {
   planWorkerQuarantine,
   planStateLoss,
   planCredentialExposure,
+  planDirectorDown,
   gitLandingScript,
   parseGitLandingOutput,
   MERGE_MISSING_TIER1_SELECTION,
@@ -1928,6 +1929,49 @@ async function main(): Promise<number> {
           audit: { auditedBy: "quality", coversExposureWindow: false } });
         check(noWindow.mode === "revoked-unaudited" && /does not cover the exposure window/.test(noWindow.note),
           `CREDENTIAL OK: hostile audit missing exposure window keeps incident open`);
+      }
+
+      // Director-down (r2.1 slice 11): standing orders execute,
+      // decisions queue, recovery from durable record + announce;
+      // hostile rumor / split-brain / unbooted / headless decision.
+      {
+        const base = { incidentId: "d1", lossEvidence: ["session gone 2026-12-21, no heartbeat"],
+          standingOrders: ["land-ready-slices", "daily-full-tier1"], pendingDecisions: ["r2.2-scope"] };
+        const rumor = planDirectorDown({ ...base, lossEvidence: [] });
+        check(rumor.mode === "no-loss" && rumor.decisionsQueued.length === 0,
+          `DIRECTOR-DOWN OK: hostile rumor with no evidence declares no loss`);
+        const down = planDirectorDown({ ...base, snapshot: { goal: true, backlog: true, roster: true } });
+        check(down.mode === "director-down" && down.standingOrdersExecuting.join() === "land-ready-slices,daily-full-tier1"
+          && down.decisionsQueued.join() === "r2.2-scope" && /not-recovered land-queue/.test(down.note),
+          `DIRECTOR-DOWN OK: down — standing orders execute, decisions queue, missing snapshot piece named`);
+        const headless = planDirectorDown({ ...base, attemptedDecisions: ["push-upstream"] });
+        check(headless.mode === "director-down" && headless.decisionsQueued.includes("push-upstream")
+          && /held queued, never executed/.test(headless.note),
+          `DIRECTOR-DOWN OK: hostile headless decision attempt held queued, never executed`);
+        const split = planDirectorDown({ ...base, oldDirectorAlive: true, replacement: { sessionId: "dir-2" } });
+        check(split.mode === "split-brain" && /both fenced from deciding/.test(split.note),
+          `DIRECTOR-DOWN OK: hostile split-brain — old + replacement both fenced, no concurrent coordination`);
+        const unbooted = planDirectorDown({ ...base, snapshot: { goal: true, backlog: true, roster: true, landQueue: true },
+          replacement: { sessionId: "dir-2", roleSkillBooted: true } });
+        check(unbooted.mode === "refused" && /not booted with goal context/.test(unbooted.note),
+          `DIRECTOR-DOWN OK: hostile replacement without goal context refused`);
+        const unannounced = planDirectorDown({ ...base, snapshot: { goal: true, backlog: true, roster: true, landQueue: true },
+          replacement: { sessionId: "dir-2", roleSkillBooted: true, goalContextLoaded: true },
+          announcement: { recipients: ["leads", "brandon"], deliveredTo: ["leads"] } });
+        check(unannounced.mode === "recovered-unannounced" && /undelivered to brandon/.test(unannounced.note),
+          `DIRECTOR-DOWN OK: undelivered announcement named open item, recovery incomplete`);
+        const done = planDirectorDown({ ...base, incidentId: "d2", existingIncident: { incidentId: "d1" },
+          snapshot: { goal: true, backlog: true, roster: true, landQueue: true },
+          replacement: { sessionId: "dir-2", roleSkillBooted: true, goalContextLoaded: true },
+          announcement: { recipients: ["leads", "brandon"], deliveredTo: ["leads", "brandon"] } });
+        check(done.mode === "recovered" && done.decisionsQueued.length === 0
+          && /handed to the new Director to decide, never auto-decided/.test(done.note) && /persists cross-shift/.test(done.note),
+          `DIRECTOR-DOWN OK: recovered from durable record + announced everywhere, queue handed over, cross-shift deduped`);
+        const partialSnap = planDirectorDown({ ...base, snapshot: { goal: true },
+          replacement: { sessionId: "dir-2", roleSkillBooted: true, goalContextLoaded: true },
+          announcement: { recipients: ["leads"], deliveredTo: ["leads"] } });
+        check(partialSnap.mode === "recovered" && /not-recovered backlog,roster,land-queue/.test(partialSnap.note),
+          `DIRECTOR-DOWN OK: partial snapshot recovers naming not-recovered pieces, never substituted`);
       }
 
       // Git landing lock hostile: non-repo and wrong-branch refuse,
