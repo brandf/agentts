@@ -1269,7 +1269,9 @@
       "dynamic read arg: workflowPath",
       "unresolved const path: file = cost-actuals.jsonl",
       "unresolved path segments: /proc/meminfo",
-      "unresolved read arg: path.join(workdir, `${d}${suffix}`)"
+      "unresolved path segments: node_modules/typescript/package.json",
+      "unresolved read arg: path.join(workdir, `${d}${suffix}`)",
+      "unresolved read arg: repro.hostBin"
     ],
     "bra144": [
       "dynamic read arg: marker",

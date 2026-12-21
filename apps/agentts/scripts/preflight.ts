@@ -411,6 +411,13 @@ function exprSegments(expr: string, consts?: Map<string, string[]>): string[] | 
  * to `unresolved` — a coverage gap a human should confirm; a
  * state/scratch path (no such basename) goes to `scratch`. */
 function classifyUnresolved(desc: string, index: RepoIndex, acc: ScanAccum): void {
+  // A path through node_modules names installed deps (linked or
+  // installed into a scratch copy), never a repo file: PRUNE keeps
+  // node_modules out of the index, but its basename (package.json)
+  // exists in the repo, so without this guard bra143's linked-deps
+  // probe flips to `unresolved` and the map depends on whether the
+  // generating tree had run bra143's link step.
+  if (/(^|[\s/="'])node_modules\//.test(desc)) { acc.scratch.push(desc); return; }
   // The basename candidate is the last filename-like token in the
   // description; if it names a file that exists in the repo, the
   // scanner could not prove the read hits it — a coverage gap.
