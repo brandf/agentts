@@ -898,6 +898,80 @@ export function checkGateVerdictFreshness(args: {
   return { fresh: true, staleFiles: [], note: `fresh: tree moved ${verdictTreeHash} -> ${currentTreeHash} only outside claimed files — verdict still applies` };
 }
 
+/** Tracker outage (r2.1 slice 6, batch-2): the fleet keeps
+ * working when the tracker is down — tracker-bound events queue
+ * locally in sequence order and replay on return, never dropped
+ * and never reordered. While down, nothing replays and every
+ * valid event is held named. On return, replay is the queued
+ * events in seq order minus already-acked ids (replay is
+ * idempotent: an acked event never replays twice). A seq gap
+ * holds everything past the gap — replaying past a missing
+ * event would silently reorder history. Conflicting duplicates
+ * (same id, different seq/kind; or same seq, different id) and
+ * malformed events are refused by name, never guessed at. */
+export interface TrackerEvent { id: string; seq: number; kind: string; }
+export interface TrackerOutagePlan {
+  mode: "outage-queue" | "replay";
+  replay: string[];
+  held: string[];
+  alreadyAcked: string[];
+  refused: { id: string; reason: string }[];
+  note: string;
+}
+export function planTrackerOutage(args: {
+  trackerUp: boolean;
+  queued: TrackerEvent[];
+  ackedIds?: string[];
+}): TrackerOutagePlan {
+  const refused: TrackerOutagePlan["refused"] = [];
+  const byId = new Map<string, TrackerEvent>();
+  const bySeq = new Map<number, TrackerEvent>();
+  const poisoned = new Set<string>();
+  for (const e of args.queued) {
+    if (!e.id || !e.kind || !Number.isInteger(e.seq) || e.seq < 0) {
+      refused.push({ id: e.id || "(unnamed)", reason: `event ${e.id || "(unnamed)"} malformed (id/kind/non-negative integer seq required) — refused, not queued` });
+      continue;
+    }
+    const prior = byId.get(e.id);
+    if (prior) {
+      if (prior.seq === e.seq && prior.kind === e.kind) continue; // exact duplicate: dedupe
+      poisoned.add(e.id);
+      refused.push({ id: e.id, reason: `event ${e.id} queued twice with different seq/kind (${prior.seq}/${prior.kind} vs ${e.seq}/${e.kind}) — conflict refused, neither copy replays` });
+      continue;
+    }
+    const seqPrior = bySeq.get(e.seq);
+    if (seqPrior) {
+      poisoned.add(e.id); poisoned.add(seqPrior.id);
+      refused.push({ id: e.id, reason: `seq ${e.seq} claimed by both ${seqPrior.id} and ${e.id} — order unprovable, both refused` });
+      continue;
+    }
+    byId.set(e.id, e); bySeq.set(e.seq, e);
+  }
+  const valid = [...byId.values()].filter((e) => !poisoned.has(e.id)).sort((a, b) => a.seq - b.seq);
+  const acked = new Set(args.ackedIds ?? []);
+  const alreadyAcked = valid.filter((e) => acked.has(e.id)).map((e) => e.id);
+  const pending = valid.filter((e) => !acked.has(e.id));
+  if (!args.trackerUp) {
+    return { mode: "outage-queue", replay: [], held: pending.map((e) => e.id), alreadyAcked, refused,
+      note: `tracker down: outage mode, ${pending.length} event(s) queued locally in seq order, fleet keeps working; replay on return` +
+        (refused.length ? `; ${refused.length} refused` : "") };
+  }
+  const replay: string[] = []; const held: string[] = [];
+  let expected: number | null = null;
+  for (const e of pending) {
+    if (expected !== null && e.seq !== expected) { held.push(e.id); continue; }
+    if (held.length > 0) { held.push(e.id); continue; }
+    replay.push(e.id); expected = e.seq + 1;
+  }
+  const gapNote = held.length
+    ? `; seq gap before ${held[0]} — ${held.length} event(s) held past the gap, never replayed out of order`
+    : "";
+  return { mode: "replay", replay, held, alreadyAcked, refused,
+    note: `tracker up: replaying ${replay.length} queued event(s) in seq order` +
+      (alreadyAcked.length ? `, ${alreadyAcked.length} already acked skipped (idempotent)` : "") +
+      gapNote + (refused.length ? `; ${refused.length} refused` : "") };
+}
+
 /** Single-quote a string for /bin/sh. Pure. */
 
 /** Git landing lock (Brandon, Dec 19 2026): script that commits

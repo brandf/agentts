@@ -199,6 +199,7 @@ import {
   planParallelOrders,
   planGateOverlap,
   checkGateVerdictFreshness,
+  planTrackerOutage,
   gitLandingScript,
   parseGitLandingOutput,
   MERGE_MISSING_TIER1_SELECTION,
@@ -1744,6 +1745,41 @@ async function main(): Promise<number> {
         const unknownMove = checkGateVerdictFreshness({ verdictTreeHash: "tree1", currentTreeHash: "tree2", claimedFiles: ["src/b.ts"] });
         check(!unknownMove.fresh && /unknown/.test(unknownMove.note),
           `OVERLAP OK: unknown intervening changes — stale, freshness unprovable`);
+      }
+
+      // Tracker outage (r2.1 slice 6): queue while down, replay
+      // in seq order on return, acked never replays twice, gaps
+      // and conflicts held/refused named — never dropped silently.
+      {
+        const q = [
+          { id: "e2", seq: 2, kind: "landed" },
+          { id: "e1", seq: 1, kind: "claimed" },
+          { id: "e3", seq: 3, kind: "verified" },
+        ];
+        const down = planTrackerOutage({ trackerUp: false, queued: q });
+        check(down.mode === "outage-queue" && down.replay.length === 0 && down.held.join() === "e1,e2,e3" && /fleet keeps working/.test(down.note),
+          `TRACKER OK: tracker down queues all events in seq order, nothing replayed, fleet keeps working`);
+        const up = planTrackerOutage({ trackerUp: true, queued: q });
+        check(up.mode === "replay" && up.replay.join() === "e1,e2,e3" && up.held.length === 0,
+          `TRACKER OK: tracker return replays queued events in seq order, not arrival order`);
+        const acked = planTrackerOutage({ trackerUp: true, queued: q, ackedIds: ["e1", "e2"] });
+        check(acked.replay.join() === "e3" && acked.alreadyAcked.join() === "e1,e2" && /idempotent/.test(acked.note),
+          `TRACKER OK: already-acked events skipped on replay — replay is idempotent, never double-applied`);
+        const dup = planTrackerOutage({ trackerUp: true, queued: [...q, { id: "e2", seq: 2, kind: "landed" }] });
+        check(dup.replay.join() === "e1,e2,e3" && dup.refused.length === 0,
+          `TRACKER OK: exact duplicate queued event deduped, replays once`);
+        const gap = planTrackerOutage({ trackerUp: true, queued: [q[1], q[2], { id: "e5", seq: 5, kind: "landed" }] });
+        check(gap.replay.join() === "e1" && gap.held.join() === "e3,e5" && /seq gap/.test(gap.note),
+          `TRACKER OK: hostile seq gap holds everything past it — never replayed out of order`);
+        const conflict = planTrackerOutage({ trackerUp: true, queued: [...q, { id: "e2", seq: 9, kind: "other" }] });
+        check(!conflict.replay.includes("e2") && conflict.refused.some((r) => r.id === "e2") && /neither copy replays/.test(conflict.refused[0].reason),
+          `TRACKER OK: hostile same-id conflict refused named, neither copy replays`);
+        const seqClash = planTrackerOutage({ trackerUp: true, queued: [{ id: "a", seq: 1, kind: "x" }, { id: "b", seq: 1, kind: "y" }] });
+        check(seqClash.replay.length === 0 && seqClash.refused.length === 1 && /order unprovable/.test(seqClash.refused[0].reason),
+          `TRACKER OK: hostile same-seq clash refused — order unprovable, neither replays`);
+        const malformed = planTrackerOutage({ trackerUp: false, queued: [{ id: "", seq: 1, kind: "x" }, { id: "bad", seq: -1, kind: "x" }, q[1]] });
+        check(malformed.held.join() === "e1" && malformed.refused.length === 2,
+          `TRACKER OK: malformed events refused by name, valid event still queues`);
       }
 
       // Git landing lock hostile: non-repo and wrong-branch refuse,
