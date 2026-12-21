@@ -1205,6 +1205,72 @@ export function planStateLoss(args: {
     note: `${diffNote}; verified against tracker and merge reports — landings resume` };
 }
 
+/** Credential-exposure response (r2.1 slice 10, batch-2): an
+ * exposed credential is revoked first, replaced second, audited
+ * third — in that order, never closed on a promise. Exposure
+ * needs named evidence (rumor revokes nothing, but is named);
+ * the secret value itself is never accepted, echoed, or stored
+ * in the plan — passing one refuses by name. Consumers of the
+ * credential are named and paused until a replacement is issued
+ * AND distributed to every consumer; a partial distribution
+ * names who is still dark. Closure requires revocation by a
+ * named authority plus a usage audit by someone other than the
+ * revoker covering the exposure window; suspicious use found in
+ * audit escalates and can never close as clean. Duplicate
+ * incidents dedupe cross-shift. */
+export interface CredentialExposurePlan {
+  mode: "no-exposure" | "exposed-unrevoked" | "revoked-replacement-pending" | "revoked-unaudited" | "compromised" | "closed" | "refused";
+  consumersPaused: string[];
+  note: string;
+}
+export function planCredentialExposure(args: {
+  incidentId: string;
+  credentialId: string;
+  exposureEvidence: string[];
+  consumers: string[];
+  secretValue?: string;
+  revocation?: { revokedBy?: string };
+  replacement?: { issued?: boolean; distributedTo?: string[] };
+  audit?: { auditedBy?: string; coversExposureWindow?: boolean; suspiciousUse?: string[] };
+  existingIncident?: { incidentId: string };
+}): CredentialExposurePlan {
+  const consumers = [...new Set(args.consumers.filter(Boolean))];
+  if (args.secretValue) {
+    return { mode: "refused", consumersPaused: consumers,
+      note: `refused: secret value for ${args.credentialId} was passed to the planner — secret values are never accepted, echoed, or stored; refer to the credential by id only, consumers ${consumers.join(",") || "none"} paused until handled by id` };
+  }
+  const evidence = args.exposureEvidence.filter(Boolean);
+  if (evidence.length === 0) {
+    return { mode: "no-exposure", consumersPaused: [],
+      note: `no named exposure evidence for ${args.credentialId} in incident ${args.incidentId} — rumor revokes nothing; name where it was exposed first, consumers keep working` };
+  }
+  const dup = args.existingIncident ? `; incident ${args.existingIncident.incidentId} persists cross-shift, duplicate ${args.incidentId} deduped` : "";
+  const exposed = `credential ${args.credentialId} exposed (${evidence.join("; ")})`;
+  if (!args.revocation?.revokedBy) {
+    return { mode: "exposed-unrevoked", consumersPaused: consumers,
+      note: `${exposed} and NOT revoked — revoke first, before replacement or audit; consumers ${consumers.join(",") || "none"} paused, nothing uses a known-exposed credential${dup}` };
+  }
+  const revoked = `${exposed}; revoked by ${args.revocation.revokedBy}`;
+  const distributed = new Set(args.replacement?.distributedTo ?? []);
+  const dark = consumers.filter((c) => !distributed.has(c));
+  if (!args.replacement?.issued || dark.length > 0) {
+    return { mode: "revoked-replacement-pending", consumersPaused: dark,
+      note: `${revoked}; replacement ${args.replacement?.issued ? "issued but not distributed to " + dark.join(",") : "not issued"} — consumers ${dark.join(",") || "none"} stay paused until every consumer holds the replacement, never resurrect the exposed one${dup}` };
+  }
+  const a = args.audit;
+  if ((a?.suspiciousUse ?? []).length > 0) {
+    return { mode: "compromised", consumersPaused: consumers,
+      note: `${revoked}; replacement distributed to all consumers; audit found suspicious use: ${(a!.suspiciousUse!).join("; ")} — escalate, incident cannot close as clean, consumers paused pending investigation${dup}` };
+  }
+  if (!a?.auditedBy || a.auditedBy === args.revocation.revokedBy || !a.coversExposureWindow) {
+    const why = !a?.auditedBy ? "no auditor named" : a.auditedBy === args.revocation.revokedBy ? "auditor is the revoker — audit must be independent" : "audit does not cover the exposure window";
+    return { mode: "revoked-unaudited", consumersPaused: [],
+      note: `${revoked}; replacement distributed to all consumers; usage audit incomplete: ${why} — incident stays open until usage over the exposure window is audited${dup}` };
+  }
+  return { mode: "closed", consumersPaused: [],
+    note: `${revoked}; replacement distributed to all consumers (${consumers.join(",") || "none"}); usage audited by ${a.auditedBy} over the exposure window, no suspicious use — incident closed${dup}` };
+}
+
 /** Single-quote a string for /bin/sh. Pure. */
 
 /** Git landing lock (Brandon, Dec 19 2026): script that commits

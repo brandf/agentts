@@ -203,6 +203,7 @@ import {
   planLeadGoesDark,
   planWorkerQuarantine,
   planStateLoss,
+  planCredentialExposure,
   gitLandingScript,
   parseGitLandingOutput,
   MERGE_MISSING_TIER1_SELECTION,
@@ -1886,6 +1887,47 @@ async function main(): Promise<number> {
         const done = planStateLoss({ ...base, incidentId: "s2", existingIncident: { incidentId: "s1" }, verification: { trackerMatches: true, mergeReportsMatch: true } });
         check(done.mode === "rebuilt-verified" && !done.landingsPaused && /verified against tracker and merge reports — landings resume/.test(done.note) && /persists cross-shift/.test(done.note),
           `STATE-LOSS OK: verified against tracker + merge reports — landings resume, cross-shift incident deduped`);
+      }
+
+      // Credential-exposure (r2.1 slice 10): revoke first,
+      // replace+distribute, independent audit; hostile secret
+      // value / rumor / partial distribution / suspicious use.
+      {
+        const base = { incidentId: "c1", credentialId: "deploy-token",
+          exposureEvidence: ["pasted in public log 2026-12-21"], consumers: ["landing", "ci"] };
+        const rumor = planCredentialExposure({ ...base, exposureEvidence: [] });
+        check(rumor.mode === "no-exposure" && rumor.consumersPaused.length === 0,
+          `CREDENTIAL OK: hostile rumor with no evidence revokes nothing, consumers keep working`);
+        const secret = planCredentialExposure({ ...base, secretValue: "hunter2" });
+        check(secret.mode === "refused" && !secret.note.includes("hunter2") && /never accepted, echoed, or stored/.test(secret.note),
+          `CREDENTIAL OK: hostile secret value refused by name and never echoed`);
+        const unrevoked = planCredentialExposure({ ...base });
+        check(unrevoked.mode === "exposed-unrevoked" && unrevoked.consumersPaused.join() === "landing,ci" && /revoke first/.test(unrevoked.note),
+          `CREDENTIAL OK: exposed + unrevoked — consumers paused, revoke before anything else`);
+        const partial = planCredentialExposure({ ...base, revocation: { revokedBy: "lead" },
+          replacement: { issued: true, distributedTo: ["landing"] } });
+        check(partial.mode === "revoked-replacement-pending" && partial.consumersPaused.join() === "ci" && /never resurrect/.test(partial.note),
+          `CREDENTIAL OK: hostile partial distribution names who is still dark (ci)`);
+        const selfAudit = planCredentialExposure({ ...base, revocation: { revokedBy: "lead" },
+          replacement: { issued: true, distributedTo: ["landing", "ci"] },
+          audit: { auditedBy: "lead", coversExposureWindow: true } });
+        check(selfAudit.mode === "revoked-unaudited" && /audit must be independent/.test(selfAudit.note),
+          `CREDENTIAL OK: hostile self-audit by revoker keeps incident open`);
+        const bad = planCredentialExposure({ ...base, revocation: { revokedBy: "lead" },
+          replacement: { issued: true, distributedTo: ["landing", "ci"] },
+          audit: { auditedBy: "quality", coversExposureWindow: true, suspiciousUse: ["unknown IP push"] } });
+        check(bad.mode === "compromised" && bad.consumersPaused.join() === "landing,ci" && /cannot close as clean/.test(bad.note),
+          `CREDENTIAL OK: suspicious use escalates compromised, never closes clean`);
+        const done = planCredentialExposure({ ...base, incidentId: "c2", existingIncident: { incidentId: "c1" },
+          revocation: { revokedBy: "lead" }, replacement: { issued: true, distributedTo: ["landing", "ci"] },
+          audit: { auditedBy: "quality", coversExposureWindow: true, suspiciousUse: [] } });
+        check(done.mode === "closed" && done.consumersPaused.length === 0 && /incident closed/.test(done.note) && /persists cross-shift/.test(done.note),
+          `CREDENTIAL OK: revoked + replacement everywhere + independent clean audit — closed, cross-shift deduped`);
+        const noWindow = planCredentialExposure({ ...base, revocation: { revokedBy: "lead" },
+          replacement: { issued: true, distributedTo: ["landing", "ci"] },
+          audit: { auditedBy: "quality", coversExposureWindow: false } });
+        check(noWindow.mode === "revoked-unaudited" && /does not cover the exposure window/.test(noWindow.note),
+          `CREDENTIAL OK: hostile audit missing exposure window keeps incident open`);
       }
 
       // Git landing lock hostile: non-repo and wrong-branch refuse,
