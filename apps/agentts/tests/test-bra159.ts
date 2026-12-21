@@ -202,6 +202,7 @@ import {
   planTrackerOutage,
   planLeadGoesDark,
   planWorkerQuarantine,
+  planStateLoss,
   gitLandingScript,
   parseGitLandingOutput,
   MERGE_MISSING_TIER1_SELECTION,
@@ -1849,6 +1850,42 @@ async function main(): Promise<number> {
         const freed = planWorkerQuarantine({ ...bad, existingQuarantine: { incidentId: "q1", reason: "bad" }, release: { requestedBy: "lead", authority: "lead", probePassed: true } });
         check(freed.mode === "released" && freed.acceptsNewWork && freed.inFlightNamed.join() === "f1,f2",
           `QUARANTINE OK: authority + passed probe releases, accepts new work, in-flight named resumed`);
+      }
+
+      // State-loss (r2.1 slice 9): rebuild queue->state->ledger
+      // from durable records, diff named, landings paused until
+      // verified; hostile missing source/conflict/empty/unverified.
+      {
+        const base = { incidentId: "s1", lost: ["ledger", "land-queue", "state"] as const,
+          sourcesAvailable: { tracker: true, mergeReports: true, goalFiles: true },
+          records: [
+            { id: "q1", piece: "land-queue" as const, value: "queued" },
+            { id: "st1", piece: "state" as const, value: "baseline-95" },
+            { id: "l1", piece: "ledger" as const, value: "landed-e9792fb" }],
+          surviving: [{ id: "st1", value: "baseline-94" }, { id: "ghost", value: "stale" }] };
+        const none = planStateLoss({ ...base, lost: [] });
+        check(none.mode === "no-loss" && !none.landingsPaused,
+          `STATE-LOSS OK: nothing lost — no rebuild, landings continue`);
+        const noSrc = planStateLoss({ ...base, sourcesAvailable: { mergeReports: true, goalFiles: true } });
+        check(noSrc.mode === "rebuild-refused" && noSrc.landingsPaused && /land-queue needs its durable source \(tracker\)/.test(noSrc.note) && /never invented/.test(noSrc.note),
+          `STATE-LOSS OK: hostile missing tracker source — queue rebuild refused named, landings paused, nothing invented`);
+        const conflict = planStateLoss({ ...base, records: [...base.records, { id: "q1", piece: "land-queue" as const, value: "different" }] });
+        check(conflict.mode === "rebuild-refused" && conflict.landingsPaused && /conflicting duplicate records for q1/.test(conflict.note),
+          `STATE-LOSS OK: hostile conflicting duplicate records held named, never picked`);
+        const empty = planStateLoss({ ...base, records: [], surviving: [] });
+        check(empty.mode === "rebuild-refused" && /empty rebuild would fabricate/.test(empty.note),
+          `STATE-LOSS OK: hostile zero records without confirmed-empty refused`);
+        const unverified = planStateLoss({ ...base });
+        check(unverified.mode === "rebuilt-unverified" && unverified.landingsPaused && unverified.rebuildOrder.join() === "land-queue,state,ledger" && unverified.rebuiltIds.join() === "q1,st1,l1",
+          `STATE-LOSS OK: rebuilt queue first then state then ledger from records, landings paused pre-verification`);
+        check(unverified.diffNamed.join(";") === "added q1;added l1;removed ghost;changed st1",
+          `STATE-LOSS OK: diff vs surviving named (added/removed/changed): ${unverified.diffNamed.join(";")}`);
+        const half = planStateLoss({ ...base, verification: { trackerMatches: true } });
+        check(half.mode === "rebuilt-unverified" && half.landingsPaused && /merge reports not passed/.test(half.note),
+          `STATE-LOSS OK: hostile half-verification (tracker only) keeps landings paused`);
+        const done = planStateLoss({ ...base, incidentId: "s2", existingIncident: { incidentId: "s1" }, verification: { trackerMatches: true, mergeReportsMatch: true } });
+        check(done.mode === "rebuilt-verified" && !done.landingsPaused && /verified against tracker and merge reports — landings resume/.test(done.note) && /persists cross-shift/.test(done.note),
+          `STATE-LOSS OK: verified against tracker + merge reports — landings resume, cross-shift incident deduped`);
       }
 
       // Git landing lock hostile: non-repo and wrong-branch refuse,

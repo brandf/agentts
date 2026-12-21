@@ -1118,6 +1118,93 @@ export function planWorkerQuarantine(args: {
       `; trigger ${args.consecutiveFailures} consecutive failures >= threshold ${args.failureThreshold}, evidence: ${evidence.join("; ")}` };
 }
 
+
+/** State-loss recovery (r2.1 slice 9, batch-2): the state dir,
+ * land queue, or ledger is corrupted/lost — rebuild from the
+ * durable records, never from memory or invention. Rebuild
+ * order is fixed: land queue first (landings stay paused until
+ * it is rebuilt AND verified), then state, then ledger. Each
+ * piece rebuilds only from its durable source — queue from the
+ * tracker, state from merge reports, ledger from goal files; a
+ * missing source refuses that rebuild by name rather than
+ * fabricating entries. The rebuilt-vs-surviving diff is named
+ * (added/removed/changed), conflicting duplicate records and
+ * malformed records are held named, never silently dropped or
+ * picked. Landings resume only after verification against BOTH
+ * the tracker and the merge reports; anything less keeps them
+ * paused. An empty rebuild is refused unless the sources
+ * explicitly confirm empty — no records proves nothing. */
+export interface StateLossPlan {
+  mode: "no-loss" | "rebuild-planned" | "rebuild-refused" | "rebuilt-unverified" | "rebuilt-verified";
+  landingsPaused: boolean;
+  rebuildOrder: string[];
+  rebuiltIds: string[];
+  diffNamed: string[];
+  note: string;
+}
+export function planStateLoss(args: {
+  incidentId: string;
+  lost: ("land-queue" | "state" | "ledger")[];
+  sourcesAvailable: { tracker?: boolean; mergeReports?: boolean; goalFiles?: boolean };
+  records: { id: string; piece: "land-queue" | "state" | "ledger"; value: string }[];
+  surviving?: { id: string; value: string }[];
+  sourcesConfirmEmpty?: boolean;
+  verification?: { trackerMatches?: boolean; mergeReportsMatch?: boolean };
+  existingIncident?: { incidentId: string };
+}): StateLossPlan {
+  const order = ["land-queue", "state", "ledger"].filter((p) => args.lost.includes(p as never));
+  if (order.length === 0) {
+    return { mode: "no-loss", landingsPaused: false, rebuildOrder: [], rebuiltIds: [], diffNamed: [],
+      note: `no state lost in incident ${args.incidentId} — nothing to rebuild, landings continue` };
+  }
+  const sourceFor: Record<string, [boolean, string]> = {
+    "land-queue": [!!args.sourcesAvailable.tracker, "tracker"],
+    "state": [!!args.sourcesAvailable.mergeReports, "merge reports"],
+    "ledger": [!!args.sourcesAvailable.goalFiles, "goal files"],
+  };
+  const missing = order.filter((p) => !sourceFor[p][0]);
+  if (missing.length > 0) {
+    return { mode: "rebuild-refused", landingsPaused: true, rebuildOrder: order, rebuiltIds: [], diffNamed: [],
+      note: `rebuild refused: ${missing.map((p) => `${p} needs its durable source (${sourceFor[p][1]}), unavailable`).join("; ")} — state is never invented; landings paused until the source returns` };
+  }
+  const malformed = args.records.filter((r) => !r.id || !r.value || !order.includes(r.piece));
+  const byId = new Map<string, { piece: string; value: string }>();
+  const conflicts: string[] = [];
+  for (const r of args.records) {
+    if (!r.id || !r.value || !order.includes(r.piece)) continue;
+    const prev = byId.get(r.id);
+    if (prev && (prev.value !== r.value || prev.piece !== r.piece)) conflicts.push(r.id);
+    else byId.set(r.id, { piece: r.piece, value: r.value });
+  }
+  if (malformed.length > 0 || conflicts.length > 0) {
+    const held = [...malformed.map((r) => `malformed record ${r.id || "(unnamed)"}`),
+      ...[...new Set(conflicts)].map((id) => `conflicting duplicate records for ${id}`)];
+    return { mode: "rebuild-refused", landingsPaused: true, rebuildOrder: order, rebuiltIds: [], diffNamed: held,
+      note: `rebuild refused: ${held.join("; ")} — held named, never silently dropped or picked; resolve the records first, landings paused` };
+  }
+  if (byId.size === 0 && !args.sourcesConfirmEmpty) {
+    return { mode: "rebuild-refused", landingsPaused: true, rebuildOrder: order, rebuiltIds: [], diffNamed: [],
+      note: `rebuild refused: zero durable records for ${order.join(",")} and sources do not confirm empty — an empty rebuild would fabricate an empty queue; landings paused` };
+  }
+  const rebuiltIds = order.flatMap((p) => [...byId.entries()].filter(([, v]) => v.piece === p).map(([id]) => id));
+  const surviving = new Map((args.surviving ?? []).filter((s) => s.id).map((s) => [s.id, s.value]));
+  const diffNamed = [
+    ...rebuiltIds.filter((id) => !surviving.has(id)).map((id) => `added ${id}`),
+    ...[...surviving.keys()].filter((id) => !byId.has(id)).map((id) => `removed ${id}`),
+    ...rebuiltIds.filter((id) => surviving.has(id) && surviving.get(id) !== byId.get(id)!.value).map((id) => `changed ${id}`),
+  ];
+  const diffNote = `rebuilt ${order.join(" then ")} from durable records (${rebuiltIds.join(",") || "confirmed empty"}); diff vs surviving named: ${diffNamed.join("; ") || "none"}` +
+    (args.existingIncident ? `; incident ${args.existingIncident.incidentId} persists cross-shift, duplicate ${args.incidentId} deduped` : "");
+  const v = args.verification;
+  if (!v?.trackerMatches || !v?.mergeReportsMatch) {
+    const un = [!v?.trackerMatches && "tracker", !v?.mergeReportsMatch && "merge reports"].filter(Boolean).join(" and ");
+    return { mode: "rebuilt-unverified", landingsPaused: true, rebuildOrder: order, rebuiltIds, diffNamed,
+      note: `${diffNote}; verification against ${un} not passed — landings stay paused, resume only after verification` };
+  }
+  return { mode: "rebuilt-verified", landingsPaused: false, rebuildOrder: order, rebuiltIds, diffNamed,
+    note: `${diffNote}; verified against tracker and merge reports — landings resume` };
+}
+
 /** Single-quote a string for /bin/sh. Pure. */
 
 /** Git landing lock (Brandon, Dec 19 2026): script that commits
