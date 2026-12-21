@@ -838,6 +838,66 @@ export function planParallelOrders(orders: ParallelOrder[]): ParallelOrderPlan {
   return { lanes: laneIds, serialPairs, refused, note };
 }
 
+/** Overlap gates with next prime (r2.1 slice 5, lever #5): the
+ * next prime need not idle while the current order's gate runs —
+ * it may start during the gate iff (a) its claimed files are
+ * disjoint from the gated order's (no apply-time collision, same
+ * rule as planParallelOrders) and (b) it is based on the exact
+ * tree the gate is verifying, so its verdict binds to that tree
+ * hash. A prime based on any other tree would produce a verdict
+ * stale by construction. When the verdict is later consumed,
+ * checkGateVerdictFreshness decides: same tree = fresh; tree
+ * moved only outside the prime's claimed files = fresh; tree
+ * moved through a claimed file, or the intervening change set
+ * is unknown, = STALE, named — re-verify, never land on it. */
+export interface GateOverlapPlan {
+  startNow: boolean;
+  sharedFiles: string[];
+  verdictTreeHash: string | null;
+  note: string;
+}
+export function planGateOverlap(args: {
+  gate: { orderId: string; claimedFiles: string[]; treeHash: string };
+  nextPrime: { id: string; claimedFiles: string[]; baseTreeHash: string };
+}): GateOverlapPlan {
+  const { gate, nextPrime } = args;
+  const wait = (note: string, sharedFiles: string[] = []): GateOverlapPlan =>
+    ({ startNow: false, sharedFiles, verdictTreeHash: null, note });
+  if (!gate.orderId || !nextPrime.id) return wait("wait: gate order and next prime must both be named");
+  if (!gate.treeHash) return wait(`wait: gate for ${gate.orderId} carries no tree hash — verdict could not bind, prime ${nextPrime.id} must not start`);
+  const gateFiles = [...new Set(gate.claimedFiles.filter(Boolean))];
+  const primeFiles = [...new Set(nextPrime.claimedFiles.filter(Boolean))];
+  if (gateFiles.length === 0 || primeFiles.length === 0)
+    return wait(`wait: ${gateFiles.length === 0 ? gate.orderId : nextPrime.id} claims no files — overlap cannot be proven disjoint`);
+  if (nextPrime.baseTreeHash !== gate.treeHash)
+    return wait(`wait: prime ${nextPrime.id} is based on ${nextPrime.baseTreeHash || "(no tree)"}, gate verifies ${gate.treeHash} — rebase prime onto the gated tree first, else its verdict is stale by construction`);
+  const shared = primeFiles.filter((f) => gateFiles.includes(f)).sort();
+  if (shared.length > 0)
+    return wait(`wait: prime ${nextPrime.id} shares claimed file(s) ${shared.join(", ")} with gated order ${gate.orderId} — serial, start after gate lands`, shared);
+  return { startNow: true, sharedFiles: [], verdictTreeHash: gate.treeHash,
+    note: `start now: prime ${nextPrime.id} overlaps gate for ${gate.orderId}, disjoint claimed files, verdict binds to tree ${gate.treeHash}` };
+}
+export interface GateVerdictFreshness { fresh: boolean; staleFiles: string[]; note: string; }
+export function checkGateVerdictFreshness(args: {
+  verdictTreeHash: string;
+  currentTreeHash: string;
+  claimedFiles: string[];
+  interveningChangedFiles?: string[];
+}): GateVerdictFreshness {
+  const { verdictTreeHash, currentTreeHash, claimedFiles, interveningChangedFiles } = args;
+  if (!verdictTreeHash || !currentTreeHash)
+    return { fresh: false, staleFiles: [], note: "stale: verdict or current tree carries no hash — freshness unprovable, re-verify" };
+  if (verdictTreeHash === currentTreeHash)
+    return { fresh: true, staleFiles: [], note: `fresh: verdict tree ${verdictTreeHash} is the current tree` };
+  if (interveningChangedFiles === undefined)
+    return { fresh: false, staleFiles: [], note: `stale: tree moved ${verdictTreeHash} -> ${currentTreeHash} and intervening changes are unknown — cannot prove disjoint, re-verify` };
+  const claimed = [...new Set(claimedFiles.filter(Boolean))];
+  const staleFiles = [...new Set(interveningChangedFiles.filter((f) => claimed.includes(f)))].sort();
+  if (staleFiles.length > 0)
+    return { fresh: false, staleFiles, note: `stale: tree moved through claimed file(s) ${staleFiles.join(", ")} since verdict on ${verdictTreeHash} — re-verify on ${currentTreeHash}, never land on the stale verdict` };
+  return { fresh: true, staleFiles: [], note: `fresh: tree moved ${verdictTreeHash} -> ${currentTreeHash} only outside claimed files — verdict still applies` };
+}
+
 /** Single-quote a string for /bin/sh. Pure. */
 
 /** Git landing lock (Brandon, Dec 19 2026): script that commits

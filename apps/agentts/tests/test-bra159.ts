@@ -197,6 +197,8 @@ import {
   validateTier1Selection,
   resolveVerificationDispute,
   planParallelOrders,
+  planGateOverlap,
+  checkGateVerdictFreshness,
   gitLandingScript,
   parseGitLandingOutput,
   MERGE_MISSING_TIER1_SELECTION,
@@ -1710,6 +1712,38 @@ async function main(): Promise<number> {
         const empty = planParallelOrders([]);
         check(empty.lanes.length === 0 && /no valid orders/.test(empty.note),
           `PARALLEL OK: empty order set plans empty, named`);
+      }
+
+      // Gate overlap (r2.1 slice 5): next prime starts during the
+      // gate only disjoint + based on the gated tree; its verdict
+      // goes stale if the tree later moves through its files.
+      {
+        const gate = { orderId: "A", claimedFiles: ["src/a.ts"], treeHash: "tree1" };
+        const start = planGateOverlap({ gate, nextPrime: { id: "B", claimedFiles: ["src/b.ts"], baseTreeHash: "tree1" } });
+        check(start.startNow && start.verdictTreeHash === "tree1" && /start now/.test(start.note),
+          `OVERLAP OK: disjoint prime on gated tree starts during gate, verdict binds to tree`);
+        const shared = planGateOverlap({ gate, nextPrime: { id: "B", claimedFiles: ["src/a.ts", "src/b.ts"], baseTreeHash: "tree1" } });
+        check(!shared.startNow && shared.sharedFiles.join() === "src/a.ts" && /serial/.test(shared.note),
+          `OVERLAP OK: hostile shared claimed file waits serial, file named`);
+        const wrongBase = planGateOverlap({ gate, nextPrime: { id: "B", claimedFiles: ["src/b.ts"], baseTreeHash: "tree0" } });
+        check(!wrongBase.startNow && /stale by construction/.test(wrongBase.note),
+          `OVERLAP OK: prime based on other tree waits — verdict would be stale by construction`);
+        const noHash = planGateOverlap({ gate: { ...gate, treeHash: "" }, nextPrime: { id: "B", claimedFiles: ["src/b.ts"], baseTreeHash: "" } });
+        check(!noHash.startNow && /no tree hash/.test(noHash.note),
+          `OVERLAP OK: gateless tree hash refuses overlap, named`);
+        const same = checkGateVerdictFreshness({ verdictTreeHash: "tree1", currentTreeHash: "tree1", claimedFiles: ["src/b.ts"] });
+        check(same.fresh, `OVERLAP OK: verdict on current tree is fresh`);
+        const movedElsewhere = checkGateVerdictFreshness({ verdictTreeHash: "tree1", currentTreeHash: "tree2",
+          claimedFiles: ["src/b.ts"], interveningChangedFiles: ["src/a.ts", "docs/x.md"] });
+        check(movedElsewhere.fresh && /outside claimed files/.test(movedElsewhere.note),
+          `OVERLAP OK: gate landed outside prime's files — verdict stays fresh, no idle re-verify`);
+        const movedThrough = checkGateVerdictFreshness({ verdictTreeHash: "tree1", currentTreeHash: "tree2",
+          claimedFiles: ["src/b.ts"], interveningChangedFiles: ["src/b.ts"] });
+        check(!movedThrough.fresh && movedThrough.staleFiles.join() === "src/b.ts" && /never land on the stale verdict/.test(movedThrough.note),
+          `OVERLAP OK: hostile tree moved through claimed file — verdict stale, file named, re-verify`);
+        const unknownMove = checkGateVerdictFreshness({ verdictTreeHash: "tree1", currentTreeHash: "tree2", claimedFiles: ["src/b.ts"] });
+        check(!unknownMove.fresh && /unknown/.test(unknownMove.note),
+          `OVERLAP OK: unknown intervening changes — stale, freshness unprovable`);
       }
 
       // Git landing lock hostile: non-repo and wrong-branch refuse,
