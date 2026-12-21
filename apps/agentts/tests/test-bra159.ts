@@ -206,6 +206,8 @@ import {
   planCredentialExposure,
   planDirectorDown,
   planStackOrders,
+  planEvidenceRollback,
+  evidenceRollbackScript,
   gitLandingScript,
   parseGitLandingOutput,
   MERGE_MISSING_TIER1_SELECTION,
@@ -2020,6 +2022,58 @@ async function main(): Promise<number> {
         const malformed = planStackOrders({ stackId: "s1", currentTreeHash: "tree0", orders: [a, { ...b, id: "ord-a" }] });
         check(malformed.mode === "refused" && /duplicate order id ord-a/.test(malformed.note),
           `STACK OK: hostile duplicate order id refused by name`);
+      }
+
+      // Evidence-failure rollback (r2.1 slice 13): completed
+      // evidence that fails rolls back; incomplete (killed) does
+      // not — resume re-drive finishes on the same merged tree.
+      {
+        const clean = { typecheck: { ran: true, passed: true }, suiteAllPassed: true,
+          failedSectionLabels: [] as string[], baseline: { compared: true, explained: true }, plannedCount: 2 };
+        check(planEvidenceRollback(clean).rollback === false,
+          `EVIDENCE-ROLLBACK OK: clean evidence, no rollback`);
+        check(planEvidenceRollback({ ...clean, typecheck: { ran: true, passed: false } }).rollback === true,
+          `EVIDENCE-ROLLBACK OK: typecheck failure rolls back`);
+        const secFail = planEvidenceRollback({ ...clean, suiteAllPassed: false, failedSectionLabels: ["bra1 (fresh run)"] });
+        check(secFail.rollback === true && /failed sections: bra1/.test(secFail.note),
+          `EVIDENCE-ROLLBACK OK: named failed sections roll back, named`);
+        check(planEvidenceRollback({ ...clean, baseline: { compared: true, explained: false } }).rollback === true,
+          `EVIDENCE-ROLLBACK OK: unexplained baseline on passing suite rolls back`);
+        const killed = planEvidenceRollback({ ...clean, suiteAllPassed: false });
+        check(killed.rollback === false && /resume re-drive/.test(killed.note),
+          `EVIDENCE-ROLLBACK OK: hostile incomplete/killed suite — no rollback, merged tree stays for resume`);
+        check(planEvidenceRollback({ ...clean, typecheck: { ran: true, passed: false }, plannedCount: 0 }).rollback === false,
+          `EVIDENCE-ROLLBACK OK: hostile nothing applied — nothing to roll back`);
+        // Script e2e: clean apply, evidence fails, rollback restores.
+        const { createHash } = await import("node:crypto");
+        const sha = (t: string) => createHash("sha256").update(t).digest("hex");
+        const base = path.join(WORKDIR, "evidence-rollback");
+        const liveT = path.join(base, "live"), copyT = path.join(base, "copy"), backupT = path.join(base, "backup");
+        fs.mkdirSync(liveT, { recursive: true }); fs.mkdirSync(copyT, { recursive: true });
+        fs.writeFileSync(path.join(liveT, "edit.ts"), "// edit base\n");
+        fs.writeFileSync(path.join(liveT, "del.ts"), "// del base\n");
+        fs.writeFileSync(path.join(copyT, "edit.ts"), "// edit COPY\n");
+        fs.writeFileSync(path.join(copyT, "add.ts"), "// add COPY\n");
+        const expectedLive = { "edit.ts": sha("// edit base\n"), "add.ts": null, "del.ts": sha("// del base\n") };
+        const ap = spawnSync("/bin/sh", ["-c", applyScript({ copyRoot: copyT, liveRoot: liveT,
+          plannedApply: ["edit.ts", "add.ts"], plannedDelete: ["del.ts"], expectedLive, backupDir: backupT })], { encoding: "utf8" });
+        const rb = spawnSync("/bin/sh", ["-c", evidenceRollbackScript({ liveRoot: liveT, copyRoot: copyT, backupDir: backupT,
+          plannedApply: ["edit.ts", "add.ts"], plannedDelete: ["del.ts"], expectedLive })], { encoding: "utf8" });
+        check(ap.status === 0 && rb.status === 0
+          && fs.readFileSync(path.join(liveT, "edit.ts"), "utf8") === "// edit base\n"
+          && !fs.existsSync(path.join(liveT, "add.ts"))
+          && fs.readFileSync(path.join(liveT, "del.ts"), "utf8") === "// del base\n",
+          `EVIDENCE-ROLLBACK OK: apply then evidence rollback restores prior live state verified (ap ${ap.status} rb ${rb.status}: ${rb.stderr})`);
+        // Hostile: live moves during evidence — refuse whole, restore nothing.
+        spawnSync("/bin/sh", ["-c", applyScript({ copyRoot: copyT, liveRoot: liveT,
+          plannedApply: ["edit.ts", "add.ts"], plannedDelete: ["del.ts"], expectedLive, backupDir: backupT })], { encoding: "utf8" });
+        fs.writeFileSync(path.join(liveT, "edit.ts"), "// edit LIVE-MOVED\n");
+        const rb3 = spawnSync("/bin/sh", ["-c", evidenceRollbackScript({ liveRoot: liveT, copyRoot: copyT, backupDir: backupT,
+          plannedApply: ["edit.ts", "add.ts"], plannedDelete: ["del.ts"], expectedLive })], { encoding: "utf8" });
+        check(rb3.status === 6 && /EVIDENCE-ROLLBACK-REFUSED edit\.ts/.test(rb3.stderr)
+          && fs.readFileSync(path.join(liveT, "edit.ts"), "utf8") === "// edit LIVE-MOVED\n"
+          && fs.existsSync(path.join(liveT, "add.ts")) && !fs.existsSync(path.join(liveT, "del.ts")),
+          `EVIDENCE-ROLLBACK OK: hostile live moved during evidence — refused rc6 named, nothing restored, live work never overwritten`);
       }
 
       // Git landing lock hostile: non-repo and wrong-branch refuse,

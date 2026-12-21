@@ -192,9 +192,13 @@
 // - A partial apply IS rolled back (r2.1 slice 2): the apply
 //   snapshots every planned file's prior live state first, and a
 //   mid-apply or post-apply-verification failure restores it and
-//   verifies the restore by hash. A merge whose tier-1/typecheck
-//   evidence fails is NOT auto-rolled-back — the merged tree is
-//   the repair starting point and the snapshot stays in workDir.
+//   verifies the restore by hash. Completed evidence that fails
+//   (typecheck failure, named failed tier-1 sections, unexplained
+//   baseline) also rolls back (slice 13), guarded against live
+//   moving during the evidence run. Incomplete evidence (a killed
+//   tier-1 with no named failed section) does NOT roll back — the
+//   merged tree stays so the resume re-drive can finish the
+//   evidence on the same tree.
 // - The tier-1 guard sees only run.sh processes running against
 //   the live tree (cwd inside liveRoot, or liveRoot in the command
 //   line).
@@ -674,6 +678,11 @@ export interface MergeReport {
    * landing). commit is the HEAD hash after commit, pushed true
    * only when remote branch == HEAD and the tree is clean. */
   gitLanding?: { branch: string; commit: string; pushed: boolean };
+  /** Evidence-failure rollback (r2.1 slice 13) — present only when
+   * completed evidence failed after a real apply. rolledBack lists
+   * hash-verified restored files; refused names why nothing was
+   * restored (live moved during evidence, or rollback failed). */
+  evidenceRollback?: { reasons: string[]; rolledBack: string[]; refused: string | null };
   resumedSections: number;
   /** Why a requested carried-forward resume fell back to a fresh
    * tier-1 run (missing/corrupt journal, fingerprint refusal, the
@@ -689,7 +698,7 @@ export interface MergeReport {
 }
 
 export const MERGE_KNOWN_LIMIT =
-  "v1 limit: a partial apply is rolled back to the snapshotted prior live state and the restore is hash-verified, but a merge whose tier-1/typecheck evidence fails is not auto-rolled-back - the merged tree is the repair starting point; the tier-1 guard sees only run.sh processes running against the live tree; a false pass - a test that passes for the wrong reason - is NOT diagnosed by this workflow (same limit as BRA-126/verify-fix).";
+  "v1 limit: a partial apply is rolled back to the snapshotted prior live state and the restore is hash-verified, and completed evidence that fails (typecheck, named failed sections, unexplained baseline) rolls back too, refused by name if live moved during the evidence run; incomplete evidence (killed tier-1, no named failed section) leaves the merged tree for the resume re-drive; the tier-1 guard sees only run.sh processes running against the live tree; a false pass - a test that passes for the wrong reason - is NOT diagnosed by this workflow (same limit as BRA-126/verify-fix).";
 
 /** Refusal for a real merge with no Landing authorization in its input
  * (brief decision 1). The exact string is asserted verbatim in the
@@ -1969,6 +1978,62 @@ export function rollbackScript(args: {
   ].join("\n");
 }
 
+/** Evidence-failure rollback decision (r2.1 slice 13). Pure.
+ * Completed evidence that fails rolls the apply back: a failed
+ * typecheck, named failed tier-1 sections, or an unexplained
+ * baseline on a passing suite. Incomplete evidence — suite not
+ * passed but no section named failed (a killed tier-1) — does NOT
+ * roll back: the resume re-drive must finish evidence on the same
+ * merged tree. Nothing planned = nothing written = no rollback
+ * (already-applied files were never this merge's to restore). */
+export function planEvidenceRollback(args: {
+  typecheck: { ran: boolean; passed: boolean };
+  suiteAllPassed: boolean;
+  failedSectionLabels: string[];
+  baseline: { compared: boolean; explained: boolean };
+  plannedCount: number;
+}): { rollback: boolean; reasons: string[]; note: string } {
+  const reasons: string[] = [];
+  if (args.typecheck.ran && !args.typecheck.passed) reasons.push("typecheck failed");
+  if (args.failedSectionLabels.length > 0) reasons.push("failed sections: " + args.failedSectionLabels.join(", "));
+  if (args.suiteAllPassed && args.baseline.compared && !args.baseline.explained) reasons.push("baseline unexplained");
+  if (reasons.length === 0) {
+    return { rollback: false, reasons, note: args.suiteAllPassed
+      ? "evidence clean — no rollback"
+      : "incomplete evidence (no named failed section) — merged tree stays for the resume re-drive, no rollback" };
+  }
+  if (args.plannedCount === 0) {
+    return { rollback: false, reasons, note: "evidence failed (" + reasons.join("; ") + ") but nothing was applied by this merge — nothing to roll back" };
+  }
+  return { rollback: true, reasons, note: "completed evidence failed (" + reasons.join("; ") + ") — rolling back the apply to the snapshotted prior live state" };
+}
+
+/** Evidence rollback script (slice 13): refuse whole rollback
+ * (exit 6, nothing restored, file named) if any planned file's
+ * live state no longer equals the applied state — live moved
+ * during the evidence run and blind restore would overwrite that
+ * work. Otherwise restore snapshot, hash-verified (exit 0/5). */
+export function evidenceRollbackScript(args: {
+  liveRoot: string; copyRoot: string; backupDir: string;
+  plannedApply: string[]; plannedDelete: string[];
+  expectedLive?: Record<string, string | null>;
+}): string {
+  const lines: string[] = [];
+  for (const f of args.plannedApply) {
+    const live = shellQuote(args.liveRoot + "/" + f), copy = shellQuote(args.copyRoot + "/" + f);
+    lines.push("if [ \"$(sha256sum " + live + " 2>/dev/null | cut -d' ' -f1)\" != \"$(sha256sum " + copy + " 2>/dev/null | cut -d' ' -f1)\" ]; then echo " +
+      shellQuote("EVIDENCE-ROLLBACK-REFUSED " + f + ": live moved during the evidence run — refusing, nothing restored; repair starts from the merged tree") + " >&2; exit 6; fi");
+  }
+  for (const f of args.plannedDelete) {
+    lines.push("if [ -e " + shellQuote(args.liveRoot + "/" + f) + " ]; then echo " +
+      shellQuote("EVIDENCE-ROLLBACK-REFUSED " + f + ": live regained this deleted file during the evidence run — refusing, nothing restored") + " >&2; exit 6; fi");
+  }
+  lines.push(...rollbackFunctionLines({ liveRoot: args.liveRoot, backupDir: args.backupDir,
+    files: [...args.plannedApply, ...args.plannedDelete], expectedLive: args.expectedLive }));
+  lines.push("if rollback; then exit 0; else exit 5; fi");
+  return lines.join("\n");
+}
+
 /** The apply script: one /bin/sh -c invocation that copies every
  * planned apply (mkdir -p the parent first, cp -p the file) and
  * removes every planned delete, echoing "APPLIED <file>" after each
@@ -2774,6 +2839,7 @@ export function buildMergeReport(args: {
    * lock ran and failed — either makes the verdict failed. */
   gitLanding?: { branch: string; commit: string; pushed: boolean };
   gitLandingError?: string;
+  evidenceRollback?: { reasons: string[]; rolledBack: string[]; refused: string | null };
 }): MergeReport {
   const notes: string[] = [...(args.extraNotes ?? [])];
   if (args.tier1InFlight) {
@@ -2847,6 +2913,11 @@ export function buildMergeReport(args: {
   if (args.baseline.compared && !args.baseline.explained) {
     notes.push("baseline: " + args.baseline.explanation);
   }
+  if (args.evidenceRollback !== undefined) {
+    notes.push(args.evidenceRollback.refused !== null
+      ? "evidence rollback refused: " + args.evidenceRollback.refused
+      : "evidence failed (" + args.evidenceRollback.reasons.join("; ") + ") — apply rolled back to prior live state, verified (" + args.evidenceRollback.rolledBack.join(", ") + "); repair in the copy and re-merge, never hand-edit live");
+  }
   return {
     mergeId: args.mergeId,
     authorization: args.authorization ?? null,
@@ -2870,6 +2941,7 @@ export function buildMergeReport(args: {
       ? { tier1BaselineRecordUpdated: args.tier1BaselineRecordUpdated }
       : {}),
     ...(args.gitLanding !== undefined ? { gitLanding: args.gitLanding } : {}),
+    ...(args.evidenceRollback !== undefined ? { evidenceRollback: args.evidenceRollback } : {}),
     resumedSections: args.resumedSections ?? 0,
     resumeFallback: args.resumeFallback ?? null,
     manifestCopiedAt: args.manifestCopiedAt,
@@ -3704,6 +3776,24 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
     );
   }
 
+  // 10a2. Evidence-failure rollback (slice 13): completed evidence
+  // that failed rolls back before any record/git landing, so a
+  // reverted tree never launders baseline counts or commits.
+  const evidencePlan = planEvidenceRollback({
+    typecheck, suiteAllPassed: suite.allPassed, failedSectionLabels,
+    baseline, plannedCount: planned.length,
+  });
+  let evidenceRollback: { reasons: string[]; rolledBack: string[]; refused: string | null } | undefined;
+  if (evidencePlan.rollback) {
+    const rb = exec({ cmd: "/bin/sh", args: ["-c", evidenceRollbackScript({
+      liveRoot: input.liveRoot, copyRoot: input.copyRoot, backupDir: applyBackupDir,
+      plannedApply: plan.plannedApply, plannedDelete: plan.plannedDelete, expectedLive: plan.expectedLive })] });
+    evidenceRollback = rb.exitCode === 0
+      ? { reasons: evidencePlan.reasons, rolledBack: parseRolledBackLines(rb.stdout), refused: null }
+      : { reasons: evidencePlan.reasons, rolledBack: parseRolledBackLines(rb.stdout),
+          refused: ((rb.stderr ?? "") + (rb.stdout ?? "")).trim().slice(0, 400) || ("evidence rollback exited " + rb.exitCode + ", snapshot kept at " + applyBackupDir) };
+  }
+
   // 10b. Per-section baseline record (BRA-155): after a tier-1 that
   // passed AND a baseline comparison that is explained, write the
   // measured per-section ok counts into live's record (merging with
@@ -3717,7 +3807,7 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
   let tier1BaselineRecordUpdated: boolean | undefined;
   if (runTier1) {
     tier1BaselineRecordUpdated = false;
-    if (shouldWriteSectionBaselineRecord({ allPassed: suite.allPassed, explained: baseline.explained })) {
+    if (!evidencePlan.rollback && shouldWriteSectionBaselineRecord({ allPassed: suite.allPassed, explained: baseline.explained })) {
       const now = new Date().toISOString();
       const updated = mergeSectionBaselineRecord(
         sectionBaselineRecord,
@@ -3746,7 +3836,7 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
   // the evidence so far is clean; failure is a note -> failed.
   let gitLanding: { branch: string; commit: string; pushed: boolean } | undefined;
   let gitLandingError: string | undefined;
-  if (runTier1 && suite.allPassed && baseline.explained) {
+  if (runTier1 && suite.allPassed && baseline.explained && !evidencePlan.rollback && !(typecheck.ran && !typecheck.passed)) {
     // Branch/remote are pinned: an input naming anything but
     // main/origin is an opt-out attempt and refuses — the lock
     // has no configuration that lands anywhere else.
@@ -3805,6 +3895,7 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
     failedSectionLabels,
     ...(gitLanding !== undefined ? { gitLanding } : {}),
     ...(gitLandingError !== undefined ? { gitLandingError } : {}),
+    ...(evidenceRollback !== undefined ? { evidenceRollback } : {}),
     manifestCopiedAt,
   });
   if (report.notes.length > 0) report.verdict = "failed";
