@@ -1099,7 +1099,7 @@ async function main(): Promise<number> {
         baseline: fakeBaseline(),
         manifestCopiedAt: "2026-11-20T20:05:25Z",
       });
-      check(withConflict.notes.some((n) => /conflict on h/.test(n)),
+      check(withConflict.notes.some((n) => /conflict on h/.test(n) && /rebase/.test(n) && /never hand-edit live/.test(n)),
         `REPORT OK: a conflict is named with its file (got ${JSON.stringify(withConflict.notes)})`);
       const withBaselines = buildMergeReport({
         mergeId: "BRA-159",
@@ -1753,6 +1753,32 @@ async function main(): Promise<number> {
         `SCRIPT OK: applyScript copies applies with mkdir -p (got ${JSON.stringify(as)})`);
       check(as.includes("rm '/l/z.ts'") && as.includes("APPLIED x/y.ts") && as.includes("APPLIED z.ts"),
         `SCRIPT OK: applyScript removes deletes and echoes APPLIED per file`);
+      // r2.1 slice 1 hostile TOCTOU: live moves after the plan —
+      // apply refuses whole, names the conflict, writes nothing.
+      {
+        const { createHash } = await import("node:crypto");
+        const sha = (t: string) => createHash("sha256").update(t).digest("hex");
+        const base = path.join(WORKDIR, "toctou");
+        const liveT = path.join(base, "live"), copyT = path.join(base, "copy");
+        fs.mkdirSync(liveT, { recursive: true }); fs.mkdirSync(copyT, { recursive: true });
+        fs.writeFileSync(path.join(liveT, "a.ts"), "// a LIVE-MOVED\n");
+        fs.writeFileSync(path.join(liveT, "b.ts"), "// b base\n");
+        fs.writeFileSync(path.join(copyT, "a.ts"), "// a COPY\n");
+        fs.writeFileSync(path.join(copyT, "b.ts"), "// b COPY\n");
+        const script = applyScript({ copyRoot: copyT, liveRoot: liveT, plannedApply: ["b.ts", "a.ts"], plannedDelete: [],
+          expectedLive: { "a.ts": sha("// a base\n"), "b.ts": sha("// b base\n") } });
+        const r = spawnSync("/bin/sh", ["-c", script], { encoding: "utf8" });
+        check(r.status === 3, `CONFLICT OK: live-moved apply refuses rc3 (got ${r.status})`);
+        check(/CONFLICT a\.ts/.test(r.stderr) && /rebase/.test(r.stderr), `CONFLICT OK: refusal names file + disposition (got ${JSON.stringify(r.stderr)})`);
+        check(!/APPLIED/.test(r.stdout), `CONFLICT OK: nothing applied, no partial (got ${JSON.stringify(r.stdout)})`);
+        check(fs.readFileSync(path.join(liveT, "b.ts"), "utf8") === "// b base\n", "CONFLICT OK: clean file b.ts not written either");
+        check(fs.readFileSync(path.join(liveT, "a.ts"), "utf8") === "// a LIVE-MOVED\n", "CONFLICT OK: live a.ts never overwritten");
+        // Cross-shift: same plan, live restored to expected — applies.
+        fs.writeFileSync(path.join(liveT, "a.ts"), "// a base\n");
+        const r2 = spawnSync("/bin/sh", ["-c", script], { encoding: "utf8" });
+        check(r2.status === 0 && fs.readFileSync(path.join(liveT, "a.ts"), "utf8") === "// a COPY\n",
+          `CONFLICT OK: expected live state applies cleanly (rc ${r2.status})`);
+      }
     }
 
     // --------------------------------------------- §D live scratch-tree runs

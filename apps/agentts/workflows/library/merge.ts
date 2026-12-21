@@ -597,6 +597,10 @@ export interface MergePlan {
   liveOnlyClaimed: string[];
   /** Files both sides changed differently — the merge refuses. */
   conflicts: MergeConflict[];
+  /** Live hash (null = absent) each planned apply/delete expects at
+   * apply time — the TOCTOU guard: live moving between plan and
+   * apply is a named conflict, never a silent overwrite. */
+  expectedLive: Record<string, string | null>;
 }
 
 /** The merge report — the workflow's output, for Meroki's review + close. */
@@ -1162,6 +1166,7 @@ export function buildMergePlan(args: {
   const alreadyApplied: string[] = [];
   const liveOnlyClaimed: string[] = [];
   const conflicts: MergeConflict[] = [];
+  const expectedLive: Record<string, string | null> = {};
   const claimedSet = new Set(args.claimedFiles);
   for (const f of copyChanged) {
     if (!claimedSet.has(f)) continue;
@@ -1172,8 +1177,8 @@ export function buildMergePlan(args: {
       live: args.live[f],
     });
     classified.push(c);
-    if (c.action === "apply") plannedApply.push(f);
-    else if (c.action === "delete") plannedDelete.push(f);
+    if (c.action === "apply") { plannedApply.push(f); expectedLive[f] = args.live[f] ?? null; }
+    else if (c.action === "delete") { plannedDelete.push(f); expectedLive[f] = args.live[f] ?? null; }
     else if (c.action === "already-applied") alreadyApplied.push(f);
     else if (c.action === "live-only") liveOnlyClaimed.push(f);
     else {
@@ -1196,6 +1201,7 @@ export function buildMergePlan(args: {
     alreadyApplied,
     liveOnlyClaimed,
     conflicts,
+    expectedLive,
   };
 }
 
@@ -1210,8 +1216,23 @@ export function applyScript(args: {
   liveRoot: string;
   plannedApply: string[];
   plannedDelete: string[];
+  expectedLive?: Record<string, string | null>;
 }): string {
   const lines: string[] = ["set -e"];
+  // TOCTOU guard (r2.1 slice 1): verify EVERY planned file's live
+  // state still matches the plan before writing ANY file. Live
+  // moving between plan and apply refuses the whole apply, naming
+  // the conflicted file — never a silent overwrite, never partial.
+  for (const f of [...args.plannedApply, ...args.plannedDelete]) {
+    if (!args.expectedLive || !(f in args.expectedLive)) continue;
+    const exp = args.expectedLive[f];
+    const livePath = shellQuote(args.liveRoot + "/" + f);
+    if (exp === null) {
+      lines.push("if [ -e " + livePath + " ]; then echo " + shellQuote("CONFLICT " + f + ": live gained this file after the merge plan was made — refusing, nothing written; rebase the copy onto current live and re-merge, or abort and re-queue") + " >&2; exit 3; fi");
+    } else {
+      lines.push("actual=$(sha256sum " + livePath + " 2>/dev/null | cut -d' ' -f1); if [ \"$actual\" != " + shellQuote(exp) + " ]; then echo " + shellQuote("CONFLICT " + f + ": live changed after the merge plan was made — refusing, nothing written; rebase the copy onto current live and re-merge, or abort and re-queue") + " >&2; exit 3; fi");
+    }
+  }
   for (const f of args.plannedApply) {
     const parent = f.split("/").slice(0, -1).join("/");
     if (parent !== "") lines.push("mkdir -p " + shellQuote(args.liveRoot + "/" + parent));
@@ -1976,7 +1997,7 @@ export function buildMergeReport(args: {
     }
   }
   for (const c of args.conflicts) {
-    notes.push("conflict on " + c.file + ": " + c.reason);
+    notes.push("conflict on " + c.file + ": " + c.reason + " — disposition: rebase the copy onto current live, re-verify, re-merge; if it does not resolve cleanly, abort and re-queue for rebuild — never hand-edit live, never override");
   }
   if (args.typecheck.ran && !args.typecheck.passed) {
     notes.push(
@@ -2449,7 +2470,7 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
     cmd: "/bin/sh",
     args: [
       "-c",
-      applyScript({ copyRoot: input.copyRoot, liveRoot: input.liveRoot, plannedApply: plan.plannedApply, plannedDelete: plan.plannedDelete }),
+      applyScript({ copyRoot: input.copyRoot, liveRoot: input.liveRoot, plannedApply: plan.plannedApply, plannedDelete: plan.plannedDelete, expectedLive: plan.expectedLive }),
     ],
   });
   const appliedSoFar = parseAppliedLines(apply.stdout);
