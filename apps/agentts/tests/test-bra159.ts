@@ -200,6 +200,7 @@ import {
   planGateOverlap,
   checkGateVerdictFreshness,
   planTrackerOutage,
+  planLeadGoesDark,
   gitLandingScript,
   parseGitLandingOutput,
   MERGE_MISSING_TIER1_SELECTION,
@@ -1780,6 +1781,40 @@ async function main(): Promise<number> {
         const malformed = planTrackerOutage({ trackerUp: false, queued: [{ id: "", seq: 1, kind: "x" }, { id: "bad", seq: -1, kind: "x" }, q[1]] });
         check(malformed.held.join() === "e1" && malformed.refused.length === 2,
           `TRACKER OK: malformed events refused by name, valid event still queues`);
+      }
+
+      // Lead goes dark (r2.1 slice 7): all-three-signals detection,
+      // Director-authorized same-role reassignment, retag incl.
+      // pending decides, hostile false-positive/partial/return.
+      {
+        const dark = { incidentId: "inc1", role: "implementation", leadId: "lead-old", thresholdMin: 60,
+          signalsMinAgo: { report: 90, pickup: 120, queue: 75 },
+          jobs: [{ id: "j1", kind: "build" }, { id: "d1", kind: "pending-decide" }] };
+        const repl = { id: "lead-new", role: "implementation", bootedFromRoleSkill: true };
+        const slow = planLeadGoesDark({ ...dark, signalsMinAgo: { report: 90, pickup: 5, queue: 75 } });
+        check(slow.mode === "alive" && slow.owner === "lead-old" && /never declared dark or forked/.test(slow.note),
+          `DARK OK: hostile slow-but-alive lead (pickup recent) not declared dark, not forked`);
+        const awaiting = planLeadGoesDark({ ...dark });
+        check(awaiting.mode === "detected-awaiting-reassignment" && awaiting.unretagged.join() === "j1,d1" && /none lost/.test(awaiting.note),
+          `DARK OK: dark detected, no Director authorization — jobs incl. pending decide stay named, none lost`);
+        const wrongRole = planLeadGoesDark({ ...dark, directorAuthorized: true, replacement: { ...repl, role: "quality" } });
+        check(wrongRole.mode === "detected-awaiting-reassignment" && /replacement role quality/.test(wrongRole.note),
+          `DARK OK: wrong-role replacement refused named, awaiting reassignment`);
+        const done = planLeadGoesDark({ ...dark, directorAuthorized: true, replacement: repl });
+        check(done.mode === "reassigned" && done.owner === "lead-new" && done.retagged.join() === "j1,d1" && /count preserved/.test(done.note),
+          `DARK OK: reassigned to fresh same-role session, all jobs incl. pending decide retagged, count preserved`);
+        const partial = planLeadGoesDark({ ...dark, directorAuthorized: true, replacement: repl, retagFailures: ["d1"], retagSummaryMalformed: true });
+        check(partial.mode === "partial-retag" && partial.retagged.join() === "j1" && partial.unretagged.join() === "d1" && /never thrown/.test(partial.note),
+          `DARK OK: hostile malformed summary mid-retag — named partial report, no throw, no job lost/double-owned`);
+        const returned = planLeadGoesDark({ ...dark, directorAuthorized: true, replacement: repl, leadReturned: true });
+        check(returned.mode === "reassigned" && returned.owner === "lead-new" && /sole owner, no double-execute/.test(returned.note),
+          `DARK OK: hostile dark lead returns mid-recovery — fenced, replacement sole owner`);
+        const dup = planLeadGoesDark({ ...dark, directorAuthorized: true, replacement: repl, existingIncidentId: "inc1" });
+        check(dup.mode === "duplicate-incident" && dup.retagged.length === 0 && /deduped/.test(dup.note),
+          `DARK OK: cross-shift duplicate incident delivery deduped, no double-retag`);
+        const director = planLeadGoesDark({ ...dark, role: "director", directorAuthorized: true, replacement: { ...repl, role: "director" } });
+        check(director.mode === "director-down" && /director-down contingency/.test(director.note),
+          `DARK OK: hostile Director dark — refused here, points at director-down sibling`);
       }
 
       // Git landing lock hostile: non-repo and wrong-branch refuse,

@@ -972,6 +972,82 @@ export function planTrackerOutage(args: {
       gapNote + (refused.length ? `; ${refused.length} refused` : "") };
 }
 
+/** Lead goes dark (r2.1 slice 7, batch-2): a lead that stops
+ * responding mid-day must not stall or lose its jobs. Detection
+ * needs ALL three signals past threshold (no report, no job
+ * pickup, no queue activity) — one missing signal is a slow lead,
+ * never declared dark, never forked. Reassignment is the
+ * Director's authority: without it, or without a fresh same-role
+ * replacement booted from the role skill, the incident is
+ * detected-awaiting and jobs stay named under the dark lead.
+ * With both, every job — pending decides included — retags to
+ * the replacement, count preserved, none lost or duplicated.
+ * A malformed/partial retag summary returns a named partial
+ * report (never throws mid-retag); a returning dark lead is
+ * fenced to the single new owner; a duplicate incident delivery
+ * dedupes by incident id. The Director going dark is the
+ * director-down sibling, refused here by name. */
+export interface DarkLeadJob { id: string; kind: string; }
+export interface LeadGoesDarkPlan {
+  mode: "alive" | "detected-awaiting-reassignment" | "reassigned" | "partial-retag" | "director-down" | "duplicate-incident";
+  darkSignals: string[];
+  owner: string;
+  retagged: string[];
+  unretagged: string[];
+  note: string;
+}
+export function planLeadGoesDark(args: {
+  incidentId: string;
+  role: string;
+  leadId: string;
+  thresholdMin: number;
+  signalsMinAgo: { report: number; pickup: number; queue: number };
+  jobs: DarkLeadJob[];
+  directorAuthorized?: boolean;
+  replacement?: { id: string; role: string; bootedFromRoleSkill: boolean };
+  existingIncidentId?: string;
+  leadReturned?: boolean;
+  retagFailures?: string[];
+  retagSummaryMalformed?: boolean;
+}): LeadGoesDarkPlan {
+  const jobs = args.jobs.filter((j) => j.id);
+  const all = jobs.map((j) => j.id);
+  if (args.role === "director") {
+    return { mode: "director-down", darkSignals: [], owner: args.leadId, retagged: [], unretagged: all,
+      note: `dark role is the Director — refused here, use the director-down contingency (sibling workflow); no jobs retagged` };
+  }
+  const darkSignals = (["report", "pickup", "queue"] as const)
+    .filter((k) => args.signalsMinAgo[k] > args.thresholdMin);
+  if (darkSignals.length < 3) {
+    return { mode: "alive", darkSignals, owner: args.leadId, retagged: [], unretagged: [],
+      note: `not dark: only ${darkSignals.join(",") || "no"} signal(s) past ${args.thresholdMin}min — slow-but-alive lead is never declared dark or forked; near-miss recorded` };
+  }
+  if (args.existingIncidentId && args.existingIncidentId === args.incidentId) {
+    return { mode: "duplicate-incident", darkSignals, owner: args.replacement?.id ?? args.leadId, retagged: [], unretagged: [],
+      note: `incident ${args.incidentId} already open — duplicate delivery deduped, no second reassignment or double-retag` };
+  }
+  const r = args.replacement;
+  const blocker = !args.directorAuthorized ? "Director has not authorized reassignment"
+    : !r ? "no replacement session named"
+    : r.role !== args.role ? `replacement role ${r.role} != dark role ${args.role}`
+    : !r.bootedFromRoleSkill ? "replacement not booted from the role skill"
+    : r.id === args.leadId ? "replacement is the dark lead itself" : null;
+  if (blocker || !r) {
+    return { mode: "detected-awaiting-reassignment", darkSignals, owner: args.leadId, retagged: [], unretagged: all,
+      note: `dark lead ${args.leadId} detected (report/pickup/queue all past ${args.thresholdMin}min); awaiting reassignment: ${blocker}; ${all.length} job(s) incl. pending decides stay named under ${args.leadId}, none lost` };
+  }
+  const failed = new Set(args.retagFailures ?? []);
+  const unretagged = all.filter((id) => failed.has(id));
+  const retagged = all.filter((id) => !failed.has(id));
+  if (args.retagSummaryMalformed || unretagged.length > 0) {
+    return { mode: "partial-retag", darkSignals, owner: r.id, retagged, unretagged,
+      note: `partial retag ${args.retagSummaryMalformed ? "(malformed reassign summary — reported, never thrown mid-retag) " : ""}to ${r.id}: retagged ${retagged.join(",") || "none"}; unretagged ${unretagged.join(",") || "none"} named for retry — no job lost or double-owned` };
+  }
+  return { mode: "reassigned", darkSignals, owner: r.id, retagged, unretagged: [],
+    note: `dark lead ${args.leadId} reassigned to fresh ${args.role} session ${r.id} (role-skill boot, Director-authorized); all ${all.length} job(s) incl. pending decides retagged, count preserved, resume from queue+ledger durable state` +
+      (args.leadReturned ? `; original lead returned — fenced, ${r.id} remains sole owner, no double-execute` : "") };
+}
+
 /** Single-quote a string for /bin/sh. Pure. */
 
 /** Git landing lock (Brandon, Dec 19 2026): script that commits
