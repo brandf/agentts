@@ -787,6 +787,57 @@ export function resolveVerificationDispute(args: {
     note: `arbitrated by ${arbiter.name}: ${arbiter.decision} (${a.verifier}=${a.verdict} vs ${b.verifier}=${b.verdict}) — ${arbiter.rationale}` };
 }
 
+/** Parallel orders in separate areas (r2.1 slice 4, lever #4):
+ * orders whose claimed files are disjoint may land in parallel;
+ * any shared claimed file forces the pair serial, named with the
+ * shared files — never a silent collision at apply time. Lanes
+ * are greedy: each order joins the first lane holding no order
+ * that shares a claimed file with it, else opens a new lane.
+ * Orders in different lanes are pairwise disjoint by construction.
+ * Baseline/record files are not implicit claims: they merge
+ * per-section (mergeSectionBaselineRecord), so disjoint orders
+ * do not serialize on them. Malformed orders (empty/duplicate
+ * id, no claimed files) are refused by name and take no lane. */
+export interface ParallelOrder { id: string; claimedFiles: string[]; }
+export interface ParallelOrderPlan {
+  lanes: string[][];
+  serialPairs: { a: string; b: string; sharedFiles: string[] }[];
+  refused: { id: string; reason: string }[];
+  note: string;
+}
+export function planParallelOrders(orders: ParallelOrder[]): ParallelOrderPlan {
+  const refused: ParallelOrderPlan["refused"] = [];
+  const seen = new Set<string>();
+  const valid: ParallelOrder[] = [];
+  for (const o of orders) {
+    if (!o.id) { refused.push({ id: "(unnamed)", reason: "order carries no id" }); continue; }
+    if (seen.has(o.id)) { refused.push({ id: o.id, reason: `duplicate order id ${o.id}` }); continue; }
+    seen.add(o.id);
+    const claimed = [...new Set(o.claimedFiles.filter(Boolean))];
+    if (claimed.length === 0) { refused.push({ id: o.id, reason: `order ${o.id} claims no files — nothing to land, refused` }); continue; }
+    valid.push({ id: o.id, claimedFiles: claimed });
+  }
+  const serialPairs: ParallelOrderPlan["serialPairs"] = [];
+  for (let i = 0; i < valid.length; i++) {
+    for (let j = i + 1; j < valid.length; j++) {
+      const shared = valid[i].claimedFiles.filter((f) => valid[j].claimedFiles.includes(f)).sort();
+      if (shared.length > 0) serialPairs.push({ a: valid[i].id, b: valid[j].id, sharedFiles: shared });
+    }
+  }
+  const lanes: { ids: string[]; files: Set<string> }[] = [];
+  for (const o of valid) {
+    const lane = lanes.find((l) => o.claimedFiles.every((f) => !l.files.has(f)));
+    if (lane) { lane.ids.push(o.id); for (const f of o.claimedFiles) lane.files.add(f); }
+    else lanes.push({ ids: [o.id], files: new Set(o.claimedFiles) });
+  }
+  const laneIds = lanes.map((l) => l.ids);
+  const note = valid.length === 0
+    ? "no valid orders to plan"
+    : `${valid.length} order(s) in ${laneIds.length} lane(s); ${serialPairs.length} serial pair(s) named` +
+      (refused.length ? `; ${refused.length} refused` : "");
+  return { lanes: laneIds, serialPairs, refused, note };
+}
+
 /** Single-quote a string for /bin/sh. Pure. */
 
 /** Git landing lock (Brandon, Dec 19 2026): script that commits

@@ -196,6 +196,7 @@ import {
   MERGE_MALFORMED_AUTHORIZATION,
   validateTier1Selection,
   resolveVerificationDispute,
+  planParallelOrders,
   gitLandingScript,
   parseGitLandingOutput,
   MERGE_MISSING_TIER1_SELECTION,
@@ -1667,6 +1668,48 @@ async function main(): Promise<number> {
         const noEv = resolveVerificationDispute({ implementation: { ...impl, evidence: "" }, quality: qual });
         check(noEv.status === "unresolved" && /no evidence/.test(noEv.note),
           `DISPUTE OK: evidenceless verdict cannot contest`);
+      }
+
+      // Parallel orders (r2.1 slice 4): disjoint claimed files share
+      // a lane; a shared claimed file forces serial, named.
+      {
+        const disjoint = planParallelOrders([
+          { id: "A", claimedFiles: ["src/a.ts"] },
+          { id: "B", claimedFiles: ["src/b.ts", "tests/b.ts"] },
+        ]);
+        check(disjoint.lanes.length === 1 && disjoint.lanes[0].join() === "A,B" && disjoint.serialPairs.length === 0,
+          `PARALLEL OK: disjoint orders land in parallel, one lane, no serial pair`);
+        const shared = planParallelOrders([
+          { id: "A", claimedFiles: ["src/host.ts", "src/a.ts"] },
+          { id: "B", claimedFiles: ["src/b.ts"] },
+          { id: "C", claimedFiles: ["src/host.ts"] },
+        ]);
+        check(shared.serialPairs.length === 1 && shared.serialPairs[0].a === "A" && shared.serialPairs[0].b === "C"
+          && shared.serialPairs[0].sharedFiles.join() === "src/host.ts",
+          `PARALLEL OK: hostile shared claimed file named as serial pair with the file`);
+        check(!shared.lanes.some((l) => l.includes("A") && l.includes("C"))
+          && shared.lanes.some((l) => l.includes("A") && l.includes("B")),
+          `PARALLEL OK: shared-file orders never share a lane, disjoint pair still parallel`);
+        const chain = planParallelOrders([
+          { id: "A", claimedFiles: ["x.ts"] }, { id: "B", claimedFiles: ["x.ts", "y.ts"] },
+          { id: "C", claimedFiles: ["y.ts"] },
+        ]);
+        check(chain.serialPairs.length === 2 && chain.lanes.length === 2,
+          `PARALLEL OK: transitive sharing serializes both pairs, two lanes`);
+        const bad = planParallelOrders([
+          { id: "A", claimedFiles: ["a.ts"] }, { id: "A", claimedFiles: ["b.ts"] },
+          { id: "E", claimedFiles: [] }, { id: "", claimedFiles: ["c.ts"] },
+        ]);
+        check(bad.refused.length === 3 && bad.lanes.join() === "A"
+          && /duplicate/.test(bad.refused[0].reason) && /claims no files/.test(bad.refused[1].reason),
+          `PARALLEL OK: duplicate id / empty claim / unnamed refused by name, no lane`);
+        const dupClaim = planParallelOrders([{ id: "A", claimedFiles: ["a.ts", "a.ts"] },
+          { id: "B", claimedFiles: ["a.ts"] }]);
+        check(dupClaim.serialPairs.length === 1 && dupClaim.serialPairs[0].sharedFiles.length === 1,
+          `PARALLEL OK: duplicated claim within an order deduped, shared file named once`);
+        const empty = planParallelOrders([]);
+        check(empty.lanes.length === 0 && /no valid orders/.test(empty.note),
+          `PARALLEL OK: empty order set plans empty, named`);
       }
 
       // Git landing lock hostile: non-repo and wrong-branch refuse,
