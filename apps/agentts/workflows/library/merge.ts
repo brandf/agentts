@@ -189,8 +189,12 @@
 //
 // Known v0 limits, carried verbatim in every report:
 //
-// - A partial apply is NOT rolled back: applied-so-far is reported
-//   instead, and the tree must be repaired by hand. A rollback is v1.
+// - A partial apply IS rolled back (r2.1 slice 2): the apply
+//   snapshots every planned file's prior live state first, and a
+//   mid-apply or post-apply-verification failure restores it and
+//   verifies the restore by hash. A merge whose tier-1/typecheck
+//   evidence fails is NOT auto-rolled-back — the merged tree is
+//   the repair starting point and the snapshot stays in workDir.
 // - The tier-1 guard sees only run.sh processes running against
 //   the live tree (cwd inside liveRoot, or liveRoot in the command
 //   line).
@@ -685,7 +689,7 @@ export interface MergeReport {
 }
 
 export const MERGE_KNOWN_LIMIT =
-  "v0 limit: a partial apply is NOT rolled back - applied-so-far is reported instead, and the tree must be repaired by hand; the tier-1 guard sees only run.sh processes running against the live tree; a false pass - a test that passes for the wrong reason - is NOT diagnosed by this workflow (same limit as BRA-126/verify-fix).";
+  "v1 limit: a partial apply is rolled back to the snapshotted prior live state and the restore is hash-verified, but a merge whose tier-1/typecheck evidence fails is not auto-rolled-back - the merged tree is the repair starting point; the tier-1 guard sees only run.sh processes running against the live tree; a false pass - a test that passes for the wrong reason - is NOT diagnosed by this workflow (same limit as BRA-126/verify-fix).";
 
 /** Refusal for a real merge with no Landing authorization in its input
  * (brief decision 1). The exact string is asserted verbatim in the
@@ -1205,18 +1209,75 @@ export function buildMergePlan(args: {
   };
 }
 
+/** Shell lines defining rollback(): restore every planned file to
+ * its snapshotted prior live state (backupDir/files + existed/
+ * markers), verifying each restore against expectedLive when the
+ * plan carries it, else against the snapshot itself. Echoes
+ * "ROLLED-BACK <file>" per verified file, "ROLLBACK-FAILED <file>"
+ * to stderr otherwise; returns nonzero if any restore failed. */
+function rollbackFunctionLines(args: {
+  liveRoot: string;
+  backupDir: string;
+  files: string[];
+  expectedLive?: Record<string, string | null>;
+}): string[] {
+  const lines: string[] = ["rollback() {", "  rb_rc=0"];
+  for (const f of [...args.files].reverse()) {
+    const livePath = shellQuote(args.liveRoot + "/" + f);
+    const snapPath = shellQuote(args.backupDir + "/files/" + f);
+    const marker = shellQuote(args.backupDir + "/existed/" + f);
+    const parent = f.split("/").slice(0, -1).join("/");
+    const mkdir = parent === "" ? "true" : "mkdir -p " + shellQuote(args.liveRoot + "/" + parent);
+    lines.push(
+      "  if [ -e " + marker + " ]; then " + mkdir + " && cp -p " + snapPath + " " + livePath + " || rb_rc=1; else rm -f " + livePath + " || rb_rc=1; fi",
+    );
+    const exp = args.expectedLive && f in args.expectedLive ? args.expectedLive[f] : undefined;
+    let verify: string;
+    if (exp === null) verify = "[ ! -e " + livePath + " ]";
+    else if (exp !== undefined) verify = "[ \"$(sha256sum " + livePath + " 2>/dev/null | cut -d' ' -f1)\" = " + shellQuote(exp) + " ]";
+    else verify = "if [ -e " + marker + " ]; then [ \"$(sha256sum " + livePath + " 2>/dev/null | cut -d' ' -f1)\" = \"$(sha256sum " + snapPath + " 2>/dev/null | cut -d' ' -f1)\" ]; else [ ! -e " + livePath + " ]; fi";
+    lines.push(
+      "  if " + verify + "; then echo " + shellQuote("ROLLED-BACK " + f) +
+        "; else echo " + shellQuote("ROLLBACK-FAILED " + f) + " >&2; rb_rc=1; fi",
+    );
+  }
+  lines.push("  return $rb_rc", "}");
+  return lines;
+}
+
+/** Standalone rollback script (r2.1 slice 2): restore the planned
+ * files from an apply snapshot after a post-apply failure. Exit 0
+ * only when every restore verified. */
+export function rollbackScript(args: {
+  liveRoot: string;
+  backupDir: string;
+  files: string[];
+  expectedLive?: Record<string, string | null>;
+}): string {
+  return [
+    ...rollbackFunctionLines(args),
+    "if rollback; then exit 0; else exit 5; fi",
+  ].join("\n");
+}
+
 /** The apply script: one /bin/sh -c invocation that copies every
  * planned apply (mkdir -p the parent first, cp -p the file) and
  * removes every planned delete, echoing "APPLIED <file>" after each
- * one so the caller knows how far a failed apply got. `set -e`
- * stops at the first failure — a partial apply is reported, not
- * rolled back (a v0 limit). */
+ * one so the caller knows how far a failed apply got. When
+ * backupDir is given (r2.1 slice 2), every planned file's prior
+ * live state is snapshotted there BEFORE any write, and a mid-apply
+ * failure rolls the whole apply back to that snapshot, hash-
+ * verified per file: exit 4 = apply failed, rollback verified;
+ * exit 5 = rollback itself failed (named per file). The snapshot
+ * is kept after a successful apply so a post-apply verification
+ * failure can roll back via rollbackScript. */
 export function applyScript(args: {
   copyRoot: string;
   liveRoot: string;
   plannedApply: string[];
   plannedDelete: string[];
   expectedLive?: Record<string, string | null>;
+  backupDir?: string;
 }): string {
   const lines: string[] = ["set -e"];
   // TOCTOU guard (r2.1 slice 1): verify EVERY planned file's live
@@ -1233,22 +1294,55 @@ export function applyScript(args: {
       lines.push("actual=$(sha256sum " + livePath + " 2>/dev/null | cut -d' ' -f1); if [ \"$actual\" != " + shellQuote(exp) + " ]; then echo " + shellQuote("CONFLICT " + f + ": live changed after the merge plan was made — refusing, nothing written; rebase the copy onto current live and re-merge, or abort and re-queue") + " >&2; exit 3; fi");
     }
   }
+  const planned = [...args.plannedApply, ...args.plannedDelete];
+  const guard = (f: string) =>
+    args.backupDir === undefined
+      ? ""
+      : " || { echo " + shellQuote("APPLY-FAILED " + f) + " >&2; if rollback; then exit 4; else exit 5; fi; }";
+  if (args.backupDir !== undefined) {
+    lines.push(...rollbackFunctionLines({ liveRoot: args.liveRoot, backupDir: args.backupDir, files: planned, expectedLive: args.expectedLive }));
+    // Snapshot prior live state before any write. A snapshot
+    // failure refuses the apply (set -e) with nothing written.
+    lines.push("rm -rf " + shellQuote(args.backupDir));
+    lines.push("mkdir -p " + shellQuote(args.backupDir + "/files") + " " + shellQuote(args.backupDir + "/existed"));
+    for (const f of planned) {
+      const parent = f.split("/").slice(0, -1).join("/");
+      const snapParent = args.backupDir + "/files" + (parent === "" ? "" : "/" + parent);
+      const markerParent = args.backupDir + "/existed" + (parent === "" ? "" : "/" + parent);
+      lines.push(
+        "if [ -e " + shellQuote(args.liveRoot + "/" + f) + " ]; then mkdir -p " + shellQuote(snapParent) + " " + shellQuote(markerParent) +
+          " && cp -p " + shellQuote(args.liveRoot + "/" + f) + " " + shellQuote(args.backupDir + "/files/" + f) +
+          " && : > " + shellQuote(args.backupDir + "/existed/" + f) + "; fi",
+      );
+    }
+  }
   for (const f of args.plannedApply) {
     const parent = f.split("/").slice(0, -1).join("/");
-    if (parent !== "") lines.push("mkdir -p " + shellQuote(args.liveRoot + "/" + parent));
+    if (parent !== "") lines.push("mkdir -p " + shellQuote(args.liveRoot + "/" + parent) + guard(f));
     lines.push(
       "cp -p " +
         shellQuote(args.copyRoot + "/" + f) +
         " " +
-        shellQuote(args.liveRoot + "/" + f),
+        shellQuote(args.liveRoot + "/" + f) +
+        guard(f),
     );
     lines.push("echo " + shellQuote("APPLIED " + f));
   }
   for (const f of args.plannedDelete) {
-    lines.push("rm " + shellQuote(args.liveRoot + "/" + f));
+    lines.push("rm " + shellQuote(args.liveRoot + "/" + f) + guard(f));
     lines.push("echo " + shellQuote("APPLIED " + f));
   }
   return lines.join("\n");
+}
+
+/** Parse ROLLED-BACK lines from an apply/rollback script. Pure. */
+export function parseRolledBackLines(stdout: string): string[] {
+  const out: string[] = [];
+  for (const raw of stdout.split("\n")) {
+    const line = raw.trim();
+    if (line.startsWith("ROLLED-BACK ")) out.push(line.slice("ROLLED-BACK ".length));
+  }
+  return out;
 }
 
 /** Parse the apply script's APPLIED lines. Pure. */
@@ -2463,24 +2557,33 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
   }
 
   // 6. Apply, in claimed-file order (plannedApply then plannedDelete
-  // are already in copyChanged order, which is sorted). A failure
-  // mid-apply throws with the applied-so-far list — v0 does not roll
-  // back (see the known limit).
+  // are already in copyChanged order, which is sorted). The apply
+  // snapshots prior live state into workDir/apply-backup first
+  // (r2.1 slice 2): a mid-apply failure rolls back to it, hash-
+  // verified, and the throw names the rollback outcome.
+  const applyBackupDir = input.workDir + "/apply-backup";
   const apply = exec({
     cmd: "/bin/sh",
     args: [
       "-c",
-      applyScript({ copyRoot: input.copyRoot, liveRoot: input.liveRoot, plannedApply: plan.plannedApply, plannedDelete: plan.plannedDelete, expectedLive: plan.expectedLive }),
+      applyScript({ copyRoot: input.copyRoot, liveRoot: input.liveRoot, plannedApply: plan.plannedApply, plannedDelete: plan.plannedDelete, expectedLive: plan.expectedLive, backupDir: applyBackupDir }),
     ],
   });
   const appliedSoFar = parseAppliedLines(apply.stdout);
   if (apply.exitCode !== 0) {
+    const rolledBack = parseRolledBackLines(apply.stdout);
     throw new Error(
       "merge: apply failed after " +
         appliedSoFar.length +
         " files (applied: " +
         appliedSoFar.join(", ") +
-        ") — partial apply, NOT rolled back (rc " +
+        ") — " +
+        (apply.exitCode === 4
+          ? "rolled back to prior live state, verified (" + rolledBack.join(", ") + ")"
+          : apply.exitCode === 5
+            ? "ROLLBACK FAILED, tree may be partial — snapshot kept at " + applyBackupDir
+            : "nothing written or snapshot refused") +
+        " (rc " +
         apply.exitCode +
         "): " +
         ((apply.stderr ?? "") + (apply.stdout ?? "")).slice(0, 500),
@@ -2514,11 +2617,20 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
     cmd: "/bin/sh",
     args: ["-c", sparseDiffScript(input.copyRoot, input.liveRoot, input.copyRoot + "/" + MERGE_MANIFEST_NAME)],
   });
+  const rollbackAfterApply = (): string => {
+    const rb = exec({
+      cmd: "/bin/sh",
+      args: ["-c", rollbackScript({ liveRoot: input.liveRoot, backupDir: applyBackupDir, files: planned, expectedLive: plan.expectedLive })],
+    });
+    return rb.exitCode === 0
+      ? "rolled back to prior live state, verified (" + parseRolledBackLines(rb.stdout).join(", ") + ")"
+      : "ROLLBACK FAILED (rc " + rb.exitCode + "), snapshot kept at " + applyBackupDir + ": " + ((rb.stderr ?? "") + (rb.stdout ?? "")).slice(0, 300);
+  };
   if (liveHash2.exitCode !== 0) {
     throw new Error(
       "merge: re-diffing live after the apply failed (rc " +
         liveHash2.exitCode +
-        ") — the tree was already merged (applied: " +
+        ") — " + rollbackAfterApply() + " (applied was: " +
         appliedSoFar.join(", ") +
         ")",
     );
@@ -2538,9 +2650,9 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
     throw new Error(
       "merge: post-merge diff is not empty (remaining: " +
         remaining.join(", ") +
-        ") — the tree was already merged (applied: " +
+        ") — " + rollbackAfterApply() + " (applied was: " +
         appliedSoFar.join(", ") +
-        "), NOT rolled back",
+        ")",
     );
   }
 

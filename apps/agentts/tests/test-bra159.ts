@@ -202,6 +202,8 @@ import {
   shellQuote,
   hashScript,
   applyScript,
+  rollbackScript,
+  parseRolledBackLines,
   parseSectionBaselineRecord,
   mergeSectionBaselineRecord,
   writeSectionBaselineRecordScript,
@@ -1053,7 +1055,7 @@ async function main(): Promise<number> {
       });
       check(merged.verdict === "merged", `REPORT OK: clean evidence merges (got ${merged.verdict})`);
       check(merged.notes.length === 0, `REPORT OK: clean evidence has no notes (got ${JSON.stringify(merged.notes)})`);
-      check(merged.knownLimit === MERGE_KNOWN_LIMIT && /NOT rolled back/.test(merged.knownLimit) && /false pass/.test(merged.knownLimit),
+      check(merged.knownLimit === MERGE_KNOWN_LIMIT && /rolled back to the snapshotted prior live state/.test(merged.knownLimit) && /false pass/.test(merged.knownLimit),
         `REPORT OK: the known v0 limit is carried verbatim`);
       check(merged.authorization === null, `REPORT OK: a report built without an authorization carries null (got ${JSON.stringify(merged.authorization)})`);
       check("authorization" in merged, `REPORT OK: the authorization field is present even when null`);
@@ -1778,6 +1780,48 @@ async function main(): Promise<number> {
         const r2 = spawnSync("/bin/sh", ["-c", script], { encoding: "utf8" });
         check(r2.status === 0 && fs.readFileSync(path.join(liveT, "a.ts"), "utf8") === "// a COPY\n",
           `CONFLICT OK: expected live state applies cleanly (rc ${r2.status})`);
+      }
+      // r2.1 slice 2 hostile bad-merge rollback: apply fails
+      // mid-way (copy file missing) after an edit + an add landed —
+      // whole apply rolls back to prior live state, hash-verified;
+      // a planned delete is restored by the standalone rollback.
+      {
+        const { createHash } = await import("node:crypto");
+        const sha = (t: string) => createHash("sha256").update(t).digest("hex");
+        const base = path.join(WORKDIR, "rollback");
+        const liveT = path.join(base, "live"), copyT = path.join(base, "copy"), backupT = path.join(base, "backup");
+        fs.mkdirSync(liveT, { recursive: true }); fs.mkdirSync(copyT, { recursive: true });
+        fs.writeFileSync(path.join(liveT, "edit.ts"), "// edit base\n");
+        fs.writeFileSync(path.join(liveT, "del.ts"), "// del base\n");
+        fs.writeFileSync(path.join(copyT, "edit.ts"), "// edit COPY\n");
+        fs.writeFileSync(path.join(copyT, "add.ts"), "// add COPY\n");
+        // missing.ts is planned but absent from copy -> cp fails.
+        const script = applyScript({ copyRoot: copyT, liveRoot: liveT,
+          plannedApply: ["edit.ts", "add.ts", "missing.ts"], plannedDelete: ["del.ts"],
+          expectedLive: { "edit.ts": sha("// edit base\n"), "add.ts": null, "missing.ts": null, "del.ts": sha("// del base\n") },
+          backupDir: backupT });
+        const r = spawnSync("/bin/sh", ["-c", script], { encoding: "utf8" });
+        check(r.status === 4, `ROLLBACK OK: mid-apply failure exits 4 = rolled back verified (got ${r.status}: ${r.stderr})`);
+        check(/APPLY-FAILED missing\.ts/.test(r.stderr), `ROLLBACK OK: failure names the file (got ${JSON.stringify(r.stderr)})`);
+        check(JSON.stringify(parseRolledBackLines(r.stdout).sort()) === JSON.stringify(["add.ts", "del.ts", "edit.ts", "missing.ts"]),
+          `ROLLBACK OK: every planned file rolled back + verified (got ${JSON.stringify(r.stdout)})`);
+        check(fs.readFileSync(path.join(liveT, "edit.ts"), "utf8") === "// edit base\n", "ROLLBACK OK: edited file restored to prior content");
+        check(!fs.existsSync(path.join(liveT, "add.ts")), "ROLLBACK OK: added file removed");
+        check(fs.readFileSync(path.join(liveT, "del.ts"), "utf8") === "// del base\n", "ROLLBACK OK: not-yet-deleted file untouched");
+        // Cross-shift: a clean apply lands, then standalone rollback
+        // (post-apply verification failure path) restores prior
+        // state including resurrecting the deleted file.
+        fs.writeFileSync(path.join(copyT, "missing.ts"), "// missing COPY\n");
+        const r2 = spawnSync("/bin/sh", ["-c", script], { encoding: "utf8" });
+        check(r2.status === 0 && !fs.existsSync(path.join(liveT, "del.ts")) && fs.existsSync(path.join(liveT, "add.ts")),
+          `ROLLBACK OK: clean apply lands incl. delete (rc ${r2.status})`);
+        const rb = spawnSync("/bin/sh", ["-c", rollbackScript({ liveRoot: liveT, backupDir: backupT,
+          files: ["edit.ts", "add.ts", "missing.ts", "del.ts"],
+          expectedLive: { "edit.ts": sha("// edit base\n"), "add.ts": null, "missing.ts": null, "del.ts": sha("// del base\n") } })], { encoding: "utf8" });
+        check(rb.status === 0, `ROLLBACK OK: standalone rollback verified rc0 (got ${rb.status}: ${rb.stderr})`);
+        check(fs.readFileSync(path.join(liveT, "del.ts"), "utf8") === "// del base\n", "ROLLBACK OK: deleted file resurrected with prior content");
+        check(fs.readFileSync(path.join(liveT, "edit.ts"), "utf8") === "// edit base\n" && !fs.existsSync(path.join(liveT, "add.ts")) && !fs.existsSync(path.join(liveT, "missing.ts")),
+          "ROLLBACK OK: prior live state fully restored");
       }
     }
 
