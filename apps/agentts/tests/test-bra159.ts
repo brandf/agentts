@@ -195,6 +195,7 @@ import {
   MERGE_MISSING_AUTHORIZATION,
   MERGE_MALFORMED_AUTHORIZATION,
   validateTier1Selection,
+  resolveVerificationDispute,
   gitLandingScript,
   parseGitLandingOutput,
   MERGE_MISSING_TIER1_SELECTION,
@@ -1640,6 +1641,33 @@ async function main(): Promise<number> {
         `TIER1-SEL OK: all three fields explicitly undefined is undeclared`);
       check(MERGE_MISSING_TIER1_SELECTION === "merge: tier-1 selection must be change-selected — declare non-empty tier1ChangedFiles; full tier-1 runs only in the daily/release workflow, never per merge",
         `TIER1-SEL OK: the missing-selection string is the brief's string, verbatim`);
+
+      // Verification dispute (r2.1 slice 3): agreed stands; contested
+      // needs a named third-party arbiter + rationale, else unresolved.
+      {
+        const impl = { verifier: "Implementation", verdict: "ready" as const, evidence: "bra159 346 PASS" };
+        const qual = { verifier: "Quality", verdict: "not-ready" as const, evidence: "hostile case red" };
+        const agreed = resolveVerificationDispute({ implementation: impl, quality: { ...qual, verdict: "ready" } });
+        check(agreed.status === "agreed" && agreed.verdict === "ready", `DISPUTE OK: agreeing verdicts stand`);
+        const noArb = resolveVerificationDispute({ implementation: impl, quality: qual });
+        check(noArb.status === "unresolved" && noArb.verdict === null && /name an arbiter/.test(noArb.note),
+          `DISPUTE OK: contested without arbiter is unresolved, missing piece named`);
+        const selfArb = resolveVerificationDispute({ implementation: impl, quality: qual,
+          arbiter: { name: "Quality", decision: "not-ready", rationale: "mine" } });
+        check(selfArb.status === "unresolved" && /self-arbitration refused/.test(selfArb.note),
+          `DISPUTE OK: hostile self-arbitration refused`);
+        const noWhy = resolveVerificationDispute({ implementation: impl, quality: qual,
+          arbiter: { name: "Director", decision: "ready", rationale: "" } });
+        check(noWhy.status === "unresolved" && /rationale required/.test(noWhy.note),
+          `DISPUTE OK: arbiter decision without rationale unresolved`);
+        const arb = resolveVerificationDispute({ implementation: impl, quality: qual,
+          arbiter: { name: "Director", decision: "not-ready", rationale: "hostile red is real, fix first" } });
+        check(arb.status === "arbitrated" && arb.verdict === "not-ready" && arb.arbiter === "Director"
+          && /arbitrated by Director/.test(arb.note), `DISPUTE OK: named arbiter resolves with rationale`);
+        const noEv = resolveVerificationDispute({ implementation: { ...impl, evidence: "" }, quality: qual });
+        check(noEv.status === "unresolved" && /no evidence/.test(noEv.note),
+          `DISPUTE OK: evidenceless verdict cannot contest`);
+      }
 
       // Git landing lock hostile: non-repo and wrong-branch refuse,
       // malformed proof parses null (landing incomplete = failed).

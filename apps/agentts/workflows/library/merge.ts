@@ -750,6 +750,43 @@ export function validateTier1Selection(input: {
   return MERGE_MISSING_TIER1_SELECTION;
 }
 
+
+/** Verification dispute (r2.1 slice 3): Implementation self-verify
+ * and Quality independent verify can disagree. Resolution is never
+ * silent and never by either disputant: agreeing verdicts stand;
+ * contested verdicts resolve only through a named arbiter who is
+ * neither disputant, carrying a decision + rationale. Anything
+ * else is UNRESOLVED with the missing piece named — a contested
+ * verdict must not land on an unnamed or self-arbitrated call. */
+export interface VerificationVerdict { verifier: string; verdict: "ready" | "not-ready"; evidence: string; }
+export interface VerificationDisputeResolution {
+  status: "agreed" | "arbitrated" | "unresolved";
+  verdict: "ready" | "not-ready" | null;
+  arbiter: string | null;
+  note: string;
+}
+export function resolveVerificationDispute(args: {
+  implementation: VerificationVerdict;
+  quality: VerificationVerdict;
+  arbiter?: { name: string; decision: "ready" | "not-ready"; rationale: string };
+}): VerificationDisputeResolution {
+  const { implementation: a, quality: b, arbiter } = args;
+  for (const v of [a, b]) {
+    if (!v.verifier || !v.evidence) return { status: "unresolved", verdict: null, arbiter: null,
+      note: `unresolved: verdict from ${v.verifier || "(unnamed verifier)"} carries no ${!v.verifier ? "verifier name" : "evidence"} — contested verdicts need named, evidenced sides` };
+  }
+  if (a.verdict === b.verdict) return { status: "agreed", verdict: a.verdict, arbiter: null,
+    note: `agreed: ${a.verifier} and ${b.verifier} both ${a.verdict}` };
+  if (!arbiter || !arbiter.name) return { status: "unresolved", verdict: null, arbiter: null,
+    note: `unresolved: ${a.verifier}=${a.verdict} vs ${b.verifier}=${b.verdict} — name an arbiter (neither disputant) to resolve` };
+  if (arbiter.name === a.verifier || arbiter.name === b.verifier) return { status: "unresolved", verdict: null, arbiter: arbiter.name,
+    note: `unresolved: arbiter ${arbiter.name} is a disputant — self-arbitration refused, name a third party` };
+  if (!arbiter.rationale) return { status: "unresolved", verdict: null, arbiter: arbiter.name,
+    note: `unresolved: arbiter ${arbiter.name} gave a decision with no rationale — rationale required` };
+  return { status: "arbitrated", verdict: arbiter.decision, arbiter: arbiter.name,
+    note: `arbitrated by ${arbiter.name}: ${arbiter.decision} (${a.verifier}=${a.verdict} vs ${b.verifier}=${b.verdict}) — ${arbiter.rationale}` };
+}
+
 /** Single-quote a string for /bin/sh. Pure. */
 
 /** Git landing lock (Brandon, Dec 19 2026): script that commits
