@@ -205,6 +205,7 @@ import {
   planStateLoss,
   planCredentialExposure,
   planDirectorDown,
+  planStackOrders,
   gitLandingScript,
   parseGitLandingOutput,
   MERGE_MISSING_TIER1_SELECTION,
@@ -1972,6 +1973,53 @@ async function main(): Promise<number> {
           announcement: { recipients: ["leads"], deliveredTo: ["leads"] } });
         check(partialSnap.mode === "recovered" && /not-recovered backlog,roster,land-queue/.test(partialSnap.note),
           `DIRECTOR-DOWN OK: partial snapshot recovers naming not-recovered pieces, never substituted`);
+      }
+
+      // Stack orders (r2.1 slice 12, lever #1): stack of 2 lands
+      // in order, each verified on its result tree; hostile
+      // fail/stale/gap/live-moved/non-prefix/malformed, cross-shift.
+      {
+        const a = { id: "ord-a", claimedFiles: ["host.ts"], baseTreeHash: "tree0", resultTreeHash: "treeA",
+          verdict: { verifier: "quality", verdict: "pass" as const, treeHash: "treeA" } };
+        const b = { id: "ord-b", claimedFiles: ["cli.ts"], baseTreeHash: "treeA", resultTreeHash: "treeB",
+          verdict: { verifier: "quality", verdict: "pass" as const, treeHash: "treeB" } };
+        const happy = planStackOrders({ stackId: "s1", currentTreeHash: "tree0", orders: [a, b] });
+        check(happy.mode === "ready" && happy.landSequence.join() === "ord-a,ord-b" && happy.nextToLand === "ord-a"
+          && happy.held.length === 0 && /each verified PASS on its own result tree/.test(happy.note),
+          `STACK OK: stack of 2 lands in order, each verified on its result tree`);
+        const sharedFile = planStackOrders({ stackId: "s1", currentTreeHash: "tree0",
+          orders: [a, { ...b, claimedFiles: ["host.ts"] }] });
+        check(sharedFile.mode === "ready" && sharedFile.landSequence.join() === "ord-a,ord-b"
+          && /shared claimed file\(s\) host\.ts land sequentially/.test(sharedFile.note),
+          `STACK OK: same-file orders stack sequentially in order (not parallel, not refused)`);
+        const lowerFail = planStackOrders({ stackId: "s1", currentTreeHash: "tree0",
+          orders: [{ ...a, verdict: { verifier: "quality", verdict: "fail" as const, treeHash: "treeA" } }, b] });
+        check(lowerFail.mode === "blocked" && lowerFail.nextToLand === null && lowerFail.held.join() === "ord-a,ord-b"
+          && /verdict is FAIL/.test(lowerFail.note) && /never skip or land out of order/.test(lowerFail.note),
+          `STACK OK: hostile lower FAIL holds the verified upper order too — never skip`);
+        const stale = planStackOrders({ stackId: "s1", currentTreeHash: "tree0",
+          orders: [a, { ...b, verdict: { verifier: "quality", verdict: "pass" as const, treeHash: "treeOld" } }] });
+        check(stale.mode === "ready" && stale.landSequence.join() === "ord-a" && stale.held.join() === "ord-b"
+          && /stale verdict/.test(stale.note),
+          `STACK OK: hostile stale upper verdict — lower lands, upper held named, never land on stale`);
+        const gap = planStackOrders({ stackId: "s1", currentTreeHash: "tree0",
+          orders: [a, { ...b, baseTreeHash: "treeUnknown" }] });
+        check(gap.landSequence.join() === "ord-a" && gap.held.join() === "ord-b" && /chain gap/.test(gap.note),
+          `STACK OK: hostile base gap — upper based on unknown tree held for rebase + re-verify`);
+        const liveMoved = planStackOrders({ stackId: "s1", currentTreeHash: "treeMoved", orders: [a, b] });
+        check(liveMoved.mode === "blocked" && liveMoved.held.join() === "ord-a,ord-b"
+          && /live moved; rebase the remaining stack/.test(liveMoved.note),
+          `STACK OK: hostile live tree moved — whole stack held, rebase + re-verify, never land onto unexpected tree`);
+        const resumed = planStackOrders({ stackId: "s1", currentTreeHash: "treeA", orders: [a, b], landedIds: ["ord-a"] });
+        check(resumed.mode === "ready" && resumed.landSequence.join() === "ord-b" && resumed.nextToLand === "ord-b"
+          && /landed prefix ord-a not re-landed \(cross-shift resume\)/.test(resumed.note),
+          `STACK OK: cross-shift landed prefix resumes at next order, landed order never re-landed`);
+        const nonPrefix = planStackOrders({ stackId: "s1", currentTreeHash: "treeB", orders: [a, b], landedIds: ["ord-b"] });
+        check(nonPrefix.mode === "refused" && /not an exact prefix/.test(nonPrefix.note),
+          `STACK OK: hostile non-prefix landed claim refused as inconsistent state`);
+        const malformed = planStackOrders({ stackId: "s1", currentTreeHash: "tree0", orders: [a, { ...b, id: "ord-a" }] });
+        check(malformed.mode === "refused" && /duplicate order id ord-a/.test(malformed.note),
+          `STACK OK: hostile duplicate order id refused by name`);
       }
 
       // Git landing lock hostile: non-repo and wrong-branch refuse,

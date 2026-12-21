@@ -1345,6 +1345,120 @@ export function planDirectorDown(args: {
     note: `Director recovered as ${args.replacement.sessionId} from the durable record; ${snap}; announced to ${recipients.join(",")} naming recovered and not-recovered; queued decisions (${queued.join(",") || "none"}) handed to the new Director to decide, never auto-decided${held}${dup}` };
 }
 
+/** Stack orders (r2.1 slice 12, lever #1): a stack of orders
+ * lands strictly in stack order, each verified on its own
+ * result tree before it may land. Order N+1 is based on order
+ * N's result tree — that chain is what lets stacked orders
+ * touch the same files sequentially (unlike parallel orders,
+ * slice 4, which must be disjoint). The stack anchors to the
+ * live tree: the first unlanded order's base must equal the
+ * current tree, else live moved and the remaining stack must
+ * rebase and re-verify, never land onto an unexpected tree.
+ * Each order needs a named verifier's PASS bound to its exact
+ * result tree hash; a missing, failed, or stale verdict blocks
+ * that order and holds every order above it named — never
+ * skip, never land out of order, never land on a stale verdict.
+ * Already-landed orders must form an exact prefix of the stack
+ * (cross-shift resume): they are never re-landed, and a
+ * non-prefix landed claim is refused as inconsistent state.
+ * Malformed orders (unnamed, duplicate id, no claimed files,
+ * missing base/result hash, result == base) and result trees
+ * that cycle back to an earlier tree are refused by name. */
+export interface StackOrder {
+  id: string;
+  claimedFiles: string[];
+  baseTreeHash: string;
+  resultTreeHash: string;
+  verdict?: { verifier?: string; verdict: "pass" | "fail"; treeHash: string };
+}
+export interface StackOrderPlan {
+  mode: "ready" | "blocked" | "complete" | "refused";
+  landSequence: string[];
+  nextToLand: string | null;
+  held: string[];
+  note: string;
+}
+export function planStackOrders(args: {
+  stackId: string;
+  currentTreeHash: string;
+  orders: StackOrder[];
+  landedIds?: string[];
+}): StackOrderPlan {
+  const ids = args.orders.map((o) => o.id || "(unnamed)");
+  const refused = (note: string): StackOrderPlan =>
+    ({ mode: "refused", landSequence: [], nextToLand: null, held: ids, note });
+  if (args.orders.length === 0)
+    return { mode: "refused", landSequence: [], nextToLand: null, held: [],
+      note: `stack ${args.stackId} refused: no orders — an empty stack lands nothing` };
+  if (!args.currentTreeHash)
+    return refused(`stack ${args.stackId} refused: current tree carries no hash — the stack cannot anchor, nothing lands unverified`);
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  for (const o of args.orders) {
+    if (!o.id) { problems.push("an order carries no id"); continue; }
+    if (seen.has(o.id)) problems.push(`duplicate order id ${o.id}`);
+    seen.add(o.id);
+    if ([...new Set(o.claimedFiles.filter(Boolean))].length === 0) problems.push(`order ${o.id} claims no files`);
+    if (!o.baseTreeHash || !o.resultTreeHash) problems.push(`order ${o.id} carries no ${!o.baseTreeHash ? "base" : "result"} tree hash`);
+    else if (o.baseTreeHash === o.resultTreeHash) problems.push(`order ${o.id} result tree equals its base — it lands nothing`);
+  }
+  if (problems.length > 0)
+    return refused(`stack ${args.stackId} refused: ${problems.join("; ")} — malformed orders never enter a landing stack`);
+  const landed = [...new Set((args.landedIds ?? []).filter(Boolean))];
+  const isPrefix = landed.every((id, i) => ids[i] === id);
+  if (!isPrefix)
+    return refused(`stack ${args.stackId} refused: landed claim (${landed.join(",")}) is not an exact prefix of the stack (${ids.join(",")}) — inconsistent state, never skip or re-land; reconcile the stack record first`);
+  if (landed.length === ids.length)
+    return { mode: "complete", landSequence: [], nextToLand: null, held: [],
+      note: `stack ${args.stackId} complete: all ${ids.length} order(s) (${ids.join(" then ")}) already landed in order — cross-shift resume deduped, nothing re-landed` };
+  const remaining = args.orders.slice(landed.length);
+  const anchor = landed.length > 0 ? args.orders[landed.length - 1].resultTreeHash : remaining[0].baseTreeHash;
+  if (args.currentTreeHash !== anchor)
+    return { mode: "blocked", landSequence: [], nextToLand: null, held: remaining.map((o) => o.id),
+      note: `stack ${args.stackId} blocked: live tree is ${args.currentTreeHash}, stack expects ${anchor} after ${landed.length ? landed.join(",") : "no landed prefix"} — live moved; rebase the remaining stack (${remaining.map((o) => o.id).join(",")}) onto the current tree and re-verify each order, never land onto an unexpected tree` };
+  const landSequence: string[] = [];
+  const seenTrees = new Set<string>([args.currentTreeHash,
+    ...args.orders.slice(0, landed.length).map((o) => o.resultTreeHash)]);
+  let expectedBase = args.currentTreeHash;
+  let blocker: string | null = null;
+  for (const o of remaining) {
+    if (o.baseTreeHash !== expectedBase) {
+      blocker = `order ${o.id} is based on ${o.baseTreeHash}, expected ${expectedBase} (predecessor result tree) — chain gap, rebase ${o.id} onto its predecessor and re-verify`;
+      break;
+    }
+    if (seenTrees.has(o.resultTreeHash)) {
+      blocker = `order ${o.id} result tree ${o.resultTreeHash} cycles back to an earlier tree in the stack — refused, a stack only moves forward`;
+      break;
+    }
+    const v = o.verdict;
+    if (!v?.verifier || v.verdict !== "pass" || v.treeHash !== o.resultTreeHash) {
+      blocker = !v ? `order ${o.id} has no verification verdict`
+        : !v.verifier ? `order ${o.id} verdict names no verifier`
+        : v.verdict !== "pass" ? `order ${o.id} verdict is FAIL by ${v.verifier}`
+        : `order ${o.id} verdict by ${v.verifier} binds to tree ${v.treeHash}, not its result tree ${o.resultTreeHash} — stale verdict`;
+      blocker += `; fix and re-verify ${o.id} on its result tree`;
+      break;
+    }
+    landSequence.push(o.id);
+    seenTrees.add(o.resultTreeHash);
+    expectedBase = o.resultTreeHash;
+  }
+  const held = remaining.slice(landSequence.length).map((o) => o.id);
+  const shared = remaining.flatMap((o, i) => remaining.slice(i + 1)
+    .flatMap((p) => o.claimedFiles.filter((f) => p.claimedFiles.includes(f))));
+  const sharedNote = shared.length > 0
+    ? `; shared claimed file(s) ${[...new Set(shared)].sort().join(",")} land sequentially in stack order, not in parallel`
+    : "";
+  const resumeNote = landed.length > 0 ? `; landed prefix ${landed.join(",")} not re-landed (cross-shift resume)` : "";
+  if (landSequence.length === 0)
+    return { mode: "blocked", landSequence, nextToLand: null, held,
+      note: `stack ${args.stackId} blocked: ${blocker} — ${held.join(",")} held named, never skip or land out of order${resumeNote}` };
+  return { mode: "ready", landSequence, nextToLand: landSequence[0], held,
+    note: `stack ${args.stackId} ready: land ${landSequence.join(" then ")} in order, each verified PASS on its own result tree` +
+      (held.length > 0 ? `; then blocked: ${blocker} — ${held.join(",")} held named above the blocker, never skip or land out of order` : "") +
+      sharedNote + resumeNote };
+}
+
 /** Single-quote a string for /bin/sh. Pure. */
 
 /** Git landing lock (Brandon, Dec 19 2026): script that commits
