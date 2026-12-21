@@ -201,6 +201,7 @@ import {
   checkGateVerdictFreshness,
   planTrackerOutage,
   planLeadGoesDark,
+  planWorkerQuarantine,
   gitLandingScript,
   parseGitLandingOutput,
   MERGE_MISSING_TIER1_SELECTION,
@@ -1815,6 +1816,39 @@ async function main(): Promise<number> {
         const director = planLeadGoesDark({ ...dark, role: "director", directorAuthorized: true, replacement: { ...repl, role: "director" } });
         check(director.mode === "director-down" && /director-down contingency/.test(director.note),
           `DARK OK: hostile Director dark — refused here, points at director-down sibling`);
+      }
+
+      // Worker quarantine (r2.1 slice 8): bad worker isolated —
+      // no new work, in-flight named; hostile flake/rumor/
+      // self-release, cross-shift persistence.
+      {
+        const bad = { incidentId: "q1", workerId: "w-bad", consecutiveFailures: 3, failureThreshold: 3,
+          failureEvidence: ["job a rc1", "job b rc1", "job c rc137"],
+          inFlight: [{ id: "f1", kind: "build" }, { id: "f2", kind: "verify" }],
+          pendingAssignments: ["n1", "n2"] };
+        const flake = planWorkerQuarantine({ ...bad, consecutiveFailures: 1 });
+        check(flake.mode === "active" && flake.acceptsNewWork && /flake is not a bad worker/.test(flake.note),
+          `QUARANTINE OK: hostile single failure below threshold — active, not quarantined`);
+        const rumor = planWorkerQuarantine({ ...bad, failureEvidence: [] });
+        check(rumor.mode === "quarantine-refused" && rumor.acceptsNewWork && /rumor quarantines nobody/.test(rumor.note),
+          `QUARANTINE OK: hostile evidenceless quarantine refused by name`);
+        const q = planWorkerQuarantine({ ...bad });
+        check(q.mode === "quarantined" && !q.acceptsNewWork && q.blockedAssignments.join() === "n1,n2" && /takes no new work/.test(q.note),
+          `QUARANTINE OK: quarantined at threshold with evidence — no new work, pending assignments blocked named`);
+        check(q.inFlightNamed.join() === "f1,f2" && /count preserved, none silently killed or lost/.test(q.note),
+          `QUARANTINE OK: in-flight jobs named held for review, count preserved, none lost`);
+        const again = planWorkerQuarantine({ ...bad, incidentId: "q2", existingQuarantine: { incidentId: "q1", reason: "3 consecutive failures" } });
+        check(again.mode === "already-quarantined" && !again.acceptsNewWork && /persists cross-shift/.test(again.note),
+          `QUARANTINE OK: cross-shift quarantine persists, duplicate deduped, still no new work`);
+        const self = planWorkerQuarantine({ ...bad, existingQuarantine: { incidentId: "q1", reason: "bad" }, release: { requestedBy: "w-bad", authority: "w-bad", probePassed: true } });
+        check(self.mode === "release-refused" && !self.acceptsNewWork && /self-release refused/.test(self.note),
+          `QUARANTINE OK: hostile self-release refused, stays quarantined`);
+        const unproven = planWorkerQuarantine({ ...bad, existingQuarantine: { incidentId: "q1", reason: "bad" }, release: { requestedBy: "lead", authority: "lead", probePassed: false } });
+        check(unproven.mode === "release-refused" && /probe not passed/.test(unproven.note),
+          `QUARANTINE OK: release without passed probe refused named`);
+        const freed = planWorkerQuarantine({ ...bad, existingQuarantine: { incidentId: "q1", reason: "bad" }, release: { requestedBy: "lead", authority: "lead", probePassed: true } });
+        check(freed.mode === "released" && freed.acceptsNewWork && freed.inFlightNamed.join() === "f1,f2",
+          `QUARANTINE OK: authority + passed probe releases, accepts new work, in-flight named resumed`);
       }
 
       // Git landing lock hostile: non-repo and wrong-branch refuse,

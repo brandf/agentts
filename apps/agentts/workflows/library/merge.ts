@@ -1048,6 +1048,76 @@ export function planLeadGoesDark(args: {
       (args.leadReturned ? `; original lead returned — fenced, ${r.id} remains sole owner, no double-execute` : "") };
 }
 
+
+/** Worker quarantine (r2.1 slice 8, batch-2): a bad worker is
+ * isolated — it takes NO new work and its in-flight jobs are
+ * named, never silently killed or lost. Quarantine needs
+ * repeated failure at/over threshold WITH named evidence: one
+ * failure is a flake, and rumor without evidence quarantines
+ * nobody. In-flight jobs are held for review under the
+ * quarantined worker (count preserved) pending reassignment
+ * authority. Quarantine persists cross-shift: an existing
+ * record still blocks new work and duplicate delivery dedupes.
+ * Release needs a named authority who is not the worker plus a
+ * passed probe; self-release or an unproven worker stays
+ * quarantined, refused by name. */
+export interface WorkerQuarantinePlan {
+  mode: "active" | "quarantined" | "already-quarantined" | "quarantine-refused" | "released" | "release-refused";
+  acceptsNewWork: boolean;
+  inFlightNamed: string[];
+  blockedAssignments: string[];
+  note: string;
+}
+export function planWorkerQuarantine(args: {
+  incidentId: string;
+  workerId: string;
+  consecutiveFailures: number;
+  failureThreshold: number;
+  failureEvidence?: string[];
+  inFlight: { id: string; kind: string }[];
+  pendingAssignments?: string[];
+  existingQuarantine?: { incidentId: string; reason: string };
+  release?: { requestedBy: string; authority?: string; probePassed?: boolean };
+}): WorkerQuarantinePlan {
+  const inFlightNamed = args.inFlight.filter((j) => j.id).map((j) => j.id);
+  const pending = (args.pendingAssignments ?? []).filter(Boolean);
+  const evidence = (args.failureEvidence ?? []).filter(Boolean);
+  const quarantinedNote = (verb: string) =>
+    `${verb} worker ${args.workerId}: takes no new work — ${pending.length} pending assignment(s) blocked named (${pending.join(",") || "none"}), redirect to a healthy worker; ${inFlightNamed.length} in-flight job(s) named (${inFlightNamed.join(",") || "none"}) held for review, count preserved, none silently killed or lost`;
+  if (args.release) {
+    const r = args.release;
+    const blocker = !args.existingQuarantine && args.consecutiveFailures < args.failureThreshold
+      ? "worker is not quarantined — nothing to release"
+      : r.requestedBy === args.workerId || r.authority === args.workerId
+        ? "self-release refused — the quarantined worker cannot release itself"
+        : !r.authority ? "no releasing authority named"
+        : !r.probePassed ? "probe not passed — an unproven worker stays quarantined"
+        : null;
+    if (blocker) {
+      return { mode: "release-refused", acceptsNewWork: false, inFlightNamed, blockedAssignments: pending,
+        note: `release refused: ${blocker}; ` + quarantinedNote("still-quarantined") };
+    }
+    return { mode: "released", acceptsNewWork: true, inFlightNamed, blockedAssignments: [],
+      note: `worker ${args.workerId} released by ${r.authority} after passed probe; accepts new work again; in-flight ${inFlightNamed.join(",") || "none"} named and resumed under ${args.workerId}` };
+  }
+  if (args.existingQuarantine) {
+    return { mode: "already-quarantined", acceptsNewWork: false, inFlightNamed, blockedAssignments: pending,
+      note: quarantinedNote("already-quarantined") +
+        `; quarantine ${args.existingQuarantine.incidentId} (${args.existingQuarantine.reason}) persists cross-shift, duplicate incident ${args.incidentId} deduped — no second quarantine, no new work` };
+  }
+  if (args.consecutiveFailures < args.failureThreshold) {
+    return { mode: "active", acceptsNewWork: true, inFlightNamed, blockedAssignments: [],
+      note: `worker ${args.workerId} active: ${args.consecutiveFailures} consecutive failure(s) below threshold ${args.failureThreshold} — a flake is not a bad worker, not quarantined` };
+  }
+  if (evidence.length === 0) {
+    return { mode: "quarantine-refused", acceptsNewWork: true, inFlightNamed, blockedAssignments: [],
+      note: `quarantine refused: ${args.consecutiveFailures} failure(s) claimed for ${args.workerId} with no named evidence — rumor quarantines nobody; name the failures first` };
+  }
+  return { mode: "quarantined", acceptsNewWork: false, inFlightNamed, blockedAssignments: pending,
+    note: quarantinedNote("quarantined") +
+      `; trigger ${args.consecutiveFailures} consecutive failures >= threshold ${args.failureThreshold}, evidence: ${evidence.join("; ")}` };
+}
+
 /** Single-quote a string for /bin/sh. Pure. */
 
 /** Git landing lock (Brandon, Dec 19 2026): script that commits
