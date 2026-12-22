@@ -219,6 +219,19 @@
 //    nothing and a live non-driver pid (reuse) is not a run.sh
 //    against live, so neither refuses.
 //
+// 11. Main-breakage freeze guard (Dec 22 slice 1): when the input
+//    carries freezeStateDir, a real merge probes
+//    <freezeStateDir>/land-queue-frozen.json before the diff step.
+//    An open incident refuses every merge naming the incident —
+//    except the fix merge for that same incident
+//    (mainBreakageIncidentId matching the marker), which is exempt
+//    and recorded as data, never a note, so the freeze cannot
+//    deadlock its own repair. A corrupt marker refuses all merges
+//    named (its incident is unprovable, so no exemption can bind).
+//    Dry-run plans pass (planning writes nothing). Absent
+//    freezeStateDir = no probe (scratch runs); the builder carries
+//    both fields from config so real submits declare them.
+//
 // Known v0 limits, carried verbatim in every report:
 //
 // - A partial apply IS rolled back (r2.1 slice 2): the apply
@@ -659,6 +672,95 @@ export function parseTier1GuardOutput(text: string): number[] {
   return pids;
 }
 
+
+/** Freeze marker filename (main-breakage workflow writes it). */
+export const MAIN_BREAKAGE_FREEZE_MARKER = "land-queue-frozen.json";
+
+export interface FreezeMarkerProbe {
+  present: boolean;
+  corruptReason?: string;
+  incidentId?: string;
+  frozenAt?: string;
+}
+
+/** Probe script: one bounded JSON line, always exit 0, failures are data. Pure. */
+export function freezeMarkerProbeScript(stateDir: string): string {
+  const marker = stateDir.replace(/\/+$/, "") + "/" + MAIN_BREAKAGE_FREEZE_MARKER;
+  const py = [
+    "import json, os, sys",
+    "path = sys.argv[1]",
+    "def out(obj):",
+    "    print(json.dumps(obj, sort_keys=True))",
+    "if not os.path.exists(path):",
+    "    out({\"present\": False})",
+    "    raise SystemExit(0)",
+    "try:",
+    "    with open(path) as f:",
+    "        m = json.load(f)",
+    "except Exception as e:",
+    "    out({\"present\": True, \"corruptReason\": \"not valid JSON: \" + str(e)[:160]})",
+    "    raise SystemExit(0)",
+    "if not isinstance(m, dict) or not isinstance(m.get(\"incidentId\"), str) or not m.get(\"incidentId\").strip():",
+    "    out({\"present\": True, \"corruptReason\": \"wrong shape: needs a non-empty incidentId string\"})",
+    "    raise SystemExit(0)",
+    "out({\"present\": True, \"incidentId\": m[\"incidentId\"][:200], \"frozenAt\": m.get(\"frozenAt\") if isinstance(m.get(\"frozenAt\"), str) else \"\"})",
+  ];
+  return "python3 - " + shellQuote(marker) + " <<'MERGE_FREEZE_PROBE_PY'\n" + py.join("\n") + "\nMERGE_FREEZE_PROBE_PY";
+}
+
+/** Hostile-safe parse: malformation = corruptReason, never throws. Pure. */
+export function parseFreezeMarkerProbe(text: string): FreezeMarkerProbe {
+  let parsed: unknown;
+  try { parsed = JSON.parse((text ?? "").trim()); } catch {
+    return { present: true, corruptReason: "freeze marker probe output is not JSON: " + JSON.stringify((text ?? "").slice(0, 120)) };
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { present: true, corruptReason: "freeze marker probe output is not an object" };
+  }
+  const p = parsed as Record<string, unknown>;
+  if (p.present === false) return { present: false };
+  if (p.present !== true) return { present: true, corruptReason: "freeze marker probe output carries no present flag" };
+  if (typeof p.corruptReason === "string" && p.corruptReason !== "") {
+    return { present: true, corruptReason: p.corruptReason.slice(0, 300) };
+  }
+  if (typeof p.incidentId !== "string" || p.incidentId.trim() === "") {
+    return { present: true, corruptReason: "freeze marker probe output carries no incidentId" };
+  }
+  return { present: true, incidentId: p.incidentId, frozenAt: typeof p.frozenAt === "string" ? p.frozenAt : "" };
+}
+
+export interface MainBreakageFreezeVerdict {
+  refuse: boolean;
+  note: string | null;
+  /** Incident id when this merge is that incident's exempt fix merge. */
+  exemptionUsed: string | null;
+}
+
+/** Decide freeze (header decision 11). Absent marker passes; corrupt
+ * refuses all; open incident refuses unless input incident matches
+ * exactly (trimmed), recorded as exemption data. Pure. */
+export function checkMainBreakageFreeze(args: {
+  probe: FreezeMarkerProbe;
+  incidentId?: string;
+}): MainBreakageFreezeVerdict {
+  const probe = args.probe;
+  if (!probe || probe.present !== true) return { refuse: false, note: null, exemptionUsed: null };
+  if (typeof probe.corruptReason === "string" && probe.corruptReason !== "") {
+    return { refuse: true, exemptionUsed: null, note:
+      "corrupt main-breakage freeze marker — merge refused, nothing was written: " +
+      MAIN_BREAKAGE_FREEZE_MARKER + " is present but corrupt (" + probe.corruptReason +
+      "); which incident froze main is unprovable, so no fix-merge exemption can bind — inspect/repair the marker in the state dir, then resubmit" };
+  }
+  const open = (probe.incidentId ?? "").trim();
+  const claimed = typeof args.incidentId === "string" ? args.incidentId.trim() : "";
+  if (claimed !== "" && claimed === open) return { refuse: false, note: null, exemptionUsed: open };
+  return { refuse: true, exemptionUsed: null, note:
+    "main is frozen for open main-breakage incident " + open +
+    (probe.frozenAt ? " (frozenAt " + probe.frozenAt + ")" : "") +
+    " — merge refused, nothing was written; landings stay frozen until the incident closes, except that incident's own fix merge submitted with mainBreakageIncidentId " +
+    JSON.stringify(open) };
+}
+
 /** The god-file: conflicts on it need a human at merge time. */
 export const MERGE_HOST_PATH = "apps/agentts/src/host.ts";
 /** The copy-time manifest, at the copy root. */
@@ -767,6 +869,13 @@ export interface MergeCopyInput {
    * cannot commit/push reports failed. Scratch runs that skip
    * tier-1 (runTier1 false) are not landings and skip the lock. */
   gitLanding?: { branch?: string; remote?: string };
+  /** Main-breakage freeze guard (decision 11): state dir holding
+   * land-queue-frozen.json. Present = real merges probe it and
+   * refuse while an incident is open. Absent = no probe. */
+  freezeStateDir?: string;
+  /** This merge is the fix merge for this main-breakage incident;
+   * exempt from that incident's freeze only, recorded as data. */
+  mainBreakageIncidentId?: string;
 }
 
 /** The Landing authorization for a landing: who authorized it, when,
@@ -868,6 +977,9 @@ export interface MergeReport {
    * present only when the baseline was stale and the input named
    * a reason (slice 7). Data, never a note. */
   staleBaselineOptOut?: string;
+  /** Open main-breakage incident this merge was exempted from the
+   * freeze for (its fix merge). Data, never a note. */
+  mainBreakageFreezeExemption?: string;
   /** Files copied to live (apply). Empty when nothing was written. */
   applied: string[];
   /** Files removed from live (delete). Empty when nothing was written. */
@@ -3043,6 +3155,7 @@ export function buildMergeReport(args: {
   /** Stale-baseline opt-out reason used (slice 7). Optional;
    * recorded as data, never a note. */
   staleBaselineOptOut?: string;
+  mainBreakageFreezeExemption?: string;
   applied: string[];
   deleted: string[];
   planned: string[];
@@ -3183,6 +3296,7 @@ export function buildMergeReport(args: {
     tier1InFlight: args.tier1InFlight,
     ...((args.tier1DriverPids ?? []).length > 0 ? { tier1DriverPids: args.tier1DriverPids } : {}),
     ...(args.staleBaselineOptOut !== undefined ? { staleBaselineOptOut: args.staleBaselineOptOut } : {}),
+    ...(args.mainBreakageFreezeExemption !== undefined ? { mainBreakageFreezeExemption: args.mainBreakageFreezeExemption } : {}),
     applied: args.applied,
     deleted: args.deleted,
     planned: args.planned,
@@ -3299,6 +3413,7 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
   // Set by the stale-state guard (step 1b) when a stale baseline
   // was explicitly accepted; carried as data on every later report.
   let staleBaselineOptOutUsed: string | null = null;
+  let mainBreakageFreezeExemptionUsed: string | null = null;
   const refused = (
     extraNotes: string[],
     tier1InFlight = false,
@@ -3319,6 +3434,7 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
       tier1InFlight,
       ...(tier1DriverPids !== undefined ? { tier1DriverPids } : {}),
       ...(staleBaselineOptOutUsed !== null ? { staleBaselineOptOut: staleBaselineOptOutUsed } : {}),
+      ...(mainBreakageFreezeExemptionUsed !== null ? { mainBreakageFreezeExemption: mainBreakageFreezeExemptionUsed } : {}),
       applied: [],
       deleted: [],
       planned: [],
@@ -3427,6 +3543,23 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
     staleBaselineOptOutUsed = verdict.optOutUsed;
   }
 
+  // 1c. Main-breakage freeze guard (decision 11): a real merge
+  // with freezeStateDir refuses while an incident freeze marker
+  // is open, naming the incident; the matching incident's fix
+  // merge is exempt (recorded as data). Corrupt marker refuses
+  // all. Dry-run plans pass.
+  if (!dryRun && typeof input.freezeStateDir === "string" && input.freezeStateDir.trim() !== "") {
+    const probeExec = exec({ cmd: "/bin/sh", args: ["-c", freezeMarkerProbeScript(input.freezeStateDir)] });
+    const verdict = checkMainBreakageFreeze({
+      probe: parseFreezeMarkerProbe(probeExec.stdout ?? ""),
+      incidentId: input.mainBreakageIncidentId,
+    });
+    if (verdict.refuse) {
+      return refused([verdict.note ?? "main is frozen — merge refused, nothing was written"]);
+    }
+    mainBreakageFreezeExemptionUsed = verdict.exemptionUsed;
+  }
+
   // 2+3. The three-way diff, computed in-shell (sparseDiffScript):
   // the manifest is read from disk and both trees are hashed inside
   // one python process; only the sparse diff crosses the trap
@@ -3493,6 +3626,7 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
       dryRun,
       tier1InFlight: false,
       ...(staleBaselineOptOutUsed !== null ? { staleBaselineOptOut: staleBaselineOptOutUsed } : {}),
+      ...(mainBreakageFreezeExemptionUsed !== null ? { mainBreakageFreezeExemption: mainBreakageFreezeExemptionUsed } : {}),
       applied: [],
       deleted: [],
       planned: [...plan.plannedApply, ...plan.plannedDelete],
@@ -3519,6 +3653,7 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
       dryRun: true,
       tier1InFlight: false,
       ...(staleBaselineOptOutUsed !== null ? { staleBaselineOptOut: staleBaselineOptOutUsed } : {}),
+      ...(mainBreakageFreezeExemptionUsed !== null ? { mainBreakageFreezeExemption: mainBreakageFreezeExemptionUsed } : {}),
       applied: [],
       deleted: [],
       planned,
@@ -3566,6 +3701,7 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
       dryRun,
       tier1InFlight: false,
       ...(staleBaselineOptOutUsed !== null ? { staleBaselineOptOut: staleBaselineOptOutUsed } : {}),
+      ...(mainBreakageFreezeExemptionUsed !== null ? { mainBreakageFreezeExemption: mainBreakageFreezeExemptionUsed } : {}),
       applied: [],
       deleted: [],
       planned: [...plan.plannedApply, ...plan.plannedDelete],
@@ -4160,6 +4296,7 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
     dryRun: false,
     tier1InFlight: false,
     ...(staleBaselineOptOutUsed !== null ? { staleBaselineOptOut: staleBaselineOptOutUsed } : {}),
+      ...(mainBreakageFreezeExemptionUsed !== null ? { mainBreakageFreezeExemption: mainBreakageFreezeExemptionUsed } : {}),
     applied,
     deleted,
     planned,

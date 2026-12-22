@@ -228,6 +228,10 @@ import {
   baselineRecordProbeScript,
   parseBaselineRecordProbe,
   checkStaleBaseline,
+  freezeMarkerProbeScript,
+  parseFreezeMarkerProbe,
+  checkMainBreakageFreeze,
+  MAIN_BREAKAGE_FREEZE_MARKER,
   formatBaselineAge,
   STALE_BASELINE_MAX_AGE_MS,
   mergeSectionBaselineRecord,
@@ -2375,6 +2379,44 @@ async function main(): Promise<number> {
         check(pShape.rc === 0 && /wrong shape/.test(pShape.probe.corruptReason ?? ""),
           `GUARD OK: probe script on wrong-shape record: corrupt named (got ${JSON.stringify(pShape.probe)})`);
       }
+      // Dec 22 slice 1 freeze guard: open incident refuses naming
+      // it; matching fix merge exempt as data; corrupt refuses all;
+      // hostile shapes never throw; prior-shift marker still binds.
+      {
+        const fs2 = freezeMarkerProbeScript("/state/");
+        check(fs2.includes(MAIN_BREAKAGE_FREEZE_MARKER) && fs2.includes("corruptReason"),
+          `FREEZE OK: probe script reads the marker in-shell, bounded JSON out`);
+        check(checkMainBreakageFreeze({ probe: { present: false } }).refuse === false,
+          `FREEZE OK: no marker passes`);
+        const open = { present: true, incidentId: "main-breakage-2026-12-21-120000", frozenAt: "2026-12-21T12:00:00Z" };
+        const refusedF = checkMainBreakageFreeze({ probe: open });
+        check(refusedF.refuse === true && /main is frozen for open main-breakage incident main-breakage-2026-12-21-120000/.test(refusedF.note ?? "") && /mainBreakageIncidentId/.test(refusedF.note ?? ""),
+          `FREEZE OK: prior-shift open incident refuses naming incident + remedy (got ${JSON.stringify(refusedF.note)})`);
+        const wrong = checkMainBreakageFreeze({ probe: open, incidentId: "main-breakage-other" });
+        check(wrong.refuse === true && wrong.exemptionUsed === null,
+          `FREEZE OK: hostile wrong-incident claim does not exempt`);
+        const exempt = checkMainBreakageFreeze({ probe: open, incidentId: " main-breakage-2026-12-21-120000 " });
+        check(exempt.refuse === false && exempt.exemptionUsed === "main-breakage-2026-12-21-120000" && exempt.note === null,
+          `FREEZE OK: matching fix merge exempt, recorded as data never a note`);
+        const corruptF = checkMainBreakageFreeze({ probe: { present: true, corruptReason: "not valid JSON: x" }, incidentId: "main-breakage-2026-12-21-120000" });
+        check(corruptF.refuse === true && /corrupt main-breakage freeze marker/.test(corruptF.note ?? ""),
+          `FREEZE OK: corrupt marker refuses even a matching claim (incident unprovable)`);
+        check(/not JSON/.test(parseFreezeMarkerProbe("{nope").corruptReason ?? "") &&
+          /no incidentId/.test(parseFreezeMarkerProbe(JSON.stringify({ present: true, incidentId: 42 })).corruptReason ?? ""),
+          `FREEZE OK: hostile probe output corrupt-named, never throws`);
+        const fDir = path.join(WORKDIR, "freeze-probe");
+        fs.mkdirSync(fDir, { recursive: true });
+        fs.writeFileSync(path.join(fDir, MAIN_BREAKAGE_FREEZE_MARKER),
+          JSON.stringify({ incidentId: "inc-1", frozenAt: "2026-12-22T00:00:00Z", frozenBy: "Landing" }));
+        const fr = spawnSync("/bin/sh", ["-c", freezeMarkerProbeScript(fDir)], { encoding: "utf8" });
+        const fp = parseFreezeMarkerProbe(fr.stdout ?? "");
+        check(fr.status === 0 && fp.present === true && fp.incidentId === "inc-1",
+          `FREEZE OK: probe script end-to-end extracts incident in-shell (got ${JSON.stringify(fp)})`);
+        fs.rmSync(path.join(fDir, MAIN_BREAKAGE_FREEZE_MARKER));
+        const fr2 = spawnSync("/bin/sh", ["-c", freezeMarkerProbeScript(fDir)], { encoding: "utf8" });
+        check(fr2.status === 0 && parseFreezeMarkerProbe(fr2.stdout ?? "").present === false,
+          `FREEZE OK: marker lifted (incident closed) probes absent, merges pass again`);
+      }
     }
 
     // --------------------------------------------- §D live scratch-tree runs
@@ -3396,6 +3438,53 @@ async function main(): Promise<number> {
       }
     }
 
+    // ---- Cases AD-AF (Dec 22 slice 1 freeze guard, live):
+    // frozen main refuses pre-diff naming the incident; the
+    // matching fix merge lands exempt; corrupt marker refuses.
+    {
+      const freezeCase = (name: string, marker: string, incidentId?: string) => {
+        const { live, copy } = buildCase(name, ({ copy }) => {
+          fs.writeFileSync(path.join(copy, "apps/agentts/workflows/library/file1.ts"), "// file1 CHANGED\n");
+        });
+        const stateDir = path.join(WORKDIR, "cases", name, "state");
+        fs.mkdirSync(stateDir, { recursive: true });
+        fs.writeFileSync(path.join(stateDir, MAIN_BREAKAGE_FREEZE_MARKER), marker);
+        const before = treeSnapshot(live);
+        const out = driveRun("run-bra159-" + name, {
+          mergeId: "BRA-159-" + name, copyRoot: copy, liveRoot: live,
+          workDir: path.join(WORKDIR, "cases", name, "work"),
+          resumeDir: path.join(WORKDIR, "cases", name, "resume"),
+          claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
+          typecheck: false, runTier1: false, authorization: FIXTURE_AUTH,
+          freezeStateDir: stateDir,
+          ...(incidentId !== undefined ? { mainBreakageIncidentId: incidentId } : {}),
+        });
+        return { live, before, out };
+      };
+      const marker = JSON.stringify({ incidentId: "inc-live-1", frozenAt: "2026-12-22T01:00:00Z", frozenBy: "Landing" });
+      const ad = freezeCase("AD-frozen", marker);
+      if (ad.out) {
+        check(ad.out.verdict === "failed" && (ad.out.notes as string[]).some((n) => /main is frozen for open main-breakage incident inc-live-1/.test(n)),
+          `AD frozen main refuses naming incident (got ${ad.out.verdict}: ${JSON.stringify(ad.out.notes)})`);
+        check(ad.out.applied.length === 0 && JSON.stringify(treeSnapshot(ad.live)) === JSON.stringify(ad.before),
+          `AD nothing written to live while frozen`);
+      }
+      const ae = freezeCase("AE-freeze-exempt", marker, "inc-live-1");
+      if (ae.out) {
+        check(ae.out.verdict === "merged" && ae.out.mainBreakageFreezeExemption === "inc-live-1" && ae.out.notes.length === 0,
+          `AE matching fix merge lands exempt, exemption as data zero notes (got ${ae.out.verdict}: ${JSON.stringify(ae.out.notes)})`);
+        check(read(path.join(ae.live, "apps/agentts/workflows/library/file1.ts")) === "// file1 CHANGED\n",
+          `AE live file1 has the fix content`);
+      }
+      const af = freezeCase("AF-freeze-corrupt", "{not json", "inc-live-1");
+      if (af.out) {
+        check(af.out.verdict === "failed" && (af.out.notes as string[]).some((n) => /corrupt main-breakage freeze marker/.test(n)),
+          `AF corrupt marker refuses named even with matching claim (got ${JSON.stringify(af.out.notes)})`);
+        check(af.out.applied.length === 0 && JSON.stringify(treeSnapshot(af.live)) === JSON.stringify(af.before),
+          `AF nothing written to live`);
+      }
+    }
+
     // X. build-merge-input.ts (BACKLOG 10752): --real reads the
     //    filled auth.json from disk and never overwrites it; bare or
     //    ambiguous invocations fail loudly, never silently dry-run.
@@ -3482,6 +3571,21 @@ async function main(): Promise<number> {
       const blankOpt = runBuilder(["--real", "--config", blankCfgPath, "--out-dir", dir]);
       check(blankOpt.rc !== 0 && /staleBaselineOptOutReason must be a non-empty string/.test(blankOpt.err),
         `X OK: blank staleBaselineOptOutReason fails loudly (rc ${blankOpt.rc})`);
+
+      const freezeCfgPath = path.join(dir, "config-freeze.json");
+      fs.writeFileSync(freezeCfgPath, JSON.stringify(
+        { ...cfg, freezeStateDir: "/state", mainBreakageIncidentId: "inc-1" }, null, 2) + "\n");
+      const realFreeze = runBuilder(["--real", "--config", freezeCfgPath, "--out-dir", dir]);
+      const finalFreeze = JSON.parse(fs.readFileSync(path.join(dir, "input-x-fixture-merge.json"), "utf8"));
+      check(realFreeze.rc === 0 && Object.keys(finalFreeze).length === 17 &&
+        finalFreeze.freezeStateDir === "/state" && finalFreeze.mainBreakageIncidentId === "inc-1",
+        `X OK: --real carries freezeStateDir + mainBreakageIncidentId (rc ${realFreeze.rc}, keys ${Object.keys(finalFreeze).length})`);
+      const blankFreezePath = path.join(dir, "config-blank-freeze.json");
+      fs.writeFileSync(blankFreezePath, JSON.stringify(
+        { ...cfg, freezeStateDir: "  " }, null, 2) + "\n");
+      const blankFreeze = runBuilder(["--real", "--config", blankFreezePath, "--out-dir", dir]);
+      check(blankFreeze.rc !== 0 && /freezeStateDir must be a non-empty string/.test(blankFreeze.err),
+        `X OK: blank freezeStateDir fails loudly (rc ${blankFreeze.rc})`);
 
       const movedCfg = { ...cfg, claimedFiles: ["apps/agentts/run.sh"],
         expectedAdditions: [{ ok: 11, sections: 0, note: "moved" }] };

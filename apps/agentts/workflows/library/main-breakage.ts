@@ -63,11 +63,9 @@
 //   read; the record is the durable state. Only this workflow
 //   writes or removes the marker (on close, or on refusal with
 //   the unfreeze).
-// - Merge guard: `openMainBreakageIncident` (reads the marker;
-//   returns the open incident id or null) and `mergeGuardScript`
-//   (refuses naming the open incident). Wiring the guard into the
-//   merge workflow (merge.ts) is a follow-up — filed, not built
-//   here; the guard exists as a named, tested check.
+// - Merge guard: `mergeGuardScript` (refuses naming the open
+//   incident), wired into merge.ts Dec 22 slice 1 (freezeStateDir
+//   probe; matching-incident fix merge exempt).
 // - Drill harness: the test stages a broken main in a scratch
 //   copy (a deliberately failing change in a scratch state dir,
 //   never live) and drives the workflow end to end against a
@@ -90,8 +88,11 @@
 //   spec names the stage's job for the responsible lead; when a
 //   sub-workflow lands, the stage's spec names it. No stage
 //   re-implements a bisect, a verify, or a merge.
-// - The merge guard is a named check, not yet wired into merge.ts
-//   (follow-up, filed, not built here).
+// - The merge guard is wired into merge.ts (Dec 22 slice 1):
+//   inputs carrying freezeStateDir refuse while the marker is
+//   open, except the matching incident's fix merge. A submit
+//   that omits freezeStateDir is not probed — the builder carries
+//   it from config; omitting it in config is the residual hole.
 // - One incident record per run (one recordPath); a fleet with
 //   several open incidents runs one umbrella run per record.
 
@@ -531,8 +532,9 @@ export function buildLandingReport(record: MainBreakageRecord): LandingReportPay
 
 /** The merge guard script: refuses loudly naming the open
  * incident when the freeze marker is present, else prints OK.
- * Pure (a shell script string). The merge workflow calls this
- * before driving; wiring it into merge.ts is a follow-up. */
+ * Pure (a shell script string). merge.ts probes the same marker
+ * in-workflow (freezeMarkerProbeScript); this script remains the
+ * standalone pre-submit check for drivers. */
 export function mergeGuardScript(stateDir: string): string {
   const marker = freezeMarkerPath(stateDir);
   return (
