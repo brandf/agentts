@@ -1,483 +1,483 @@
 {
   "version": 1,
   "label": "live tier-1 per-section baseline",
-  "updatedAt": "2026-12-18T20:38:04.383Z",
-  "runId": "CLOSURE76-FOLD-MERGE",
+  "updatedAt": "2026-12-22T04:15:44.925Z",
+  "runId": "DAILY-FULL-TIER1-20261222",
   "sections": {
     "bottleneck-detect": {
       "ok": 136,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra101": {
       "ok": 3,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra103": {
       "ok": 5,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra110": {
       "ok": 40,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra111-runner": {
       "ok": 14,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra112": {
       "ok": 17,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra118": {
       "ok": 29,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra119": {
       "ok": 27,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra120": {
       "ok": 30,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra121": {
       "ok": 44,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra122": {
       "ok": 25,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra123": {
-      "ok": 25,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 27,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra124pool": {
       "ok": 21,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra125": {
       "ok": 5,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra129": {
       "ok": 38,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra130": {
-      "ok": 31,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 33,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra131": {
       "ok": 13,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra132": {
-      "ok": 88,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 90,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra133": {
       "ok": 19,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra134": {
       "ok": 121,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra138": {
-      "ok": 60,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 62,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra139": {
       "ok": 34,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra140": {
       "ok": 43,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra141": {
       "ok": 69,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra142": {
       "ok": 79,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra143": {
-      "ok": 22,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 26,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra144": {
-      "ok": 12,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 14,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra145": {
-      "ok": 11,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 13,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra146": {
-      "ok": 12,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 14,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra147": {
       "ok": 17,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra153": {
       "ok": 83,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra158": {
       "ok": 85,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra159": {
-      "ok": 320,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 480,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra160": {
-      "ok": 199,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 201,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra162": {
-      "ok": 19,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 21,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra164": {
       "ok": 80,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra165": {
       "ok": 60,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra166": {
       "ok": 123,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra171": {
       "ok": 26,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra174": {
       "ok": 28,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra175": {
       "ok": 16,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra176": {
       "ok": 226,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra178": {
       "ok": 311,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra179": {
       "ok": 25,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra180": {
       "ok": 14,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra210a": {
       "ok": 269,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra210b": {
       "ok": 194,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra210c": {
       "ok": 179,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra211a": {
-      "ok": 141,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 155,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra211b": {
       "ok": 62,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra213": {
       "ok": 198,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra214": {
       "ok": 74,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra217": {
-      "ok": 57,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 59,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra251": {
       "ok": 120,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra252": {
       "ok": 130,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra88": {
       "ok": 14,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra94": {
       "ok": 28,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra96": {
       "ok": 31,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra98": {
       "ok": 22,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "checker": {
       "ok": 66,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "daily-brief": {
       "ok": 279,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "dual-report": {
       "ok": 107,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "land-queue": {
       "ok": 185,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "layering": {
       "ok": 1,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "lead-loop": {
       "ok": 98,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "mock": {
       "ok": 286,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "profiler": {
       "ok": 0,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "push": {
-      "ok": 171,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 173,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "rebase": {
       "ok": 106,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "server-restart": {
       "ok": 151,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "test-batching": {
       "ok": 84,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "throughput-report": {
-      "ok": 181,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 183,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "vm-recovery": {
       "ok": 164,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "role-loop-pm": {
       "ok": 73,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "role-loop-landing": {
       "ok": 141,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "alarm-check-watchdog": {
       "ok": 17,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "role-loop-fleet-ops": {
       "ok": 127,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "role-loop-implementation": {
       "ok": 112,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "role-loop-knowledge": {
       "ok": 109,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "role-loop-quality": {
-      "ok": 115,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 117,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "preflight": {
-      "ok": 67,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 71,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "message-queue": {
       "ok": 215,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "two-phase": {
       "ok": 80,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "overlap": {
       "ok": 104,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra50": {
       "ok": 152,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra161": {
       "ok": 123,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra169": {
-      "ok": 89,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 91,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra170": {
-      "ok": 115,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 116,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "bra111-concision": {
       "ok": 51,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "role-targeted-traps": {
       "ok": 238,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "main-breakage": {
       "ok": 343,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "director-loop": {
-      "ok": 163,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 165,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "four-alarm-check": {
-      "ok": 193,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "ok": 195,
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "tmp-hygiene": {
       "ok": 13,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     },
     "drive-watcher": {
       "ok": 38,
-      "updatedAt": "2026-12-18T20:38:04.383Z",
-      "runId": "CLOSURE76-FOLD-MERGE"
+      "updatedAt": "2026-12-22T04:15:44.925Z",
+      "runId": "DAILY-FULL-TIER1-20261222"
     }
   }
 }
