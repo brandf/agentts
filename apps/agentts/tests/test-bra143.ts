@@ -134,6 +134,19 @@
  *      reuses a provided $DURABLETS_HOST instead of reinstalling
  *      and recompiling per leg (real install/build remain the
  *      fallback when neither is available).
+ *   K. Result-read kill-class residual: leg B's second-process
+ *      `agentts result` read was the one child leg sections D–I
+ *      never covered — an external SIGKILL there collapsed to
+ *      rc 1 (status null), tagged genuine, with no retry, so a
+ *      sole-cause kill exited 1 and the section-level rc137
+ *      retry never engaged. The read is read-only, so it now
+ *      retries under the same external-SIGKILL budget as the
+ *      heavy legs (same runId/state dir — nothing to double),
+ *      after recurrence-raised sustained headroom; exhaustion
+ *      or a headroom refusal is named kill-class, so a
+ *      sole-cause kill exits 137 (section I). A genuine result
+ *      failure (nonzero exit, bound expiry) never retries and
+ *      still exits 1.
  *
  * Notes, stated plainly:
  * - Each section runs its own full reproduce (~30s: copy + bun
@@ -732,6 +745,78 @@ function runDirectLeg(stateDir: string, runId: string): LegAResult {
   );
 }
 
+// Result-read kill retry (section K): the second-process
+// `agentts result` read is read-only — re-reading the same
+// runId/state dir doubles nothing — so an external SIGKILL
+// retries under the same per-signature budget as the heavy legs
+// (MAX_SIGKILL_RETRIES), after recurrence-raised sustained
+// headroom. Exhaustion / headroom refusal records a named
+// kill-class exhaustion and tags the downstream checks
+// kill-class, so a sole-cause kill exits 137 (section I) instead
+// of collapsing to a genuine rc 1. Any other outcome — success,
+// a genuine nonzero exit, a bound expiry — returns at once,
+// never retried. Injectable attempt/wait/record for the section-K
+// hostile + cross-shift probes (no real 600s waits, no pollution
+// of the section's own exhaustion record).
+interface ResultLegOutcome {
+  result: CliResult;
+  killClass: boolean;
+  attempts: number;
+}
+function readResultWithKillRetry(
+  attempt: () => CliResult,
+  opts?: {
+    wait?: (retryIndex: number, headroom: HeadroomRequirement) => HeadroomResult;
+    recordExhaustion?: (msg: string) => void;
+    log?: boolean;
+  },
+): ResultLegOutcome {
+  const record = opts?.recordExhaustion ?? ((msg: string) => KILL_CLASS_EXHAUSTIONS.push(msg));
+  const deaths: string[] = [];
+  let result = attempt();
+  let attempts = 1;
+  while (isExternalSigkill(result)) {
+    deaths.push(cliFailureDetail(result));
+    if (attempts > MAX_SIGKILL_RETRIES) {
+      record(`leg B result-read external-SIGKILL budget exhausted (${deaths.join(" ;; ")})`);
+      return { result, killClass: true, attempts };
+    }
+    const retryIndex = attempts;
+    const headroom = externalSigkillHeadroom(retryIndex, SECTION_ATTEMPT);
+    const wait = opts?.wait
+      ? opts.wait(retryIndex, headroom)
+      : waitForMemoryHeadroom(headroom.deadlineMs, headroom.floorBytes, {
+          sustainMs: headroom.sustainMs, finalFloorBytes: headroom.finalFloorBytes,
+        });
+    if (!wait.met) {
+      record(
+        `leg B result-read headroom refusal after external SIGKILL (final floor ${wait.floorBytes}B, ` +
+          `sustain ${headroom.sustainMs}ms, bound ${headroom.deadlineMs}ms; kill ${deaths[deaths.length - 1]})`,
+      );
+      if (opts?.log !== false) {
+        console.log(
+          `B RESULT RETRY ${retryIndex}: result-read child externally SIGKILLed (${deaths[deaths.length - 1]}); ` +
+            `headroom final floor ${wait.floorBytes}B sustained ${headroom.sustainMs}ms not met within staged bound ` +
+            `${headroom.deadlineMs}ms (waited ${wait.waitedMs}ms, available ${availableMemoryBytes()} bytes) — ` +
+            `retry refused below floor, leg fails by name`,
+        );
+      }
+      return { result, killClass: true, attempts };
+    }
+    if (opts?.log !== false) {
+      console.log(
+        `B RESULT RETRY ${retryIndex}: result-read child externally SIGKILLed (${deaths[deaths.length - 1]}); ` +
+          `waited ${wait.waitedMs}ms for memory headroom (available ${availableMemoryBytes()} bytes, floor met ` +
+          `${wait.floorBytes}B sustained ${headroom.sustainMs}ms, staged bound ${headroom.deadlineMs}ms); ` +
+          `re-reading the same runId/state dir (read-only, nothing to double)`,
+      );
+    }
+    result = attempt();
+    attempts++;
+  }
+  return { result, killClass: false, attempts };
+}
+
 // ---------------------------------------------------------------- B. CLI test
 {
   const inputFile = path.join(WORKDIR, "bra143-cli.input.json");
@@ -834,12 +919,24 @@ function runDirectLeg(stateDir: string, runId: string): LegAResult {
     out !== null && out.reproduced === false && out.reproduceSimulated === false,
     `B REAL OK: CLI reproduce ran for real — reproduced false, reproduceSimulated false`, legBFailureKind,
   );
-  const res = cli(["result", runId, "--state-dir", stateDir]);
-  check(res.rc === 0, `B RESULT OK: a second CLI process reads the result (rc ${res.rc})`, legBFailureKind);
+  // Section K: the result read retries on external SIGKILL
+  // (read-only, same identity); exhaustion/refusal tags these
+  // checks kill-class so a sole-cause kill exits 137, while a
+  // genuine result failure stays genuine rc 1. A kill-class leg-B
+  // run exhaustion upstream likewise keeps them kill-class.
+  const resultLeg = readResultWithKillRetry(() => cli(["result", runId, "--state-dir", stateDir]));
+  const res = resultLeg.result;
+  const resultFailureKind: FailureKind =
+    resultLeg.killClass || legBKillClass ? "kill-class" : "genuine";
+  check(
+    res.rc === 0,
+    `B RESULT OK: a second CLI process reads the result (rc ${res.rc}, attempts ${resultLeg.attempts}${res.rc !== 0 ? ` — ${cliFailureDetail(res)}` : ""})`,
+    resultFailureKind,
+  );
   const out2 = parseJson(res.out);
   check(
     out2 !== null && out2.status === "already-fixed" && out2.reproduceSimulated === false,
-    `B RESULT OK: result agrees (already-fixed, reproduceSimulated false)`, legBFailureKind,
+    `B RESULT OK: result agrees (already-fixed, reproduceSimulated false)`, resultFailureKind,
   );
 }
 
@@ -1116,6 +1213,88 @@ function runDirectLeg(stateDir: string, runId: string): LegAResult {
       dipped.met && dipped.waitedMs >= 35 &&
       !closure76Available.met && closure76Available.floorBytes === repeatKill.finalFloorBytes,
     `I CROSS-SHIFT OK: section attempt >1 starts raised (env/suffix, bogus -> 1), retry identity fresh across attempts (${cliRetryPlan(WORKDIR, 1, "-a2").runId}), sustain resets on dip then passes (waited ${dipped.waitedMs}ms), closure76 available 2210082816B refuses at raised final floor ${repeatKill.finalFloorBytes}B`,
+  );
+}
+
+// ---------------------------------------------------------------- K. result-read kill-class residual
+{
+  // Hostile: a result-read child SIGKILLed on every attempt
+  // exhausts the budget by name and tags kill-class, so the
+  // sole-cause exit is 137 — never the old genuine rc 1. A
+  // genuine nonzero exit and a bound expiry (SIGTERM +
+  // ETIMEDOUT) must NOT retry and record no exhaustion.
+  const killed: CliResult = {
+    rc: 1, out: "", err: "", signal: "SIGKILL", error: null,
+    timeoutMs: CLI_TIMEOUT_MS, elapsedMs: 553_000,
+  };
+  const metWait = (_retryIndex: number, headroom: HeadroomRequirement): HeadroomResult =>
+    ({ waitedMs: 0, met: true, floorBytes: headroom.finalFloorBytes });
+  const exhaustions: string[] = [];
+  const exhausted = readResultWithKillRetry(() => killed, {
+    wait: metWait, recordExhaustion: (m) => exhaustions.push(m), log: false,
+  });
+  const genuineExhaustions: string[] = [];
+  const genuine = readResultWithKillRetry(
+    () => ({ ...killed, signal: null, err: "run bra143-cli failed: boom" }),
+    { wait: metWait, recordExhaustion: (m) => genuineExhaustions.push(m), log: false },
+  );
+  const boundExpiry = readResultWithKillRetry(
+    () => ({ ...killed, signal: "SIGTERM", error: "ETIMEDOUT: spawnSync ETIMEDOUT", elapsedMs: CLI_TIMEOUT_MS }),
+    { wait: metWait, recordExhaustion: (m) => genuineExhaustions.push(m), log: false },
+  );
+  check(
+    exhausted.killClass &&
+      exhausted.attempts === MAX_SIGKILL_RETRIES + 1 &&
+      exhaustions.length === 1 &&
+      exhaustions[0].includes("result-read external-SIGKILL budget exhausted") &&
+      exhaustions[0].includes("signal SIGKILL") &&
+      soleKillClassExitCode(["kill-class"], exhaustions.length) === KILL_CLASS_EXIT_CODE &&
+      !genuine.killClass && genuine.attempts === 1 &&
+      !boundExpiry.killClass && boundExpiry.attempts === 1 &&
+      genuineExhaustions.length === 0 &&
+      soleKillClassExitCode(["genuine"], genuineExhaustions.length) === 1,
+    `K HOSTILE OK: result-read SIGKILL exhaustion (${exhausted.attempts} attempts) is named kill-class and sole-cause exits ${KILL_CLASS_EXIT_CODE}; genuine exit and bound expiry never retry and exit 1`,
+  );
+  // Cross-shift: a kill then a clean re-read of the SAME
+  // runId/state dir recovers (read-only — the settled run's
+  // record is unchanged by the killed reader), a headroom
+  // refusal after a kill is named kill-class without re-reading
+  // below floor, and a clean read after the hostile exhaustion
+  // above still succeeds under a fresh record.
+  const identities: string[] = [];
+  let reads = 0;
+  const recovered = readResultWithKillRetry(
+    () => {
+      identities.push(`bra143-cli${ATTEMPT_SUFFIX}@state-cli${ATTEMPT_SUFFIX}`);
+      reads++;
+      return reads === 1
+        ? killed
+        : { ...killed, rc: 0, signal: null, out: JSON.stringify({ status: "already-fixed", reproduceSimulated: false }) };
+    },
+    { wait: metWait, recordExhaustion: (m) => exhaustions.push(m), log: false },
+  );
+  const refusals: string[] = [];
+  const refused = readResultWithKillRetry(() => killed, {
+    wait: (_retryIndex, headroom) => ({ waitedMs: headroom.deadlineMs, met: false, floorBytes: headroom.finalFloorBytes }),
+    recordExhaustion: (m) => refusals.push(m), log: false,
+  });
+  const afterExhaustion = readResultWithKillRetry(
+    () => ({ ...killed, rc: 0, signal: null, out: JSON.stringify({ status: "already-fixed", reproduceSimulated: false }) }),
+    { wait: metWait, recordExhaustion: (m) => refusals.push(m), log: false },
+  );
+  check(
+    !recovered.killClass &&
+      recovered.attempts === 2 &&
+      identities.length === 2 &&
+      identities[0] === identities[1] &&
+      parseJson(recovered.result.out)?.status === "already-fixed" &&
+      refused.killClass && refused.attempts === 1 &&
+      refusals.length === 1 &&
+      refusals[0].includes("result-read headroom refusal") &&
+      soleKillClassExitCode(["kill-class"], refusals.length) === KILL_CLASS_EXIT_CODE &&
+      !afterExhaustion.killClass && afterExhaustion.attempts === 1 &&
+      parseJson(afterExhaustion.result.out)?.status === "already-fixed",
+    `K CROSS-SHIFT OK: killed result reader recovers re-reading the same identity (${identities[0]}, ${recovered.attempts} attempts); headroom refusal is named kill-class sole-cause ${KILL_CLASS_EXIT_CODE} with no below-floor re-read; clean read after exhaustion succeeds`,
   );
 }
 
