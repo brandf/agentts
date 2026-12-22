@@ -355,6 +355,66 @@ export interface QueueEntry {
    * chat-approve gate is answered "approve". Absent for ordinary
    * runs. */
   chatWorkflow?: { hash: string; title: string; gated: boolean };
+  /** Concurrency group (backlog slice 8, GitHub Actions
+   * semantics): runs sharing a group are one lane — only the
+   * newest should matter. Recorded at submit via
+   * `agentts run --concurrency-group G`. Absent = no group
+   * (today's behavior: nothing supersedes this run). */
+  concurrencyGroup?: string;
+  /** Cancel-in-progress (slice 8): when true, THIS run's enqueue
+   * atomically cancelled every older queued/running/held run in
+   * its concurrency group (see enqueue). Present only as true;
+   * a group without it queues behind older runs, cancelling
+   * nothing. Meaningless without concurrencyGroup — that
+   * combination is refused named at submit. */
+  cancelInProgress?: true;
+  /** Superseded provenance (slice 8): present on a run cancelled
+   * automatically because `runId` was submitted into its
+   * concurrency group with cancel-in-progress. cancelReason
+   * carries the same fact in prose; this is the structured form
+   * query/result readers use. */
+  supersededBy?: { runId: string; group: string };
+  /** The older runs this run's enqueue cancelled (slice 8),
+   * oldest first. Present only when non-empty. */
+  supersededRunIds?: string[];
+}
+
+/** Validate a concurrency-group submit option (slice 8). Returns
+ * the group as given, or undefined for no group. Refusals are
+ * loud and named, before anything is written: cancel-in-progress
+ * without a group (it would silently cancel nothing — the exact
+ * failure the flag exists to prevent), an empty/whitespace-only
+ * group, control characters (a newline in a group name is log
+ * injection into every named cancel line), or a group over 128
+ * chars. Interior spaces are fine ("deploy prod" is one lane). */
+export function validateConcurrencyGroup(
+  group: string | undefined,
+  cancelInProgress: boolean | undefined,
+): string | undefined {
+  if (group === undefined) {
+    if (cancelInProgress) {
+      throw new HostRefusalError(
+        `concurrency-group refused: --cancel-in-progress needs --concurrency-group G — without a group it would cancel nothing; nothing submitted`,
+      );
+    }
+    return undefined;
+  }
+  if (typeof group !== "string" || group.trim().length === 0) {
+    throw new HostRefusalError(
+      `concurrency-group refused: group must be a non-empty string (got ${JSON.stringify(group)}) — nothing submitted`,
+    );
+  }
+  if (/[\u0000-\u001f\u007f]/.test(group)) {
+    throw new HostRefusalError(
+      `concurrency-group refused: group ${JSON.stringify(group)} contains control characters — nothing submitted`,
+    );
+  }
+  if (group.length > 128) {
+    throw new HostRefusalError(
+      `concurrency-group refused: group is ${group.length} chars (max 128) — nothing submitted`,
+    );
+  }
+  return group;
 }
 
 /** Driver lock (BRA-72, BRA-62 G13): one driver per state dir.
@@ -533,6 +593,14 @@ export interface RunQuery {
   usage: RunCostUsage;
   /** Present while parked held by the cost cap, else null. */
   costPark: CostPark | null;
+  /** Concurrency group (slice 8), or null when ungrouped. */
+  concurrencyGroup: string | null;
+  /** True when this run's enqueue cancelled older group runs. */
+  cancelInProgress: boolean;
+  /** Who superseded this run (slice 8), else null. */
+  supersededBy: { runId: string; group: string } | null;
+  /** Older runs this run superseded (slice 8), oldest first. */
+  supersededRunIds: string[];
 }
 
 /** One parked decision (parked-decision inbox slice): a held run
@@ -2647,12 +2715,17 @@ export class Host {
    * (latestQueueEntry) — a cancelled entry kept first no longer
    * shadows the re-queued entry, which dispatches and reports as
    * the live run. */
-  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean } } = {}): QueueEntry {
+  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; concurrencyGroup?: string; cancelInProgress?: boolean } = {}): QueueEntry {
     // Run-level cost budget (backlog slice 4): validate the cap
     // before anything is written — a garbage cap refused named at
     // submit, never silently dropped (a dropped cap is an
     // uncapped run the submitter believes is capped).
     const costBudget = opts.costBudget !== undefined ? validateRunCostBudget(opts.costBudget) : undefined;
+    // Concurrency group (backlog slice 8): same discipline — a
+    // garbage group (or cancel-in-progress with no group) is
+    // refused named before anything is written or cancelled.
+    const concurrencyGroup = validateConcurrencyGroup(opts.concurrencyGroup, opts.cancelInProgress);
+    const cancelInProgress = concurrencyGroup !== undefined && opts.cancelInProgress === true;
     return this.withQueueLock(() => {
     const q = this.readQueue();
     if (q.some((e) => e.runId === runId && (e.status === "queued" || e.status === "running" || e.status === "held"))) {
@@ -2735,10 +2808,66 @@ export class Host {
       ...(opts.chatWorkflow ? { chatWorkflow: opts.chatWorkflow } : {}),
       ...(costBudget ? { costBudget } : {}),
       ...(budgetHold ? { budgetHold } : {}),
+      ...(concurrencyGroup ? { concurrencyGroup } : {}),
+      ...(cancelInProgress ? { cancelInProgress: true as const } : {}),
       enqueuedAt: new Date().toISOString(),
     };
+    // Concurrency groups, cancel-in-progress (backlog slice 8):
+    // submitting into a group with cancel-in-progress supersedes
+    // every older live run in the group — queued, running, or
+    // held (a held gate/cost-park/budget-hold is still in
+    // progress; leaving it would park a decision nobody should
+    // answer). The flip is the BRA-211 flag: a running victim's
+    // driver stops it at the next step boundary, a queued/held
+    // victim never drives again. This runs INSIDE the enqueue
+    // lock, after every refusal above (duplicate runId, defect
+    // 20, token-budget) and in the same queue write as the new
+    // entry, so a refused submit cancels nothing and no process
+    // can observe the new run queued beside a still-live older
+    // one. Terminal runs (done/failed/cancelled) are untouched —
+    // a settled report is never rewritten — and the new run
+    // never cancels itself (same-runId live entries already
+    // refused above; a cancelled same-runId entry is terminal).
+    // Authority: naming the group IS the authority (GitHub
+    // Actions semantics) — the supersede does not check the
+    // victim's owner/launcher the way manual cancel does, but
+    // the journal record names both sides so it is never silent.
+    const superseded: { entry: QueueEntry; previousStatus: string }[] = [];
+    if (cancelInProgress && concurrencyGroup) {
+      for (const e of q) {
+        if (e.runId === runId || e.concurrencyGroup !== concurrencyGroup) continue;
+        if (e.status !== "queued" && e.status !== "running" && e.status !== "held") continue;
+        superseded.push({ entry: e, previousStatus: e.status });
+        e.status = "cancelled";
+        e.cancelReason =
+          `superseded by run ${runId} in concurrency group ${JSON.stringify(concurrencyGroup)} (cancel-in-progress)`;
+        e.supersededBy = { runId, group: concurrencyGroup };
+        // A cancelled run is not parked: drop the park records so
+        // query/inbox never present it as awaiting a decision.
+        delete e.costPark;
+        delete e.budgetHold;
+      }
+      if (superseded.length) entry.supersededRunIds = superseded.map((s) => s.entry.runId);
+    }
     q.push(entry);
     this.writeQueue(q);
+    // Journal each supersede after the queue write (the flag is
+    // the contract; the journal is the named record), still
+    // inside the lock so a concurrent submit cannot interleave.
+    for (const s of superseded) {
+      this.journalEvent(s.entry.runId, {
+        event: "run-cancelled",
+        runId: s.entry.runId,
+        reason: s.entry.cancelReason,
+        trigger: "concurrency-cancel-in-progress",
+        group: concurrencyGroup,
+        supersededBy: runId,
+        previousStatus: s.previousStatus,
+        ...(opts.launchedBy ? { cancelledBy: opts.launchedBy } : {}),
+        ...(s.entry.launchedBy ? { launchedBy: s.entry.launchedBy } : {}),
+        ...(s.entry.owner ? { owner: s.entry.owner } : {}),
+      });
+    }
     return entry;
     });
   }
@@ -5206,8 +5335,17 @@ export class Host {
       /** Workflow-from-chat provenance (slice 7): set only by
        * Host.fromChat, recorded on the queue entry. */
       chatWorkflow?: { hash: string; title: string; gated: boolean };
+      /** Concurrency group (slice 8): --concurrency-group G.
+       * Absent = no group. Validated before freeze/enqueue. */
+      concurrencyGroup?: string;
+      /** Cancel-in-progress (slice 8): this submit cancels older
+       * live runs in the group. Needs concurrencyGroup. */
+      cancelInProgress?: boolean;
     } = {},
-  ): { runId: string } {
+  ): { runId: string; supersededRunIds: string[] } {
+    // Slice 8: validate the group before freezing anything — a
+    // refused group writes no files and cancels nothing.
+    validateConcurrencyGroup(opts.concurrencyGroup, opts.cancelInProgress);
     const runId = opts.runId ?? `run-${path.basename(workflowPath, ".ts")}-${Date.now()}`;
     // BRA-71 G9: freeze the workflow closure FIRST, then prepare
     // (extract + gate) and drive from the frozen copy — the run
@@ -5224,7 +5362,7 @@ export class Host {
     // it without the submitting process.
     const trapPin = this.computeTrapPin(runId, this.adapter);
     this.trapPins.set(runId, trapPin);
-    this.enqueue(workflowPath, runId, {
+    const enqueued = this.enqueue(workflowPath, runId, {
       adapter: opts.adapter,
       taskId: opts.taskId,
       priority: opts.priority,
@@ -5235,6 +5373,8 @@ export class Host {
       splittable: opts.splittable,
       costBudget: opts.costBudget,
       chatWorkflow: opts.chatWorkflow,
+      concurrencyGroup: opts.concurrencyGroup,
+      cancelInProgress: opts.cancelInProgress,
       input: this.inputs.get(runId),
       frozenHash: frozen.hash,
       frozenPath: frozen.entryPath,
@@ -5244,7 +5384,7 @@ export class Host {
     // A submitted run is pending work — wake the tick agent so it
     // drives the queue instead of waiting out its tick timeout.
     this.notifyEvent("run-submitted", { runId, detail: { workflowPath: path.resolve(workflowPath) } });
-    return { runId };
+    return { runId, supersededRunIds: enqueued.supersededRunIds ?? [] };
   }
 
   /** The run's result file (<run>.result.json in slices/, written
@@ -7872,6 +8012,17 @@ export class Host {
   private pendingGateTrap(runId: string): any | null {
     const entry = this.registry.get(runId);
     if (!entry || entry.rc !== 2) return null;
+    // A terminal queue entry has no pending gate (slice 8): a
+    // held run cancelled — manually or superseded by a
+    // concurrency-group cancel-in-progress — still has the
+    // unresolved gate trap in its journal, but answering it
+    // would queue a stale answer that a later re-submit of the
+    // same runId could consume. signalRun/deliverGate/query all
+    // read pending-ness from here, so the guard lives here.
+    const queued = this.latestQueueEntry(this.readQueue(), runId);
+    if (queued && (queued.status === "done" || queued.status === "failed" || queued.status === "cancelled")) {
+      return null;
+    }
     let lastTrap: any = null;
     let resolvedAfter = false;
     for (const e of this.journal(runId)) {
@@ -8177,6 +8328,10 @@ export class Host {
       costBudget: queueEntry?.costBudget ?? null,
       usage: this.runCostUsage(runId),
       costPark: queueEntry?.costPark ?? null,
+      concurrencyGroup: queueEntry?.concurrencyGroup ?? null,
+      cancelInProgress: queueEntry?.cancelInProgress === true,
+      supersededBy: queueEntry?.supersededBy ?? null,
+      supersededRunIds: queueEntry?.supersededRunIds ?? [],
     };
   }
 

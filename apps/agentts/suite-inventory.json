@@ -448,6 +448,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "concurrency-group",
+   "file": "tests/test-concurrency-group.ts",
+   "tier": 1,
+   "estSeconds": 60,
+   "label": "concurrency groups cancel-in-progress suite (backlog slice 8)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

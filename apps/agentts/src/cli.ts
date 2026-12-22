@@ -40,6 +40,17 @@
  *           (run-level cost budget: per-run token/time cap; a
  *           dispatch that would cross it is refused named and the
  *           run parks held with its usage — see agentts budget)
+ *   agentts run <workflow> --concurrency-group G
+ *           [--cancel-in-progress] [...]
+ *           (concurrency groups, GitHub Actions semantics: runs
+ *           sharing group G are one lane; with
+ *           --cancel-in-progress the submit atomically cancels
+ *           every older queued/running/held run in G — named on
+ *           stdout, in the victim's cancelReason/supersededBy,
+ *           and in its journal — while without it the new run
+ *           queues behind them; --cancel-in-progress without a
+ *           group, or a garbage group, refused named, nothing
+ *           submitted or cancelled)
  *   agentts budget <runId> [--max-tokens N] [--max-wall-ms N]
  *           [--state-dir DIR]
  *           (show a run's cost cap + journal-derived usage as
@@ -184,7 +195,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { Host, HostRefusalError, defaultAdapterName, flushNotifications, loadWorkersConfig, type RepairReport } from "./host";
+import { Host, HostRefusalError, defaultAdapterName, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, type RepairReport } from "./host";
 import { MockAdapter } from "../plugins/mock/src/mock-adapter";
 import { DirectAdapter } from "../plugins/direct/src/direct-adapter";
 import {
@@ -240,6 +251,7 @@ function usage(): never {
   agentts replay diff <runId> <replayId> [--state-dir DIR] (score a replay vs its recorded source: per-trap diff named, first divergence, trap score, status/output; exit 0 identical, 2 differs, 1 refusal)
   agentts from-chat '<instruction-json>' [--as ID] [--instruction-file FILE] [--launched-by SESSION] [--owner SESSION] [--keep] [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (workflow-from-chat: structured instruction {"title","steps":[exec|decide|gate|sleep]} compiles deterministically to a content-addressed workflow + gated first run suspending at chat-approve before any step; approve via signal/inbox, then queue run; refusals named, nothing enqueued)
   agentts run <workflow> --max-tokens N --max-wall-ms N [...] (run-level cost budget: per-run cap; crossing dispatch refused named, run parks held with usage)
+  agentts run <workflow> --concurrency-group G [--cancel-in-progress] [...] (concurrency groups: with --cancel-in-progress the submit atomically cancels every older queued/running/held run in group G, named; without it the run queues behind them; cancel-in-progress without a group refused named)
   agentts budget <runId> [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (show/set/raise a run's cost cap + usage as JSON; parked run re-queues only when it fits, else exit 2 still parked)
   agentts deliver-result <runId> [--state-dir DIR]
   agentts deliveries [--state-dir DIR] [--json]
@@ -456,6 +468,30 @@ async function cmdRun(args: string[]): Promise<number> {
     }
     costBudget[key] = Number(raw);
   }
+  // Concurrency groups (backlog slice 8): --concurrency-group G
+  // [--cancel-in-progress]. Validated here, before submit, so a
+  // garbage group (or cancel-in-progress with no group) is
+  // refused named with nothing submitted and nothing cancelled.
+  // A missing value must not swallow the next flag as the group
+  // name, and a duplicated flag must not silently pick the first.
+  const groupFlags = args.filter((a) => a === "--concurrency-group").length;
+  if (groupFlags > 1) {
+    console.error(`concurrency-group refused: --concurrency-group given ${groupFlags} times — give it once; nothing submitted`);
+    return 1;
+  }
+  const concurrencyGroupRaw = flag(args, "--concurrency-group");
+  if (groupFlags === 1 && (concurrencyGroupRaw === undefined || concurrencyGroupRaw.startsWith("--"))) {
+    console.error(`concurrency-group refused: --concurrency-group needs a group name value — nothing submitted`);
+    return 1;
+  }
+  const cancelInProgress = has(args, "--cancel-in-progress");
+  let concurrencyGroup: string | undefined;
+  try {
+    concurrencyGroup = validateConcurrencyGroup(concurrencyGroupRaw, cancelInProgress);
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
   const host = await makeHost(args);
   const inputFile = flag(args, "--input-file");
   const inputInline = flag(args, "--input");
@@ -481,14 +517,23 @@ async function cmdRun(args: string[]): Promise<number> {
     }
   }
   try {
-    const { runId: submitted } = host.submit(workflow, { runId, input, taskId, launchedBy, owner, keep: keep ? true : undefined, ...(Object.keys(costBudget).length ? { costBudget } : {}) });
+    const { runId: submitted, supersededRunIds } = host.submit(workflow, { runId, input, taskId, launchedBy, owner, keep: keep ? true : undefined, ...(Object.keys(costBudget).length ? { costBudget } : {}), ...(concurrencyGroup ? { concurrencyGroup } : {}), ...(cancelInProgress ? { cancelInProgress: true } : {}) });
     if (!has(args, "--wait")) {
       console.log(`RUN ${submitted}`);
       if (launchedBy) console.log(`launched by: ${launchedBy}`);
       if (owner) console.log(`owner: ${owner}`);
       if (keep) console.log(`kept: true`);
       if (Object.keys(costBudget).length) console.log(`cost budget: ${JSON.stringify(costBudget)}`);
+      if (concurrencyGroup) console.log(`concurrency group: ${concurrencyGroup}${cancelInProgress ? " (cancel-in-progress)" : ""}`);
+      // Slice 8: superseded runs are named, never silent.
+      for (const old of supersededRunIds) {
+        console.log(`superseded: ${old} cancelled (concurrency group ${JSON.stringify(concurrencyGroup)}, cancel-in-progress)`);
+      }
       return 0;
+    }
+    if (concurrencyGroup) console.log(`concurrency group: ${concurrencyGroup}${cancelInProgress ? " (cancel-in-progress)" : ""}`);
+    for (const old of supersededRunIds) {
+      console.log(`superseded: ${old} cancelled (concurrency group ${JSON.stringify(concurrencyGroup)}, cancel-in-progress)`);
     }
     // --wait: submit, then drive the queue, then fetch the result —
     // the same path `queue run` + `result` take, not a second mode.
