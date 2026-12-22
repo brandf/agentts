@@ -56,6 +56,26 @@
  *      so no settled-runId collision); runIds/state dirs namespace
  *      by an attempt suffix derived from prior-attempt state, so a
  *      section rc137 re-run never re-submits bra132-b1..b8.
+ *   Kill-class widening (rc137 class): a leg externally
+ *      SIGKILLed past its retry budget (or a headroom refusal)
+ *      used to exit rc1, bypassing the section-level rc137
+ *      staged-headroom retry. Failure causes are now accounted
+ *      genuine | kill-class per FAIL: sole-cause external-
+ *      SIGKILL exhaustion / headroom refusal exits 137 named
+ *      KILL-CLASS EXHAUSTION; any genuine FAIL exits 1. Retry
+ *      headroom is recurrence-raised and sustained (level 1:
+ *      2GiB/30s; level 2+: 3GiB floor, 2.5GiB final floor, 60s;
+ *      600s bound, dip resets, refusal by name, never below the
+ *      final floor). Drive/result/build/probe legs retry once
+ *      (drive re-entry resumes the same state dir, no re-submit);
+ *      submit is single-attempt — no blind re-submit of a settled
+ *      runId, its SIGKILL is kill-class exhaustion and the
+ *      section retry re-runs under fresh identities. Section
+ *      attempt comes from AGENTTS_SECTION_ATTEMPT integrated with
+ *      the state-dir suffix scan (env wins when it raises, scan
+ *      is the floor, bogus -> 1, capped 3); attempt >1 starts
+ *      raised; the identity suffix applies exactly once to every
+ *      runId/state dir.
  *   §C — the disk cache: after B1 the cache file exists under
  *      stateDir/cache, keyed by the exact variant full version,
  *      holding the probe signature.
@@ -70,7 +90,8 @@
  * so the production tick agent sees only events for runs outside
  * its state dir, which it 404s per BRA-133. The drive child
  * processes are killed in a finally block, even on failure. Exit 0
- * on PASS, 1 on any mismatch.
+ * on PASS, 1 on any genuine mismatch, 137 only when the sole
+ * failure cause is kill-class exhaustion (above).
  *
  * What this does NOT prove (stated plainly): a RENAME in the
  * pre-BRA-132 legacy window is not caught (names were never
@@ -111,16 +132,45 @@ const NATIVE_NAMES = ["print", "trap", "all", "any", "race", "__agentts_begin"];
 const LIVE_DURABLETS_C = fs.readFileSync(path.join(DURABLETS_PKG, "src", "durablets.c"), "utf8");
 
 const FAILURES: string[] = [];
-function fail(msg: string): void {
+// Failure-cause accounting: every FAIL is tagged genuine (an
+// assertion about behaviour) or kill-class (a check downstream
+// of an external-SIGKILL exhaustion / headroom refusal). Only an
+// all-kill-class failure set with a recorded exhaustion may exit
+// 137; any genuine FAIL pins exit 1.
+type FailureKind = "genuine" | "kill-class";
+const FAILURE_KINDS: FailureKind[] = [];
+const KILL_CLASS_EXHAUSTIONS: string[] = [];
+function fail(msg: string, kind: FailureKind = "genuine"): void {
   console.log(`FAIL: ${msg}`);
   FAILURES.push(msg);
+  FAILURE_KINDS.push(kind);
 }
 function ok(msg: string): void {
   console.log(msg);
 }
-function check(cond: boolean, msg: string): void {
+function check(cond: boolean, msg: string, kind: FailureKind = "genuine"): void {
   if (cond) ok(msg);
-  else fail(msg);
+  else fail(msg, kind);
+}
+// Once a leg exhausts/refuses kill-class, every downstream flow
+// check fails (if it fails) because the flow never completed,
+// not because behaviour mismatched — tag those kill-class. The
+// hostile/cross-shift/capture/killclass checks stay genuine:
+// they must pass even inside a killing episode. Guarded reads
+// downstream of a killed leg are named FAILs tagged kill-class;
+// with no killed leg they stay genuine.
+let killClassFlow = false;
+function flowCheck(cond: boolean, msg: string): void {
+  check(cond, msg, killClassFlow ? "kill-class" : "genuine");
+}
+function flowFail(msg: string): void {
+  fail(msg, killClassFlow ? "kill-class" : "genuine");
+}
+const KILL_CLASS_EXIT_CODE = 137;
+function soleKillClassExitCode(kinds: FailureKind[], exhaustions: number): number {
+  return kinds.length > 0 && exhaustions > 0 && kinds.every((k) => k === "kill-class")
+    ? KILL_CLASS_EXIT_CODE
+    : 1;
 }
 const sleep = (ms: number): Promise<void> => Bun.sleep(ms);
 const shaFile = (p: string): string => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
@@ -147,13 +197,33 @@ function currentPin(): string {
 const CLI_TIMEOUT_MS = 900_000;
 const CLI_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 const PROBE_TIMEOUT_MS = 120_000;
-// After an external SIGKILL, wait bounded for memory headroom
-// before re-entering — an immediate retry re-enters the same
-// pressure that killed the first attempt. Deadline expiry retries
-// anyway; the retry is the remedy, the wait only improves its odds.
-const OOM_RETRY_WAIT_DEADLINE_MS = 180_000;
+// After an external SIGKILL, wait for recurrence-raised sustained
+// memory headroom before re-entering — an immediate retry, or one
+// at a merely-met floor, re-enters the same episode that killed
+// the first attempt. Level 1 (first kill, section attempt 1):
+// 2GiB sustained 30s, final floor 2GiB. Level 2+ (repeat kill in
+// this section, or section attempt >1 — itself recurrence
+// evidence): 3GiB floor, 2.5GiB final floor, 60s sustain. Bound
+// 600s; stages descend floor -> final only; a dip below the stage
+// floor resets the sustain clock; expiry refuses the retry by
+// name — never proceed below the final floor (the old
+// retry-anyway-on-deadline is removed). Refusal/exhaustion is
+// kill-class (exit 137 sole-cause), handing the section to the
+// section-level staged-headroom retry.
 const OOM_RETRY_POLL_MS = 5_000;
-const OOM_RETRY_MIN_AVAILABLE_BYTES = 1024 * 1024 * 1024;
+const GIB = 1024 * 1024 * 1024;
+interface HeadroomRequirement {
+  deadlineMs: number;
+  floorBytes: number;
+  finalFloorBytes: number;
+  sustainMs: number;
+}
+function externalSigkillHeadroom(sigkillRetryIndex: number, sectionAttempt: number): HeadroomRequirement {
+  const level = sigkillRetryIndex + Math.max(0, sectionAttempt - 1);
+  return level <= 1
+    ? { deadlineMs: 600_000, floorBytes: 2 * GIB, finalFloorBytes: 2 * GIB, sustainMs: 30_000 }
+    : { deadlineMs: 600_000, floorBytes: 3 * GIB, finalFloorBytes: 2.5 * GIB, sustainMs: 60_000 };
+}
 
 interface CliResult {
   rc: number;
@@ -192,15 +262,43 @@ function availableMemoryBytes(): number {
   }
   return os.freemem();
 }
-function waitForMemoryHeadroom(): number {
+interface HeadroomResult { waitedMs: number; met: boolean; floorBytes: number }
+function waitForMemoryHeadroom(
+  req: HeadroomRequirement,
+  opts?: { available?: () => number; pollMs?: number },
+): HeadroomResult {
+  const available = opts?.available ?? availableMemoryBytes;
+  const pollMs = opts?.pollMs ?? OOM_RETRY_POLL_MS;
   const started = Date.now();
-  while (
-    availableMemoryBytes() < OOM_RETRY_MIN_AVAILABLE_BYTES &&
-    Date.now() - started < OOM_RETRY_WAIT_DEADLINE_MS
-  ) {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, OOM_RETRY_POLL_MS);
+  // Stages descend floor -> final floor only; never below final.
+  const floors = req.floorBytes > req.finalFloorBytes
+    ? [req.floorBytes, req.finalFloorBytes]
+    : [req.finalFloorBytes];
+  const perStage = Math.max(1, Math.ceil(req.deadlineMs / floors.length));
+  for (const floorBytes of floors) {
+    const stageStart = Date.now();
+    // The floor must hold continuously for sustainMs; any dip
+    // resets the clock — a met floor inside a killing episode is
+    // not evidence the episode ended.
+    let sustainedSince: number | null = null;
+    for (;;) {
+      const now = Date.now();
+      if (available() >= floorBytes) {
+        if (sustainedSince === null) sustainedSince = now;
+        if (now - sustainedSince >= req.sustainMs) {
+          return { waitedMs: now - started, met: true, floorBytes };
+        }
+      } else {
+        sustainedSince = null;
+      }
+      if (now - stageStart >= perStage) break;
+      Atomics.wait(
+        new Int32Array(new SharedArrayBuffer(4)), 0, 0,
+        Math.min(pollMs, Math.max(1, perStage - (now - stageStart))),
+      );
+    }
   }
-  return Date.now() - started;
+  return { waitedMs: Date.now() - started, met: false, floorBytes: floors[floors.length - 1] };
 }
 function spawnCaptured(cmd: string, args: string[], env: Record<string, string> = {}, timeoutMs: number = CLI_TIMEOUT_MS): CliResult {
   const started = Date.now();
@@ -243,11 +341,108 @@ function deriveAttemptSuffix(workdir: string): string {
     }
   }
 }
-const ATTEMPT_SUFFIX = deriveAttemptSuffix(WORKDIR);
-if (ATTEMPT_SUFFIX) {
-  console.log(`bra132: prior-attempt state present under WORKDIR; running as attempt ${ATTEMPT_SUFFIX.slice(2)} (identities namespaced ${ATTEMPT_SUFFIX})`);
+// Section attempt (1-based): the section-level rc137 retry
+// exports AGENTTS_SECTION_ATTEMPT (env wins when it raises the
+// attempt); the state-dir suffix scan is the floor — prior-
+// attempt state on disk is recurrence evidence and its settled
+// runIds must never be re-submitted, whatever the env says.
+// Bogus env degrades to 1 (the scan can still raise), never
+// crashes the section; capped 3.
+function suffixAttempt(suffix: string): number {
+  const n = suffix.startsWith("-a") ? Number.parseInt(suffix.slice(2), 10) : 1;
+  return Number.isFinite(n) && n >= 1 ? n : 1;
+}
+function sectionAttemptFrom(envValue: string | undefined, scanSuffix: string): number {
+  const fromEnv = Number.parseInt(envValue ?? "", 10);
+  const attempt = Math.max(
+    Number.isFinite(fromEnv) && fromEnv >= 1 ? fromEnv : 1,
+    suffixAttempt(scanSuffix),
+  );
+  return Math.min(attempt, 3);
+}
+// Identity suffix for an attempt, floored by the scan: attempt 1
+// with a clean workdir keeps today's exact identities; attempt
+// >1 namespaces -aN; a scan suffix past the cap (-a4) is kept so
+// settled identities are never reused. Applied EXACTLY ONCE to
+// every runId/state dir — runIdFor(runIdFor(x)) would double it
+// (the 230th re-run proof trap); nothing here composes it twice.
+function identitySuffixFor(attempt: number, scanSuffix: string): string {
+  const n = Math.max(attempt, suffixAttempt(scanSuffix));
+  return n > 1 ? `-a${n}` : "";
+}
+const SCAN_SUFFIX = deriveAttemptSuffix(WORKDIR);
+const SECTION_ATTEMPT = sectionAttemptFrom(process.env.AGENTTS_SECTION_ATTEMPT, SCAN_SUFFIX);
+const ATTEMPT_SUFFIX = identitySuffixFor(SECTION_ATTEMPT, SCAN_SUFFIX);
+if (SECTION_ATTEMPT > 1 || ATTEMPT_SUFFIX) {
+  console.log(`bra132: section attempt ${SECTION_ATTEMPT} (env ${process.env.AGENTTS_SECTION_ATTEMPT ?? "unset"}, scan suffix ${JSON.stringify(SCAN_SUFFIX)}) — external-SIGKILL retry headroom ${SECTION_ATTEMPT > 1 ? "starts at the recurrence-raised requirement" : "at level 1"}, identities namespaced ${JSON.stringify(ATTEMPT_SUFFIX)}`);
 }
 const runIdFor = (base: string): string => `${base}${ATTEMPT_SUFFIX}`;
+
+// Section-wide external-SIGKILL count: a repeat kill on a later
+// leg is recurrence evidence and raises that leg's headroom.
+let sectionSigkills = 0;
+function recordKillClassExhaustion(detail: string): void {
+  KILL_CLASS_EXHAUSTIONS.push(detail);
+  killClassFlow = true;
+}
+/** After a leg's external SIGKILL: decide retry vs exhaustion.
+ * Single-attempt (mutating submit) legs exhaust immediately — no
+ * blind re-submit of a possibly-settled runId; the section-level
+ * retry re-runs the whole section under fresh identities.
+ * Retry legs wait for recurrence-raised sustained headroom;
+ * refusal exhausts by name. Returns true iff one retry may run. */
+function sigkillRetryAllowed(label: string, first: CliResult, mode: "retry" | "single", resumeNote: string): boolean {
+  sectionSigkills++;
+  if (mode === "single") {
+    recordKillClassExhaustion(
+      `${label} external SIGKILL on single-attempt mutating leg, no blind re-submit (${cliFailureDetail(first)})`,
+    );
+    console.log(`${label} KILL-CLASS: external SIGKILL (${cliFailureDetail(first)}); mutating leg not retried in-section — section-level retry re-runs under fresh identities`);
+    return false;
+  }
+  const headroom = externalSigkillHeadroom(sectionSigkills, SECTION_ATTEMPT);
+  console.log(`${label} RETRY: external SIGKILL (${cliFailureDetail(first)}); waiting for sustained memory headroom (floor ${headroom.floorBytes}B, final floor ${headroom.finalFloorBytes}B, sustain ${headroom.sustainMs}ms, bound ${headroom.deadlineMs}ms), then one retry ${resumeNote}`);
+  const wait = waitForMemoryHeadroom(headroom);
+  if (!wait.met) {
+    recordKillClassExhaustion(
+      `${label} headroom refusal after external SIGKILL (final floor ${wait.floorBytes}B sustained ${headroom.sustainMs}ms not met within ${headroom.deadlineMs}ms; first kill ${cliFailureDetail(first)})`,
+    );
+    console.log(`${label} RETRY: headroom refusal — final floor ${wait.floorBytes}B sustained ${headroom.sustainMs}ms not met within bound ${headroom.deadlineMs}ms (waited ${wait.waitedMs}ms, available ${availableMemoryBytes()} bytes); retry refused below floor, leg fails by name`);
+    return false;
+  }
+  console.log(`${label} RETRY: waited ${wait.waitedMs}ms for headroom (available ${availableMemoryBytes()} bytes, floor met ${wait.floorBytes}B sustained ${headroom.sustainMs}ms); retrying`);
+  return true;
+}
+function recordSecondSigkill(label: string, first: CliResult, second: CliResult): void {
+  sectionSigkills++;
+  recordKillClassExhaustion(
+    `${label} external-SIGKILL budget exhausted (first kill ${cliFailureDetail(first)}; second kill ${cliFailureDetail(second)})`,
+  );
+  console.log(`${label} RETRY: second external SIGKILL (${cliFailureDetail(second)}); first kill was (${cliFailureDetail(first)})`);
+}
+/** Run a captured leg under the kill-class budget: retry legs
+ * (drive/result/build — re-entry resumes the same state dir /
+ * identity, no re-submit) retry exactly once on the external-
+ * SIGKILL signature after sustained headroom; single legs
+ * (submit) exhaust kill-class on the first SIGKILL. */
+function capturedLeg(
+  label: string,
+  attempt: () => CliResult,
+  mode: "retry" | "single",
+  resumeNote: string,
+): { result: CliResult; killClass: boolean } {
+  const first = attempt();
+  if (!isExternalSigkill(first)) return { result: first, killClass: false };
+  if (!sigkillRetryAllowed(label, first, mode, resumeNote)) {
+    return { result: first, killClass: true };
+  }
+  const second = attempt();
+  if (isExternalSigkill(second)) {
+    recordSecondSigkill(label, first, second);
+    return { result: second, killClass: true };
+  }
+  return { result: second, killClass: false };
+}
 
 function driveChild(stateDir: string, env: Record<string, string> = {}): Subprocess {
   return spawn([BUN, path.join(ROOT, "src", "cli.ts"), "queue", "run", "--state-dir", stateDir], {
@@ -260,24 +455,15 @@ function driveChild(stateDir: string, env: Record<string, string> = {}): Subproc
 /** Drive a state dir's queue synchronously until the driver exits
  * (the queue drains or the run fails). The exec trap sleeps ~1 s,
  * so a completing drive takes a few seconds. Retries exactly once
- * only on the external-SIGKILL signature, after a bounded
- * memory-headroom wait: re-driving the same state dir is the
+ * only on the external-SIGKILL signature, after recurrence-raised
+ * sustained headroom: re-driving the same state dir is the
  * resume mechanism itself (no re-submit, so no settled-runId
  * collision — a settled queue re-drives as a no-op drain). A
- * second SIGKILL fails the leg with both kills named. */
+ * second SIGKILL / headroom refusal is kill-class exhaustion. */
 function driveSync(stateDir: string, env: Record<string, string> = {}): CliResult {
   const attempt = (): CliResult =>
     spawnCaptured(BUN, [path.join(ROOT, "src", "cli.ts"), "queue", "run", "--state-dir", stateDir], env);
-  const first = attempt();
-  if (!isExternalSigkill(first)) return first;
-  console.log(`DRIVE RETRY: external SIGKILL driving ${stateDir} (${cliFailureDetail(first)}); waiting for memory headroom, then one re-drive`);
-  const waited = waitForMemoryHeadroom();
-  console.log(`DRIVE RETRY: waited ${waited}ms for headroom; re-driving`);
-  const second = attempt();
-  if (isExternalSigkill(second)) {
-    console.log(`DRIVE RETRY: second external SIGKILL (${cliFailureDetail(second)}); first kill was (${cliFailureDetail(first)})`);
-  }
-  return second;
+  return capturedLeg("DRIVE", attempt, "retry", `resuming same state dir ${stateDir} (no re-submit)`).result;
 }
 
 const queuePath = (stateDir: string): string => path.join(stateDir, "queue.json");
@@ -339,7 +525,7 @@ async function waitFor(cond: () => boolean, timeoutMs: number, what: string, rec
     await sleep(100);
   }
   lastWaitDetail = `timeout waiting for: ${what} (bound ${timeoutMs}ms)`;
-  if (recordFail) fail(lastWaitDetail);
+  if (recordFail) flowFail(lastWaitDetail);
   return false;
 }
 
@@ -347,13 +533,25 @@ function submit(stateDir: string, runId: string, env: Record<string, string> = {
   const marker = path.join(WORKDIR, `${runId}.marker`);
   const inputFile = path.join(WORKDIR, `${runId}.input.json`);
   fs.writeFileSync(inputFile, JSON.stringify({ markerFile: marker, sleepMs: 1000 }));
-  const r = cli(["run", WORKFLOW, "--run-id", runId, "--input-file", inputFile, "--adapter", "direct", "--state-dir", stateDir], env);
-  check(r.rc === 0 && r.out.includes(`RUN ${runId}`), `SUBMIT OK: ${runId} submitted (${cliFailureDetail(r)})`);
+  const r = capturedLeg(
+    "SUBMIT",
+    () => cli(["run", WORKFLOW, "--run-id", runId, "--input-file", inputFile, "--adapter", "direct", "--state-dir", stateDir], env),
+    "single",
+    "",
+  ).result;
+  flowCheck(r.rc === 0 && r.out.includes(`RUN ${runId}`), `SUBMIT OK: ${runId} submitted (${cliFailureDetail(r)})`);
   return runId;
 }
 
 function getResult(stateDir: string, runId: string): { status: string; output?: unknown; error?: string } | null {
-  const r = cli(["result", runId, "--state-dir", stateDir]);
+  // Read-only leg: retry once on external SIGKILL (same identity,
+  // no mutation to double); exhaustion tags downstream kill-class.
+  const r = capturedLeg(
+    "RESULT",
+    () => cli(["result", runId, "--state-dir", stateDir]),
+    "retry",
+    `re-reading ${runId} from ${stateDir}`,
+  ).result;
   if (r.rc === 0 && r.signal === null && r.error === null) {
     try {
       return { status: "done", output: JSON.parse(r.out) };
@@ -379,13 +577,27 @@ function getResult(stateDir: string, runId: string): { status: string; output?: 
 async function strandRun(stateDir: string, runId: string, env: Record<string, string> = {}): Promise<Subprocess> {
   const marker = path.join(WORKDIR, `${runId}.marker`);
   const child = driveChild(stateDir, env);
-  const flipped = await waitFor(() => queueStatus(stateDir, runId) === "running", STRAND_DEADLINE_MS, `${runId} entry -> running`);
-  check(flipped, `STRAND OK: ${runId} entry flipped to running before the kill`);
-  const dispatched = await waitFor(() => markerLines(marker).length >= 1, STRAND_DEADLINE_MS, `${runId} marker written (exec dispatched)`);
-  check(dispatched, `STRAND OK: ${runId} exec dispatched (marker written) before the kill`);
+  const flipped = await waitFor(() => queueStatus(stateDir, runId) === "running", STRAND_DEADLINE_MS, `${runId} entry -> running`, false);
+  const dispatched = flipped
+    ? await waitFor(() => markerLines(marker).length >= 1, STRAND_DEADLINE_MS, `${runId} marker written (exec dispatched)`, false)
+    : false;
+  // The strand child is killed by THIS test only after both waits
+  // pass; a SIGKILL before that is the external kill class, not a
+  // behaviour mismatch — record exhaustion so downstream checks
+  // tag kill-class and sole-cause exits 137.
+  const childSignal = (child as { signalCode?: string | null }).signalCode ?? null;
+  if ((!flipped || !dispatched) && childSignal === "SIGKILL") {
+    sectionSigkills++;
+    recordKillClassExhaustion(
+      `STRAND external SIGKILL of drive child for ${runId} before strand completed (flipped ${flipped}, dispatched ${dispatched})`,
+    );
+    console.log(`STRAND KILL-CLASS: drive child for ${runId} externally SIGKILLed before strand completed; section-level retry re-runs under fresh identities`);
+  }
+  flowCheck(flipped, `STRAND OK: ${runId} entry flipped to running before the kill${flipped ? "" : ` (${lastWaitDetail})`}`);
+  flowCheck(dispatched, `STRAND OK: ${runId} exec dispatched (marker written) before the kill${dispatched ? "" : ` (${lastWaitDetail})`}`);
   child.kill(9);
   await child.exited;
-  check(queueStatus(stateDir, runId) === "running", `STRAND OK: ${runId} entry still "running" after the kill (stranded, not driven)`);
+  flowCheck(queueStatus(stateDir, runId) === "running", `STRAND OK: ${runId} entry still "running" after the kill (stranded, not driven)`);
   return child;
 }
 
@@ -404,29 +616,60 @@ function buildVariantHost(name: string, edit: (src: string) => string): { pkgDir
   const cPath = path.join(pkgDir, "src", "durablets.c");
   fs.writeFileSync(cPath, edit(fs.readFileSync(cPath, "utf8")));
   const outDir = path.join(WORKDIR, `host-${name}`);
-  const r = spawnCaptured("make", ["-C", pkgDir, `DQUICKTS=${DQUICKTS}`, `OUT_DIR=${outDir}`, "durablets"]);
-  check(r.rc === 0 && r.signal === null && r.error === null, `BUILD OK: variant host ${name} built (${cliFailureDetail(r)})`);
+  // Build leg: re-running make in the scratch package dir resumes
+  // the build artifacts — idempotent, no settled identity at risk.
+  const r = capturedLeg(
+    `BUILD-${name}`,
+    () => spawnCaptured("make", ["-C", pkgDir, `DQUICKTS=${DQUICKTS}`, `OUT_DIR=${outDir}`, "durablets"]),
+    "retry",
+    `resuming variant host ${name} build in ${pkgDir}`,
+  ).result;
+  flowCheck(r.rc === 0 && r.signal === null && r.error === null, `BUILD OK: variant host ${name} built (${cliFailureDetail(r)})`);
   return { pkgDir, hostBin: path.join(outDir, "durablets") };
 }
 
 /** Run the BRA-132 probe bundle against a host binary and return
  * its build signature from the blob header it writes. */
 function probeSignature(hostBin: string): number {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bra132-probe-"));
-  try {
-    const bundlePath = path.join(dir, "probe.js");
-    const blob = path.join(dir, "probe.snap");
-    fs.writeFileSync(bundlePath, `__agentts_begin();\ntrap("sleep", { ms: 1000 });\n`);
-    const r = spawnCaptured(hostBin, ["run", bundlePath, blob], {}, PROBE_TIMEOUT_MS);
-    if (r.rc !== 2 || r.signal !== null || r.error !== null) {
-      throw new Error(`probe against ${hostBin} expected rc 2, got (${cliFailureDetail(r)})`);
+  // Probe leg: read-only, fresh temp dir per attempt — retry once
+  // on external SIGKILL; exhaustion throws with killClassFlow set
+  // so the top-level verdict exits 137 sole-cause, never rc1.
+  const attempt = (): { r: CliResult; sig: number | null } => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bra132-probe-"));
+    try {
+      const bundlePath = path.join(dir, "probe.js");
+      const blob = path.join(dir, "probe.snap");
+      fs.writeFileSync(bundlePath, `__agentts_begin();\ntrap("sleep", { ms: 1000 });\n`);
+      const r = spawnCaptured(hostBin, ["run", bundlePath, blob], {}, PROBE_TIMEOUT_MS);
+      const sig = r.rc === 2 && r.signal === null && r.error === null
+        ? readSnapshotBuildSignature(blob)
+        : null;
+      return { r, sig };
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
-    const sig = readSnapshotBuildSignature(blob);
-    if (sig === null) throw new Error(`probe against ${hostBin} wrote no blob`);
-    return sig;
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+  };
+  const first = attempt();
+  if (isExternalSigkill(first.r)) {
+    if (!sigkillRetryAllowed("PROBE", first.r, "retry", `re-probing ${hostBin}`)) {
+      throw new Error(`probe against ${hostBin} kill-class exhausted (${cliFailureDetail(first.r)})`);
+    }
+    const second = attempt();
+    if (isExternalSigkill(second.r)) {
+      recordSecondSigkill("PROBE", first.r, second.r);
+      throw new Error(`probe against ${hostBin} kill-class exhausted (${cliFailureDetail(second.r)})`);
+    }
+    if (second.r.rc !== 2 || second.r.signal !== null || second.r.error !== null) {
+      throw new Error(`probe against ${hostBin} expected rc 2, got (${cliFailureDetail(second.r)})`);
+    }
+    if (second.sig === null) throw new Error(`probe against ${hostBin} wrote no blob`);
+    return second.sig;
   }
+  if (first.r.rc !== 2 || first.r.signal !== null || first.r.error !== null) {
+    throw new Error(`probe against ${hostBin} expected rc 2, got (${cliFailureDetail(first.r)})`);
+  }
+  if (first.sig === null) throw new Error(`probe against ${hostBin} wrote no blob`);
+  return first.sig;
 }
 
 /** A scratch $DQUICKTS dir whose VENDORED_FROM stamp carries a
@@ -446,7 +689,7 @@ function fakePinTree(pin: string): string {
 function stripFormatIdentity(stateDir: string, runId: string): void {
   const re = runEntryPath(stateDir, runId);
   if (!fs.existsSync(re) || !fs.existsSync(queuePath(stateDir))) {
-    fail(`LEGACY FAIL: ${runId} run/queue entry missing under ${stateDir} — cannot strip formatIdentity (guarded read)`);
+    flowFail(`LEGACY FAIL: ${runId} run/queue entry missing under ${stateDir} — cannot strip formatIdentity (guarded read)`);
     return;
   }
   const reg = JSON.parse(fs.readFileSync(re, "utf8"));
@@ -458,7 +701,7 @@ function stripFormatIdentity(stateDir: string, runId: string): void {
     delete e.formatIdentity;
     fs.writeFileSync(queuePath(stateDir), JSON.stringify(q, null, 2));
   }
-  check(runEntry(stateDir, runId)?.formatIdentity === undefined && queueEntry(stateDir, runId)?.formatIdentity === undefined, `LEGACY OK: ${runId} formatIdentity stripped from run + queue entries (pre-BRA-132 shape)`);
+  flowCheck(runEntry(stateDir, runId)?.formatIdentity === undefined && queueEntry(stateDir, runId)?.formatIdentity === undefined, `LEGACY OK: ${runId} formatIdentity stripped from run + queue entries (pre-BRA-132 shape)`);
 }
 
 /** Assert a refusal: failed status, the error names the recorded
@@ -466,22 +709,22 @@ function stripFormatIdentity(stateDir: string, runId: string): void {
  * carries the mismatch event, and the blob is untouched. */
 function checkRefusal(stateDir: string, runId: string, blobShaBefore: string | null, recordedEngine: string | undefined, currentNeedle: string): void {
   if (!recordedEngine || blobShaBefore === null) {
-    fail(`REFUSE FAIL: ${runId} recorded engine/blob missing before refusal drive (engine ${recordedEngine ?? "missing"}, blob ${blobShaBefore === null ? "missing" : "present"}; guarded read)`);
+    flowFail(`REFUSE FAIL: ${runId} recorded engine/blob missing before refusal drive (engine ${recordedEngine ?? "missing"}, blob ${blobShaBefore === null ? "missing" : "present"}; guarded read)`);
     return;
   }
   const res = getResult(stateDir, runId);
-  check(res?.status === "failed", `REFUSE OK: ${runId} marked failed (status ${res?.status ?? "null"})`);
+  flowCheck(res?.status === "failed", `REFUSE OK: ${runId} marked failed (status ${res?.status ?? "null"})`);
   const err = res?.error ?? "";
-  check(
+  flowCheck(
     err.includes("refusing to resume") && err.includes(recordedEngine) && err.includes(currentNeedle),
     `REFUSE OK: ${runId} error names the recorded and current engines ("${err.slice(0, 120)}...")`,
   );
   const mismatch = readJournal(stateDir, runId).find((e) => e.event === "engine-version-mismatch");
-  check(
+  flowCheck(
     !!mismatch && mismatch.recorded === recordedEngine && typeof mismatch.current === "string" && mismatch.current.includes(currentNeedle),
     `REFUSE OK: ${runId} journal engine-version-mismatch recorded=${mismatch?.recorded ?? "?"} current=${mismatch?.current ?? "?"}`,
   );
-  check(
+  flowCheck(
     fs.existsSync(blobPath(stateDir, runId)) && shaFile(blobPath(stateDir, runId)) === blobShaBefore,
     `REFUSE OK: ${runId} snapshot blob untouched on disk after the refusal`,
   );
@@ -671,18 +914,18 @@ async function main(): Promise<void> {
   children.push(await strandRun(s1, runIdFor("bra132-b1")));
   const recordedEngineB1 = runEntry(s1, runIdFor("bra132-b1"))?.engineVersion as string | undefined;
   const recordedIdentityB1 = runEntry(s1, runIdFor("bra132-b1"))?.formatIdentity as string | undefined;
-  check(typeof recordedEngineB1 === "string" && recordedEngineB1.startsWith("dquickts-"), `STAMP OK: bra132-b1 run entry records engineVersion ${recordedEngineB1 ?? "?"}`);
-  check(typeof recordedIdentityB1 === "string" && recordedIdentityB1.startsWith("snapfmt-"), `STAMP OK: bra132-b1 run entry stamped formatIdentity ${recordedIdentityB1 ?? "?"}`);
-  check(queueEntry(s1, runIdFor("bra132-b1"))?.formatIdentity === recordedIdentityB1, "STAMP OK: bra132-b1 queue entry carries the same formatIdentity");
+  flowCheck(typeof recordedEngineB1 === "string" && recordedEngineB1.startsWith("dquickts-"), `STAMP OK: bra132-b1 run entry records engineVersion ${recordedEngineB1 ?? "?"}`);
+  flowCheck(typeof recordedIdentityB1 === "string" && recordedIdentityB1.startsWith("snapfmt-"), `STAMP OK: bra132-b1 run entry stamped formatIdentity ${recordedIdentityB1 ?? "?"}`);
+  flowCheck(queueEntry(s1, runIdFor("bra132-b1"))?.formatIdentity === recordedIdentityB1, "STAMP OK: bra132-b1 queue entry carries the same formatIdentity");
   const driveB1 = driveSync(s1, { DURABLETS_HOST: commentVariant.hostBin, AGENTTS_DURABLETS_DIR: commentVariant.pkgDir });
-  check(driveB1.rc === 0, `RESUME OK: bra132-b1 drive under the comment-only engine exited 0 (${cliFailureDetail(driveB1)})`);
+  flowCheck(driveB1.rc === 0, `RESUME OK: bra132-b1 drive under the comment-only engine exited 0 (${cliFailureDetail(driveB1)})`);
   const resB1 = getResult(s1, runIdFor("bra132-b1"));
-  check(resB1?.status === "done" && (resB1.output as any)?.marker === "ok", `RESUME OK: bra132-b1 completed with its original output under the logic-only engine change (${JSON.stringify(resB1?.output)})`);
-  check(
+  flowCheck(resB1?.status === "done" && (resB1.output as any)?.marker === "ok", `RESUME OK: bra132-b1 completed with its original output under the logic-only engine change (${JSON.stringify(resB1?.output)})`);
+  flowCheck(
     shaFile(path.join(commentVariant.pkgDir, "src", "durablets.c")) !== shaFile(path.join(DURABLETS_PKG, "src", "durablets.c")),
     "RESUME OK: the variant durablets.c hash differs from the live one — the full engine version differs, so BRA-71 would have refused this resume",
   );
-  check(queueEntry(s1, runIdFor("bra132-b1"))?.formatIdentity === recordedIdentityB1, "RESUME OK: bra132-b1 formatIdentity unchanged across the engine change (same format, new build — the queue entry survives completion; the run entry JSON is deleted on completion)");
+  flowCheck(queueEntry(s1, runIdFor("bra132-b1"))?.formatIdentity === recordedIdentityB1, "RESUME OK: bra132-b1 formatIdentity unchanged across the engine change (same format, new build — the queue entry survives completion; the run entry JSON is deleted on completion)");
   // §C — the disk cache for the variant engine.
   const variantHash = shaFile(path.join(commentVariant.pkgDir, "src", "durablets.c")).slice(0, 16);
   const variantFull = `dquickts-${currentPin()}+durablets-${variantHash}`;
@@ -694,17 +937,17 @@ async function main(): Promise<void> {
   } catch {
     cacheOk = false;
   }
-  check(cacheOk, `CACHE OK: variant engine format signature cached at ${path.relative(WORKDIR, cachePath)} with the probe signature`);
+  flowCheck(cacheOk, `CACHE OK: variant engine format signature cached at ${path.relative(WORKDIR, cachePath)} with the probe signature`);
 
   // B2 — same-engine resume still works.
   const s2 = mkState("b2");
   submit(s2, runIdFor("bra132-b2"));
   children.push(await strandRun(s2, runIdFor("bra132-b2")));
-  check(typeof runEntry(s2, runIdFor("bra132-b2"))?.formatIdentity === "string", "STAMP OK: bra132-b2 run entry stamped formatIdentity after suspension");
+  flowCheck(typeof runEntry(s2, runIdFor("bra132-b2"))?.formatIdentity === "string", "STAMP OK: bra132-b2 run entry stamped formatIdentity after suspension");
   const driveB2 = driveSync(s2, {});
-  check(driveB2.rc === 0, `RESUME OK: bra132-b2 same-engine drive exited 0 (${cliFailureDetail(driveB2)})`);
+  flowCheck(driveB2.rc === 0, `RESUME OK: bra132-b2 same-engine drive exited 0 (${cliFailureDetail(driveB2)})`);
   const resB2 = getResult(s2, runIdFor("bra132-b2"));
-  check(resB2?.status === "done" && (resB2.output as any)?.marker === "ok", `RESUME OK: bra132-b2 completed under the same engine (${JSON.stringify(resB2?.output)})`);
+  flowCheck(resB2?.status === "done" && (resB2.output as any)?.marker === "ok", `RESUME OK: bra132-b2 completed under the same engine (${JSON.stringify(resB2?.output)})`);
 
   // B3 — dquickts pin change REFUSES.
   const s3 = mkState("b3");
@@ -750,9 +993,9 @@ async function main(): Promise<void> {
   children.push(await strandRun(s6, runIdFor("bra132-b6")));
   stripFormatIdentity(s6, runIdFor("bra132-b6"));
   const driveB6 = driveSync(s6, {});
-  check(driveB6.rc === 0, `LEGACY OK: bra132-b6 drive exited 0 (${cliFailureDetail(driveB6)})`);
+  flowCheck(driveB6.rc === 0, `LEGACY OK: bra132-b6 drive exited 0 (${cliFailureDetail(driveB6)})`);
   const resB6 = getResult(s6, runIdFor("bra132-b6"));
-  check(resB6?.status === "done" && (resB6.output as any)?.marker === "ok", `LEGACY OK: bra132-b6 legacy run (no formatIdentity) completed when the blob signature matches (${JSON.stringify(resB6?.output)})`);
+  flowCheck(resB6?.status === "done" && (resB6.output as any)?.marker === "ok", `LEGACY OK: bra132-b6 legacy run (no formatIdentity) completed when the blob signature matches (${JSON.stringify(resB6?.output)})`);
 
   // B7 — legacy REFUSES on a pin change.
   const s7 = mkState("b7");
@@ -772,26 +1015,90 @@ async function main(): Promise<void> {
   const blobShaB8 = shaFileOrNull(blobPath(s8, runIdFor("bra132-b8")));
   driveSync(s8, { AGENTTS_ENGINE_VERSION_OVERRIDE: "FAKE_ENGINE" });
   const resB8 = getResult(s8, runIdFor("bra132-b8"));
-  check(resB8?.status === "failed", `OVERRIDE OK: bra132-b8 marked failed under the override (status ${resB8?.status ?? "null"})`);
-  check(
+  flowCheck(resB8?.status === "failed", `OVERRIDE OK: bra132-b8 marked failed under the override (status ${resB8?.status ?? "null"})`);
+  flowCheck(
     (resB8?.error ?? "").includes("refusing to resume") && (resB8?.error ?? "").includes(recordedEngineB8) && (resB8?.error ?? "").includes("FAKE_ENGINE"),
     `OVERRIDE OK: bra132-b8 error names the recorded engine and FAKE_ENGINE ("${(resB8?.error ?? "").slice(0, 120)}...")`,
   );
   const mismatchB8 = readJournal(s8, runIdFor("bra132-b8")).find((e) => e.event === "engine-version-mismatch");
-  check(
+  flowCheck(
     !!mismatchB8 && mismatchB8.recorded === recordedEngineB8 && mismatchB8.current === "FAKE_ENGINE",
     `OVERRIDE OK: bra132-b8 journal mismatch recorded=${mismatchB8?.recorded ?? "?"} current=${mismatchB8?.current ?? "?"}`,
   );
-  check(
+  flowCheck(
     blobShaB8 !== null && fs.existsSync(blobPath(s8, runIdFor("bra132-b8"))) && shaFile(blobPath(s8, runIdFor("bra132-b8"))) === blobShaB8,
     "OVERRIDE OK: bra132-b8 snapshot blob untouched on disk after the refusal",
   );
 
   // ---------------------------------------------------------------- §D probe sensitivity
   const commentSig = probeSignature(commentVariant.hostBin);
-  check(commentSig === baseSig, `PROBE OK: comment-only binary signature equals base (0x${commentSig.toString(16).padStart(8, "0")}) — logic-only changes do not move the signature`);
+  flowCheck(commentSig === baseSig, `PROBE OK: comment-only binary signature equals base (0x${commentSig.toString(16).padStart(8, "0")}) — logic-only changes do not move the signature`);
   const addSig = probeSignature(addVariantPkg.hostBin);
-  check(addSig !== baseSig, `PROBE OK: 7-native binary signature differs from base (0x${addSig.toString(16).padStart(8, "0")} vs 0x${baseSig.toString(16).padStart(8, "0")}) — the signature covers host->native_count`);
+  flowCheck(addSig !== baseSig, `PROBE OK: 7-native binary signature differs from base (0x${addSig.toString(16).padStart(8, "0")} vs 0x${baseSig.toString(16).padStart(8, "0")}) — the signature covers host->native_count`);
+
+  // Kill-class hostile + cross-shift (+2): sole-cause exhaustion
+  // exits 137, any genuine FAIL exits 1; recurrence raises the
+  // sustained headroom; section attempt >1 starts raised with
+  // fresh identities, suffix exactly once; sustain resets on a
+  // dip; below-final-floor availability refuses by name instead
+  // of re-entering. Pure-function checks (explicit attempts,
+  // injected memory) so they pass identically on attempts 1-3.
+  {
+    const firstKill = externalSigkillHeadroom(1, 1);
+    const repeatKill = externalSigkillHeadroom(2, 1);
+    const instant = waitForMemoryHeadroom(
+      { ...firstKill, deadlineMs: 5_000, sustainMs: 40 },
+      { available: () => firstKill.floorBytes, pollMs: 1 },
+    );
+    check(
+      soleKillClassExitCode(["kill-class", "kill-class"], 1) === KILL_CLASS_EXIT_CODE &&
+        soleKillClassExitCode(["kill-class", "genuine"], 1) === 1 &&
+        soleKillClassExitCode(["genuine"], 0) === 1 &&
+        soleKillClassExitCode(["kill-class"], 0) === 1 &&
+        soleKillClassExitCode([], 1) === 1 &&
+        firstKill.floorBytes === 2 * GIB && firstKill.finalFloorBytes === 2 * GIB &&
+        firstKill.sustainMs === 30_000 && firstKill.deadlineMs === 600_000 &&
+        repeatKill.floorBytes === 3 * GIB && repeatKill.finalFloorBytes === 2.5 * GIB &&
+        repeatKill.sustainMs === 60_000 && repeatKill.deadlineMs === 600_000 &&
+        instant.met && instant.waitedMs >= 35,
+      `KILLCLASS HOSTILE OK: sole-cause kill-class exhaustion exits ${KILL_CLASS_EXIT_CODE}, any genuine FAIL exits 1; repeat kill raises headroom ${firstKill.floorBytes}B/${firstKill.sustainMs}ms sustain -> ${repeatKill.floorBytes}B/${repeatKill.sustainMs}ms sustain (final floor ${repeatKill.finalFloorBytes}B), met floor still waits the sustain window (waited ${instant.waitedMs}ms)`,
+    );
+    let reads = 0;
+    const dipped = waitForMemoryHeadroom(
+      { ...repeatKill, deadlineMs: 5_000, sustainMs: 40 },
+      { available: () => (++reads === 3 ? 0 : repeatKill.floorBytes), pollMs: 1 },
+    );
+    const belowFinal = waitForMemoryHeadroom(
+      { ...repeatKill, deadlineMs: 30, sustainMs: 5 },
+      { available: () => 2_210_082_816, pollMs: 1 },
+    );
+    const rid = runIdFor("bra132-b1");
+    const stateName = `state-b1${ATTEMPT_SUFFIX}`;
+    const suffixOnce = ATTEMPT_SUFFIX === ""
+      ? rid === "bra132-b1" && stateName === "state-b1"
+      : rid === `bra132-b1${ATTEMPT_SUFFIX}` &&
+        rid.split(ATTEMPT_SUFFIX).length === 2 &&
+        stateName.split(ATTEMPT_SUFFIX).length === 2;
+    check(
+      sectionAttemptFrom("2", "") === 2 &&
+        sectionAttemptFrom(undefined, "-a3") === 3 &&
+        sectionAttemptFrom("bogus", "") === 1 &&
+        sectionAttemptFrom("bogus", "-a2") === 2 &&
+        sectionAttemptFrom("1", "-a2") === 2 &&
+        sectionAttemptFrom("9", "") === 3 &&
+        identitySuffixFor(1, "") === "" &&
+        identitySuffixFor(2, "") === "-a2" &&
+        identitySuffixFor(3, "-a2") === "-a3" &&
+        identitySuffixFor(3, "-a4") === "-a4" &&
+        `bra132-b1${identitySuffixFor(2, "")}` === "bra132-b1-a2" &&
+        suffixOnce &&
+        externalSigkillHeadroom(1, 2).floorBytes === repeatKill.floorBytes &&
+        externalSigkillHeadroom(1, 2).sustainMs === repeatKill.sustainMs &&
+        dipped.met && dipped.waitedMs >= 35 &&
+        !belowFinal.met && belowFinal.floorBytes === repeatKill.finalFloorBytes,
+      `KILLCLASS CROSS-SHIFT OK: section attempt env wins when it raises, suffix scan is the floor (bogus -> 1, cap 3), attempt >1 starts raised, identity suffix exactly once on runId ${rid} / state dir ${stateName} (this attempt ${SECTION_ATTEMPT}), sustain resets on dip then passes (waited ${dipped.waitedMs}ms), available 2210082816B refuses at raised final floor ${belowFinal.floorBytes}B`,
+    );
+  }
 
   // ---------------------------------------------------------------- verdict
   for (const c of children) {
@@ -802,8 +1109,15 @@ async function main(): Promise<void> {
     }
   }
   if (FAILURES.length > 0) {
+    const exitCode = soleKillClassExitCode(FAILURE_KINDS, KILL_CLASS_EXHAUSTIONS.length);
     console.log(`\nFAIL: ${FAILURES.length} check(s) failed`);
-    process.exit(1);
+    if (exitCode === KILL_CLASS_EXIT_CODE) {
+      console.log(
+        `KILL-CLASS EXHAUSTION: sole failure cause is ${KILL_CLASS_EXHAUSTIONS.join(" ;; ")}; ` +
+          `no genuine FAIL assertion — exiting ${KILL_CLASS_EXIT_CODE} for the section-level staged-headroom retry`,
+      );
+    }
+    process.exit(exitCode);
   }
   console.log("\nPASS bra132: snapshot format identity gate");
 }
@@ -811,7 +1125,6 @@ async function main(): Promise<void> {
 try {
   await main();
 } catch (e) {
-  console.log(`FAIL: uncaught error: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
   for (const c of children) {
     try {
       c.kill(9);
@@ -819,5 +1132,18 @@ try {
       // Already dead.
     }
   }
+  // An uncaught throw downstream of a kill-class exhaustion (e.g.
+  // probe leg exhausted, flow never completed) with no genuine
+  // FAIL recorded is sole-cause kill-class: exit 137 named, not
+  // the rc1 bypass. Any genuine FAIL pins exit 1.
+  if (KILL_CLASS_EXHAUSTIONS.length > 0 && FAILURE_KINDS.every((k) => k === "kill-class")) {
+    console.log(`FAIL: uncaught error downstream of kill-class exhaustion: ${e instanceof Error ? e.message : String(e)}`);
+    console.log(
+      `KILL-CLASS EXHAUSTION: sole failure cause is ${KILL_CLASS_EXHAUSTIONS.join(" ;; ")}; ` +
+        `no genuine FAIL assertion — exiting ${KILL_CLASS_EXIT_CODE} for the section-level staged-headroom retry`,
+    );
+    process.exit(KILL_CLASS_EXIT_CODE);
+  }
+  console.log(`FAIL: uncaught error: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
   process.exit(1);
 }

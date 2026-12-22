@@ -80,8 +80,8 @@
  *   elapsed, named 900s bound) and retry up to twice (three
  *   attempts total) only on repeated external-SIGKILL signature,
  *   under a fresh per-attempt identity (`-retry`, then `-retry2`)
- *   with escalated headroom before the second retry (BACKLOG
- *   rc137 class heading 12531 + [R-cli-leg-empty-stderr-capture]
+ *   behind recurrence-raised sustained headroom (BACKLOG rc137
+ *   class heading 12531 + [R-cli-leg-empty-stderr-capture]
  *   heading 12391, re-grepped 2026-12-16; closure73 bra130 died
  *   rc1 ok 25 after leg C was external-SIGKILLed at 362,204ms,
  *   waited 4ms for headroom, retried fresh, and was SIGKILLed
@@ -91,7 +91,20 @@
  *   DURABLETS_HOST=<built C host> bun tests/test-bra130.ts
  *   (run.sh sets DURABLETS_HOST and AGENTTS_DURABLETS_DIR and runs
  *   this in tier 1.)
- *   Exit 0 on PASS, 1 on any mismatch.
+ *   Exit 0 on PASS, 1 on any genuine mismatch, 137 only when the
+ *   sole failure cause is kill-class exhaustion (below).
+ *
+ * Kill-class widening (rc137 class): a §C CLI child externally
+ * SIGKILLed on all three attempts (or a headroom refusal) used to
+ * exit rc1, bypassing the section-level rc137 staged-headroom
+ * retry. Now failure causes are accounted: sole-cause external-
+ * SIGKILL exhaustion / headroom refusal exits 137 named KILL-CLASS
+ * EXHAUSTION; any genuine FAIL exits 1. Retry headroom is
+ * recurrence-raised and sustained (level 1: 2GiB/30s; level 2+:
+ * 3GiB floor, 2.5GiB final floor, 60s; 600s bound, dip resets,
+ * refusal by name, never below the final floor), and a section
+ * attempt >1 (AGENTTS_SECTION_ATTEMPT, fallback identity suffix)
+ * starts raised with fresh identities.
  */
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -113,16 +126,31 @@ const FIXTURE =
   path.join(os.homedir(), "workspace", "bra124-judgments-2026-11-18.json");
 
 const FAILURES: string[] = [];
-function fail(msg: string): void {
+// Failure-cause accounting: every FAIL is tagged genuine (an
+// assertion about behaviour) or kill-class (a check downstream
+// of an external-SIGKILL exhaustion / headroom refusal). Only an
+// all-kill-class failure set with a recorded exhaustion may exit
+// 137; any genuine FAIL pins exit 1.
+type FailureKind = "genuine" | "kill-class";
+const FAILURE_KINDS: FailureKind[] = [];
+const KILL_CLASS_EXHAUSTIONS: string[] = [];
+function fail(msg: string, kind: FailureKind = "genuine"): void {
   console.log(`FAIL: ${msg}`);
   FAILURES.push(msg);
+  FAILURE_KINDS.push(kind);
 }
 function ok(msg: string): void {
   console.log(msg);
 }
-function check(cond: boolean, msg: string): void {
+function check(cond: boolean, msg: string, kind: FailureKind = "genuine"): void {
   if (cond) ok(msg);
-  else fail(msg);
+  else fail(msg, kind);
+}
+const KILL_CLASS_EXIT_CODE = 137;
+function soleKillClassExitCode(kinds: FailureKind[], exhaustions: number): number {
+  return kinds.length > 0 && exhaustions > 0 && kinds.every((k) => k === "kill-class")
+    ? KILL_CLASS_EXIT_CODE
+    : 1;
 }
 
 function mkRead(
@@ -264,29 +292,63 @@ if (!DURABLETS_HOST) {
 // leg and name them in the failure detail — never a bare rc.
 const CLI_TIMEOUT_MS = 900_000;
 const CLI_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
-// After an external SIGKILL, wait bounded for memory headroom
-// before re-entering — an immediate retry re-enters the same
-// pressure that killed the first attempt. Deadline expiry retries
-// anyway; the retry is the remedy, the wait only improves its odds.
-// Closure73 proved retry-once insufficient under sustained
-// pressure (kill at 362,204ms, 4ms headroom wait — the 1GiB floor
-// was already met — retry SIGKILLed at 155,303ms), so a repeated
-// external SIGKILL earns a second retry behind an escalated
-// headroom gate (600s / 2GiB, mirroring the 237th run.sh
-// second-retry escalation). The first retry keeps 180s / 1GiB.
-const OOM_RETRY_WAIT_DEADLINE_MS = 180_000;
+// After an external SIGKILL, wait for recurrence-raised sustained
+// memory headroom before re-entering — an immediate retry, or one
+// at a merely-met floor, re-enters the same episode that killed
+// the attempt (closure73: kill at 362,204ms, 4ms headroom wait —
+// the 1GiB floor was already met — retry SIGKILLed at 155,303ms).
+// Level 1 (first kill, section attempt 1): 2GiB sustained 30s,
+// final floor 2GiB. Level 2+ (repeat kill in this section, or
+// section attempt >1 — itself recurrence evidence): 3GiB floor,
+// 2.5GiB final floor, 60s sustain. Bound 600s; a dip below the
+// stage floor resets the sustain clock; expiry refuses the retry
+// by name — never proceed below the final floor (the old
+// retry-anyway-on-deadline is removed). Refusal/exhaustion is
+// kill-class (exit 137 sole-cause), handing the section to the
+// section-level retry.
 const OOM_RETRY_POLL_MS = 5_000;
-const OOM_RETRY_MIN_AVAILABLE_BYTES = 1024 * 1024 * 1024;
-const OOM_RETRY2_WAIT_DEADLINE_MS = 600_000;
-const OOM_RETRY2_MIN_AVAILABLE_BYTES = 2 * 1024 * 1024 * 1024;
+const GIB = 1024 * 1024 * 1024;
+interface HeadroomRequirement {
+  deadlineMs: number;
+  floorBytes: number;
+  finalFloorBytes: number;
+  sustainMs: number;
+}
+function externalSigkillHeadroom(sigkillRetryIndex: number, sectionAttempt: number): HeadroomRequirement {
+  const level = sigkillRetryIndex + Math.max(0, sectionAttempt - 1);
+  return level <= 1
+    ? { deadlineMs: 600_000, floorBytes: 2 * GIB, finalFloorBytes: 2 * GIB, sustainMs: 30_000 }
+    : { deadlineMs: 600_000, floorBytes: 3 * GIB, finalFloorBytes: 2.5 * GIB, sustainMs: 60_000 };
+}
+// Section attempt (1-based): the section-level rc137 retry
+// exports AGENTTS_SECTION_ATTEMPT; the identity suffix (-a2/-a3
+// on the workdir) is the fallback when the env marker is absent.
+// Bogus values degrade to 1, never crash the section; capped 3.
+function sectionAttemptFrom(envValue: string | undefined, suffix: string): number {
+  const fromEnv = Number.parseInt(envValue ?? "", 10);
+  const fromSuffix = suffix.startsWith("-a") ? Number.parseInt(suffix.slice(2), 10) : 1;
+  const attempt = Math.max(
+    Number.isFinite(fromEnv) && fromEnv >= 1 ? fromEnv : 1,
+    Number.isFinite(fromSuffix) && fromSuffix >= 1 ? fromSuffix : 1,
+  );
+  return Math.min(attempt, 3);
+}
+const ATTEMPT_SUFFIX = (() => {
+  const m = path.basename(WORKDIR).match(/(-a\d+)$/);
+  return m ? m[1] : "";
+})();
+const SECTION_ATTEMPT = sectionAttemptFrom(process.env.AGENTTS_SECTION_ATTEMPT, ATTEMPT_SUFFIX);
+// Fresh identities across section attempts: attempt 1 keeps the
+// historical names; attempt >1 namespaces the per-attempt paths
+// (-aN before -retry/-retry2).
+const IDENTITY_SUFFIX = SECTION_ATTEMPT > 1 ? `-a${SECTION_ATTEMPT}` : "";
+if (SECTION_ATTEMPT > 1) {
+  console.log(`bra130: section attempt ${SECTION_ATTEMPT} — external-SIGKILL retry headroom starts at the recurrence-raised requirement, identities namespaced ${IDENTITY_SUFFIX}`);
+}
 // Fresh identity per attempt, suffix applied exactly once (the
 // bra132 double-suffix trap: reads must use the attempt's paths
 // verbatim, never re-suffix an already-suffixed name).
 const ATTEMPT_SUFFIXES = ["", "-retry", "-retry2"] as const;
-const RETRY_HEADROOM = [
-  { waitDeadlineMs: OOM_RETRY_WAIT_DEADLINE_MS, minAvailableBytes: OOM_RETRY_MIN_AVAILABLE_BYTES },
-  { waitDeadlineMs: OOM_RETRY2_WAIT_DEADLINE_MS, minAvailableBytes: OOM_RETRY2_MIN_AVAILABLE_BYTES },
-] as const;
 
 interface CliResult {
   rc: number;
@@ -325,15 +387,43 @@ function availableMemoryBytes(): number {
   }
   return os.freemem();
 }
-function waitForMemoryHeadroom(waitDeadlineMs: number, minAvailableBytes: number): number {
+interface HeadroomResult { waitedMs: number; met: boolean; floorBytes: number }
+function waitForMemoryHeadroom(
+  req: HeadroomRequirement,
+  opts?: { available?: () => number; pollMs?: number },
+): HeadroomResult {
+  const available = opts?.available ?? availableMemoryBytes;
+  const pollMs = opts?.pollMs ?? OOM_RETRY_POLL_MS;
   const started = Date.now();
-  while (
-    availableMemoryBytes() < minAvailableBytes &&
-    Date.now() - started < waitDeadlineMs
-  ) {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, OOM_RETRY_POLL_MS);
+  // Stages descend floor -> final floor only; never below final.
+  const floors = req.floorBytes > req.finalFloorBytes
+    ? [req.floorBytes, req.finalFloorBytes]
+    : [req.finalFloorBytes];
+  const perStage = Math.max(1, Math.ceil(req.deadlineMs / floors.length));
+  for (const floorBytes of floors) {
+    const stageStart = Date.now();
+    // The floor must hold continuously for sustainMs; any dip
+    // resets the clock — a met floor inside a killing episode is
+    // not evidence the episode ended.
+    let sustainedSince: number | null = null;
+    for (;;) {
+      const now = Date.now();
+      if (available() >= floorBytes) {
+        if (sustainedSince === null) sustainedSince = now;
+        if (now - sustainedSince >= req.sustainMs) {
+          return { waitedMs: now - started, met: true, floorBytes };
+        }
+      } else {
+        sustainedSince = null;
+      }
+      if (now - stageStart >= perStage) break;
+      Atomics.wait(
+        new Int32Array(new SharedArrayBuffer(4)), 0, 0,
+        Math.min(pollMs, Math.max(1, perStage - (now - stageStart))),
+      );
+    }
   }
-  return Date.now() - started;
+  return { waitedMs: Date.now() - started, met: false, floorBytes: floors[floors.length - 1] };
 }
 
 // Shared capture/retry helper for every CLI leg in this file:
@@ -341,43 +431,59 @@ function waitForMemoryHeadroom(waitDeadlineMs: number, minAvailableBytes: number
 // signature (a repeated kill earns the second retry; any
 // non-SIGKILL result — pass, plain failure, bound expiry, spawn
 // error — stops immediately, so real failures are never masked
-// or re-entered). Each retry waits bounded for headroom first
-// (180s/1GiB, then escalated 600s/2GiB; expiry retries anyway)
-// and runs under the next fresh attempt suffix. Exhaustion names
-// every kill, in order, in the log and in the returned kills.
+// or re-entered). Each retry first waits for recurrence-raised
+// sustained headroom (level 1 2GiB/30s, level 2+ 3GiB floor /
+// 2.5GiB final / 60s, 600s bound) and runs under the next fresh
+// attempt suffix. Headroom refusal and budget exhaustion are
+// recorded kill-class and named with every kill, in order.
 interface RetryOutcome<T> {
   value: T;
   kills: CliResult[];
   attempts: number;
+  killClass: boolean;
 }
 function killSummary(kills: CliResult[]): string {
   return kills.map((k, i) => `kill ${i + 1} (${cliFailureDetail(k)})`).join("; ");
 }
+// Section-wide external-SIGKILL count: a repeat kill on a later
+// leg is recurrence evidence and raises that leg's headroom.
+let sectionSigkills = 0;
 function runWithSigkillRetries<T>(
   label: string,
   attempt: (suffix: string) => T,
   resultOf: (value: T) => CliResult,
-  wait: (waitDeadlineMs: number, minAvailableBytes: number) => number = waitForMemoryHeadroom,
+  wait: (req: HeadroomRequirement) => HeadroomResult = (req) => waitForMemoryHeadroom(req),
   log: (msg: string) => void = (msg) => console.log(msg),
 ): RetryOutcome<T> {
   const kills: CliResult[] = [];
   for (let i = 0; i < ATTEMPT_SUFFIXES.length; i++) {
     const value = attempt(ATTEMPT_SUFFIXES[i]);
     const result = resultOf(value);
-    if (!isExternalSigkill(result)) return { value, kills, attempts: i + 1 };
+    if (!isExternalSigkill(result)) return { value, kills, attempts: i + 1, killClass: false };
     kills.push(result);
+    sectionSigkills++;
     if (i === ATTEMPT_SUFFIXES.length - 1) {
+      KILL_CLASS_EXHAUSTIONS.push(
+        `${label} external-SIGKILL budget exhausted (${ATTEMPT_SUFFIXES.length} attempts); all kills: ${killSummary(kills)}`,
+      );
       log(`${label} RETRY: attempt ${i + 1} external SIGKILL — retry budget exhausted (${ATTEMPT_SUFFIXES.length} attempts); all kills: ${killSummary(kills)}`);
-      return { value, kills, attempts: i + 1 };
+      return { value, kills, attempts: i + 1, killClass: true };
     }
-    const gate = RETRY_HEADROOM[i];
+    const headroom = externalSigkillHeadroom(sectionSigkills, SECTION_ATTEMPT);
     log(
       `${label} RETRY: attempt ${i + 1} external SIGKILL (${cliFailureDetail(result)}); ` +
-        `waiting for memory headroom (bound ${gate.waitDeadlineMs}ms, floor ${gate.minAvailableBytes} bytes), ` +
+        `waiting for sustained memory headroom (floor ${headroom.floorBytes}B, final floor ${headroom.finalFloorBytes}B, sustain ${headroom.sustainMs}ms, bound ${headroom.deadlineMs}ms), ` +
         `then retry ${i + 1} under fresh identity "${ATTEMPT_SUFFIXES[i + 1]}"`,
     );
-    const waited = wait(gate.waitDeadlineMs, gate.minAvailableBytes);
-    log(`${label} RETRY: waited ${waited}ms for headroom; re-running`);
+    const waited = wait(headroom);
+    if (!waited.met) {
+      KILL_CLASS_EXHAUSTIONS.push(
+        `${label} headroom refusal after external SIGKILL (final floor ${waited.floorBytes}B sustained ${headroom.sustainMs}ms not met within ${headroom.deadlineMs}ms; kills so far: ${killSummary(kills)})`,
+      );
+      log(`${label} RETRY: headroom refusal — final floor ${waited.floorBytes}B sustained ${headroom.sustainMs}ms not met within bound ${headroom.deadlineMs}ms (waited ${waited.waitedMs}ms, available ${availableMemoryBytes()} bytes); retry refused below floor, leg fails by name`);
+      return { value, kills, attempts: i + 1, killClass: true };
+    }
+    log(`${label} RETRY: waited ${waited.waitedMs}ms for headroom (floor met ${waited.floorBytes}B sustained ${headroom.sustainMs}ms); re-running`);
   }
   throw new Error("unreachable: retry loop always returns");
 }
@@ -422,9 +528,9 @@ interface CliAttempt {
 // failure under "-retry"/"-retry2").
 function attemptPaths(suffix: string): { scratch: string; stateDir: string; inputPath: string } {
   return {
-    scratch: path.join(WORKDIR, `scratch${suffix}`),
-    stateDir: path.join(WORKDIR, `state${suffix}`),
-    inputPath: path.join(WORKDIR, `input${suffix}.json`),
+    scratch: path.join(WORKDIR, `scratch${IDENTITY_SUFFIX}${suffix}`),
+    stateDir: path.join(WORKDIR, `state${IDENTITY_SUFFIX}${suffix}`),
+    inputPath: path.join(WORKDIR, `input${IDENTITY_SUFFIX}${suffix}.json`),
   };
 }
 // Guarded queue read under an attempt's state dir, verbatim: a
@@ -491,17 +597,19 @@ function cliAttempt(suffix: string): CliAttempt {
 }
 // Hostile: the retry budget itself, driven through the real
 // helper with scripted deaths — kill,kill,pass succeeds on the
-// third attempt under "-retry2" behind the escalated gate; a
-// triple kill exhausts naming all three kills; a non-SIGKILL
-// result never retries (first attempt or after a kill). Identity
-// paths carry each suffix exactly once (no double-suffix).
+// third attempt under "-retry2" behind the recurrence-raised
+// sustained gates; a triple kill exhausts naming all three
+// kills; a non-SIGKILL result never retries (first attempt or
+// after a kill). Identity paths carry each suffix exactly once
+// (no double-suffix; attempt 1 identities unchanged, attempt >1
+// namespaced -aN before the retry suffix).
 {
   const kill = (elapsedMs: number): CliResult => ({ rc: 1, out: "", err: "", signal: "SIGKILL", error: null, timeoutMs: CLI_TIMEOUT_MS, elapsedMs });
   const pass: CliResult = { rc: 0, out: "{}", err: "", signal: null, error: null, timeoutMs: CLI_TIMEOUT_MS, elapsedMs: 1_000 };
   const plainFail: CliResult = { rc: 1, out: "", err: "boom", signal: null, error: null, timeoutMs: CLI_TIMEOUT_MS, elapsedMs: 2_000 };
   const scripted = (results: CliResult[]) => {
     const suffixes: string[] = [];
-    const waits: Array<[number, number]> = [];
+    const waits: HeadroomRequirement[] = [];
     const logs: string[] = [];
     const outcome = runWithSigkillRetries<CliResult>(
       "C HOSTILE",
@@ -510,9 +618,9 @@ function cliAttempt(suffix: string): CliAttempt {
         return results[suffixes.length - 1];
       },
       (r) => r,
-      (deadline, floor) => {
-        waits.push([deadline, floor]);
-        return 0;
+      (req) => {
+        waits.push(req);
+        return { waitedMs: 0, met: true, floorBytes: req.floorBytes };
       },
       (msg) => logs.push(msg),
     );
@@ -523,20 +631,33 @@ function cliAttempt(suffix: string): CliAttempt {
   const nf = scripted([plainFail]);
   const knf = scripted([kill(111_000), plainFail]);
   const paths = ATTEMPT_SUFFIXES.map((s) => attemptPaths(s));
+  const gate1 = externalSigkillHeadroom(1, SECTION_ATTEMPT);
+  const gate2 = externalSigkillHeadroom(2, SECTION_ATTEMPT);
   check(
     kkp.outcome.value.rc === 0 && kkp.outcome.attempts === 3 && kkp.outcome.kills.length === 2 &&
       JSON.stringify(kkp.suffixes) === JSON.stringify(["", "-retry", "-retry2"]) &&
-      JSON.stringify(kkp.waits) === JSON.stringify([[180_000, 1024 * 1024 * 1024], [600_000, 2 * 1024 * 1024 * 1024]]) &&
+      JSON.stringify(kkp.waits.map((w) => [w.deadlineMs, w.floorBytes, w.finalFloorBytes, w.sustainMs])) ===
+        JSON.stringify([
+          [gate1.deadlineMs, gate1.floorBytes, gate1.finalFloorBytes, gate1.sustainMs],
+          [gate2.deadlineMs, gate2.floorBytes, gate2.finalFloorBytes, gate2.sustainMs],
+        ]) &&
       kkk.outcome.attempts === 3 && kkk.outcome.kills.length === 3 &&
       kkk.logs.includes("elapsed 111000ms") && kkk.logs.includes("elapsed 222000ms") && kkk.logs.includes("elapsed 333000ms") &&
       kkk.logs.includes("retry budget exhausted") &&
       nf.outcome.attempts === 1 && nf.waits.length === 0 &&
       knf.outcome.attempts === 2 && knf.waits.length === 1 &&
-      JSON.stringify(paths.map((p) => path.basename(p.stateDir))) === JSON.stringify(["state", "state-retry", "state-retry2"]) &&
-      JSON.stringify(paths.map((p) => path.basename(p.scratch))) === JSON.stringify(["scratch", "scratch-retry", "scratch-retry2"]) &&
-      JSON.stringify(paths.map((p) => path.basename(p.inputPath))) === JSON.stringify(["input.json", "input-retry.json", "input-retry2.json"]),
-    `C RETRY2 OK: kill,kill,pass succeeds on attempt 3 (-retry2, escalated 600s/2GiB gate); triple kill exhausts naming all kills; non-SIGKILL never retries; suffixes applied exactly once (kkp attempts ${kkp.outcome.attempts}, kkk kills ${kkk.outcome.kills.length}, nf attempts ${nf.outcome.attempts}, knf attempts ${knf.outcome.attempts})`,
+      JSON.stringify(paths.map((p) => path.basename(p.stateDir))) ===
+        JSON.stringify([`state${IDENTITY_SUFFIX}`, `state${IDENTITY_SUFFIX}-retry`, `state${IDENTITY_SUFFIX}-retry2`]) &&
+      JSON.stringify(paths.map((p) => path.basename(p.scratch))) ===
+        JSON.stringify([`scratch${IDENTITY_SUFFIX}`, `scratch${IDENTITY_SUFFIX}-retry`, `scratch${IDENTITY_SUFFIX}-retry2`]) &&
+      JSON.stringify(paths.map((p) => path.basename(p.inputPath))) ===
+        JSON.stringify([`input${IDENTITY_SUFFIX}.json`, `input${IDENTITY_SUFFIX}-retry.json`, `input${IDENTITY_SUFFIX}-retry2.json`]),
+    `C RETRY2 OK: kill,kill,pass succeeds on attempt 3 (-retry2, recurrence-raised sustained headroom gates floor ${gate1.floorBytes}B/${gate1.sustainMs}ms -> ${gate2.floorBytes}B/${gate2.sustainMs}ms, final floor ${gate2.finalFloorBytes}B, bound ${gate2.deadlineMs}ms); triple kill exhausts naming all kills; non-SIGKILL never retries; suffixes applied exactly once (kkp attempts ${kkp.outcome.attempts}, kkk kills ${kkk.outcome.kills.length}, nf attempts ${nf.outcome.attempts}, knf attempts ${knf.outcome.attempts})`,
   );
+  // Scripted deaths above are not section recurrence evidence and
+  // their scripted exhaustion must not arm the 137 exit.
+  sectionSigkills = 0;
+  KILL_CLASS_EXHAUSTIONS.length = 0;
 }
 
 // The CLI run leg: up to three attempts under fresh identities
@@ -546,9 +667,11 @@ function cliAttempt(suffix: string): CliAttempt {
 const cliOutcome = runWithSigkillRetries("C", cliAttempt, (a) => a.result);
 const attempt = cliOutcome.value;
 const cliRun = attempt.result;
+const cliKind: FailureKind = cliOutcome.killClass ? "kill-class" : "genuine";
 check(
   cliRun.rc === 0,
   `C RC OK: CLI mock run exits 0 (${cliFailureDetail(cliRun)}${cliOutcome.kills.length ? `; prior kills: ${killSummary(cliOutcome.kills)}` : ""})`,
+  cliKind,
 );
 let result: any = null;
 if (cliRun.rc === 0) {
@@ -557,17 +680,18 @@ if (cliRun.rc === 0) {
   try {
     result = JSON.parse(jsonText);
   } catch {
-    fail(`C JSON OK: CLI stdout parses as the result JSON (got ${JSON.stringify(out.slice(0, 200))})`);
+    fail(`C JSON OK: CLI stdout parses as the result JSON (got ${JSON.stringify(out.slice(0, 200))})`, cliKind);
   }
 }
 if (result) {
   // Mock fixture: consequence 5 for all 7 papers, topic scores
   // 7.5 down to 4.5 — top combined is 2611.90001 at 57.5.
-  check(result.mustReadId === "2611.90001", `C MUSTREAD OK: mock run must-read is 2611.90001 (got ${result.mustReadId})`);
-  check(result.paperCount === 5, `C COUNT OK: mock run paperCount is 5 (got ${result.paperCount})`);
+  check(result.mustReadId === "2611.90001", `C MUSTREAD OK: mock run must-read is 2611.90001 (got ${result.mustReadId})`, cliKind);
+  check(result.paperCount === 5, `C COUNT OK: mock run paperCount is 5 (got ${result.paperCount})`, cliKind);
   check(
     JSON.stringify(result.selectedIds) === JSON.stringify(["2611.90001", "2611.90002", "2611.90003", "2611.90004", "2611.90005"]),
     `C SELECTED OK: selectedIds are the top 5 by combined (got ${JSON.stringify(result.selectedIds)})`,
+    cliKind,
   );
   // Cross-shift: a fresh CLI process re-reads the finished run
   // from durable state and agrees on the must-read — state
@@ -616,6 +740,7 @@ if (result) {
   check(
     done !== undefined && reread.rc === 0 && out2?.mustReadId === "2611.90001",
     `C CROSS-SHIFT OK: fresh result process re-reads done run from durable state (${path.basename(attempt.stateDir)}), must-read agrees (${cliFailureDetail(reread)}${rereadOutcome.kills.length ? `; prior kills: ${killSummary(rereadOutcome.kills)}` : ""})`,
+    rereadOutcome.killClass && done !== undefined ? "kill-class" : "genuine",
   );
   // Cross-shift, second shift: another fresh process re-reads
   // the same carried state and still agrees, and the queue read
@@ -641,6 +766,7 @@ if (result) {
     done !== undefined && reread2.rc === 0 && out3?.mustReadId === "2611.90001" &&
       probeDone?.runId === "bra130-probe-done",
     `C CROSS-SHIFT2 OK: second fresh result process re-reads carried state and agrees; queue read pinned under state-retry2 identity (probe runId ${probeDone?.runId ?? "none"}, ${cliFailureDetail(reread2)}${reread2Outcome.kills.length ? `; prior kills: ${killSummary(reread2Outcome.kills)}` : ""})`,
+    reread2Outcome.killClass && done !== undefined && probeDone?.runId === "bra130-probe-done" ? "kill-class" : "genuine",
   );
 }
 
@@ -659,9 +785,64 @@ check(
   "D MOCK OK: the mock read fixture passes consequence through like the real worker",
 );
 
+// Kill-class hostile + cross-shift (+2): sole-cause exhaustion
+// exits 137, any genuine FAIL exits 1; recurrence raises the
+// sustained headroom; section attempt >1 starts raised with fresh
+// identities; sustain resets on a dip; a below-final-floor
+// availability refuses by name instead of re-entering.
+{
+  const firstKill = externalSigkillHeadroom(1, 1);
+  const repeatKill = externalSigkillHeadroom(2, 1);
+  const instant = waitForMemoryHeadroom(
+    { ...firstKill, deadlineMs: 5_000, sustainMs: 40 },
+    { available: () => firstKill.floorBytes, pollMs: 1 },
+  );
+  check(
+    soleKillClassExitCode(["kill-class", "kill-class"], 1) === KILL_CLASS_EXIT_CODE &&
+      soleKillClassExitCode(["kill-class", "genuine"], 1) === 1 &&
+      soleKillClassExitCode(["genuine"], 0) === 1 &&
+      soleKillClassExitCode(["kill-class"], 0) === 1 &&
+      soleKillClassExitCode([], 1) === 1 &&
+      firstKill.floorBytes === 2 * GIB && firstKill.finalFloorBytes === 2 * GIB &&
+      firstKill.sustainMs === 30_000 && firstKill.deadlineMs === 600_000 &&
+      repeatKill.floorBytes === 3 * GIB && repeatKill.finalFloorBytes === 2.5 * GIB &&
+      repeatKill.sustainMs === 60_000 && repeatKill.deadlineMs === 600_000 &&
+      instant.met && instant.waitedMs >= 35,
+    `KILLCLASS HOSTILE OK: sole-cause kill-class exhaustion exits ${KILL_CLASS_EXIT_CODE}, any genuine FAIL exits 1; repeat kill raises headroom ${firstKill.floorBytes}B/${firstKill.sustainMs}ms sustain -> ${repeatKill.floorBytes}B/${repeatKill.sustainMs}ms sustain (final floor ${repeatKill.finalFloorBytes}B), met floor still waits the sustain window (waited ${instant.waitedMs}ms)`,
+  );
+  let reads = 0;
+  const dipped = waitForMemoryHeadroom(
+    { ...repeatKill, deadlineMs: 5_000, sustainMs: 40 },
+    { available: () => (++reads === 3 ? 0 : repeatKill.floorBytes), pollMs: 1 },
+  );
+  const belowFinal = waitForMemoryHeadroom(
+    { ...repeatKill, deadlineMs: 30, sustainMs: 5 },
+    { available: () => 2_210_082_816, pollMs: 1 },
+  );
+  check(
+    sectionAttemptFrom("2", "") === 2 &&
+      sectionAttemptFrom(undefined, "-a3") === 3 &&
+      sectionAttemptFrom("bogus", "") === 1 &&
+      sectionAttemptFrom("9", "") === 3 &&
+      externalSigkillHeadroom(1, 2).floorBytes === repeatKill.floorBytes &&
+      externalSigkillHeadroom(1, 2).sustainMs === repeatKill.sustainMs &&
+      path.basename(attemptPaths("-retry").stateDir) === `state${IDENTITY_SUFFIX}-retry` &&
+      dipped.met && dipped.waitedMs >= 35 &&
+      !belowFinal.met && belowFinal.floorBytes === repeatKill.finalFloorBytes,
+    `KILLCLASS CROSS-SHIFT OK: section attempt >1 starts raised (env/suffix, bogus -> 1, capped 3), retry identity fresh (${path.basename(attemptPaths("-retry").stateDir)}), sustain resets on dip then passes (waited ${dipped.waitedMs}ms), available 2210082816B refuses at raised final floor ${belowFinal.floorBytes}B`,
+  );
+}
+
 // ---------------------------------------------------------------- verdict
 if (FAILURES.length > 0) {
+  const exitCode = soleKillClassExitCode(FAILURE_KINDS, KILL_CLASS_EXHAUSTIONS.length);
   console.log(`\ntest-bra130: ${FAILURES.length} FAILURE(S)`);
-  process.exit(1);
+  if (exitCode === KILL_CLASS_EXIT_CODE) {
+    console.log(
+      `KILL-CLASS EXHAUSTION: sole failure cause is ${KILL_CLASS_EXHAUSTIONS.join(" ;; ")}; ` +
+        `no genuine FAIL assertion — exiting ${KILL_CLASS_EXIT_CODE} for the section-level staged-headroom retry`,
+    );
+  }
+  process.exit(exitCode);
 }
 console.log("\nPASS bra130 briefing must-read consequence-led (Nov 18 regression: KRC beats LoopZip; one consequence point cannot be overturned; tiebreaks numbers/fullText/id; unjudged reads throw; CLI mock run must-read 2611.90001; decide trap + threshold 50 gone)");

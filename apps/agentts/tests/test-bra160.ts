@@ -49,11 +49,33 @@
 //     the workflow-level contract, and it returns before any trap.
 //
 // Run: bun tests/test-bra160.ts — run from apps/agentts.
-// Exit 0 = all checks pass; any failure exits 1. A failed check
-// prints the § + case + detail to stderr and the summary exits 1.
+// Exit 0 = all checks pass; any genuine failure exits 1; exit
+// 137 only when the sole failure cause is kill-class exhaustion
+// (below). A failed check prints the § + case + detail to stderr.
 // §D runs take ~10s (the D3 lease wait + the D5 affinity-hold wait).
+//
+// Kill-class widening (rc137 class): a CLI leg externally
+// SIGKILLed on both attempts (or a headroom refusal) used to exit
+// rc1, bypassing the section-level rc137 staged-headroom retry.
+// Now failure causes are accounted genuine | kill-class per FAIL:
+// sole-cause external-SIGKILL exhaustion / headroom refusal exits
+// 137 named KILL-CLASS EXHAUSTION; any genuine FAIL exits 1.
+// Retry headroom is recurrence-raised and sustained (level 1:
+// 2GiB/30s; level 2+: 3GiB floor, 2.5GiB final floor, 60s; 600s
+// bound, dip resets, refusal by name, never below the final
+// floor), and a section attempt >1 (AGENTTS_SECTION_ATTEMPT,
+// fallback workdir suffix) starts raised with namespaced
+// runIds/workdir. Submit legs keep the queue-entry evidence
+// semantics: entry present = proven, no re-submit; absent +
+// SIGKILL = retry the same identity only when safe, else
+// kill-class exhaustion for the section retry. Residual: a
+// server-start throw (server-up bound expiry, child killed) is
+// unchanged — it still exits 1 via the fatal path, not 137,
+// because the child's death is not captured as an external
+// SIGKILL signature.
 
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 
@@ -77,8 +99,43 @@ import {
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const REPO = path.resolve(ROOT, "..", "..");
-const WORKDIR =
+const BASE_WORKDIR =
   process.env.BRA160_WORKDIR ?? fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "bra160-"));
+// Section attempt (1-based): the section-level rc137 retry
+// exports AGENTTS_SECTION_ATTEMPT; the workdir identity suffix
+// (-a2/-a3) is the fallback when the env marker is absent.
+// Bogus values degrade to 1, never crash the section; capped 3.
+function sectionAttemptFrom(envValue: string | undefined, suffix: string): number {
+  const fromEnv = Number.parseInt(envValue ?? "", 10);
+  const fromSuffix = suffix.startsWith("-a") ? Number.parseInt(suffix.slice(2), 10) : 1;
+  const attempt = Math.max(
+    Number.isFinite(fromEnv) && fromEnv >= 1 ? fromEnv : 1,
+    Number.isFinite(fromSuffix) && fromSuffix >= 1 ? fromSuffix : 1,
+  );
+  return Math.min(attempt, 3);
+}
+const ATTEMPT_SUFFIX = (() => {
+  const m = path.basename(BASE_WORKDIR).match(/(-a\d+)$/);
+  return m ? m[1] : "";
+})();
+const SECTION_ATTEMPT = sectionAttemptFrom(process.env.AGENTTS_SECTION_ATTEMPT, ATTEMPT_SUFFIX);
+// Fresh identities across section attempts: attempt 1 keeps the
+// historical names; attempt >1 namespaces the fixed runIds and
+// nests the workdir, so a killed attempt's durable state (queue
+// entries, registry entries, seeded state dirs) is quarantined,
+// never resumed blindly or collided with by the section retry.
+function identitySuffixFor(attempt: number): string {
+  return attempt > 1 ? `-a${attempt}` : "";
+}
+const IDENTITY_SUFFIX = identitySuffixFor(SECTION_ATTEMPT);
+function rid(runId: string): string {
+  return `${runId}${IDENTITY_SUFFIX}`;
+}
+const WORKDIR = SECTION_ATTEMPT > 1 ? path.join(BASE_WORKDIR, `attempt${IDENTITY_SUFFIX}`) : BASE_WORKDIR;
+fs.mkdirSync(WORKDIR, { recursive: true });
+if (SECTION_ATTEMPT > 1) {
+  console.log(`bra160: section attempt ${SECTION_ATTEMPT} — external-SIGKILL retry headroom starts at the recurrence-raised requirement, identities namespaced ${IDENTITY_SUFFIX}`);
+}
 const STATE_DIR = path.join(WORKDIR, "state");
 const SERVER_DIR = STATE_DIR;
 const PORT = 30000 + Math.floor(Math.random() * 20000);
@@ -91,7 +148,34 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let passed = 0;
 let failed = 0;
-function check(ok: boolean, label: string, detail = ""): void {
+// Failure-cause accounting: every FAIL is tagged genuine (an
+// assertion about behaviour) or kill-class (a check downstream
+// of an external-SIGKILL exhaustion / headroom refusal). Only an
+// all-kill-class failure set with a recorded exhaustion may exit
+// 137; any genuine FAIL pins exit 1. Once a leg exhausts/refuses
+// kill-class, downstream flow checks fail (if they fail) because
+// the flow never completed, not because behaviour mismatched —
+// killClassFlow tags those kill-class by default. The pure /
+// hostile / cross-shift checks stay genuine (genuineScope or an
+// explicit kind): they must pass even inside a killing episode.
+type FailureKind = "genuine" | "kill-class";
+const FAILURE_KINDS: FailureKind[] = [];
+const KILL_CLASS_EXHAUSTIONS: string[] = [];
+let killClassFlow = false;
+let forceGenuine = false;
+function genuineScope<T>(fn: () => T): T {
+  const prev = forceGenuine;
+  forceGenuine = true;
+  try {
+    return fn();
+  } finally {
+    forceGenuine = prev;
+  }
+}
+function defaultFailureKind(): FailureKind {
+  return forceGenuine || !killClassFlow ? "genuine" : "kill-class";
+}
+function check(ok: boolean, label: string, detail = "", kind: FailureKind = defaultFailureKind()): void {
   if (ok) {
     passed++;
     // One " OK:" line per passing check — the tier-1 counter
@@ -102,18 +186,30 @@ function check(ok: boolean, label: string, detail = ""): void {
     console.log(` OK: ${label}`);
   } else {
     failed++;
+    FAILURE_KINDS.push(kind);
     console.error(`FAIL: ${label}${detail ? " — " + detail : ""}`);
   }
 }
-function fail(label: string, detail = ""): void {
-  check(false, label, detail);
+function fail(label: string, detail = "", kind: FailureKind = defaultFailureKind()): void {
+  check(false, label, detail, kind);
 }
-function eq(actual: unknown, expected: unknown, label: string): void {
+function eq(actual: unknown, expected: unknown, label: string, detail = "", kind: FailureKind = defaultFailureKind()): void {
   check(
     actual === expected,
     label,
-    `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`,
+    `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}${detail ? " — " + detail : ""}`,
+    kind,
   );
+}
+const KILL_CLASS_EXIT_CODE = 137;
+function soleKillClassExitCode(kinds: FailureKind[], exhaustions: number): number {
+  return kinds.length > 0 && exhaustions > 0 && kinds.every((k) => k === "kill-class")
+    ? KILL_CLASS_EXIT_CODE
+    : 1;
+}
+function recordKillClassExhaustion(msg: string): void {
+  KILL_CLASS_EXHAUSTIONS.push(msg);
+  killClassFlow = true;
 }
 
 // CLI-leg capture (BACKLOG 12391): a CLI child killed under drive
@@ -125,19 +221,99 @@ function eq(actual: unknown, expected: unknown, label: string): void {
 // signal/error, so clean-path text is unchanged. Retry exactly
 // once, only on the external-SIGKILL signature (rc!=0, SIGKILL,
 // no spawn error, elapsed strictly inside the bound — a timeout
-// kill carries an error and never retries), after a bounded
-// headroom wait. Check/result/queue-run legs re-enter directly
-// (read-only / resume). Submit legs never blindly re-submit a
-// settled runId: retry only when no queue entry exists for the
-// runId (child died before enqueue, same identity safe); if an
-// entry appeared during the killed attempt, the submit is proven
-// by that durable evidence and RUN is reconstructed from it,
-// with the kill named in err — never a fabricated success (an
-// entry that already existed before the attempt proves nothing).
+// kill carries an error and never retries), after recurrence-
+// raised sustained headroom (below). Check/result/queue-run legs
+// re-enter directly (read-only / resume). Submit legs never
+// blindly re-submit a settled runId: retry only when no queue
+// entry exists for the runId (child died before enqueue, same
+// identity safe); if an entry appeared during the killed
+// attempt, the submit is proven by that durable evidence and RUN
+// is reconstructed from it, with the kill named in err — never a
+// fabricated success (an entry that already existed before the
+// attempt proves nothing). A second SIGKILL, a headroom refusal,
+// or an unsafe submit retry (corrupt / pre-existing queue
+// evidence) records kill-class exhaustion: downstream FAILs tag
+// kill-class and sole-cause exhaustion exits 137 for the
+// section-level staged-headroom retry under fresh identities.
 const CLI_TIMEOUT_MS = 900_000;
 const CLI_MAX_BUFFER = 16 * 1024 * 1024;
-const HEADROOM_WAIT_MS = 180_000;
-const HEADROOM_FLOOR_BYTES = 1024 * 1024 * 1024;
+// After an external SIGKILL, wait for recurrence-raised sustained
+// memory headroom before re-entering — an immediate retry, or one
+// at a merely-met floor, re-enters the same episode that killed
+// the attempt. Level 1 (first kill, section attempt 1): 2GiB
+// sustained 30s, final floor 2GiB. Level 2+ (repeat kill in this
+// section, or section attempt >1 — itself recurrence evidence):
+// 3GiB floor, 2.5GiB final floor, 60s sustain. Bound 600s; stages
+// descend floor -> final only; a dip below the stage floor resets
+// the sustain clock; expiry refuses the retry by name — never
+// proceed below the final floor (the old 180s/1GiB retry-anyway-
+// on-deadline gate is removed).
+const OOM_RETRY_POLL_MS = 5_000;
+const GIB = 1024 * 1024 * 1024;
+interface HeadroomRequirement {
+  deadlineMs: number;
+  floorBytes: number;
+  finalFloorBytes: number;
+  sustainMs: number;
+}
+function externalSigkillHeadroom(sigkillRetryIndex: number, sectionAttempt: number): HeadroomRequirement {
+  const level = sigkillRetryIndex + Math.max(0, sectionAttempt - 1);
+  return level <= 1
+    ? { deadlineMs: 600_000, floorBytes: 2 * GIB, finalFloorBytes: 2 * GIB, sustainMs: 30_000 }
+    : { deadlineMs: 600_000, floorBytes: 3 * GIB, finalFloorBytes: 2.5 * GIB, sustainMs: 60_000 };
+}
+function availableMemoryBytes(): number {
+  try {
+    const m = fs.readFileSync("/proc/meminfo", "utf8").match(/^MemAvailable:\s+(\d+)\s+kB/m);
+    if (m) return Number(m[1]) * 1024;
+  } catch {
+    // fall through to os.freemem()
+  }
+  return os.freemem();
+}
+interface HeadroomResult { waitedMs: number; met: boolean; floorBytes: number }
+function waitForMemoryHeadroom(
+  req: HeadroomRequirement,
+  opts?: { available?: () => number; pollMs?: number },
+): HeadroomResult {
+  const available = opts?.available ?? availableMemoryBytes;
+  const pollMs = opts?.pollMs ?? OOM_RETRY_POLL_MS;
+  const started = Date.now();
+  // Stages descend floor -> final floor only; never below final.
+  const floors = req.floorBytes > req.finalFloorBytes
+    ? [req.floorBytes, req.finalFloorBytes]
+    : [req.finalFloorBytes];
+  const perStage = Math.max(1, Math.ceil(req.deadlineMs / floors.length));
+  for (const floorBytes of floors) {
+    const stageStart = Date.now();
+    // The floor must hold continuously for sustainMs; any dip
+    // resets the clock — a met floor inside a killing episode is
+    // not evidence the episode ended.
+    let sustainedSince: number | null = null;
+    for (;;) {
+      const now = Date.now();
+      if (available() >= floorBytes) {
+        if (sustainedSince === null) sustainedSince = now;
+        if (now - sustainedSince >= req.sustainMs) {
+          return { waitedMs: now - started, met: true, floorBytes };
+        }
+      } else {
+        sustainedSince = null;
+      }
+      if (now - stageStart >= perStage) break;
+      try {
+        Atomics.wait(
+          new Int32Array(new SharedArrayBuffer(4)), 0, 0,
+          Math.min(pollMs, Math.max(1, perStage - (now - stageStart))),
+        );
+      } catch { break; }
+    }
+  }
+  return { waitedMs: Date.now() - started, met: false, floorBytes: floors[floors.length - 1] };
+}
+// Section-wide external-SIGKILL count: a repeat kill on a later
+// leg is recurrence evidence and raises that leg's headroom.
+let sectionSigkills = 0;
 type LegResult = { rc: number; out: string; err: string; signal: string | null; error?: string; elapsedMs: number };
 function legDetail(r: LegResult): string {
   const tail = (s: string) => JSON.stringify(s.slice(-300));
@@ -146,19 +322,28 @@ function legDetail(r: LegResult): string {
 function isExternalSigkill(r: LegResult): boolean {
   return r.rc !== 0 && r.signal === "SIGKILL" && !r.error && r.elapsedMs < CLI_TIMEOUT_MS;
 }
-function waitForHeadroom(): void {
-  const deadline = Date.now() + HEADROOM_WAIT_MS;
-  for (;;) {
-    let available = -1;
-    try {
-      const m = fs.readFileSync("/proc/meminfo", "utf8").match(/MemAvailable:\s+(\d+) kB/);
-      if (m) available = Number(m[1]) * 1024;
-    } catch { /* guarded: expiry retries anyway */ }
-    if (available >= HEADROOM_FLOOR_BYTES || Date.now() >= deadline) return;
-    try {
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
-    } catch { return; }
+// Headroom gate before the single retry: the kill is counted
+// first (recurrence evidence), then the raised sustained floor
+// must hold. Refusal records kill-class exhaustion by name and
+// returns false — the leg fails as kill-class, never re-enters
+// below the final floor.
+function headroomGate(label: string, first: LegResult): boolean {
+  sectionSigkills++;
+  const headroom = externalSigkillHeadroom(sectionSigkills, SECTION_ATTEMPT);
+  console.log(
+    `${label} RETRY: external SIGKILL (${legDetail(first)}); ` +
+      `waiting for sustained memory headroom (floor ${headroom.floorBytes}B, final floor ${headroom.finalFloorBytes}B, sustain ${headroom.sustainMs}ms, bound ${headroom.deadlineMs}ms), then one retry`,
+  );
+  const waited = waitForMemoryHeadroom(headroom);
+  if (!waited.met) {
+    recordKillClassExhaustion(
+      `${label} headroom refusal after external SIGKILL (final floor ${waited.floorBytes}B sustained ${headroom.sustainMs}ms not met within ${headroom.deadlineMs}ms; first kill ${legDetail(first)})`,
+    );
+    console.log(`${label} RETRY: headroom refusal — final floor ${waited.floorBytes}B sustained ${headroom.sustainMs}ms not met within bound ${headroom.deadlineMs}ms (waited ${waited.waitedMs}ms, available ${availableMemoryBytes()} bytes); retry refused below floor, leg fails by name`);
+    return false;
   }
+  console.log(`${label} RETRY: waited ${waited.waitedMs}ms for headroom (floor met ${waited.floorBytes}B sustained ${headroom.sustainMs}ms); re-running`);
+  return true;
 }
 type QueueEvidence =
   | { kind: "present"; status: string }
@@ -213,12 +398,16 @@ function runLegOnce(command: string, args: string[], opts: { cwd?: string; env?:
   }
   return result;
 }
-function capturedLeg(command: string, args: string[], opts: { cwd?: string; env?: Record<string, string | undefined>; input?: string }, retryOnSigkill: boolean): LegResult {
+function capturedLeg(label: string, command: string, args: string[], opts: { cwd?: string; env?: Record<string, string | undefined>; input?: string }, retryOnSigkill: boolean): LegResult {
   const first = runLegOnce(command, args, opts);
   if (!retryOnSigkill || !isExternalSigkill(first)) return first;
-  waitForHeadroom();
+  if (!headroomGate(label, first)) return first;
   const second = runLegOnce(command, args, opts);
   if (isExternalSigkill(second)) {
+    sectionSigkills++;
+    recordKillClassExhaustion(
+      `${label} external-SIGKILL budget exhausted (first kill ${legDetail(first)}; second kill ${legDetail(second)})`,
+    );
     second.err += `[capture] first attempt also SIGKILLed: ${legDetail(first)}\n`;
   } else if (second.rc === 0) {
     second.err += `[capture] recovered after external SIGKILL on first attempt: ${legDetail(first)}\n`;
@@ -232,9 +421,11 @@ function cli(args: string[], extraEnv: Record<string, string> = {}): { rc: numbe
   const runId = args[0] === "run" ? argValue(args, "--run-id") : undefined;
   const stateDir = argValue(args, "--state-dir");
   if (!runId || !stateDir) {
-    const r = capturedLeg(BUN, command, opts, true);
+    const label = `bra160 leg [${args.slice(0, 2).join(" ")}]`;
+    const r = capturedLeg(label, BUN, command, opts, true);
     return { rc: r.rc, out: r.out, err: r.err };
   }
+  const label = `bra160 submit ${runId}`;
   const before = queueEntryEvidence(stateDir, runId);
   const proven = (dead: LegResult, ev: QueueEvidence, prior?: LegResult) => ({
     rc: 0,
@@ -246,15 +437,30 @@ function cli(args: string[], extraEnv: Record<string, string> = {}): { rc: numbe
   const first = runLegOnce(BUN, command, opts);
   if (!isExternalSigkill(first)) return { rc: first.rc, out: first.out, err: first.err };
   const afterFirst = queueEntryEvidence(stateDir, runId);
-  if (before.kind !== "present" && afterFirst.kind === "present") return proven(first, afterFirst);
+  if (before.kind !== "present" && afterFirst.kind === "present") {
+    sectionSigkills++;
+    return proven(first, afterFirst);
+  }
   if (afterFirst.kind === "corrupt" || before.kind === "present") {
+    // Retry is not safe (a blind re-submit could double the
+    // mutation, or the evidence cannot prove the first attempt
+    // did not enqueue): kill-class exhaustion, section retry
+    // re-runs under fresh identities.
+    sectionSigkills++;
+    recordKillClassExhaustion(
+      `${label} external SIGKILL with unsafe submit retry (queue evidence before=${before.kind} after=${afterFirst.kind}; kill ${legDetail(first)})`,
+    );
     return { rc: first.rc, out: first.out, err: first.err + `[capture] no submit retry: queue evidence before=${before.kind} after=${afterFirst.kind}\n` };
   }
-  waitForHeadroom();
+  if (!headroomGate(label, first)) return { rc: first.rc, out: first.out, err: first.err };
   const second = runLegOnce(BUN, command, opts);
   if (isExternalSigkill(second)) {
+    sectionSigkills++;
     const afterSecond = queueEntryEvidence(stateDir, runId);
     if (afterSecond.kind === "present") return proven(second, afterSecond, first);
+    recordKillClassExhaustion(
+      `${label} external-SIGKILL budget exhausted (first kill ${legDetail(first)}; second kill ${legDetail(second)}; queue evidence after=${afterSecond.kind})`,
+    );
     second.err += `[capture] first attempt also SIGKILLed: ${legDetail(first)}\n`;
     return { rc: second.rc, out: second.out, err: second.err };
   }
@@ -478,7 +684,7 @@ function reassignInput(over: Record<string, any> = {}): Record<string, any> {
     project: { linearProject: "P-BRA-2", repo: REPO, stateDir: STATE_DIR, roster: {}, ...over.project },
     run: {
       reassignId: "BRA-160-W",
-      targetRunId: "run-bra160-W1",
+      targetRunId: rid("run-bra160-W1"),
       newOwner: "owner-newW1",
       serverUrl: SERVER_URL,
       workDir: path.join(WORKDIR, "w1"),
@@ -825,10 +1031,10 @@ async function sectionD(): Promise<void> {
   {
     let hostileErr = "";
     try { await startServer(1); } catch (e) { hostileErr = e instanceof Error ? e.message : String(e); }
-    check(hostileErr.includes("within 1ms") && server === null, `MARGIN HOSTILE: forced 1ms server-up bound expires naming the bound, child killed, no orphan (err ${JSON.stringify(hostileErr)})`);
+    check(hostileErr.includes("within 1ms") && server === null, `MARGIN HOSTILE: forced 1ms server-up bound expires naming the bound, child killed, no orphan (err ${JSON.stringify(hostileErr)})`, "", "genuine");
   }
   await startServer();
-  check(Number.isFinite(SERVER_UP_DEADLINE_MS) && SERVER_UP_DEADLINE_MS >= 120_000 && server !== null && typeof server.pid === "number" && server.pid > 0, `MARGIN CROSS-SHIFT: shipped bound finite >=120s (${SERVER_UP_DEADLINE_MS}ms) and the server comes up clean on the same port after the killed hostile attempt`);
+  check(Number.isFinite(SERVER_UP_DEADLINE_MS) && SERVER_UP_DEADLINE_MS >= 120_000 && server !== null && typeof server.pid === "number" && server.pid > 0, `MARGIN CROSS-SHIFT: shipped bound finite >=120s (${SERVER_UP_DEADLINE_MS}ms) and the server comes up clean on the same port after the killed hostile attempt`, "", "genuine");
   try {
     // The gate fixture workflow, written once here and reused by
     // the W1 setup (the target run parks at its gate, so its
@@ -856,8 +1062,8 @@ async function sectionD(): Promise<void> {
     // spec-"merge" job is not takeable while one runs; the
     // higher-priority merge is selected first once clear.
     {
-      const low = await enqueue({ trapId: "m-low", spec: "merge", runId: "run-d5", priority: 4 });
-      const high = await enqueue({ trapId: "m-high", spec: "merge", runId: "run-d5", priority: 2 });
+      const low = await enqueue({ trapId: "m-low", spec: "merge", runId: rid("run-d5"), priority: 4 });
+      const high = await enqueue({ trapId: "m-high", spec: "merge", runId: rid("run-d5"), priority: 2 });
       check(low.status === 200 && high.status === 200, "D5 serial: both merge jobs enqueue");
       const first = await getJob("W-s1", undefined, 0);
       eq(first.body?.job?.jobId, high.body.jobId, "D5 serial: the higher-priority merge is claimed first");
@@ -877,9 +1083,9 @@ async function sectionD(): Promise<void> {
     // claims a decide; the owner does. The non-owner steals the
     // job instead (owner-preferred, not exclusive).
     {
-      const d = await enqueue({ trapId: "trap-D1-decide", spec: "decide", isDecision: true, runId: "run-d1", targetSession: "L-B", priority: 2 });
+      const d = await enqueue({ trapId: "trap-D1-decide", spec: "decide", isDecision: true, runId: rid("run-d1"), targetSession: "L-B", priority: 2 });
       check(d.status === 200 && d.body?.deduped !== true, "D1 decide: decide enqueues", JSON.stringify(d.body)?.slice(0, 200));
-      const j = await enqueue({ trapId: "trap-D1-job", spec: "judge", runId: "run-d1", targetSession: "L-B", priority: 3 });
+      const j = await enqueue({ trapId: "trap-D1-job", spec: "judge", runId: rid("run-d1"), targetSession: "L-B", priority: 3 });
       check(j.status === 200, "D1 decide: job enqueues");
       const nonOwner = await getJob("W-A", "L-A", 0);
       eq(nonOwner.body?.job?.jobId, j.body.jobId, "D1 decide: non-owner worker gets the job, not the decide");
@@ -904,7 +1110,7 @@ async function sectionD(): Promise<void> {
     // The owner never presented a worker; the pipeline does not
     // stall on it.
     {
-      const j = await enqueue({ trapId: "trap-D2", spec: "judge", runId: "run-d2", targetSession: "L-A", priority: 3 });
+      const j = await enqueue({ trapId: "trap-D2", spec: "judge", runId: rid("run-d2"), targetSession: "L-A", priority: 3 });
       check(j.status === 200, "D2 idle: job enqueues");
       const other = await getJob("W-C", "L-C", 0);
       eq(other.body?.job?.jobId, j.body.jobId, "D2 idle: another looper steals the idle owner's job");
@@ -913,22 +1119,22 @@ async function sectionD(): Promise<void> {
     // D-R dedup retag (2611dee1): a re-dispatch with the OLD tag
     // after reassignment adopts the deduped job with the NEW tag.
     {
-      submitTargetRun("run-bra160-R", "owner-old", "owner-new");
-      const e1 = await enqueue({ trapId: "trap-R", spec: "judge", runId: "run-bra160-R", targetSession: "owner-old", priority: 3 });
+      submitTargetRun(rid("run-bra160-R"), "owner-old", "owner-new");
+      const e1 = await enqueue({ trapId: "trap-R", spec: "judge", runId: rid("run-bra160-R"), targetSession: "owner-old", priority: 3 });
       check(e1.body?.deduped !== true, "D-R dedup: first enqueue is not deduped");
       const jobR = e1.body?.jobId as string;
       check(typeof jobR === "string" && jobR !== "", "D-R dedup: first enqueue returns a job id");
-      const r = await reassign("run-bra160-R", "owner-new");
+      const r = await reassign(rid("run-bra160-R"), "owner-new");
       eq(r.status, 200, "D-R dedup: reassign answers 200", JSON.stringify(r.body)?.slice(0, 200));
       eq(r.body?.retaggedQueued, 1, "D-R dedup: one queued job retagged");
       eq(r.body?.oldOwner, "owner-old", "D-R dedup: old owner named");
-      const e2 = await enqueue({ trapId: "trap-R", spec: "judge", runId: "run-bra160-R", targetSession: "owner-old", priority: 3 });
+      const e2 = await enqueue({ trapId: "trap-R", spec: "judge", runId: rid("run-bra160-R"), targetSession: "owner-old", priority: 3 });
       eq(e2.body?.deduped, true, "D-R dedup: re-enqueue with the STALE old tag dedupes");
       eq(e2.body?.jobId, jobR, "D-R dedup: the deduped re-enqueue adopts the same job");
       const all = await jobs();
       const job = (all.body?.jobs as any[] | undefined)?.find((x) => x.jobId === jobR);
       eq(job?.targetSession, "owner-new", "D-R dedup: the deduped job carries the NEW tag, not the stale one");
-      const e3 = await enqueue({ trapId: "trap-R", spec: "judge", runId: "run-bra160-R", targetSession: "owner-new", priority: 3 });
+      const e3 = await enqueue({ trapId: "trap-R", spec: "judge", runId: rid("run-bra160-R"), targetSession: "owner-new", priority: 3 });
       eq(e3.body?.deduped, true, "D-R dedup: re-enqueue with the new tag also dedupes");
       eq(e3.body?.jobId, jobR, "D-R dedup: still the same job");
     }
@@ -938,8 +1144,8 @@ async function sectionD(): Promise<void> {
     // detectDeadOwners flags the owner, POST /reassign-run succeeds
     // and the new owner's worker claims the job.
     {
-      submitTargetRun("run-bra160-D3", "owner-dead", "owner-new3");
-      const e = await enqueue({ trapId: "trap-D3", spec: "judge", runId: "run-bra160-D3", targetSession: "owner-dead", priority: 2, leaseMs: 300 });
+      submitTargetRun(rid("run-bra160-D3"), "owner-dead", "owner-new3");
+      const e = await enqueue({ trapId: "trap-D3", spec: "judge", runId: rid("run-bra160-D3"), targetSession: "owner-dead", priority: 2, leaseMs: 300 });
       check(e.status === 200, "D3 dead: job enqueues");
       const claim = await getJob("W-dead", "owner-dead", 0);
       eq(claim.body?.job?.jobId, e.body.jobId, "D3 dead: the dead owner's worker claims the job");
@@ -967,7 +1173,7 @@ async function sectionD(): Promise<void> {
         { silenceMs: 500 },
       );
       check(candidates.some((c) => c.ownerSession === "owner-dead"), "D3 dead: detectDeadOwners flags the owner with a short silence threshold");
-      const r = await reassign("run-bra160-D3", "owner-new3");
+      const r = await reassign(rid("run-bra160-D3"), "owner-new3");
       eq(r.status, 200, "D3 dead: reassign answers 200", JSON.stringify(r.body)?.slice(0, 200));
       const after = await getJob("W-new3", "owner-new3", 0);
       eq(after.body?.job?.jobId, e.body.jobId, "D3 dead: the new owner's worker claims the re-queued job");
@@ -983,15 +1189,15 @@ async function sectionD(): Promise<void> {
 
     // D4 pending decide retagged (+ the no-decide case).
     {
-      submitTargetRun("run-bra160-D4", "owner-old4", "owner-new4");
-      const d = await enqueue({ trapId: "dec-D4", spec: "decide", isDecision: true, runId: "run-bra160-D4", targetSession: "owner-old4", priority: 2 });
+      submitTargetRun(rid("run-bra160-D4"), "owner-old4", "owner-new4");
+      const d = await enqueue({ trapId: "dec-D4", spec: "decide", isDecision: true, runId: rid("run-bra160-D4"), targetSession: "owner-old4", priority: 2 });
       check(d.status === 200, "D4 decide: decide enqueues");
-      const r = await reassign("run-bra160-D4", "owner-new4");
+      const r = await reassign(rid("run-bra160-D4"), "owner-new4");
       eq(r.status, 200, "D4 decide: reassign answers 200");
       eq(r.body?.decideRetagged, true, "D4 decide: decideRetagged is true");
       eq(r.body?.pendingDecideJobId, d.body.jobId, "D4 decide: pendingDecideJobId names the decide");
-      submitTargetRun("run-bra160-D4b", "owner-old4b", "owner-new4b");
-      const r2 = await reassign("run-bra160-D4b", "owner-new4b");
+      submitTargetRun(rid("run-bra160-D4b"), "owner-old4b", "owner-new4b");
+      const r2 = await reassign(rid("run-bra160-D4b"), "owner-new4b");
       eq(r2.status, 200, "D4 decide: no-decide reassign answers 200");
       eq(r2.body?.decideRetagged, false, "D4 decide: no pending decide -> decideRetagged false");
       eq(r2.body?.pendingDecideJobId, null, "D4 decide: no pending decide -> pendingDecideJobId null");
@@ -1014,7 +1220,7 @@ async function sectionD(): Promise<void> {
       fs.writeFileSync(gInputFile, JSON.stringify({ n: 1 }));
       const sub = cli([
         "run", fixture,
-        "--run-id", "run-bra160-W1",
+        "--run-id", rid("run-bra160-W1"),
         "--input-file", gInputFile,
         "--state-dir", STATE_DIR,
         "--adapter", "direct", "--clock", "real", "--gates", "hold",
@@ -1023,10 +1229,10 @@ async function sectionD(): Promise<void> {
       check(sub.rc === 0, `W1 setup: target run submits (got ${sub.rc}: ${(sub.out + sub.err).slice(0, 200)})`);
       const drive = cli(["queue", "run", "--state-dir", STATE_DIR, "--gates", "hold"]);
       check(drive.rc === 0, `W1 setup: queue run exits 0 (the target parks, the others complete) (got ${drive.rc}: ${(drive.out + drive.err).slice(0, 300)})`);
-      const qe = queueEntry(STATE_DIR, "run-bra160-W1");
+      const qe = queueEntry(STATE_DIR, rid("run-bra160-W1"));
       eq(qe?.status, "held", "W1 setup: the target's queue entry is held after the drive");
       eq(qe?.owner, "owner-oldW1", "W1 setup: the target's queue entry owner is the old owner");
-      const reg = readJson(path.join(STATE_DIR, "runs", "run-bra160-W1.json"));
+      const reg = readJson(path.join(STATE_DIR, "runs", `${rid("run-bra160-W1")}.json`));
       check(!!reg, "W1 setup: the target has a registry entry after the drive");
       eq(reg?.owner, "owner-oldW1", "W1 setup: the target's registry entry owner is the old owner");
       eq(reg?.status, "suspended", "W1 setup: the target's registry entry is suspended");
@@ -1036,46 +1242,46 @@ async function sectionD(): Promise<void> {
     // direct; the queue entry + registry entry owner == new on disk.
     let w1OutFile = "";
     {
-      const e = await enqueue({ trapId: "trap-W1", spec: "judge", runId: "run-bra160-W1", targetSession: "owner-oldW1", priority: 3 });
+      const e = await enqueue({ trapId: "trap-W1", spec: "judge", runId: rid("run-bra160-W1"), targetSession: "owner-oldW1", priority: 3 });
       check(e.status === 200, "W1 happy: job enqueues");
       const w1State = path.join(WORKDIR, "w1-state");
       const input = reassignInput({
         project: { stateDir: w1State },
-        run: { reassignId: "BRA-160-W1", targetRunId: "run-bra160-W1", newOwner: "owner-newW1", workDir: path.join(WORKDIR, "w1"), runId: "run-bra160-W1-wf" },
+        run: { reassignId: "BRA-160-W1", targetRunId: rid("run-bra160-W1"), newOwner: "owner-newW1", workDir: path.join(WORKDIR, "w1"), runId: rid("run-bra160-W1-wf") },
       });
-      const res = driveReassign("run-bra160-W1-wf", input, w1State);
+      const res = driveReassign(rid("run-bra160-W1-wf"), input, w1State);
       eq(res?.verdict, "reassigned", "W1 happy: verdict reassigned", JSON.stringify(res)?.slice(0, 300));
       eq(res?.retaggedQueued, 1, "W1 happy: one queued job retagged");
       eq(res?.oldOwner, "owner-oldW1", "W1 happy: old owner named");
       eq(res?.newOwner, "owner-newW1", "W1 happy: new owner named");
       eq(res?.cancelChecked, true, "W1 happy: the cancel check ran");
       eq(res?.cancelled, false, "W1 happy: not cancelled");
-      eq(queueEntry(STATE_DIR, "run-bra160-W1")?.owner, "owner-newW1", "W1 happy: the queue entry owner is new on disk");
-      const reg = readJson(path.join(STATE_DIR, "runs", "run-bra160-W1.json"));
+      eq(queueEntry(STATE_DIR, rid("run-bra160-W1"))?.owner, "owner-newW1", "W1 happy: the queue entry owner is new on disk");
+      const reg = readJson(path.join(STATE_DIR, "runs", `${rid("run-bra160-W1")}.json`));
       eq(reg?.owner, "owner-newW1", "W1 happy: the registry entry owner is new on disk");
       w1OutFile = path.join(WORKDIR, "w1", "reassign-response.json");
       const out = readJson(w1OutFile);
       check(!!out, "W1 happy: the full reassign response is on disk");
-      eq(out?.runId, "run-bra160-W1", "W1 happy: the response names the target run");
+      eq(out?.runId, rid("run-bra160-W1"), "W1 happy: the response names the target run");
     }
 
     // W2 dry-run: the plan is clean and nothing was called.
     {
-      submitTargetRun("run-bra160-W2", "owner-oldW2", "owner-newW2");
-      const e = await enqueue({ trapId: "trap-W2", spec: "judge", runId: "run-bra160-W2", targetSession: "owner-oldW2", priority: 3 });
+      submitTargetRun(rid("run-bra160-W2"), "owner-oldW2", "owner-newW2");
+      const e = await enqueue({ trapId: "trap-W2", spec: "judge", runId: rid("run-bra160-W2"), targetSession: "owner-oldW2", priority: 3 });
       check(e.status === 200, "W2 dry-run: job enqueues");
       const w2State = path.join(WORKDIR, "w2-state");
       const input = reassignInput({
         project: { stateDir: w2State },
-        run: { reassignId: "BRA-160-W2", targetRunId: "run-bra160-W2", newOwner: "owner-newW2", workDir: path.join(WORKDIR, "w2"), dryRun: true, runId: "run-bra160-W2-wf" },
+        run: { reassignId: "BRA-160-W2", targetRunId: rid("run-bra160-W2"), newOwner: "owner-newW2", workDir: path.join(WORKDIR, "w2"), dryRun: true, runId: rid("run-bra160-W2-wf") },
       });
-      const res = driveReassign("run-bra160-W2-wf", input, w2State);
+      const res = driveReassign(rid("run-bra160-W2-wf"), input, w2State);
       eq(res?.verdict, "dry-run", "W2 dry-run: verdict dry-run", JSON.stringify(res)?.slice(0, 300));
       eq(res?.retaggedQueued, 0, "W2 dry-run: nothing retagged");
       const all = await jobs();
       const job = (all.body?.jobs as any[] | undefined)?.find((x) => x.jobId === e.body.jobId);
       eq(job?.targetSession, "owner-oldW2", "W2 dry-run: the job still carries the OLD tag — nothing was called");
-      eq(queueEntry(STATE_DIR, "run-bra160-W2")?.owner, "owner-oldW2", "W2 dry-run: the queue entry owner is unchanged");
+      eq(queueEntry(STATE_DIR, rid("run-bra160-W2"))?.owner, "owner-oldW2", "W2 dry-run: the queue entry owner is unchanged");
       check(!fs.existsSync(path.join(WORKDIR, "w2", "reassign-response.json")), "W2 dry-run: no reassign response file — the script never ran");
     }
 
@@ -1084,10 +1290,10 @@ async function sectionD(): Promise<void> {
       const w3State = path.join(WORKDIR, "w3-state");
       const input = reassignInput({
         project: { stateDir: w3State },
-        run: { reassignId: "BRA-160-W3", targetRunId: "run-bra160-W2", newOwner: "owner-newW2", workDir: path.join(WORKDIR, "w3") },
+        run: { reassignId: "BRA-160-W3", targetRunId: rid("run-bra160-W2"), newOwner: "owner-newW2", workDir: path.join(WORKDIR, "w3") },
         top: { owner: "" },
       });
-      const res = driveReassign("run-bra160-W3-wf", input, w3State);
+      const res = driveReassign(rid("run-bra160-W3-wf"), input, w3State);
       eq(res?.verdict, "failed", "W3 owner: verdict failed", JSON.stringify(res)?.slice(0, 300));
       check(
         (res?.notes as string[] | undefined)?.some((n) => n.includes("no owner")),
@@ -1103,13 +1309,13 @@ async function sectionD(): Promise<void> {
     {
       const cancelState = path.join(WORKDIR, "cancel-state");
       fs.mkdirSync(cancelState, { recursive: true });
-      fs.writeFileSync(path.join(cancelState, "queue.json"), JSON.stringify([{ runId: "run-bra160-W4", status: "cancelled" }]));
+      fs.writeFileSync(path.join(cancelState, "queue.json"), JSON.stringify([{ runId: rid("run-bra160-W4"), status: "cancelled" }]));
       const w4State = path.join(WORKDIR, "w4-state");
       const input = reassignInput({
         project: { stateDir: cancelState },
-        run: { reassignId: "BRA-160-W4", targetRunId: "run-bra160-W2", newOwner: "owner-newW2", workDir: path.join(WORKDIR, "w4"), runId: "run-bra160-W4" },
+        run: { reassignId: "BRA-160-W4", targetRunId: rid("run-bra160-W2"), newOwner: "owner-newW2", workDir: path.join(WORKDIR, "w4"), runId: rid("run-bra160-W4") },
       });
-      const res = driveReassign("run-bra160-W4", input, w4State);
+      const res = driveReassign(rid("run-bra160-W4"), input, w4State);
       eq(res?.verdict, "failed", "W4 cancelled: verdict failed", JSON.stringify(res)?.slice(0, 300));
       eq(res?.cancelled, true, "W4 cancelled: cancelled is true");
       eq(res?.cancelChecked, true, "W4 cancelled: the cancel check ran");
@@ -1122,9 +1328,9 @@ async function sectionD(): Promise<void> {
       const w5State = path.join(WORKDIR, "w5-state");
       const input = reassignInput({
         project: { stateDir: w5State },
-        run: { reassignId: "BRA-160-W5", targetRunId: "run-bra160-nope", newOwner: "owner-newW5", workDir: path.join(WORKDIR, "w5"), runId: "run-bra160-W5-wf" },
+        run: { reassignId: "BRA-160-W5", targetRunId: rid("run-bra160-nope"), newOwner: "owner-newW5", workDir: path.join(WORKDIR, "w5"), runId: rid("run-bra160-W5-wf") },
       });
-      const res = driveReassign("run-bra160-W5-wf", input, w5State);
+      const res = driveReassign(rid("run-bra160-W5-wf"), input, w5State);
       eq(res?.verdict, "failed", "W5 not-found: verdict failed", JSON.stringify(res)?.slice(0, 300));
       check(
         (res?.notes as string[] | undefined)?.some((n) => n.includes("no run") || n.includes("not found")),
@@ -1132,6 +1338,10 @@ async function sectionD(): Promise<void> {
       );
     }
 
+    // W6/W6b are direct in-process calls, not downstream of any
+    // leg: their FAILs stay genuine even if an earlier leg
+    // exhausted kill-class.
+    forceGenuine = true;
     // W6 null run: a direct call with run: null returns a failed
     // report naming the missing run object — no throw. The ids are
     // the honest empty (""), because there is no run to read them
@@ -1168,7 +1378,7 @@ async function sectionD(): Promise<void> {
       const w6bDir = path.join(WORKDIR, "w6b");
       const res = reassignRun({
         project: { linearProject: "P-BRA-2", repo: REPO, stateDir: STATE_DIR, roster: {} },
-        run: { reassignId: "BRA-160-W6b", targetRunId: "run-bra160-W2", newOwner: "owner-newW2", workDir: w6bDir },
+        run: { reassignId: "BRA-160-W6b", targetRunId: rid("run-bra160-W2"), newOwner: "owner-newW2", workDir: w6bDir },
         launchedBy: "director",
         owner: "owner-newW2",
       } as any) as unknown as Record<string, any>;
@@ -1179,6 +1389,7 @@ async function sectionD(): Promise<void> {
       );
       check(!fs.existsSync(w6bDir), "W6b refused: the workDir was NOT created — nothing was written");
     }
+    forceGenuine = false;
 
     // D-G gate frees the thread: a gate-held run parks (held /
     // suspended); another run completes and a pool job is claimed
@@ -1189,7 +1400,7 @@ async function sectionD(): Promise<void> {
       fs.writeFileSync(gInputFile, JSON.stringify({ n: 1 }));
       const sub = cli([
         "run", fixture,
-        "--run-id", "run-bra160-G",
+        "--run-id", rid("run-bra160-G"),
         "--input-file", gInputFile,
         "--state-dir", gState,
         "--adapter", "direct", "--clock", "real", "--gates", "hold",
@@ -1204,19 +1415,19 @@ async function sectionD(): Promise<void> {
       // entry's status set is queued|running|held|done|failed|
       // cancelled; the registry entry's is running|suspended|done|
       // failed).
-      eq(queueEntry(gState, "run-bra160-G")?.status, "held", "D-G gate: the gate-held run parks (queue entry held)");
-      const gReg = readJson(path.join(gState, "runs", "run-bra160-G.json"));
+      eq(queueEntry(gState, rid("run-bra160-G"))?.status, "held", "D-G gate: the gate-held run parks (queue entry held)");
+      const gReg = readJson(path.join(gState, "runs", `${rid("run-bra160-G")}.json`));
       eq(gReg?.status, "suspended", "D-G gate: the gate-held run parks (registry entry suspended)");
       // Another run completes while the probe is parked.
       const g2State = path.join(WORKDIR, "g2-state");
       const input = reassignInput({
         project: { stateDir: g2State },
-        run: { reassignId: "BRA-160-G2", targetRunId: "run-bra160-W2", newOwner: "owner-newW2", workDir: path.join(WORKDIR, "g2"), dryRun: true },
+        run: { reassignId: "BRA-160-G2", targetRunId: rid("run-bra160-W2"), newOwner: "owner-newW2", workDir: path.join(WORKDIR, "g2"), dryRun: true },
       });
-      const res = driveReassign("run-bra160-G2-wf", input, g2State);
+      const res = driveReassign(rid("run-bra160-G2-wf"), input, g2State);
       eq(res?.verdict, "dry-run", "D-G gate: another run completes while the probe is parked", JSON.stringify(res)?.slice(0, 300));
       // A pool job is claimed meanwhile.
-      const e = await enqueue({ trapId: "trap-G", spec: "judge", runId: "run-g", priority: 3 });
+      const e = await enqueue({ trapId: "trap-G", spec: "judge", runId: rid("run-g"), priority: 3 });
       check(e.status === 200, "D-G gate: pool job enqueues");
       // The affinity hold (2s): W-new3 completed a "judge" job in
       // D3, so a fresh "judge" job is held for W-new3 until the
@@ -1272,18 +1483,88 @@ async function sectionD(): Promise<void> {
   }
 }
 
+// Kill-class hostile + cross-shift (+2): sole-cause exhaustion
+// exits 137, any genuine FAIL exits 1; recurrence raises the
+// sustained headroom; section attempt >1 starts raised with fresh
+// identities; sustain resets on a dip; a below-final-floor
+// availability refuses by name instead of re-entering.
+function killclassChecks(): void {
+  const firstKill = externalSigkillHeadroom(1, 1);
+  const repeatKill = externalSigkillHeadroom(2, 1);
+  const instant = waitForMemoryHeadroom(
+    { ...firstKill, deadlineMs: 5_000, sustainMs: 40 },
+    { available: () => firstKill.floorBytes, pollMs: 1 },
+  );
+  check(
+    soleKillClassExitCode(["kill-class", "kill-class"], 1) === KILL_CLASS_EXIT_CODE &&
+      soleKillClassExitCode(["kill-class", "genuine"], 1) === 1 &&
+      soleKillClassExitCode(["genuine"], 0) === 1 &&
+      soleKillClassExitCode(["kill-class"], 0) === 1 &&
+      soleKillClassExitCode([], 1) === 1 &&
+      firstKill.floorBytes === 2 * GIB && firstKill.finalFloorBytes === 2 * GIB &&
+      firstKill.sustainMs === 30_000 && firstKill.deadlineMs === 600_000 &&
+      repeatKill.floorBytes === 3 * GIB && repeatKill.finalFloorBytes === 2.5 * GIB &&
+      repeatKill.sustainMs === 60_000 && repeatKill.deadlineMs === 600_000 &&
+      instant.met && instant.waitedMs >= 35,
+    `KILLCLASS HOSTILE OK: sole-cause kill-class exhaustion exits ${KILL_CLASS_EXIT_CODE}, any genuine FAIL exits 1; repeat kill raises headroom ${firstKill.floorBytes}B/${firstKill.sustainMs}ms sustain -> ${repeatKill.floorBytes}B/${repeatKill.sustainMs}ms sustain (final floor ${repeatKill.finalFloorBytes}B), met floor still waits the sustain window (waited ${instant.waitedMs}ms)`,
+  );
+  let reads = 0;
+  const dipped = waitForMemoryHeadroom(
+    { ...repeatKill, deadlineMs: 5_000, sustainMs: 40 },
+    { available: () => (++reads === 3 ? 0 : repeatKill.floorBytes), pollMs: 1 },
+  );
+  const belowFinal = waitForMemoryHeadroom(
+    { ...repeatKill, deadlineMs: 30, sustainMs: 5 },
+    { available: () => 2_210_082_816, pollMs: 1 },
+  );
+  check(
+    sectionAttemptFrom("2", "") === 2 &&
+      sectionAttemptFrom(undefined, "-a3") === 3 &&
+      sectionAttemptFrom("bogus", "") === 1 &&
+      sectionAttemptFrom("9", "") === 3 &&
+      externalSigkillHeadroom(1, 2).floorBytes === repeatKill.floorBytes &&
+      externalSigkillHeadroom(1, 2).sustainMs === repeatKill.sustainMs &&
+      identitySuffixFor(1) === "" &&
+      `run-d5${identitySuffixFor(2)}` === "run-d5-a2" &&
+      `run-d1${identitySuffixFor(3)}` === "run-d1-a3" &&
+      dipped.met && dipped.waitedMs >= 35 &&
+      !belowFinal.met && belowFinal.floorBytes === repeatKill.finalFloorBytes,
+    `KILLCLASS CROSS-SHIFT OK: section attempt >1 starts raised (env/suffix, bogus -> 1, capped 3), runId identities fresh (run-d5${identitySuffixFor(2)}), sustain resets on dip then passes (waited ${dipped.waitedMs}ms), available 2210082816B refuses at raised final floor ${belowFinal.floorBytes}B`,
+  );
+}
+
 // ------------------------------------------------------------------ main
 async function main(): Promise<void> {
-  sectionA();
+  genuineScope(() => sectionA());
   sectionB();
-  captureChecks();
-  sectionC();
+  genuineScope(() => captureChecks());
+  genuineScope(() => killclassChecks());
+  genuineScope(() => sectionC());
   await sectionD();
   console.log(`bra160: ${passed} passed, ${failed} failed`);
-  if (failed > 0) process.exit(1);
+  if (failed > 0) {
+    const exitCode = soleKillClassExitCode(FAILURE_KINDS, KILL_CLASS_EXHAUSTIONS.length);
+    if (exitCode === KILL_CLASS_EXIT_CODE) {
+      console.error(
+        `KILL-CLASS EXHAUSTION: sole failure cause is ${KILL_CLASS_EXHAUSTIONS.join(" ;; ")}; ` +
+          `no genuine FAIL assertion — exiting ${KILL_CLASS_EXIT_CODE} for the section-level staged-headroom retry`,
+      );
+    }
+    process.exit(exitCode);
+  }
 }
 
 main().catch((e) => {
   console.error(`bra160: fatal: ${e instanceof Error ? e.message : String(e)}`);
-  process.exit(1);
+  // A fatal throw downstream of a recorded kill-class exhaustion
+  // with no genuine FAIL is still sole-cause kill-class; any
+  // other fatal (incl. the server-start throw residual) exits 1.
+  const exitCode = soleKillClassExitCode(FAILURE_KINDS, KILL_CLASS_EXHAUSTIONS.length);
+  if (exitCode === KILL_CLASS_EXIT_CODE) {
+    console.error(
+      `KILL-CLASS EXHAUSTION: sole failure cause is ${KILL_CLASS_EXHAUSTIONS.join(" ;; ")}; ` +
+        `no genuine FAIL assertion — exiting ${KILL_CLASS_EXIT_CODE} for the section-level staged-headroom retry`,
+    );
+  }
+  process.exit(exitCode);
 });
