@@ -484,6 +484,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "assets",
+   "file": "tests/test-assets.ts",
+   "tier": 1,
+   "estSeconds": 60,
+   "label": "asset-triggered runs + backfill suite (backlog slice 12)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

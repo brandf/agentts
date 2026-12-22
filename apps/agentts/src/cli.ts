@@ -140,6 +140,37 @@
  *           an event that already happened)
  *   agentts automation list [--json] [--state-dir DIR]
  *   agentts automation remove|enable|disable <name> [--state-dir DIR]
+ *   agentts asset add <name> --watch <data-file> --run <workflow>
+ *           [--every 30s|15m|1h|1d] [--input JSON | --input-file FILE]
+ *           [--adapter NAME] [--owner SESSION] [--keep]
+ *           [--state-dir DIR]
+ *           (asset-triggered runs + backfill, slice 12: the
+ *           watched file's content hash is the trigger — a data
+ *           change starts the workflow exactly once, detected
+ *           cross-shift from the persisted baseline in
+ *           <state-dir>/assets.json by `asset check` or by the
+ *           check queue run performs before driving, so the
+ *           triggered run drives in the same pass. --every cuts
+ *           time into epoch-aligned partition intervals;
+ *           intervals that complete unchecked are missed and
+ *           the next check backfills them one run per interval,
+ *           named. Input strings may carry {{asset}}
+ *           {{watchPath}} {{hash}} {{previousHash}} {{kind}}
+ *           {{intervalStart}} {{intervalEnd}})
+ *   agentts asset list [--json] [--state-dir DIR]
+ *   agentts asset check [<name>] [--json] [--state-dir DIR]
+ *           (hash every enabled asset: change starts its run
+ *           once, missed intervals backfill named, unchanged
+ *           starts nothing; failures named, baseline/coverage
+ *           not advanced past them, exit 1; then queue run)
+ *   agentts asset backfill <name> --from ISO --to ISO
+ *           [--json] [--state-dir DIR]
+ *           (materialize every partition interval in [from,to),
+ *           one deterministic run per interval; already-
+ *           materialized intervals skipped named, re-running
+ *           starts nothing twice; unaligned/over-cap ranges
+ *           refused named before anything starts)
+ *   agentts asset remove|enable|disable <name> [--state-dir DIR]
   agentts deliver-result <runId> [--state-dir DIR]
            (record a terminal run's delivery in the outbox — the
            tick agent's delivery path; exit 1 when the run is not
@@ -223,7 +254,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { Host, HostRefusalError, AutomationRefusal, defaultAdapterName, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateIdempotencyKey, type AutomationRule, type RepairReport } from "./host";
+import { Host, HostRefusalError, AutomationRefusal, AssetRefusal, defaultAdapterName, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateIdempotencyKey, type Asset, type AssetOutcome, type AutomationRule, type RepairReport } from "./host";
 import { MockAdapter } from "../plugins/mock/src/mock-adapter";
 import { DirectAdapter } from "../plugins/direct/src/direct-adapter";
 import {
@@ -284,6 +315,11 @@ function usage(): never {
   agentts automation add <name> --on <event> --run <workflow> [--input JSON|--input-file FILE] [--match-run-id ID] [--match-workflow PATH] [--adapter NAME] [--keep] [--state-dir DIR] (event-bus automations: a lifecycle event — run-submitted|workflow-completed (done)|workflow-failed|gate-held|gate-answered|cost-budget-parked|timer-fired|run-cancelled — starts the rule workflow synchronously, no polling; input {{runId}}/{{event}}/{{workflow}}/{{status}} substituted; deterministic triggered runId, chains depth-capped; refusals named, nothing written)
   agentts automation list [--json] [--state-dir DIR]
   agentts automation remove|enable|disable <name> [--state-dir DIR]
+  agentts asset add <name> --watch <data-file> --run <workflow> [--every 30s|15m|1h|1d] [--input JSON|--input-file FILE] [--adapter NAME] [--owner SESSION] [--keep] [--state-dir DIR] (asset-triggered runs + backfill: a content-hash change on the watched file starts the workflow exactly once — detected cross-shift by asset check or the check queue run does before driving; --every partitions time into epoch-aligned intervals and missed intervals backfill one named run each; input {{asset}}/{{watchPath}}/{{hash}}/{{previousHash}}/{{kind}}/{{intervalStart}}/{{intervalEnd}} substituted; refusals named, nothing written)
+  agentts asset list [--json] [--state-dir DIR]
+  agentts asset check [<name>] [--json] [--state-dir DIR] (change starts once, missed intervals backfill named, unchanged starts nothing; failures named exit 1; then queue run)
+  agentts asset backfill <name> --from ISO --to ISO [--json] [--state-dir DIR] (one deterministic run per partition interval in [from,to); already-materialized skipped named; unaligned/over-cap refused named, nothing started)
+  agentts asset remove|enable|disable <name> [--state-dir DIR]
   agentts budget <runId> [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (show/set/raise a run's cost cap + usage as JSON; parked run re-queues only when it fits, else exit 2 still parked)
   agentts deliver-result <runId> [--state-dir DIR]
   agentts deliveries [--state-dir DIR] [--json]
@@ -1847,6 +1883,177 @@ async function cmdAutomation(args: string[]): Promise<number> {
   }
 }
 
+/** Asset-triggered runs + backfill (backlog slice 12): a data
+ * file's content change starts a workflow exactly once, and
+ * missed partition intervals backfill named. Flag discipline
+ * matches automations: duplicated flags and missing values
+ * that would swallow the next flag are refused named, nothing
+ * written. */
+function assetFlag(args: string[], name: string): string | undefined {
+  const count = args.filter((a) => a === name).length;
+  if (count > 1) {
+    throw new AssetRefusal(
+      `asset refused: ${name} given ${count} times — give it once; nothing written`,
+    );
+  }
+  const value = flag(args, name);
+  if (count === 1 && (value === undefined || value.startsWith("--"))) {
+    throw new AssetRefusal(
+      `asset refused: ${name} needs a value — nothing written`,
+    );
+  }
+  return value;
+}
+
+function printAsset(asset: Asset): void {
+  console.log(
+    `${asset.enabled ? "enabled" : "disabled"} ${asset.name}: watch ${asset.watchPath} run ${asset.workflowPath}` +
+      `${asset.intervalMs !== undefined ? ` every=${asset.intervalMs}ms coveredThrough=${asset.coveredThrough}` : ""}` +
+      `${asset.adapter ? ` adapter=${asset.adapter}` : ""}${asset.owner ? ` owner=${asset.owner}` : ""}${asset.keep ? " keep" : ""}` +
+      ` hash=${asset.lastHash.slice(0, 12)} changes=${asset.changeCount} fires=${asset.fireCount}` +
+      `${asset.lastTriggeredRunId ? ` last=${asset.lastTriggeredRunId}` : ""}` +
+      `${asset.lastError ? ` lastError=${JSON.stringify(asset.lastError)}` : ""}`,
+  );
+}
+
+function printAssetOutcomes(outcomes: AssetOutcome[], json: boolean): number {
+  if (json) {
+    console.log(JSON.stringify(outcomes, null, 2));
+  } else {
+    for (const o of outcomes) {
+      console.log(`asset ${JSON.stringify(o.asset)}: ${o.detail}`);
+    }
+    if (!outcomes.length) console.log(`no assets to check`);
+  }
+  return outcomes.some((o) => o.kind === "failed") ? 1 : 0;
+}
+
+async function cmdAsset(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  try {
+    if (sub === "list") {
+      const host = await makeHost(rest);
+      const assets = host.listAssets();
+      if (has(rest, "--json")) {
+        console.log(JSON.stringify(assets, null, 2));
+        return 0;
+      }
+      if (!assets.length) {
+        console.log(`no assets in ${host.stateDir}`);
+        return 0;
+      }
+      for (const asset of assets) printAsset(asset);
+      return 0;
+    }
+    if (sub === "add") {
+      const name = rest[0];
+      if (!name || name.startsWith("--")) {
+        console.error(`asset refused: add needs an asset name — nothing written`);
+        return 1;
+      }
+      const watchPath = assetFlag(rest, "--watch");
+      const workflowPath = assetFlag(rest, "--run");
+      if (!watchPath || !workflowPath) {
+        console.error(
+          `asset refused: add needs --watch <data-file> and --run <workflow> — nothing written`,
+        );
+        return 1;
+      }
+      const inputInline = assetFlag(rest, "--input");
+      const inputFile = assetFlag(rest, "--input-file");
+      if (inputInline && inputFile) {
+        console.error(`asset refused: --input and --input-file conflict: give exactly one input source — nothing written`);
+        return 1;
+      }
+      let input: unknown;
+      if (inputInline) {
+        try {
+          input = JSON.parse(inputInline);
+        } catch (e) {
+          console.error(`asset refused: --input is not valid JSON: ${e instanceof Error ? e.message : String(e)} — nothing written`);
+          return 1;
+        }
+      }
+      if (inputFile) {
+        try {
+          input = JSON.parse(fs.readFileSync(inputFile, "utf8"));
+        } catch (e) {
+          console.error(`asset refused: --input-file ${inputFile} is not readable JSON: ${e instanceof Error ? e.message : String(e)} — nothing written`);
+          return 1;
+        }
+      }
+      const host = await makeHost(rest);
+      const asset = host.addAsset({
+        name,
+        watchPath,
+        workflowPath,
+        input,
+        adapter: assetFlag(rest, "--adapter"),
+        owner: assetFlag(rest, "--owner"),
+        keep: has(rest, "--keep"),
+        every: assetFlag(rest, "--every"),
+      });
+      console.log(
+        `asset ${JSON.stringify(asset.name)}: watch ${asset.watchPath} run ${asset.workflowPath}` +
+          `${asset.intervalMs !== undefined ? ` every ${asset.intervalMs}ms (covered through ${asset.coveredThrough})` : ""}` +
+          ` — baseline sha256 ${asset.lastHash.slice(0, 12)} recorded, a data change starts it exactly once (state dir ${host.stateDir})`,
+      );
+      return 0;
+    }
+    if (sub === "check") {
+      const name = rest[0] && !rest[0].startsWith("--") ? rest[0] : undefined;
+      const host = await makeHost(rest);
+      return printAssetOutcomes(host.checkAssets(name), has(rest, "--json"));
+    }
+    if (sub === "backfill") {
+      const name = rest[0];
+      if (!name || name.startsWith("--")) {
+        console.error(`asset refused: backfill needs an asset name — nothing backfilled`);
+        return 1;
+      }
+      const from = assetFlag(rest, "--from");
+      const to = assetFlag(rest, "--to");
+      if (!from || !to) {
+        console.error(
+          `asset refused: backfill needs --from <ISO> and --to <ISO> — nothing backfilled`,
+        );
+        return 1;
+      }
+      const host = await makeHost(rest);
+      return printAssetOutcomes(host.backfillAsset(name, from, to), has(rest, "--json"));
+    }
+    if (sub === "remove" || sub === "enable" || sub === "disable") {
+      const name = rest[0];
+      if (!name || name.startsWith("--")) {
+        console.error(`asset refused: ${sub} needs an asset name — nothing changed`);
+        return 1;
+      }
+      const host = await makeHost(rest);
+      const asset =
+        sub === "remove"
+          ? host.removeAsset(name)
+          : host.setAssetEnabled(name, sub === "enable");
+      console.log(
+        sub === "remove"
+          ? `asset ${JSON.stringify(asset.name)} removed (was watch ${asset.watchPath} run ${asset.workflowPath}, fires=${asset.fireCount})`
+          : `asset ${JSON.stringify(asset.name)} ${sub === "enable" ? "enabled" : "disabled"} (watch ${asset.watchPath} run ${asset.workflowPath})`,
+      );
+      return 0;
+    }
+    console.error(
+      `asset refused: unknown subcommand ${JSON.stringify(sub ?? "")} — use add|list|check|backfill|remove|enable|disable`,
+    );
+    return 1;
+  } catch (e) {
+    if (e instanceof AssetRefusal || e instanceof HostRefusalError) {
+      console.error(`REFUSED: ${e.message}`);
+      return 1;
+    }
+    throw e;
+  }
+}
+
 async function main(): Promise<number> {
   const [cmd, ...args] = process.argv.slice(2);
   try {
@@ -1871,6 +2078,8 @@ async function main(): Promise<number> {
         return await cmdFromChat(args);
       case "automation":
         return await cmdAutomation(args);
+      case "asset":
+        return await cmdAsset(args);
       case "budget":
         return await cmdBudget(args);
       case "inbox":

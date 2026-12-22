@@ -3239,6 +3239,60 @@ submitted triggers, hostile creation, disable/no-retro-fire,
 depth cap, collision, firing-failure and corrupt-store
 isolation, CLI cross-process with real exec).
 
+### 1.40 `asset` — asset-triggered runs + backfill (backlog slice 12)
+
+**What it does.** A watched data file is an asset: when its
+content changes, a workflow starts — exactly once per change.
+`agentts asset add <name> --watch <data-file> --run <workflow>
+[--every 30s|15m|1h|1d]` records the file's sha256 as the
+baseline in `<state-dir>/assets.json` (creation starts
+nothing; the data as it stands is accounted for). Detection
+is by content hash, not mtime, and the baseline persists, so
+a change made while no process was running is caught
+cross-shift by `agentts asset check` or by the check
+`queue run` performs before driving — the triggered run then
+drives in the same pass. No polling daemon, no tick timeout.
+
+**Contract.**
+
+- The change runId is deterministic (asset + change sequence
+  + new hash): a check that crashes after submitting finds
+  the existing run and starts nothing twice, concurrent
+  checks start one run, and flipping the data back is a new
+  sequenced change, never swallowed by an old hash.
+  Provenance (`asset`, `kind`, `hash`, `previousHash`, `seq`)
+  rides the queue entry and `agentts query`;
+  `launchedBy: asset:<name>`, owner from `--owner`. Input
+  strings substitute `{{asset}}` / `{{watchPath}}` /
+  `{{hash}}` / `{{previousHash}}` / `{{kind}}` /
+  `{{intervalStart}}` / `{{intervalEnd}}`; an unknown
+  placeholder refuses at creation.
+- `--every` cuts time into epoch-aligned partition intervals.
+  Intervals that complete unchecked are missed: the next
+  check backfills them oldest-first (capped per check,
+  remainder named), one deterministic run per interval,
+  `missed: true` in provenance, before starting any current
+  change. `agentts asset backfill <name> --from ISO --to ISO`
+  materializes a named range the same way (`missed: false`):
+  already-materialized intervals skip named, re-running
+  starts nothing twice, and unaligned / empty / over-cap
+  ranges refuse named before anything starts.
+- A failure (deleted data file, runId collision, input the
+  workflow refuses) is named in the check outcome and the
+  asset's `lastError`, advances neither baseline nor
+  coverage past the failed item, and retries on the next
+  check; one asset's failure never blocks another's. A
+  disabled asset accounts nothing — re-enabling fires the
+  accumulated change/missed intervals. A corrupt asset store
+  is named and never breaks queue driving; list/add refuse
+  without overwriting it.
+
+**State.** Tested (`tests/test-assets.ts`, section `assets`:
+change-once cross-shift + same-pass drive, flip-back,
+explicit + missed backfill named, hostile creation/backfill,
+failure isolation/retry, collision, disable/enable, corrupt
+store, concurrent checks, CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

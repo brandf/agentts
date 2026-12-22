@@ -96,12 +96,30 @@ import {
   type AutomationProvenance,
   type AutomationRule,
 } from "./automations";
+import {
+  AssetRefusal,
+  MAX_ASSETS,
+  MAX_BACKFILL_INTERVALS,
+  assetBackfillRunId,
+  assetChangeRunId,
+  backfillIntervals,
+  hashAssetFile,
+  intervalStartMs,
+  readAssets,
+  substituteAssetInput,
+  validateAsset,
+  writeAssets,
+  type Asset,
+  type AssetProvenance,
+} from "./assets";
 
 /** Re-exported for callers that report on corrupt state (the shape
  * lives in corruption.ts, shared with the WorkerServer — BRA-76). */
 export type { CorruptionRecord } from "./corruption";
 export type { AutomationEvent, AutomationProvenance, AutomationRule } from "./automations";
 export { AutomationRefusal } from "./automations";
+export type { Asset, AssetProvenance } from "./assets";
+export { AssetRefusal } from "./assets";
 
 /** The host refuses to start a workflow when the TypeScript compiler
  * is unavailable (or the pinned version is not the one loaded): the
@@ -428,6 +446,13 @@ export interface QueueEntry {
    * reads it back when THIS run's events fire rules). Absent for
    * hand-submitted runs (depth 0). */
   automation?: AutomationProvenance;
+  /** Asset provenance (backlog slice 12): present when this run
+   * was started by an asset — a data change on the watched file
+   * or a backfilled partition interval (see assets.ts). The
+   * deterministic runId + this record are the exactly-once key:
+   * a re-check / re-backfill finds it and starts nothing twice.
+   * Absent for hand-submitted runs. */
+  asset?: AssetProvenance;
 }
 
 /** Validate an idempotency-key submit option (slice 9). Returns
@@ -689,6 +714,24 @@ export interface RunQuery {
   /** Automation provenance (slice 11) when a rule started this
    * run, else null. */
   automation: AutomationProvenance | null;
+  /** Asset provenance (slice 12) when an asset change/backfill
+   * started this run, else null. */
+  asset: AssetProvenance | null;
+}
+
+/** One asset check/backfill outcome (slice 12): what happened
+ * to one asset (or one interval), named in `detail` — a change
+ * started, an interval backfilled/skipped, unchanged, disabled,
+ * or failed with the reason and what retries. */
+export interface AssetOutcome {
+  asset: string;
+  kind: "unchanged" | "change" | "backfill" | "skipped" | "failed" | "disabled";
+  runId?: string;
+  status?: string;
+  hash?: string;
+  intervalStart?: string;
+  intervalEnd?: string;
+  detail: string;
 }
 
 /** One parked decision (parked-decision inbox slice): a held run
@@ -2810,7 +2853,7 @@ export class Host {
    * is a named conflict refusal. The check is first inside the
    * queue lock, so concurrent duplicates still create one run
    * and a retry cancels nothing. */
-  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean } = {}): QueueEntry {
+  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean } = {}): QueueEntry {
     // Run-level cost budget (backlog slice 4): validate the cap
     // before anything is written — a garbage cap refused named at
     // submit, never silently dropped (a dropped cap is an
@@ -2854,6 +2897,7 @@ export class Host {
         replayOf: opts.replayOf ?? null,
         chatWorkflow: opts.chatWorkflow ?? null,
         automation: opts.automation ?? null,
+        asset: opts.asset ?? null,
       };
       try {
         // JSON-clean check first: stableStringify would recurse
@@ -2986,6 +3030,7 @@ export class Host {
       ...(opts.replayOf ? { replayOf: opts.replayOf } : {}),
       ...(opts.chatWorkflow ? { chatWorkflow: opts.chatWorkflow } : {}),
       ...(opts.automation ? { automation: opts.automation } : {}),
+      ...(opts.asset ? { asset: opts.asset } : {}),
       ...(costBudget ? { costBudget } : {}),
       ...(budgetHold ? { budgetHold } : {}),
       ...(concurrencyGroup ? { concurrencyGroup } : {}),
@@ -3804,6 +3849,454 @@ export class Host {
       }
     }
   }
+  // ------------------------------------------- assets (slice 12)
+  /** List assets (fresh read — cross-shift). Corrupt store
+   * refuses named (AssetRefusal), never an empty list. */
+  listAssets(): Asset[] {
+    return readAssets(this.stateDir);
+  }
+
+  /** Create an asset: validate named, record the current
+   * content hash as the baseline (creation itself starts
+   * nothing — the data as it stands is accounted for; the
+   * NEXT change starts a run), and for a partitioned asset
+   * set coveredThrough to the current interval's start
+   * (earlier intervals are explicit-backfill territory).
+   * Duplicate name refused; store write under the queue lock
+   * so it cannot race a check's state advance. */
+  addAsset(input: {
+    name: string;
+    watchPath: string;
+    workflowPath: string;
+    input?: unknown;
+    adapter?: string;
+    owner?: string;
+    keep?: boolean;
+    every?: string;
+  }): Asset {
+    const fields = validateAsset(input);
+    const baseline = hashAssetFile(fields.watchPath);
+    return this.withQueueLock(() => {
+      const assets = readAssets(this.stateDir);
+      if (assets.some((a) => a.name === fields.name)) {
+        throw new AssetRefusal(
+          `asset refused: asset ${JSON.stringify(fields.name)} already exists — remove it first or pick another name; nothing written`,
+        );
+      }
+      if (assets.length >= MAX_ASSETS) {
+        throw new AssetRefusal(
+          `asset refused: ${assets.length} assets already exist (max ${MAX_ASSETS}) — remove one first; nothing written`,
+        );
+      }
+      const now = new Date();
+      const asset: Asset = {
+        ...fields,
+        enabled: true,
+        createdAt: now.toISOString(),
+        lastHash: baseline.hash,
+        lastSize: baseline.size,
+        changeCount: 0,
+        fireCount: 0,
+        ...(fields.intervalMs !== undefined
+          ? { coveredThrough: new Date(intervalStartMs(now.getTime(), fields.intervalMs)).toISOString() }
+          : {}),
+      };
+      assets.push(asset);
+      writeAssets(this.stateDir, assets);
+      return asset;
+    });
+  }
+
+  /** Remove an asset by name. Unknown name refused named.
+   * Triggered runs and their provenance stay — removal stops
+   * future triggers, it does not rewrite history. */
+  removeAsset(name: string): Asset {
+    return this.withQueueLock(() => {
+      const assets = readAssets(this.stateDir);
+      const i = assets.findIndex((a) => a.name === name);
+      if (i < 0) {
+        throw new AssetRefusal(
+          `asset refused: no asset ${JSON.stringify(name)} in ${this.stateDir} — nothing removed`,
+        );
+      }
+      const [removed] = assets.splice(i, 1);
+      writeAssets(this.stateDir, assets);
+      return removed;
+    });
+  }
+
+  /** Enable/disable an asset. A disabled asset stays listed,
+   * never triggers on check, and refuses backfill named.
+   * Changes/intervals that pass while disabled are NOT
+   * accounted: re-enabling then checking sees the accumulated
+   * change / missed intervals and fires them then. */
+  setAssetEnabled(name: string, enabled: boolean): Asset {
+    return this.withQueueLock(() => {
+      const assets = readAssets(this.stateDir);
+      const asset = assets.find((a) => a.name === name);
+      if (!asset) {
+        throw new AssetRefusal(
+          `asset refused: no asset ${JSON.stringify(name)} in ${this.stateDir} — nothing changed`,
+        );
+      }
+      asset.enabled = enabled;
+      writeAssets(this.stateDir, assets);
+      return asset;
+    });
+  }
+
+  /** Mutate one stored asset under the queue lock (fresh read,
+   * so a concurrent check's advance is never clobbered).
+   * Returns false when the asset vanished mid-check. */
+  private mutateAsset(name: string, fn: (asset: Asset) => void): boolean {
+    return this.withQueueLock(() => {
+      const assets = readAssets(this.stateDir);
+      const asset = assets.find((a) => a.name === name);
+      if (!asset) return false;
+      fn(asset);
+      writeAssets(this.stateDir, assets);
+      return true;
+    });
+  }
+
+  /** Start one asset run through the ordinary submit path, or
+   * find the deterministic run already started for this exact
+   * change/interval (exactly-once). A runId that exists
+   * WITHOUT this asset's matching provenance is a collision:
+   * refused named, nothing started, state not advanced. */
+  private startAssetRun(
+    asset: Asset,
+    runId: string,
+    provenance: AssetProvenance,
+  ): { runId: string; status: string; started: boolean } {
+    const matches = (e: QueueEntry | undefined): boolean => {
+      const p = e?.asset;
+      if (!p || p.asset !== provenance.asset || p.kind !== provenance.kind) return false;
+      return provenance.kind === "change"
+        ? p.seq === provenance.seq && p.hash === provenance.hash
+        : p.intervalStart === provenance.intervalStart &&
+            p.intervalEnd === provenance.intervalEnd;
+    };
+    const existing = this.latestQueueEntry(this.readQueue(), runId);
+    if (existing) {
+      if (matches(existing)) {
+        return { runId, status: existing.status, started: false };
+      }
+      throw new AssetRefusal(
+        `asset ${JSON.stringify(asset.name)}: triggered runId ${runId} already exists without this asset's provenance (status ${existing.status}) — nothing started, state not advanced`,
+      );
+    }
+    const input =
+      asset.input !== undefined
+        ? substituteAssetInput(asset.input, {
+            asset: asset.name,
+            watchPath: asset.watchPath,
+            hash: provenance.hash,
+            previousHash: provenance.previousHash ?? "",
+            kind: provenance.kind,
+            intervalStart: provenance.intervalStart ?? "",
+            intervalEnd: provenance.intervalEnd ?? "",
+          })
+        : undefined;
+    try {
+      const submitted = this.submit(asset.workflowPath, {
+        runId,
+        input,
+        adapter: asset.adapter,
+        launchedBy: `asset:${asset.name}`,
+        ...(asset.owner ? { owner: asset.owner } : {}),
+        keep: asset.keep ? true : undefined,
+        asset: provenance,
+      });
+      return { runId: submitted.runId, status: submitted.status, started: true };
+    } catch (e) {
+      // A concurrent check won the submit race: the run exists
+      // with this provenance — exactly-once, not a failure.
+      const winner = this.latestQueueEntry(this.readQueue(), runId);
+      if (winner && matches(winner)) {
+        return { runId, status: winner.status, started: false };
+      }
+      throw e;
+    }
+  }
+
+  /** Materialize one partition interval (missed catch-up or
+   * explicit backfill). On success/duplicate the caller
+   * advances coverage; a failure throws named and coverage
+   * stays put so the interval retries. */
+  private startAssetInterval(
+    asset: Asset,
+    startMs: number,
+    hash: string,
+    missed: boolean,
+  ): AssetOutcome {
+    const intervalStart = new Date(startMs).toISOString();
+    const intervalEnd = new Date(startMs + asset.intervalMs!).toISOString();
+    const runId = assetBackfillRunId(asset.name, intervalStart, intervalEnd);
+    const r = this.startAssetRun(asset, runId, {
+      asset: asset.name,
+      kind: "backfill",
+      hash,
+      intervalStart,
+      intervalEnd,
+      missed,
+    });
+    if (r.started) {
+      this.mutateAsset(asset.name, (a) => {
+        a.fireCount += 1;
+        a.lastFiredAt = new Date().toISOString();
+        a.lastTriggeredRunId = r.runId;
+      });
+    }
+    return {
+      asset: asset.name,
+      kind: r.started ? "backfill" : "skipped",
+      runId: r.runId,
+      status: r.status,
+      intervalStart,
+      intervalEnd,
+      detail: r.started
+        ? `backfill ${intervalStart}..${intervalEnd} started ${r.runId} (status ${r.status})`
+        : `backfill ${intervalStart}..${intervalEnd} already materialized as ${r.runId} (status ${r.status}) — skipped, nothing started twice`,
+    };
+  }
+
+  /** Check assets for data changes + missed intervals (slice
+   * 12). For each enabled asset: hash the watched file;
+   * backfill every completed interval since coveredThrough
+   * (oldest first, capped per check, remainder named); then,
+   * if the hash moved, start the change run exactly once and
+   * advance the baseline. A failure (missing data file,
+   * collision, input the workflow refuses) is named in the
+   * outcome + the asset's lastError and advances NOTHING past
+   * the failed item — the next check retries it. One asset's
+   * failure never blocks another asset's check. `name`
+   * restricts to one asset (unknown name refused named).
+   * `nowMs` is injectable for tests of interval math. */
+  checkAssets(name?: string, nowMs: number = Date.now()): AssetOutcome[] {
+    const assets = readAssets(this.stateDir);
+    const selected = name === undefined ? assets : assets.filter((a) => a.name === name);
+    if (name !== undefined && selected.length === 0) {
+      throw new AssetRefusal(
+        `asset refused: no asset ${JSON.stringify(name)} in ${this.stateDir} — nothing checked`,
+      );
+    }
+    const outcomes: AssetOutcome[] = [];
+    for (const asset of selected) {
+      if (!asset.enabled) {
+        outcomes.push({
+          asset: asset.name,
+          kind: "disabled",
+          detail: `asset ${JSON.stringify(asset.name)} is disabled — not checked, change/intervals not accounted`,
+        });
+        continue;
+      }
+      const nowIso = new Date(nowMs).toISOString();
+      let hash: string;
+      let size: number;
+      try {
+        ({ hash, size } = hashAssetFile(asset.watchPath));
+      } catch (e) {
+        const error = e instanceof Error ? e.message : String(e);
+        this.mutateAsset(asset.name, (a) => {
+          a.lastCheckedAt = nowIso;
+          a.lastError = error;
+        });
+        outcomes.push({ asset: asset.name, kind: "failed", detail: error });
+        continue;
+      }
+      let failed = false;
+      // Missed intervals first (oldest data first), then the
+      // current change.
+      if (asset.intervalMs !== undefined && asset.coveredThrough !== undefined) {
+        const horizon = intervalStartMs(nowMs, asset.intervalMs);
+        let covered = Date.parse(asset.coveredThrough);
+        let startedIntervals = 0;
+        while (covered < horizon && startedIntervals < MAX_BACKFILL_INTERVALS) {
+          try {
+            outcomes.push(this.startAssetInterval(asset, covered, hash, true));
+          } catch (e) {
+            const error = e instanceof Error ? e.message : String(e);
+            this.mutateAsset(asset.name, (a) => {
+              a.lastCheckedAt = nowIso;
+              a.lastError = error;
+            });
+            outcomes.push({
+              asset: asset.name,
+              kind: "failed",
+              intervalStart: new Date(covered).toISOString(),
+              intervalEnd: new Date(covered + asset.intervalMs).toISOString(),
+              detail: `missed interval ${new Date(covered).toISOString()}..${new Date(covered + asset.intervalMs).toISOString()} backfill failed: ${error} — coverage not advanced past it, next check retries`,
+            });
+            failed = true;
+            break;
+          }
+          covered += asset.intervalMs;
+          startedIntervals++;
+          const coveredIso = new Date(covered).toISOString();
+          this.mutateAsset(asset.name, (a) => {
+            // Never move coverage backwards (a concurrent
+            // explicit backfill may have advanced it further).
+            if (a.coveredThrough === undefined || Date.parse(a.coveredThrough) < covered) {
+              a.coveredThrough = coveredIso;
+            }
+          });
+          asset.coveredThrough = coveredIso;
+        }
+        if (!failed && covered < horizon) {
+          const remaining = (horizon - covered) / asset.intervalMs;
+          outcomes.push({
+            asset: asset.name,
+            kind: "skipped",
+            detail: `${remaining} more missed interval(s) remain past the ${MAX_BACKFILL_INTERVALS}-interval check cap — the next check continues the backfill`,
+          });
+        }
+      }
+      if (failed) continue;
+      if (hash !== asset.lastHash) {
+        const seq = asset.changeCount + 1;
+        const runId = assetChangeRunId(asset.name, seq, hash);
+        try {
+          const r = this.startAssetRun(asset, runId, {
+            asset: asset.name,
+            kind: "change",
+            hash,
+            previousHash: asset.lastHash,
+            seq,
+          });
+          // Advance the baseline only now that the change's
+          // run exists. The fresh-read guard keeps a
+          // concurrent check that already accounted for this
+          // exact change from double-counting it.
+          this.mutateAsset(asset.name, (a) => {
+            a.lastCheckedAt = nowIso;
+            if (a.lastHash === hash && a.changeCount >= seq) return;
+            a.lastHash = hash;
+            a.lastSize = size;
+            a.changeCount = Math.max(a.changeCount, seq);
+            a.fireCount += 1;
+            a.lastFiredAt = nowIso;
+            a.lastChangedAt = nowIso;
+            a.lastTriggeredRunId = r.runId;
+            delete a.lastError;
+          });
+          outcomes.push({
+            asset: asset.name,
+            kind: r.started ? "change" : "skipped",
+            runId: r.runId,
+            status: r.status,
+            hash,
+            detail: r.started
+              ? `data changed (${asset.watchPath} sha256 ${asset.lastHash.slice(0, 12)} -> ${hash.slice(0, 12)}) — started ${r.runId} (status ${r.status})`
+              : `data change already started as ${r.runId} (status ${r.status}) — duplicate check, nothing started twice`,
+          });
+          asset.lastHash = hash;
+          asset.changeCount = seq;
+        } catch (e) {
+          const error = e instanceof Error ? e.message : String(e);
+          this.mutateAsset(asset.name, (a) => {
+            a.lastCheckedAt = nowIso;
+            a.lastError = error;
+          });
+          outcomes.push({
+            asset: asset.name,
+            kind: "failed",
+            hash,
+            detail: `data changed (${asset.watchPath} sha256 ${asset.lastHash.slice(0, 12)} -> ${hash.slice(0, 12)}) but starting the run failed: ${error} — baseline not advanced, next check retries`,
+          });
+        }
+        continue;
+      }
+      // Unchanged: account the check, clear a stale error
+      // (the file is readable again), start nothing.
+      this.mutateAsset(asset.name, (a) => {
+        a.lastCheckedAt = nowIso;
+        a.lastSize = size;
+        delete a.lastError;
+      });
+      if (!outcomes.some((o) => o.asset === asset.name)) {
+        outcomes.push({
+          asset: asset.name,
+          kind: "unchanged",
+          hash,
+          detail: `unchanged (${asset.watchPath} sha256 ${hash.slice(0, 12)}) — nothing started`,
+        });
+      }
+    }
+    return outcomes;
+  }
+
+  /** Explicit backfill (slice 12): materialize every partition
+   * interval in [from, to) for one asset, one deterministic
+   * run per interval, already-materialized intervals skipped
+   * named. The whole range validates before anything starts
+   * (aligned bounds, cap, asset exists/enabled/partitioned,
+   * data file readable). A per-interval failure is named and
+   * the rest of the range still materializes; the outcome
+   * list says exactly which intervals started, skipped, or
+   * failed. Coverage (coveredThrough) advances only when the
+   * range is contiguous with it and every interval in the
+   * range is accounted for. */
+  backfillAsset(name: string, fromRaw: string, toRaw: string): AssetOutcome[] {
+    const assets = readAssets(this.stateDir);
+    const asset = assets.find((a) => a.name === name);
+    if (!asset) {
+      throw new AssetRefusal(
+        `asset refused: no asset ${JSON.stringify(name)} in ${this.stateDir} — nothing backfilled`,
+      );
+    }
+    if (!asset.enabled) {
+      throw new AssetRefusal(
+        `asset refused: asset ${JSON.stringify(name)} is disabled — enable it first; nothing backfilled`,
+      );
+    }
+    if (asset.intervalMs === undefined) {
+      throw new AssetRefusal(
+        `asset refused: asset ${JSON.stringify(name)} has no partition interval (added without --every) — backfill needs intervals; nothing backfilled`,
+      );
+    }
+    const starts = backfillIntervals(name, asset.intervalMs, fromRaw, toRaw);
+    const { hash } = hashAssetFile(asset.watchPath);
+    const outcomes: AssetOutcome[] = [];
+    let allAccounted = true;
+    for (const startMs of starts) {
+      try {
+        outcomes.push(this.startAssetInterval(asset, startMs, hash, false));
+      } catch (e) {
+        allAccounted = false;
+        const error = e instanceof Error ? e.message : String(e);
+        const intervalStart = new Date(startMs).toISOString();
+        const intervalEnd = new Date(startMs + asset.intervalMs).toISOString();
+        outcomes.push({
+          asset: asset.name,
+          kind: "failed",
+          intervalStart,
+          intervalEnd,
+          detail: `backfill ${intervalStart}..${intervalEnd} failed: ${error}`,
+        });
+      }
+    }
+    if (allAccounted) {
+      const from = starts[0];
+      const to = starts[starts.length - 1] + asset.intervalMs;
+      this.mutateAsset(asset.name, (a) => {
+        delete a.lastError;
+        if (
+          a.coveredThrough !== undefined &&
+          Date.parse(a.coveredThrough) >= from &&
+          Date.parse(a.coveredThrough) < to
+        ) {
+          a.coveredThrough = new Date(to).toISOString();
+        }
+      });
+    } else {
+      this.mutateAsset(asset.name, (a) => {
+        a.lastError = outcomes.find((o) => o.kind === "failed")?.detail;
+      });
+    }
+    return outcomes;
+  }
+
   // ------------------------------------------- driver lock + repair (BRA-72)
   /** The driver lock (BRA-62 G13): one driver per state dir. The lock
    * is a directory `<stateDir>/driver.lock/` — `mkdir` is the atomic
@@ -4175,6 +4668,26 @@ export class Host {
       // driving. The report is stashed for the CLI to print; a repair
       // is never silent.
       this.lastRepairReport = this.repairStrandedEntries();
+      // Assets (slice 12): a data change / missed interval
+      // starts its run before the drive snapshot, so the
+      // triggered run drives in THIS queue run — the change
+      // starts the work with no separate check step and no
+      // polling daemon. A corrupt asset store or a failed
+      // firing is named on stderr and never breaks the drive
+      // (the baseline/coverage did not advance; the next drive
+      // retries). Unchanged/disabled assets stay silent here —
+      // `asset check` is the verbose verb.
+      try {
+        for (const outcome of this.checkAssets()) {
+          if (outcome.kind !== "unchanged" && outcome.kind !== "disabled") {
+            console.error(`asset ${JSON.stringify(outcome.asset)}: ${outcome.detail}`);
+          }
+        }
+      } catch (e) {
+        console.error(
+          `asset check failed before drive: ${e instanceof Error ? e.message : String(e)} — driving the queue anyway`,
+        );
+      }
       // Automations (slice 11): a lifecycle event during this
       // drive starts the rule's run synchronously; that triggered
       // run is driven in a follow-up pass of THIS drive, so the
@@ -5814,6 +6327,9 @@ export class Host {
       /** Automation provenance (slice 11): set only by
        * fireAutomations, recorded on the queue entry. */
       automation?: AutomationProvenance;
+      /** Asset provenance (slice 12): set only by the asset
+       * check/backfill paths, recorded on the queue entry. */
+      asset?: AssetProvenance;
     } = {},
   ): { runId: string; supersededRunIds: string[]; idempotentDuplicate: boolean; status: string } {
     // Slice 8: validate the group before freezing anything — a
@@ -5852,6 +6368,7 @@ export class Host {
       cancelInProgress: opts.cancelInProgress,
       idempotencyKey: opts.idempotencyKey,
       automation: opts.automation,
+      asset: opts.asset,
       // Slice 9: an auto-generated runId must not conflict with
       // the existing keyed run — only an explicitly requested
       // runId that differs from it is a conflict (see enqueue).
@@ -8841,6 +9358,7 @@ export class Host {
       supersededRunIds: queueEntry?.supersededRunIds ?? [],
       idempotencyKey: queueEntry?.idempotencyKey ?? null,
       automation: queueEntry?.automation ?? null,
+      asset: queueEntry?.asset ?? null,
     };
   }
 
