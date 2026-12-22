@@ -965,6 +965,7 @@ async function main(): Promise<number> {
   }
 
   // --------------------------------------------- §D live CLI runs
+  killClassFlow = false;
   console.log("\n=== §D live CLI runs ===");
   // MARGIN hostile + cross-shift (BACKLOG 12734): a forced 1ms
   // server-up bound expires naming the bound and kills the child
@@ -973,10 +974,10 @@ async function main(): Promise<number> {
   {
     let hostileErr = "";
     try { await startServer(1); } catch (e) { hostileErr = e instanceof Error ? e.message : String(e); }
-    check(hostileErr.includes("within 1ms") && server === null, `MARGIN HOSTILE OK: forced 1ms server-up bound expires naming the bound, child killed, no orphan (err ${JSON.stringify(hostileErr)})`);
+    check(hostileErr.includes("within 1ms") && server === null, `MARGIN HOSTILE OK: forced 1ms server-up bound expires naming the bound, child killed, no orphan (err ${JSON.stringify(hostileErr)})`, "genuine");
   }
   await startServer();
-  check(Number.isFinite(SERVER_UP_DEADLINE_MS) && SERVER_UP_DEADLINE_MS >= 120_000 && server !== null, `MARGIN CROSS-SHIFT OK: shipped bound finite >=120s (${SERVER_UP_DEADLINE_MS}ms) and the server comes up clean after the killed hostile attempt`);
+  check(Number.isFinite(SERVER_UP_DEADLINE_MS) && SERVER_UP_DEADLINE_MS >= 120_000 && server !== null, `MARGIN CROSS-SHIFT OK: shipped bound finite >=120s (${SERVER_UP_DEADLINE_MS}ms) and the server comes up clean after the killed hostile attempt`, "genuine");
   try {
     // ---- D-260a landed change pushed (manifest rebuilt, files
     // verified against origin, pushed, verified via the refs
