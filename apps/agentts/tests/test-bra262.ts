@@ -52,6 +52,7 @@ import {
   sparseMaps,
   parseRebasedOutput,
   rebaseManifestScript,
+  checkRebaseManifestCas,
   buildRebaseReport,
   REBASE_KNOWN_LIMIT,
 } from "../workflows/library/rebase";
@@ -372,6 +373,43 @@ async function main(): Promise<number> {
     check(script.includes("os.rename(tmp_path, manifest_path)"), "C the manifest script renames temp onto the manifest");
     check(!script.includes("Buffer"), "C the manifest script never uses Buffer");
     check(script.includes("REBASED %d %s"), "C the manifest script prints one REBASED summary line");
+    // Dec 22 slice 3 concurrent-rebase CAS (hostile + cross-shift:
+    // a prior shift's rebase landed between diff and write).
+    check(checkRebaseManifestCas({ expectedCopiedAt: "T1", actualCopiedAt: "T1" }).refuse === false,
+      "CAS OK: unchanged manifest passes");
+    const casBad = checkRebaseManifestCas({ expectedCopiedAt: "T1", actualCopiedAt: "T2" });
+    check(casBad.refuse === true && /concurrent rebase landed first/.test(casBad.note ?? "") && /nothing written/.test(casBad.note ?? ""),
+      "CAS OK: prior-shift rebase's copiedAt refuses named (got " + JSON.stringify(casBad.note) + ")");
+    check(checkRebaseManifestCas({ expectedCopiedAt: "T1", actualCopiedAt: null }).refuse === true,
+      "CAS OK: missing/unparseable manifest at write refuses, never overwrites blind");
+    check(script.includes("cas_check()") && script.includes("REBASE-CONFLICT"),
+      "CAS OK: manifest script CAS-checks at start and pre-rename");
+    check(REBASE_KNOWN_LIMIT.includes("CAS-guarded") && !REBASE_KNOWN_LIMIT.includes("not guarded"),
+      "CAS OK: known limit names the CAS guard + residual window");
+    {
+      const casDir = path.join(WORKDIR, "cas");
+      const casLive = path.join(casDir, "live");
+      const casCopy = path.join(casDir, "copy");
+      fs.mkdirSync(casLive, { recursive: true });
+      fs.mkdirSync(casCopy, { recursive: true });
+      fs.writeFileSync(path.join(casLive, "a.txt"), "live\n");
+      const manifestPath = path.join(casCopy, ".agentts-copy-manifest.json");
+      const prior = JSON.stringify({ copiedAt: "T2-prior-shift", root: casCopy, files: {} }) + "\n";
+      fs.writeFileSync(manifestPath, prior);
+      const hostile = spawnSync("/bin/sh", ["-c", rebaseManifestScript({
+        liveRoot: casLive, copyRoot: casCopy,
+        tmpPath: manifestPath + ".tmp", manifestPath, expectedCopiedAt: "T1",
+      })], { encoding: "utf8" });
+      check(hostile.status === 3 && /REBASE-CONFLICT/.test(hostile.stdout ?? "") &&
+        fs.readFileSync(manifestPath, "utf8") === prior,
+        "CAS OK: hostile write script exits 3, prior manifest byte-identical (rc " + hostile.status + ")");
+      const good = spawnSync("/bin/sh", ["-c", rebaseManifestScript({
+        liveRoot: casLive, copyRoot: casCopy,
+        tmpPath: manifestPath + ".tmp", manifestPath, expectedCopiedAt: "T2-prior-shift",
+      })], { encoding: "utf8" });
+      check(good.status === 0 && /^REBASED 1 /.test((good.stdout ?? "").trim()),
+        "CAS OK: matching copiedAt writes and reports REBASED (rc " + good.status + ": " + (good.stdout ?? "").trim() + ")");
+    }
 
     // buildRebaseReport.
     const rep = buildRebaseReport({

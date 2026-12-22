@@ -67,8 +67,13 @@
 //    rebase and writes nothing.
 // 6. No tier-1-in-flight guard: the rebase writes only the copy's
 //    manifest, never live, so a suite running against live is
-//    unaffected. Concurrent rebases of the same copy are not
-//    guarded: Landing drives one landing at a time.
+//    unaffected. Concurrent rebases of the same copy are
+//    CAS-guarded (Dec 22 slice 3): the manifest-write script
+//    checks the on-disk manifest copiedAt against the one this
+//    run diffed, at script start and again immediately before
+//    rename; a concurrent rebase that landed first refuses this
+//    run named (exit 3), writing nothing. Residual: the
+//    check-to-rename instant itself is not locked.
 // 7. The workflow never closes an issue, merges code, or decides
 //    acceptance. Predictor-record scoring is out of this build.
 //
@@ -78,7 +83,8 @@
 //   never writes live and never merges. A conflict stops the
 //   landing — the copy's manifest is left untouched. A baselines
 //   change is not a rebase conflict; the merge refuses baselines
-//   at merge time. Concurrent rebases of one copy are not guarded.
+//   at merge time. Concurrent rebases are CAS-guarded on the
+//   manifest copiedAt (check at write start + pre-rename).
 
 import { exec } from "../../src/agentts";
 import { shellQuote, cancelCheckScript, parseRunStatus } from "./triage";
@@ -95,7 +101,7 @@ import {
 /** The known-limit string, carried verbatim in every report. */
 export const REBASE_KNOWN_LIMIT =
   "The rebase re-records the manifest against current live; it never writes live and never merges. A conflict stops the landing — the copy's manifest is left untouched. " +
-  "A baselines change is not a rebase conflict; the merge refuses baselines at merge time. Concurrent rebases of one copy are not guarded.";
+  "A baselines change is not a rebase conflict; the merge refuses baselines at merge time. Concurrent rebases are CAS-guarded on the manifest copiedAt (refused named when a concurrent rebase landed first); the check-to-rename instant is not locked.";
 
 /** The standard project config (mechanics §3): inlined by the
  * launcher; the workflow never reads agentts.project.json itself. */
@@ -255,6 +261,20 @@ export function sparseMaps(sparse: SparseDiff): {
   return { base, copy, live };
 }
 
+/** Concurrent-rebase CAS verdict (Dec 22 slice 3): the manifest
+ * on disk must still carry the copiedAt this run diffed against.
+ * Changed/missing/unparseable refuses named. Pure. */
+export function checkRebaseManifestCas(args: {
+  expectedCopiedAt: string;
+  actualCopiedAt: string | null;
+}): { refuse: boolean; note: string | null } {
+  if (args.actualCopiedAt === args.expectedCopiedAt) return { refuse: false, note: null };
+  return { refuse: true, note:
+    "rebase: copy manifest changed since this run diffed it (concurrent rebase landed first: expected copiedAt " +
+    JSON.stringify(args.expectedCopiedAt) + ", found " + JSON.stringify(args.actualCopiedAt) +
+    ") — refusing, nothing written by this run; re-run to rebase on fresh state" };
+}
+
 /** The manifest-write script: hash the live tree in-shell (the
  * SAME exclusion set as the sparse diff) and write the new
  * manifest {copiedAt, root, files: live-hashes} to a temp file in
@@ -269,11 +289,27 @@ export function rebaseManifestScript(args: {
   copyRoot: string;
   tmpPath: string;
   manifestPath: string;
+  /** CAS: manifest copiedAt this run diffed against (Dec 22
+   * slice 3). Absent = no CAS (legacy callers/tests). */
+  expectedCopiedAt?: string;
 }): string {
   const py = [
     "import json, re, subprocess, sys, os",
     "from datetime import datetime, timezone",
     "live_root, tmp_path, manifest_path, root = sys.argv[1:5]",
+    "expected_copied_at = sys.argv[5] if len(sys.argv) > 5 else ''",
+    "def cas_check():",
+    "    if not expected_copied_at:",
+    "        return",
+    "    try:",
+    "        with open(manifest_path) as f:",
+    "            actual = json.load(f).get('copiedAt')",
+    "    except Exception:",
+    "        actual = None",
+    "    if actual != expected_copied_at:",
+    "        print('REBASE-CONFLICT manifest changed since diff (expected copiedAt %r, found %r)' % (expected_copied_at, actual))",
+    "        raise SystemExit(3)",
+    "cas_check()",
     "FIND = [\"find\", \".\", \"(\", \"-name\", \"node_modules\", \"-o\", \"-name\", \".agentts-state\", \"-o\", \"-name\", \".agentts-scratch\", \"-o\", \"-name\", \".git\", \")\", \"-prune\", \"-o\", \"-type\", \"f\", \"-not\", \"-name\", \".agentts-copy-manifest.json\", \"-print0\"]",
     "def hashes(root):",
     "    r = subprocess.run(FIND, cwd=root, capture_output=True)",
@@ -307,6 +343,7 @@ export function rebaseManifestScript(args: {
     "if check.get(\"copiedAt\") != copied_at or not isinstance(check.get(\"files\"), dict):",
     "    print(\"REBASE-ERROR written manifest does not parse back\")",
     "    raise SystemExit(1)",
+    "cas_check()",
     "os.rename(tmp_path, manifest_path)",
     "print(\"REBASED %d %s\" % (len(live), copied_at))",
   ];
@@ -319,6 +356,8 @@ export function rebaseManifestScript(args: {
     shellQuote(args.manifestPath) +
     " " +
     shellQuote(args.copyRoot) +
+    " " +
+    shellQuote(args.expectedCopiedAt ?? "") +
     " <<'REBASE_MANIFEST_PY'\n" +
     py.join("\n") +
     "\nREBASE_MANIFEST_PY"
@@ -569,8 +608,15 @@ export default function rebaseCopy(input: RebaseInput): RebaseReport {
   const tmpManifest = manifestPath + ".tmp";
   const write = exec({
     cmd: "/bin/sh",
-    args: ["-c", rebaseManifestScript({ liveRoot: run.liveRoot, copyRoot: run.copyRoot, tmpPath: tmpManifest, manifestPath })],
+    args: ["-c", rebaseManifestScript({ liveRoot: run.liveRoot, copyRoot: run.copyRoot, tmpPath: tmpManifest, manifestPath, expectedCopiedAt: previousManifestCopiedAt })],
   });
+  if (write.exitCode === 3) {
+    return refusedReport(
+      [checkRebaseManifestCas({ expectedCopiedAt: previousManifestCopiedAt, actualCopiedAt: null }).note ??
+        "rebase: concurrent rebase landed first — refusing, nothing written by this run"],
+      run.rebaseId,
+    );
+  }
   if (write.exitCode !== 0) {
     throw new Error(
       "rebase: manifest write failed (rc " +

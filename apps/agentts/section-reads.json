@@ -2489,6 +2489,7 @@
       "dynamic read arg: specPath",
       "dynamic read arg: workflowPath",
       "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved const path: manifestPath = cas/copy/.agentts-copy-manifest.json",
       "unresolved path segments: server.pid",
       "unresolved read arg: this.tickStatePath()"
     ],
