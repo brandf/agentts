@@ -1,483 +1,483 @@
 {
   "version": 1,
   "label": "live tier-1 per-section baseline",
-  "updatedAt": "2026-12-22T04:15:44.925Z",
-  "runId": "DAILY-FULL-TIER1-20261222",
+  "updatedAt": "2026-12-22T21:09:55.943Z",
+  "runId": "DAILY-FULL-TIER1-20261222B",
   "sections": {
     "bottleneck-detect": {
       "ok": 136,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra101": {
       "ok": 3,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra103": {
       "ok": 5,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra110": {
       "ok": 40,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra111-runner": {
       "ok": 14,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra112": {
       "ok": 17,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra118": {
       "ok": 29,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra119": {
       "ok": 27,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra120": {
       "ok": 30,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra121": {
       "ok": 44,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra122": {
       "ok": 25,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra123": {
       "ok": 27,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra124pool": {
       "ok": 21,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra125": {
       "ok": 5,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra129": {
       "ok": 38,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra130": {
       "ok": 33,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra131": {
       "ok": 13,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra132": {
       "ok": 90,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra133": {
       "ok": 19,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra134": {
       "ok": 121,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra138": {
       "ok": 62,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra139": {
       "ok": 34,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra140": {
       "ok": 43,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra141": {
       "ok": 69,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra142": {
       "ok": 79,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra143": {
       "ok": 26,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra144": {
       "ok": 14,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra145": {
       "ok": 13,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra146": {
       "ok": 14,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra147": {
       "ok": 17,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra153": {
       "ok": 83,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra158": {
       "ok": 85,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra159": {
-      "ok": 480,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "ok": 503,
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra160": {
-      "ok": 201,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "ok": 203,
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra162": {
       "ok": 21,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra164": {
       "ok": 80,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra165": {
       "ok": 60,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra166": {
       "ok": 123,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra171": {
       "ok": 26,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra174": {
       "ok": 28,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra175": {
       "ok": 16,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra176": {
       "ok": 226,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra178": {
-      "ok": 311,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "ok": 317,
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra179": {
       "ok": 25,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra180": {
       "ok": 14,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra210a": {
       "ok": 269,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra210b": {
       "ok": 194,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra210c": {
       "ok": 179,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra211a": {
       "ok": 155,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra211b": {
       "ok": 62,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra213": {
       "ok": 198,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra214": {
       "ok": 74,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra217": {
       "ok": 59,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra251": {
       "ok": 120,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra252": {
       "ok": 130,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra88": {
       "ok": 14,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra94": {
       "ok": 28,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra96": {
       "ok": 31,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra98": {
       "ok": 22,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "checker": {
       "ok": 66,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "daily-brief": {
       "ok": 279,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "dual-report": {
       "ok": 107,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "land-queue": {
-      "ok": 185,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "ok": 191,
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "layering": {
       "ok": 1,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "lead-loop": {
       "ok": 98,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "mock": {
       "ok": 286,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "profiler": {
       "ok": 0,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "push": {
       "ok": 173,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "rebase": {
-      "ok": 106,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "ok": 113,
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "server-restart": {
       "ok": 151,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "test-batching": {
       "ok": 84,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "throughput-report": {
       "ok": 183,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "vm-recovery": {
       "ok": 164,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "role-loop-pm": {
       "ok": 73,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "role-loop-landing": {
       "ok": 141,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "alarm-check-watchdog": {
       "ok": 17,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "role-loop-fleet-ops": {
       "ok": 127,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "role-loop-implementation": {
       "ok": 112,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "role-loop-knowledge": {
       "ok": 109,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "role-loop-quality": {
       "ok": 117,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "preflight": {
       "ok": 71,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "message-queue": {
       "ok": 215,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "two-phase": {
       "ok": 80,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "overlap": {
       "ok": 104,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra50": {
       "ok": 152,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra161": {
       "ok": 123,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra169": {
       "ok": 91,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra170": {
       "ok": 116,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "bra111-concision": {
       "ok": 51,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "role-targeted-traps": {
       "ok": 238,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "main-breakage": {
       "ok": 343,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "director-loop": {
       "ok": 165,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "four-alarm-check": {
       "ok": 195,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "tmp-hygiene": {
       "ok": 13,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     },
     "drive-watcher": {
       "ok": 38,
-      "updatedAt": "2026-12-22T04:15:44.925Z",
-      "runId": "DAILY-FULL-TIER1-20261222"
+      "updatedAt": "2026-12-22T21:09:55.943Z",
+      "runId": "DAILY-FULL-TIER1-20261222B"
     }
   }
 }
