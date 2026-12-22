@@ -36,6 +36,13 @@
  *           workflow, pendingSignal {name,question,options,
  *           trapId,delivered}; with a name, refused named when
  *           the run is not waiting for that exact signal)
+ *   agentts fork <runId> --at-trap N [--as ID] [--state-dir DIR]
+ *           (fork-from-trap: branch a run at trap ordinal N — the
+ *           new run replays the source's recorded answers for
+ *           traps before N from a seeded journal and dispatches
+ *           fresh from trap N on; default id <runId>-fork-at-N;
+ *           unknown run / out-of-range N / duplicate id / unsettled
+ *           history refused named, nothing enqueued; then queue run)
   agentts deliver-result <runId> [--state-dir DIR]
            (record a terminal run's delivery in the outbox — the
            tick agent's delivery path; exit 1 when the run is not
@@ -167,6 +174,7 @@ function usage(): never {
   agentts deliver-gate <runId> <answer-json> [--state-dir DIR]
   agentts signal <runId> <name> <answer-json> [--state-dir DIR] (named signal gate: validated name + {"answer":"..."} payload, wrong name/duplicate refused named; then queue run)
   agentts query <runId> [name] [--state-dir DIR] (run state as JSON incl. pendingSignal; a named query is refused named when not waiting for that signal)
+  agentts fork <runId> --at-trap N [--as ID] [--state-dir DIR] (fork-from-trap: branch at trap ordinal N, replaying recorded answers before N and dispatching fresh from N; default id <runId>-fork-at-N; refusals named, nothing enqueued; then queue run)
   agentts deliver-result <runId> [--state-dir DIR]
   agentts deliveries [--state-dir DIR] [--json]
   agentts escalate '<json>' [--state-dir DIR]
@@ -629,6 +637,28 @@ async function cmdQuery(args: string[]): Promise<number> {
   const name = args[1] && !args[1].startsWith("--") ? args[1] : undefined;
   const host = await makeHost(args);
   console.log(JSON.stringify(host.queryRun(runId, name), null, 2));
+  return 0;
+}
+
+/** Fork a run at a trap boundary (fork-from-trap slice): the new
+ * run replays the source's recorded answers for traps before
+ * --at-trap N and dispatches fresh from trap N on — the losing
+ * judge-fix / what-if branch without re-executing the prefix.
+ * Host.forkRunAtTrap validates and refuses named (HostRefusalError
+ * -> REFUSED, exit 1, nothing enqueued). Prints the fork as JSON
+ * for the calling agent; drive it with queue run. */
+async function cmdFork(args: string[]): Promise<number> {
+  const runId = args[0];
+  const atTrapRaw = flag(args, "--at-trap");
+  if (!runId || runId.startsWith("--") || atTrapRaw === undefined) usage();
+  if (!/^\d+$/.test(atTrapRaw)) {
+    console.error(`fork refused: --at-trap must be a non-negative integer trap ordinal (got ${JSON.stringify(atTrapRaw)}) — nothing enqueued`);
+    return 1;
+  }
+  const as = flag(args, "--as");
+  const host = await makeHost(args);
+  const forked = host.forkRunAtTrap(runId, Number(atTrapRaw), as ? { as } : {});
+  console.log(JSON.stringify({ ...forked, next: `agentts queue run --state-dir ${host.stateDir}` }));
   return 0;
 }
 
@@ -1272,6 +1302,8 @@ async function main(): Promise<number> {
         return await cmdSignal(args);
       case "query":
         return await cmdQuery(args);
+      case "fork":
+        return await cmdFork(args);
       case "deliver-result":
         return await cmdDeliverResult(args);
       case "deliveries":

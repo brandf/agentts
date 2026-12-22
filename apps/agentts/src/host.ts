@@ -298,6 +298,16 @@ export interface QueueEntry {
     detail: string;
     heldAt: string;
   };
+  /** Fork-from-trap provenance (fork slice): present when this run
+   * was branched from another run at a trap boundary by
+   * Host.forkRunAtTrap. The run's journal was SEEDED before enqueue
+   * with the source's recorded answers for traps before
+   * `trapOrdinal` (fork-seed + forkSeed trap-dispatched events), so
+   * the drive replays history and dispatches fresh from trap
+   * `trapOrdinal` on. startRunFrom must not delete a fork's journal
+   * (the seed IS the replay record), and queue repair must not read
+   * seeded events as dispatch activity. Absent for ordinary runs. */
+  forkedFrom?: { runId: string; trapOrdinal: number };
 }
 
 /** Driver lock (BRA-72, BRA-62 G13): one driver per state dir.
@@ -420,6 +430,19 @@ export interface RunQuery {
   /** Traps resolved so far (trap-result + trap-error events). */
   trapsResolved: number;
   lastTrap: { trapId: string; type: string } | null;
+}
+
+/** What `agentts fork <runId> --at-trap N [--as ID]` returns
+ * (Host.forkRunAtTrap): the new run, queued, with its journal seeded
+ * to replay the source's traps before the boundary. */
+export interface ForkRunResult {
+  runId: string;
+  forkedFrom: { runId: string; trapOrdinal: number };
+  /** Root traps replayed from recorded answers (the boundary N). */
+  replayedTraps: number;
+  /** Completed pre-boundary combinator branch journals seeded. */
+  seededBranches: number;
+  status: "queued" | "held";
 }
 
 /** A delivery record (BRA-65): the outbox entry the tick agent
@@ -565,6 +588,28 @@ export interface HostConfig {
 
 export const prefixFor = (runId: string): string => runId.replace(/\//g, "_");
 const shaBuf = (b: Buffer): string => crypto.createHash("sha256").update(b).digest("hex");
+
+/** Stable JSON for hashing: object keys sorted recursively, so two
+ * structurally equal trap args hash equal regardless of key order
+ * (the journaled arg and the replayed arg are parsed from different
+ * serializations). Arrays keep order; primitives as JSON. */
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  const keys = Object.keys(value as Record<string, unknown>).sort();
+  return `{${keys
+    .map((k) => `${JSON.stringify(k)}:${stableStringify((value as Record<string, unknown>)[k])}`)
+    .join(",")}}`;
+}
+
+/** Fork divergence guard hash: sha256 of the stable-stringified trap
+ * arg, 16 hex chars — enough to name a mismatch, short enough to
+ * read in a journal. Recorded in the fork-seed expect list at fork
+ * time; re-checked against the replayed trap's arg before the
+ * recorded answer is delivered (driveStepOnce). */
+export function trapArgHash(arg: unknown): string {
+  return crypto.createHash("sha256").update(stableStringify(arg)).digest("hex").slice(0, 16);
+}
 const shaFile = (p: string): string => shaBuf(fs.readFileSync(p));
 
 /** BRA-171: a trap-result JSON string is delivered to the C host as
@@ -2307,7 +2352,7 @@ export class Host {
    * (latestQueueEntry) — a cancelled entry kept first no longer
    * shadows the re-queued entry, which dispatches and reports as
    * the live run. */
-  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean } = {}): QueueEntry {
+  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; forkedFrom?: { runId: string; trapOrdinal: number } } = {}): QueueEntry {
     return this.withQueueLock(() => {
     const q = this.readQueue();
     if (q.some((e) => e.runId === runId && (e.status === "queued" || e.status === "running" || e.status === "held"))) {
@@ -2385,6 +2430,7 @@ export class Host {
       ...(opts.frozenPath ? { frozenPath: opts.frozenPath } : {}),
       ...(opts.engineVersion ? { engineVersion: opts.engineVersion } : {}),
       ...(opts.trapPin ? { trapPin: opts.trapPin } : {}),
+      ...(opts.forkedFrom ? { forkedFrom: opts.forkedFrom } : {}),
       ...(budgetHold ? { budgetHold } : {}),
       enqueuedAt: new Date().toISOString(),
     };
@@ -2985,9 +3031,23 @@ export class Host {
     // resume when the delivered answer is a throw — the dispatch
     // happened. The fatal case never reaches here: the lifecycle
     // "failed" check above runs first.)
-    const dispatchActivity = events.some((e) =>
-      ["trap-dispatch", "trap-dispatched", "trap-result", "trap-error"].includes(e.event),
-    );
+    // Fork-from-trap: seeded trap-dispatched events (forkSeed) are
+    // replay record, not dispatch activity — a fork whose driver
+    // died before its registry entry landed re-drives from scratch
+    // and replays the seed, executing nothing twice. For a fork
+    // entry the tell is a FRESH dispatch (trap-dispatch, or a
+    // non-seeded trap-dispatched) past the boundary: only that
+    // could double-execute. Replayed trap-result/trap-error events
+    // alone are safe to re-drive for the same reason.
+    const dispatchActivity = entry.forkedFrom
+      ? events.some(
+          (e) => (e.event === "trap-dispatch" || e.event === "trap-dispatched") && e.forkSeed !== true,
+        )
+      : events.some(
+          (e) =>
+            ["trap-dispatch", "trap-dispatched", "trap-result", "trap-error"].includes(e.event) &&
+            e.forkSeed !== true,
+        );
     if (dispatchActivity) {
       // BRA-84: when the missing entry is missing because its file
       // was corrupt with no usable backup (not merely never
@@ -5075,8 +5135,16 @@ export class Host {
     this.clean(p);
     this.journals.delete(runId);
     // A re-run starts a fresh journal (the old file is the previous
-    // run's record, not this one's).
-    if (fs.existsSync(this.journalPath(runId))) fs.rmSync(this.journalPath(runId));
+    // run's record, not this one's). A fork-from-trap run is the
+    // exception: its journal was seeded before enqueue with the
+    // source's recorded answers (fork-seed + forkSeed
+    // trap-dispatched events) and the seed IS the replay record —
+    // deleting it would re-dispatch history. The queue entry's
+    // forkedFrom is the marker; a fork re-driven after a crash
+    // replays from the same seed (appended trap events from the
+    // crashed attempt stay as forensics).
+    const isFork = this.latestQueueEntry(this.readQueue(), runId)?.forkedFrom !== undefined;
+    if (!isFork && fs.existsSync(this.journalPath(runId))) fs.rmSync(this.journalPath(runId));
     // BRA-90: a re-run with the same runId starts a fresh chain —
     // drop any checkpoint the previous run left behind.
     this.discardCheckpoint(runId);
@@ -6063,7 +6131,7 @@ export class Host {
   private recordedTrapResult(
     runId: string,
     trapId: string,
-  ): { answer: TrapAnswer; adapter?: string; wallMs?: number } | null {
+  ): { answer: TrapAnswer; adapter?: string; wallMs?: number; forkSeed?: boolean } | null {
     const events = this.journal(runId);
     for (let i = events.length - 1; i >= 0; i--) {
       const e = events[i];
@@ -6073,6 +6141,10 @@ export class Host {
           answer: e.result as TrapAnswer,
           ...(typeof e.adapter === "string" ? { adapter: e.adapter } : {}),
           ...(typeof e.wallMs === "number" ? { wallMs: e.wallMs } : {}),
+          // Fork-from-trap seed: the answer is replayed history, not
+          // this run's dispatch — driveStepOnce runs the divergence
+          // guard + clock reconstruction for seeded answers only.
+          ...(e.forkSeed === true ? { forkSeed: true } : {}),
         };
       }
     }
@@ -6770,6 +6842,22 @@ export class Host {
       // holds a result for this trapId, deliver it instead.
       const recorded = this.recordedTrapResult(runId, trapEv.trapId);
       if (recorded) {
+        // Fork-from-trap replay: a seeded answer is delivered only
+        // when the replayed trap is the trap the seed recorded
+        // (type + arg hash from the fork-seed expect list). A
+        // mismatch means replay diverged from the source history
+        // (nondeterministic workflow code, a tampered seed) —
+        // delivering the recorded answer to a different trap would
+        // silently falsify the branch, so the run fails named and
+        // nothing is dispatched for this trap. The per-run clock is
+        // also reconstructed from replayed sleep/cron/clock traps:
+        // resolveAnswer never runs for a seeded answer, so without
+        // this a clock trap past the boundary would read the
+        // initial time instead of the source's boundary time.
+        if (recorded.forkSeed) {
+          this.assertForkReplay(runId, trapEv);
+          this.reconstructForkClock(runId, trapEv, recorded.answer);
+        }
         this.pendingTrapMeta.set(trapEv.trapId, {
           adapter: recorded.adapter ?? this.adapter.name,
           ...(typeof (recorded.answer as any).worker === "string"
@@ -7314,6 +7402,321 @@ export class Host {
       trapsResolved: events.filter((e) => e.event === "trap-result" || e.event === "trap-error").length,
       lastTrap: last ? { trapId: last.trapId, type: last.type } : null,
     };
+  }
+
+  // ------------------------------------------------- fork-from-trap
+  //
+  // Branch a run at a trap boundary: `agentts fork <runId>
+  // --at-trap N [--as ID]`. The use case is the losing judge-fix /
+  // what-if path — the source run's history up to trap N is fixed,
+  // and the fork explores a different answer from trap N on without
+  // re-executing (or re-paying for) the prefix.
+  //
+  // Mechanism: journal replay, not snapshot copy. Only the latest
+  // checkpoint is retained, so there is no snapshot at trap N to
+  // copy; instead the fork's journal is SEEDED before enqueue with
+  // the source's recorded answers for traps before N, rewritten
+  // under the new runId (root journal + every completed
+  // pre-boundary combinator branch journal, recursively). The fork
+  // then starts from scratch like any queued run — startRunFrom
+  // preserves the seeded journal (queue entry forkedFrom) — and
+  // driveStepOnce's recorded-answer check (BRA-75 G3) delivers each
+  // seeded answer instead of dispatching, until trap N dispatches
+  // fresh. Trap ids are deterministic ordinals (runId/trap-N), so
+  // replay needs no mapping table beyond the runId prefix.
+  //
+  // Guards, all named refusals with nothing enqueued and no seed
+  // written: unknown source, missing source journal, boundary out
+  // of range, a pre-boundary trap with no recorded answer, a
+  // pre-boundary combinator fork that has not joined (the boundary
+  // would cross an incomplete fork — branch outcomes are not yet
+  // recorded history), duplicate fork id (queue entry or journal
+  // file already present). At replay time the fork-seed expect list
+  // ({ordinal, type, argHash} per seeded trap) is checked before
+  // each seeded delivery: a diverged replay fails named
+  // (fork-divergence) instead of delivering history's answer to a
+  // different trap. The per-run clock is reconstructed from
+  // replayed sleep/cron/clock traps, since resolveAnswer never runs
+  // for a seeded answer.
+  //
+  // The fork copies the source queue entry's workflow, adapter,
+  // input, frozen copy, engine version, trap-code pin, priority,
+  // launchedBy and owner — the same submitted source and code pins,
+  // so replay is against identical code. taskId and keep are NOT
+  // copied: the fork is a new run, not the same task record, and
+  // the GC keep mark is a per-run human decision. The token-budget
+  // check runs fresh at enqueue, like any submit.
+
+  /** Seeded sleep/cron/clock trapIds whose clock reconstruction has
+   * already run in this Host — a same-process re-drive from scratch
+   * must not advance the clock twice for one replayed trap. A fresh
+   * Host starts with a fresh clock and an empty set, so cross-shift
+   * replay reconstructs exactly once there too. */
+  private forkClockReplayed = new Set<string>();
+
+  /**
+   * Fork `srcRunId` at trap ordinal `trapOrdinal` (0-based root
+   * trap ordinal; traps before it replay from recorded answers,
+   * trap `trapOrdinal` itself dispatches fresh). `trapOrdinal` may
+   * equal the source's trap count (replay everything recorded; the
+   * next trap — or completion — is fresh). Default fork id is
+   * `<src>-fork-at-<N>`; `opts.as` names it explicitly. The whole
+   * validate → seed → enqueue sequence runs under the enqueue lock,
+   * seeds are written atomically BEFORE the queue entry exists (a
+   * driver can never see a fork entry without its seed), and a
+   * failed enqueue removes the seeds. Does NOT drive: the next
+   * `queue run` replays and continues the fork.
+   */
+  forkRunAtTrap(
+    srcRunId: string,
+    trapOrdinal: number,
+    opts: { as?: string } = {},
+  ): ForkRunResult {
+    if (!Number.isInteger(trapOrdinal) || trapOrdinal < 0) {
+      throw new HostRefusalError(
+        `fork refused: --at-trap must be a non-negative integer trap ordinal (got ${JSON.stringify(trapOrdinal)}) — nothing enqueued`,
+      );
+    }
+    if (opts.as !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(opts.as)) {
+      throw new HostRefusalError(
+        `fork refused: --as ${JSON.stringify(opts.as)} is not a valid run id (letters, digits, ".", "_", "-", starting alphanumeric; no "/") — nothing enqueued`,
+      );
+    }
+    return this.withQueueLock(() => {
+      const q = this.readQueue();
+      const src = this.latestQueueEntry(q, srcRunId);
+      if (!src) {
+        throw new HostRefusalError(
+          `fork refused: no run ${srcRunId} in ${this.stateDir} — nothing enqueued`,
+        );
+      }
+      const srcEvents = this.journal(srcRunId);
+      if (srcEvents.length === 0) {
+        throw new HostRefusalError(
+          `fork refused: run ${srcRunId} has no journal in ${this.stateDir} (status ${src.status} — it never started, so there is no recorded history to branch from) — nothing enqueued`,
+        );
+      }
+      const trapCount = srcEvents.filter((e) => e.event === "trap").length;
+      if (trapOrdinal > trapCount) {
+        throw new HostRefusalError(
+          `fork refused: run ${srcRunId} has ${trapCount} trap(s) (ordinals 0..${trapCount - 1}); --at-trap ${trapOrdinal} is past the end — fork at 0..${trapCount} — nothing enqueued`,
+        );
+      }
+      const newRunId = opts.as ?? `${srcRunId}-fork-at-${trapOrdinal}`;
+      if (newRunId === srcRunId) {
+        throw new HostRefusalError(
+          `fork refused: fork id ${newRunId} is the source run itself — name the fork with --as — nothing enqueued`,
+        );
+      }
+      if (q.some((e) => e.runId === newRunId)) {
+        throw new HostRefusalError(
+          `fork refused: run ${newRunId} already exists — fork ids are never reused; name this fork with --as — nothing enqueued`,
+        );
+      }
+      if (fs.existsSync(this.journalPath(newRunId))) {
+        throw new HostRefusalError(
+          `fork refused: a journal already exists for ${newRunId} (${this.journalPath(newRunId)}) — refusing to overwrite recorded history; name this fork with --as — nothing enqueued`,
+        );
+      }
+      // Collect + validate the seed journals (root + completed
+      // pre-boundary branches). Every refusal inside throws before
+      // anything is written.
+      const seeds = new Map<string, any[]>();
+      this.collectForkSeed(srcRunId, newRunId, trapOrdinal, seeds);
+      for (const id of seeds.keys()) {
+        if (id !== newRunId && fs.existsSync(this.journalPath(id))) {
+          throw new HostRefusalError(
+            `fork refused: a branch journal already exists for ${id} (${this.journalPath(id)}) — refusing to overwrite recorded history; name this fork with --as — nothing enqueued`,
+          );
+        }
+      }
+      // Write seeds atomically BEFORE enqueue: a driver that sees
+      // the fork entry always sees its complete seed.
+      fs.mkdirSync(path.join(this.stateDir, "journals"), { recursive: true });
+      const written: string[] = [];
+      try {
+        for (const [id, events] of seeds) {
+          atomicWriteFile(
+            this.journalPath(id),
+            events.map((e) => JSON.stringify(e)).join("\n") + "\n",
+          );
+          written.push(id);
+          this.journals.delete(id);
+        }
+        const entry = this.enqueue(src.workflowPath, newRunId, {
+          adapter: src.adapter,
+          ...(typeof src.priority === "number" ? { priority: src.priority } : {}),
+          ...(src.launchedBy ? { launchedBy: src.launchedBy } : {}),
+          ...(src.owner ? { owner: src.owner } : {}),
+          ...(src.input !== undefined ? { input: src.input } : {}),
+          ...(src.frozenHash ? { frozenHash: src.frozenHash } : {}),
+          ...(src.frozenPath ? { frozenPath: src.frozenPath } : {}),
+          ...(src.engineVersion ? { engineVersion: src.engineVersion } : {}),
+          ...(src.trapPin ? { trapPin: src.trapPin } : {}),
+          forkedFrom: { runId: srcRunId, trapOrdinal },
+        });
+        this.notifyEvent("run-submitted", {
+          runId: newRunId,
+          detail: { workflowPath: src.workflowPath, forkedFrom: { runId: srcRunId, trapOrdinal } },
+        });
+        return {
+          runId: newRunId,
+          forkedFrom: { runId: srcRunId, trapOrdinal },
+          replayedTraps: trapOrdinal,
+          seededBranches: seeds.size - 1,
+          status: entry.status === "held" ? ("held" as const) : ("queued" as const),
+        };
+      } catch (e) {
+        // Enqueue refused (e.g. token budget) or a seed write
+        // failed: leave no orphan seed journals behind.
+        for (const id of written) {
+          try {
+            fs.rmSync(this.journalPath(id), { force: true });
+          } catch {
+            /* best-effort cleanup; the refusal is the record */
+          }
+          this.journals.delete(id);
+        }
+        throw e;
+      }
+    });
+  }
+
+  /**
+   * Collect the seed journal for one run of the fork tree: the root
+   * (boundary = trap ordinal N; traps before N seeded) or a
+   * completed pre-boundary branch (boundary null; every trap
+   * seeded). Appends into `seeds` keyed by the NEW runId, recursing
+   * into joined combinator branches. Throws named HostRefusalError
+   * on a pre-boundary trap with no recorded answer and on a
+   * pre-boundary combinator fork with no join before the boundary.
+   * A cancelled branch (never started; journal holds only its
+   * cancel event, or no journal) is not seeded — replay recreates
+   * the cancel exactly as the source drive did.
+   */
+  private collectForkSeed(
+    srcRunId: string,
+    newRunId: string,
+    boundary: number | null,
+    seeds: Map<string, any[]>,
+  ): void {
+    const events = this.journal(srcRunId);
+    const traps = events.filter((e) => e.event === "trap");
+    const seedTraps = boundary === null ? traps : traps.filter((e) => (e.ordinal ?? 0) < boundary);
+    // Journal index of the boundary trap: combinator forks before
+    // it are pre-boundary history and must have joined; forks at or
+    // after it re-execute fresh in the fork and are not seeded.
+    let boundaryIdx = events.length;
+    if (boundary !== null && boundary < traps.length) {
+      boundaryIdx = events.indexOf(traps[boundary]);
+    }
+    const expect: Array<{ ordinal: number; type: string; argHash: string }> = [];
+    const seeded: any[] = [];
+    for (const trap of seedTraps) {
+      const recorded = this.recordedTrapResult(srcRunId, trap.trapId);
+      if (!recorded) {
+        throw new HostRefusalError(
+          `fork refused: trap ${trap.trapId} (ordinal ${trap.ordinal ?? 0}, type ${trap.type}) of run ${srcRunId} has no recorded answer — history before the boundary must be settled to replay it; fork at or before ordinal ${trap.ordinal ?? 0}, or drive ${srcRunId} until that trap resolves — nothing enqueued`,
+        );
+      }
+      const ordinal = trap.ordinal ?? 0;
+      expect.push({ ordinal, type: trap.type, argHash: trapArgHash(trap.arg) });
+      seeded.push({
+        event: "trap-dispatched",
+        runId: newRunId,
+        trapId: `${newRunId}/trap-${ordinal}`,
+        type: trap.type,
+        ordinal,
+        result: recorded.answer,
+        adapter: recorded.adapter ?? "fork-seed",
+        wallMs: recorded.wallMs ?? 0,
+        forkSeed: true,
+        ...((recorded.answer as any).auto === true ? { auto: true as const } : {}),
+        ...((recorded.answer as any).canned === true ? { canned: true as const } : {}),
+      });
+    }
+    seeds.set(newRunId, [
+      {
+        event: "fork-seed",
+        runId: newRunId,
+        forkOf: { runId: srcRunId, trapOrdinal: boundary },
+        expect,
+        wallTs: new Date().toISOString(),
+      },
+      ...seeded,
+    ]);
+    // Pre-boundary combinator forks: joined ones seed their branch
+    // journals; an unjoined one crosses the boundary incomplete.
+    for (let i = 0; i < boundaryIdx; i++) {
+      const e = events[i];
+      if (e.event !== "fork") continue;
+      const joinIdx = events.findIndex((x) => x.event === "join" && x.forkId === e.forkId);
+      if (joinIdx < 0 || joinIdx >= boundaryIdx) {
+        throw new HostRefusalError(
+          `fork refused: combinator fork ${e.forkId} of run ${srcRunId} has not joined before the boundary — the boundary crosses an incomplete fork and its branch outcomes are not recorded history yet; drive ${srcRunId} until the fork joins, or fork before it — nothing enqueued`,
+        );
+      }
+      const children: string[] = Array.isArray(e.childRuns) ? e.childRuns : [];
+      for (const child of children) {
+        const childEvents = this.journal(child);
+        const ran = childEvents.some((x) => x.event === "trap" || x.event === "lifecycle");
+        if (!ran) continue; // cancelled branch: replay recreates the cancel
+        const newChild = child.startsWith(srcRunId + "/")
+          ? newRunId + child.slice(srcRunId.length)
+          : `${newRunId}/${child}`;
+        this.collectForkSeed(child, newChild, null, seeds);
+      }
+    }
+  }
+
+  /** Fork replay divergence guard (see fork-from-trap header):
+   * the replayed trap must match the fork-seed expect entry for its
+   * ordinal — same type, same arg hash — before the seeded answer
+   * is delivered. A mismatch journals fork-divergence and throws
+   * named; the run fails and this trap is never dispatched. */
+  private assertForkReplay(runId: string, trapEv: any): void {
+    const seed = this.journal(runId).find((e) => e.event === "fork-seed");
+    const ordinal = trapEv.ordinal ?? 0;
+    const expected = Array.isArray(seed?.expect)
+      ? seed.expect.find((x: any) => x.ordinal === ordinal)
+      : undefined;
+    const actualHash = trapArgHash(trapEv.arg);
+    if (expected && expected.type === trapEv.type && expected.argHash === actualHash) return;
+    const msg =
+      `fork divergence: replay of ${runId} reached trap ${trapEv.trapId} (ordinal ${ordinal}, type ${trapEv.type}, argHash ${actualHash}) ` +
+      (expected
+        ? `but the fork seed recorded type ${expected.type} argHash ${expected.argHash} for that ordinal — replay diverged from the source history (nondeterministic workflow code or a tampered seed); refusing to deliver the recorded answer to a different trap`
+        : `but the fork seed has no expect entry for that ordinal — the seed does not cover this trap; refusing to deliver a seeded answer the fork did not record`);
+    this.journalEvent(runId, {
+      event: "fork-divergence",
+      runId,
+      trapId: trapEv.trapId,
+      ordinal,
+      type: trapEv.type,
+      argHash: actualHash,
+      ...(expected ? { expectedType: expected.type, expectedArgHash: expected.argHash } : {}),
+      reason: msg,
+    });
+    throw new Error(msg);
+  }
+
+  /** Reconstruct the per-run clock from one replayed sleep/cron/
+   * clock trap (see fork-from-trap header). No waiting in either
+   * clock mode: the time already passed in the source run. */
+  private reconstructForkClock(runId: string, trapEv: any, answer: TrapAnswer): void {
+    if ("throw" in answer) return;
+    if (this.forkClockReplayed.has(trapEv.trapId)) return;
+    this.forkClockReplayed.add(trapEv.trapId);
+    if (trapEv.type === "sleep") {
+      const ms = typeof trapEv.arg?.ms === "number" ? trapEv.arg.ms : 0;
+      if (ms > 0) this.advanceClock(ms, runId, "sleep-replay");
+    } else if (trapEv.type === "cron") {
+      const t = typeof trapEv.arg?.at === "string" ? Date.parse(trapEv.arg.at) : NaN;
+      if (!Number.isNaN(t)) this.advanceClockTo(t, runId, "cron-replay");
+    } else if (trapEv.type === "clock") {
+      const nowMs = (answer as any).value?.nowMs;
+      if (typeof nowMs === "number") this.advanceClockTo(nowMs, runId, "clock-replay");
+    }
   }
 
   // -------------------------------------------------------- cancellation
