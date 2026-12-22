@@ -557,10 +557,30 @@ export function exec(spec: ExecSpec): ExecResult {
  * is a real human checkpoint must be run with `--gates hold` on
  * both commands — otherwise the gate never holds and the run sails
  * through on "yes" with no human input.
+ *
+ * Named signal gate (signals + queries slice, Dec 22, 2026): with
+ * `signal: "<name>"` the gate is an agent-addressable checkpoint.
+ * It ALWAYS holds — no adapter auto-answers it, `--gates auto`
+ * included — until an external agent delivers that exact name via
+ * `agentts signal <runId> <name> '{"answer":"..."}'` (Host.signalRun).
+ * The host validates the delivery before queueing anything: the
+ * name must match the pending signal (a wrong name is refused,
+ * named), the payload must be exactly `{answer: <non-empty string>}`,
+ * and when `options` is set the answer must be one of them. A plain
+ * `deliver-gate` cannot answer a named signal gate — that would
+ * bypass the name check. `agentts query <runId> [name]`
+ * (Host.queryRun) reads the suspended run's state mid-flight,
+ * including the pending signal's name/question/options. Signal
+ * names match /^[A-Za-z][A-Za-z0-9_-]*$/; anything else throws
+ * here, synchronously, before the trap dispatches.
  */
 export interface GateSpec {
   question: string;
   options?: string[];
+  /** Named signal (see above): always holds until `agentts signal`
+   * delivers this exact name with a validated answer. Absent =
+   * an ordinary (unnamed) gate. */
+  signal?: string;
 }
 
 export interface GateResult {
@@ -568,6 +588,11 @@ export interface GateResult {
 }
 
 export function gate(spec: GateSpec): GateResult {
+  if (spec.signal !== undefined && !/^[A-Za-z][A-Za-z0-9_-]*$/.test(spec.signal)) {
+    throw new Error(
+      `gate signal name ${JSON.stringify(spec.signal)} is invalid — a signal name must match /^[A-Za-z][A-Za-z0-9_-]*$/ (e.g. "approve", "budget-ok")`,
+    );
+  }
   return trap("gate", withTrapSite(toJsonValue(spec, "gate arg"), captureTrapSite())) as GateResult;
 }
 

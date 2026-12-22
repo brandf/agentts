@@ -40,6 +40,17 @@
  *      delivers the queued answer with no auto marking anywhere
  *      (no log line — the drive is in-process so there is no CLI
  *      stderr to read — and no `auto` on either journal event).
+ *   D. Named signal gate (signals + queries slice, Dec 22, 2026):
+ *      gate({signal:"approve",options}) ALWAYS holds under
+ *      --gates auto; `query` returns the pending signal state;
+ *      wrong-name query/signal, off-options payload, malformed
+ *      payload, and a plain deliver-gate bypass are all refused
+ *      named with nothing queued; the correct signal (fresh CLI
+ *      process — cross-shift/restart) queues exactly once
+ *      (duplicate refused named), the drive resumes with the
+ *      validated answer, and signal-after-done / unknown-run
+ *      query+signal are refused named. An unnamed held gate
+ *      refuses signal, naming deliver-gate.
  *
  *   DURABLETS_HOST=<built C host> bun tests/test-bra119.ts
  *   (run.sh sets DURABLETS_HOST and runs this after the bra96
@@ -205,9 +216,133 @@ function gateEvents(events: any[]): { dispatched: any | undefined; result: any |
   check(result?.auto !== true, `C UNMARKED OK: the queued trap-result carries no auto marking (got auto=${result?.auto})`);
 }
 
+// ---------------------------------------------------------------- D. named signal gate: signal + query
+{
+  const sd = stateDirFor("signal");
+  const runId = "bra119-signal";
+  const wf = path.join(ROOT, "tests", "workflows", "workflow-signal-gate.ts");
+  const sub = cli(["run", wf, "--run-id", runId, "--state-dir", sd]);
+  check(sub.rc === 0 && sub.out.includes(`RUN ${runId}`), `D SUBMIT OK: ${runId} submitted with no --gates flag (rc ${sub.rc})`);
+  const drive1 = cli(["queue", "run", "--state-dir", sd]);
+  check(drive1.rc === 0, `D DRIVE OK: queue run exited 0 (got ${drive1.rc})`);
+  check(queueStatus(sd, runId) === "held", `D HELD OK: named signal gate holds under --gates auto (got ${queueStatus(sd, runId)})`);
+  check(!drive1.err.includes("GATE AUTO-ANSWERED"), `D QUIET OK: no GATE AUTO-ANSWERED line for a named signal gate`);
+  const heldEv = journalEvents(sd, runId).find((e) => e.event === "gate-held");
+  check(heldEv?.signal === "approve", `D JOURNAL OK: gate-held names signal "approve" (got ${JSON.stringify(heldEv?.signal)})`);
+
+  // Query returns the suspended state (fresh CLI process).
+  const q1 = cli(["query", runId, "--state-dir", sd]);
+  let q1j: any = null;
+  try { q1j = JSON.parse(q1.out); } catch { /* checked below */ }
+  check(q1.rc === 0 && q1j?.status === "held", `D QUERY OK: query returns status held (rc ${q1.rc}, got ${q1.out.slice(0, 160)})`);
+  check(
+    q1j?.pendingSignal?.name === "approve" && q1j?.pendingSignal?.delivered === false &&
+      JSON.stringify(q1j?.pendingSignal?.options) === JSON.stringify(["approve", "reject"]),
+    `D QUERY OK: pendingSignal names approve + options, not delivered (got ${JSON.stringify(q1j?.pendingSignal)})`,
+  );
+  const qNamed = cli(["query", runId, "approve", "--state-dir", sd]);
+  check(qNamed.rc === 0, `D QUERY OK: named query for the pending signal exits 0 (got ${qNamed.rc})`);
+  const qWrong = cli(["query", runId, "reject-now", "--state-dir", sd]);
+  check(
+    qWrong.rc === 1 && qWrong.err.includes('"approve"') && qWrong.err.includes('"reject-now"'),
+    `D QUERY REFUSED OK: wrong-name query refused naming pending + asked (rc ${qWrong.rc}, err ${qWrong.err.slice(0, 200)})`,
+  );
+
+  // Hostile deliveries: every one refused named, nothing queued.
+  const sigWrong = cli(["signal", runId, "reject-now", '{"answer":"approve"}', "--state-dir", sd]);
+  check(
+    sigWrong.rc === 1 && sigWrong.err.includes('waiting for signal "approve", not "reject-now"'),
+    `D SIGNAL REFUSED OK: wrong-name signal refused named (rc ${sigWrong.rc}, err ${sigWrong.err.slice(0, 200)})`,
+  );
+  const sigOption = cli(["signal", runId, "approve", '{"answer":"maybe"}', "--state-dir", sd]);
+  check(
+    sigOption.rc === 1 && sigOption.err.includes('"maybe"') && sigOption.err.includes("declared options"),
+    `D SIGNAL REFUSED OK: off-options answer refused named (rc ${sigOption.rc}, err ${sigOption.err.slice(0, 200)})`,
+  );
+  const sigShape = cli(["signal", runId, "approve", '{"answer":"approve","extra":1}', "--state-dir", sd]);
+  check(
+    sigShape.rc === 1 && sigShape.err.includes('exactly {"answer"'),
+    `D SIGNAL REFUSED OK: malformed payload refused named (rc ${sigShape.rc}, err ${sigShape.err.slice(0, 200)})`,
+  );
+  const bypass = cli(["deliver-gate", runId, '{"answer":"approve"}', "--state-dir", sd]);
+  check(
+    bypass.rc === 1 && bypass.err.includes('waiting for signal "approve"'),
+    `D BYPASS REFUSED OK: plain deliver-gate cannot answer a named signal gate (rc ${bypass.rc}, err ${bypass.err.slice(0, 200)})`,
+  );
+  check(queueStatus(sd, runId) === "held", `D HELD OK: still held after every refused delivery (got ${queueStatus(sd, runId)})`);
+
+  // Correct signal from a fresh process (cross-shift / restart).
+  const sig = cli(["signal", runId, "approve", '{"answer":"approve"}', "--state-dir", sd]);
+  check(sig.rc === 0 && sig.out.includes('"signal":"approve"'), `D SIGNAL OK: correct signal delivered (rc ${sig.rc}, out ${sig.out.slice(0, 160)})`);
+  check(queueStatus(sd, runId) === "queued", `D QUEUED OK: run re-queued for the drive (got ${queueStatus(sd, runId)})`);
+  const dup = cli(["signal", runId, "approve", '{"answer":"reject"}', "--state-dir", sd]);
+  check(
+    dup.rc === 1 && dup.err.includes("duplicate refused"),
+    `D DUPLICATE REFUSED OK: second signal before the drive refused named (rc ${dup.rc}, err ${dup.err.slice(0, 200)})`,
+  );
+  const q2 = cli(["query", runId, "--state-dir", sd]);
+  let q2j: any = null;
+  try { q2j = JSON.parse(q2.out); } catch { /* checked below */ }
+  check(
+    q2j?.status === "queued" && q2j?.pendingSignal?.delivered === true,
+    `D QUERY OK: query shows queued + delivered before the drive (got ${q2.out.slice(0, 200)})`,
+  );
+
+  const drive2 = cli(["queue", "run", "--state-dir", sd]);
+  check(drive2.rc === 0, `D DRIVE2 OK: queue run exited 0 after the signal (got ${drive2.rc})`);
+  const res = getResult(sd, runId);
+  check(
+    res?.status === "done" && (res.output as any)?.answer === "approve",
+    `D RESULT OK: signal resumed the gate with the validated answer (got ${JSON.stringify(res)?.slice(0, 160)})`,
+  );
+  const events = journalEvents(sd, runId);
+  check(
+    events.some((e) => e.event === "signal-delivered" && e.signal === "approve" && e.answer === "approve"),
+    `D JOURNAL OK: signal-delivered event recorded`,
+  );
+  const g = gateEvents(events);
+  check(g.dispatched?.auto !== true && g.result?.auto !== true, `D UNMARKED OK: signal answer carries no auto marking`);
+
+  // Terminal + unknown: refused named; query still reads done state.
+  const late = cli(["signal", runId, "approve", '{"answer":"approve"}', "--state-dir", sd]);
+  check(
+    late.rc === 1 && late.err.includes("not waiting for a signal") && late.err.includes("done"),
+    `D LATE REFUSED OK: signal after done refused named (rc ${late.rc}, err ${late.err.slice(0, 200)})`,
+  );
+  const qDone = cli(["query", runId, "--state-dir", sd]);
+  let qDoneJ: any = null;
+  try { qDoneJ = JSON.parse(qDone.out); } catch { /* checked below */ }
+  check(
+    qDone.rc === 0 && qDoneJ?.status === "done" && qDoneJ?.pendingSignal === null,
+    `D QUERY OK: query of a done run returns done + no pending signal (got ${qDone.out.slice(0, 200)})`,
+  );
+  const qUnknown = cli(["query", "bra119-nope", "--state-dir", sd]);
+  check(qUnknown.rc === 1 && qUnknown.err.includes("no run bra119-nope"), `D QUERY REFUSED OK: unknown run refused named (rc ${qUnknown.rc})`);
+  const sigUnknown = cli(["signal", "bra119-nope", "approve", '{"answer":"approve"}', "--state-dir", sd]);
+  check(sigUnknown.rc === 1 && sigUnknown.err.includes("no run bra119-nope"), `D SIGNAL REFUSED OK: unknown run refused named (rc ${sigUnknown.rc})`);
+}
+
+// ---------------------------------------------------------------- D2. unnamed gate refuses signal
+{
+  const sd = stateDirFor("signal-unnamed");
+  const runId = "bra119-unnamed";
+  cli(["run", WORKFLOW, "--run-id", runId, "--gates", "hold", "--state-dir", sd]);
+  cli(["queue", "run", "--gates", "hold", "--state-dir", sd]);
+  check(queueStatus(sd, runId) === "held", `D2 HELD OK: unnamed gate held (got ${queueStatus(sd, runId)})`);
+  const sig = cli(["signal", runId, "approve", '{"answer":"yes"}', "--state-dir", sd]);
+  check(
+    sig.rc === 1 && sig.err.includes("unnamed gate") && sig.err.includes("deliver-gate"),
+    `D2 SIGNAL REFUSED OK: signal to an unnamed gate refused, naming deliver-gate (rc ${sig.rc}, err ${sig.err.slice(0, 200)})`,
+  );
+  const q = cli(["query", runId, "--state-dir", sd]);
+  let qj: any = null;
+  try { qj = JSON.parse(q.out); } catch { /* checked below */ }
+  check(qj?.status === "held" && qj?.pendingSignal === null, `D2 QUERY OK: unnamed held gate queries held + no pending signal (got ${q.out.slice(0, 200)})`);
+}
+
 // ---------------------------------------------------------------- verdict
 if (FAILURES.length) {
   console.log(`\nFAIL bra119 gate auto-answer loud + marked (${FAILURES.length} failures)`);
   process.exit(1);
 }
-console.log(`\nPASS bra119 gate auto-answer loud + marked (auto-answer logs GATE AUTO-ANSWERED and marks trap-dispatched/trap-result auto:true; --gates hold holds until deliver-gate; queued answers unmarked)`);
+console.log(`\nPASS bra119 gate auto-answer loud + marked (auto-answer logs GATE AUTO-ANSWERED and marks trap-dispatched/trap-result auto:true; --gates hold holds until deliver-gate; queued answers unmarked; named signal gate always holds, query returns pending signal, wrong-name/duplicate/off-options/bypass refused named, signal resumes) `);

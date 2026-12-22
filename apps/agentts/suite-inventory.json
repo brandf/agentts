@@ -381,7 +381,7 @@
    "slug": "bra119",
    "tier": 1,
    "estSeconds": 14,
-   "label": "gate auto-answer suite (BRA-119)",
+   "label": "gate auto-answer + named signal/query suite (BRA-119)",
    "area": "core-adapter",
    "alwaysRun": false
   },

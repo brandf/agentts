@@ -25,6 +25,17 @@
  *           never import Muse-specific things; default dirs
  *           src + plugins under the cwd)
  *   agentts deliver-gate <runId> <answer-json> [--state-dir DIR]
+ *   agentts signal <runId> <name> <answer-json> [--state-dir DIR]
+ *           (deliver a named signal to a run suspended at
+ *           gate({signal:"<name>",...}): name + payload validated
+ *           — exactly {"answer":"..."}, one of the declared
+ *           options when set — wrong name / duplicate / bad
+ *           payload refused named, nothing queued; then queue run)
+ *   agentts query <runId> [name] [--state-dir DIR]
+ *           (read a run's state mid-flight as JSON: status,
+ *           workflow, pendingSignal {name,question,options,
+ *           trapId,delivered}; with a name, refused named when
+ *           the run is not waiting for that exact signal)
   agentts deliver-result <runId> [--state-dir DIR]
            (record a terminal run's delivery in the outbox — the
            tick agent's delivery path; exit 1 when the run is not
@@ -154,6 +165,8 @@ function usage(): never {
   agentts check <workflow> [--state-dir DIR] [--json]
   agentts check --layering [dirs...] [--json]
   agentts deliver-gate <runId> <answer-json> [--state-dir DIR]
+  agentts signal <runId> <name> <answer-json> [--state-dir DIR] (named signal gate: validated name + {"answer":"..."} payload, wrong name/duplicate refused named; then queue run)
+  agentts query <runId> [name] [--state-dir DIR] (run state as JSON incl. pendingSignal; a named query is refused named when not waiting for that signal)
   agentts deliver-result <runId> [--state-dir DIR]
   agentts deliveries [--state-dir DIR] [--json]
   agentts escalate '<json>' [--state-dir DIR]
@@ -582,6 +595,40 @@ async function cmdDeliverGate(args: string[]): Promise<number> {
   host.deliverGate(runId, answer);
   console.log(`gate answer delivered for ${runId} — drive it with:`);
   console.log(`  agentts queue run --state-dir ${host.stateDir}`);
+  return 0;
+}
+
+/** Deliver a named signal (signals + queries slice): the agent
+ * nudge for a run suspended at gate({signal:"<name>",...}).
+ * Host.signalRun validates name + payload and refuses named
+ * (HostRefusalError -> REFUSED, exit 1, nothing queued). Prints
+ * the delivery as JSON for the calling agent. */
+async function cmdSignal(args: string[]): Promise<number> {
+  const [runId, name, answerJson] = args;
+  if (!runId || !name || !answerJson) usage();
+  let answer: unknown;
+  try {
+    answer = JSON.parse(answerJson);
+  } catch {
+    console.error(`signal answer is not valid JSON: ${answerJson}`);
+    return 1;
+  }
+  const host = await makeHost(args);
+  const delivered = host.signalRun(runId, name, answer);
+  console.log(JSON.stringify({ ...delivered, next: `agentts queue run --state-dir ${host.stateDir}` }));
+  return 0;
+}
+
+/** Query a run's state mid-flight (signals + queries slice):
+ * status + pending named signal as JSON. An optional name scopes
+ * the query to that signal — refused named when the run is not
+ * waiting for it. */
+async function cmdQuery(args: string[]): Promise<number> {
+  const runId = args[0];
+  if (!runId) usage();
+  const name = args[1] && !args[1].startsWith("--") ? args[1] : undefined;
+  const host = await makeHost(args);
+  console.log(JSON.stringify(host.queryRun(runId, name), null, 2));
   return 0;
 }
 
@@ -1221,6 +1268,10 @@ async function main(): Promise<number> {
         return await cmdCheck(args);
       case "deliver-gate":
         return await cmdDeliverGate(args);
+      case "signal":
+        return await cmdSignal(args);
+      case "query":
+        return await cmdQuery(args);
       case "deliver-result":
         return await cmdDeliverResult(args);
       case "deliveries":

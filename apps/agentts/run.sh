@@ -1033,7 +1033,7 @@ section bra95 2 "blob-recipe suite (BRA-95: the storeBlob recipe hashed src twic
   env BRA95_WORKDIR="$SCRATCH/bra95" "$BUN" "$HOSTSRC/tests/test-bra95.ts"
 section bra96 1 "notifyEvent suite (BRA-96: notifyEvent POSTs via a fire-and-forget in-process fetch instead of a blocking curl spawn — same payload, dead port and slow server never block the drive, a child that notifies and exits immediately still delivers, onEvent sink still takes precedence)" \
   env BRA96_WORKDIR="$SCRATCH/bra96" "$BUN" "$HOSTSRC/tests/test-bra96.ts"
-section bra119 1 "gate auto-answer suite (BRA-119: the mock adapter's silent auto-\"yes\" is now loud — GATE AUTO-ANSWERED on stderr naming the run and trap, trap-dispatched and trap-result carry auto:true — while --gates hold on BOTH run and queue run holds until deliver-gate, and queued answers stay unmarked)" \
+section bra119 1 "gate auto-answer + named signal/query suite (BRA-119 + signals/queries slice: gate({signal}) always holds, agentts query returns pending signal state, agentts signal validates name/options/payload with wrong-name/duplicate/bypass refusals named; BRA-119: the mock adapter's silent auto-\"yes\" is now loud — GATE AUTO-ANSWERED on stderr naming the run and trap, trap-dispatched and trap-result carry auto:true — while --gates hold on BOTH run and queue run holds until deliver-gate, and queued answers stay unmarked)" \
   env BRA119_WORKDIR="$SCRATCH/bra119" "$BUN" "$HOSTSRC/tests/test-bra119.ts"
 section bra120 1 "mock exec canned warning suite (BRA-120: a canned exec logs CANNED EXEC naming the command and marks trap-dispatched/trap-result canned:true; cat and echo hi stay real and unmarked; queued answers unmarked)" \
   env BRA120_WORKDIR="$SCRATCH/bra120" "$BUN" "$HOSTSRC/tests/test-bra120.ts"

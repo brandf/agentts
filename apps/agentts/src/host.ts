@@ -393,6 +393,35 @@ export interface RunResult {
   error?: string;
 }
 
+/** A pending named signal (signals + queries slice): a gate trap
+ * carrying `signal: "<name>"` (see GateSpec in agentts.ts) that the
+ * run is suspended at. `delivered` is true once a validated signal
+ * answer is queued on disk awaiting the next queue drive — the run
+ * is still suspended at the trap until that drive resumes it, so a
+ * duplicate signal in that window is refused, never queued behind
+ * the first answer (it would answer the NEXT gate). */
+export interface PendingSignal {
+  name: string;
+  question: string | null;
+  options: string[] | null;
+  trapId: string;
+  delivered: boolean;
+}
+
+/** What `agentts query <runId> [name]` returns (Host.queryRun): the
+ * suspended run's state, read mid-flight from the queue entry +
+ * journal (the sources of truth), without driving anything. */
+export interface RunQuery {
+  runId: string;
+  /** Latest queue status, or journal-derived when no queue entry. */
+  status: string;
+  workflow: string | null;
+  pendingSignal: PendingSignal | null;
+  /** Traps resolved so far (trap-result + trap-error events). */
+  trapsResolved: number;
+  lastTrap: { trapId: string; type: string } | null;
+}
+
 /** A delivery record (BRA-65): the outbox entry the tick agent
  * writes when a run reaches a terminal state. The delivery path is
  * the outbox — results used to sit in a file until someone ran
@@ -5313,6 +5342,21 @@ export class Host {
         // could never resume after deliverGate.
         const delivered = this.takeGateAnswer(runId);
         if (delivered.found) return { value: delivered.value };
+        // Named signal gate: ALWAYS holds. No adapter auto-answers
+        // it (--gates auto included) — only a validated
+        // Host.signalRun delivery with the exact name resumes it,
+        // and that delivery arrives through the host queue above.
+        // A malformed name (a direct trap() call bypassing gate()'s
+        // check) fails loudly instead of holding forever under a
+        // name no signal verb could ever match.
+        if (arg?.signal !== undefined) {
+          if (typeof arg.signal !== "string" || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(arg.signal)) {
+            throw new Error(
+              `gate trap ${trapId} for run ${runId} carries an invalid signal name ${JSON.stringify(arg.signal)} — a signal name must match /^[A-Za-z][A-Za-z0-9_-]*$/`,
+            );
+          }
+          return HOLD;
+        }
         return this.adapter.answer(type, arg, { runId, trapId, ordinal });
       }
       default: {
@@ -5861,6 +5905,10 @@ export class Host {
           runId,
           trapId,
           question: arg?.question ?? null,
+          // Named signal gate: the held event names the signal an
+          // agent must deliver (query reads the trap arg; this is
+          // the timeline-visible copy).
+          ...(typeof arg?.signal === "string" ? { signal: arg.signal } : {}),
         });
       }
       // A non-gate HOLD is a run trap whose child is held (BRA-105):
@@ -6983,12 +7031,21 @@ export class Host {
    * Host over the same stateDir must be able to deliver a gate answer
    * to a run another process suspended. */
   isGateSuspended(runId: string): boolean {
+    return this.pendingGateTrap(runId) !== null;
+  }
+
+  /** The unresolved gate trap a run is suspended at, or null.
+   * Journal-derived (see isGateSuspended): the last trap event with
+   * no trap-result/trap-error after it, when it is a gate. The trap
+   * arg carries the question/options and, for a named signal gate,
+   * the signal name — signalRun/queryRun read it from here, never
+   * from in-memory state a fresh process would not have. */
+  private pendingGateTrap(runId: string): any | null {
     const entry = this.registry.get(runId);
-    if (!entry || entry.rc !== 2) return false;
-    const events = this.journal(runId);
+    if (!entry || entry.rc !== 2) return null;
     let lastTrap: any = null;
     let resolvedAfter = false;
-    for (const e of events) {
+    for (const e of this.journal(runId)) {
       if (e.event === "trap") {
         lastTrap = e;
         resolvedAfter = false;
@@ -6996,7 +7053,38 @@ export class Host {
         resolvedAfter = true;
       }
     }
-    return lastTrap !== null && lastTrap.type === "gate" && !resolvedAfter;
+    return lastTrap !== null && lastTrap.type === "gate" && !resolvedAfter ? lastTrap : null;
+  }
+
+  /** The pending named signal for a run, or null when the run is
+   * not suspended at a named signal gate (unnamed gate, other trap,
+   * terminal, unknown). */
+  pendingSignal(runId: string): PendingSignal | null {
+    const trap = this.pendingGateTrap(runId);
+    const name = trap?.arg?.signal;
+    if (!trap || typeof name !== "string" || !name) return null;
+    // Delivered = a validated answer is queued on disk, OR the
+    // journal already records a signal-delivered for THIS trap
+    // (after its trap event — an earlier same-name signal trap in
+    // the same run does not count). The journal half closes the
+    // window where a drive has consumed the queued answer but the
+    // trap-result has not landed yet: a duplicate signal there
+    // would otherwise queue behind it and answer the NEXT gate.
+    const events = this.journal(runId);
+    let trapIdx = -1;
+    for (let i = events.length - 1; i >= 0; i--) {
+      if (events[i].event === "trap" && events[i].trapId === trap.trapId) { trapIdx = i; break; }
+    }
+    const journaled = events.slice(trapIdx + 1).some(
+      (e) => e.event === "signal-delivered" && e.trapId === trap.trapId,
+    );
+    return {
+      name,
+      question: typeof trap.arg.question === "string" ? trap.arg.question : null,
+      options: Array.isArray(trap.arg.options) ? trap.arg.options.filter((o: unknown) => typeof o === "string") : null,
+      trapId: trap.trapId,
+      delivered: journaled || this.readGateAnswers(runId).length > 0,
+    };
   }
 
   /**
@@ -7035,6 +7123,22 @@ export class Host {
     if (!this.pendingGate.has(runId) && !this.isGateSuspended(runId)) {
       throw new Error(`no gate pending for ${runId}`);
     }
+    // A named signal gate is answered only by signalRun with the
+    // exact name + a validated payload — a plain deliver-gate here
+    // would bypass the name/options check the workflow declared.
+    const pending = this.pendingSignal(runId);
+    if (pending) {
+      throw new HostRefusalError(
+        `deliver-gate refused: run ${runId} is waiting for signal "${pending.name}" — answer it with: agentts signal ${runId} ${pending.name} '{"answer":"..."}' --state-dir ${this.stateDir}`,
+      );
+    }
+    this.deliverGateAnswer(runId, answer);
+  }
+
+  /** Queue a gate answer + re-queue the run (and any held parent).
+   * The shared tail of deliverGate and signalRun; callers validate
+   * first. Does NOT drive. */
+  private deliverGateAnswer(runId: string, answer: unknown): void {
     this.queueGateAnswer(runId, answer);
     this.pendingGate.delete(runId);
     // BRA-82: a read-modify-write — hold the enqueue lock across
@@ -7073,6 +7177,143 @@ export class Host {
     // The run can be driven again — wake the tick agent so it
     // drives the queue instead of waiting out its tick timeout.
     this.notifyEvent("gate-answered", { runId });
+  }
+
+  /**
+   * Deliver a named signal to a suspended run (signals + queries
+   * slice) — the agent nudge: `agentts signal <runId> <name>
+   * '{"answer":"..."}'`. The workflow declared the checkpoint with
+   * gate({ signal: "<name>", question, options? }); the run holds
+   * there (no adapter auto-answers it) until this delivers.
+   *
+   * Validated BEFORE anything is queued, every refusal named
+   * (HostRefusalError, nothing written):
+   *   - malformed signal name;
+   *   - unknown run (no queue entry, no registry entry, no journal);
+   *   - run not waiting for a signal (terminal/queued/other trap —
+   *     the status is named; an unnamed gate names deliver-gate);
+   *   - wrong name — the pending name is named;
+   *   - duplicate — a validated answer is already queued awaiting
+   *     the drive (queueing a second would answer the NEXT gate);
+   *   - payload not exactly {answer: <non-empty string>}, or the
+   *     answer is not one of the declared options.
+   * The whole check-then-queue runs under the enqueue lock, so two
+   * concurrent signal processes cannot both pass the duplicate
+   * check. On success the answer is persisted (gate-answers file),
+   * the run re-queued, a `signal-delivered` journal event recorded,
+   * and the tick agent woken (gate-answered) — a fresh process
+   * after a restart delivers exactly the same way, since the
+   * pending signal is journal-derived. Does NOT drive: the next
+   * `queue run` resumes the run with the answer.
+   */
+  signalRun(runId: string, name: string, payload: unknown): { runId: string; signal: string; trapId: string; status: "queued" } {
+    if (typeof name !== "string" || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(name)) {
+      throw new HostRefusalError(
+        `signal refused: ${JSON.stringify(name)} is not a valid signal name (must match /^[A-Za-z][A-Za-z0-9_-]*$/) — nothing queued`,
+      );
+    }
+    return this.withQueueLock(() => {
+      const queueEntry = this.latestQueueEntry(this.readQueue(), runId);
+      if (!queueEntry && !this.registry.has(runId) && this.journal(runId).length === 0) {
+        throw new HostRefusalError(`signal refused: no run ${runId} in ${this.stateDir} — nothing queued`);
+      }
+      const pending = this.pendingSignal(runId);
+      if (!pending) {
+        if (this.pendingGateTrap(runId)) {
+          throw new HostRefusalError(
+            `signal "${name}" refused: run ${runId} is held at an unnamed gate — answer it with deliver-gate, not signal; nothing queued`,
+          );
+        }
+        const status = queueEntry?.status ?? "unknown";
+        throw new HostRefusalError(
+          `signal "${name}" refused: run ${runId} is not waiting for a signal (status ${status}) — nothing queued`,
+        );
+      }
+      if (pending.name !== name) {
+        throw new HostRefusalError(
+          `signal refused: run ${runId} is waiting for signal "${pending.name}", not "${name}" — nothing queued`,
+        );
+      }
+      if (pending.delivered) {
+        throw new HostRefusalError(
+          `signal "${name}" refused: a validated answer for run ${runId} is already delivered and awaiting the queue drive — duplicate refused, nothing queued`,
+        );
+      }
+      if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+        throw new HostRefusalError(
+          `signal "${name}" refused: payload must be a JSON object {"answer":"..."} (got ${JSON.stringify(payload) ?? String(payload)}) — nothing queued`,
+        );
+      }
+      const keys = Object.keys(payload as Record<string, unknown>);
+      const answer = (payload as Record<string, unknown>).answer;
+      if (keys.length !== 1 || keys[0] !== "answer" || typeof answer !== "string" || !answer) {
+        throw new HostRefusalError(
+          `signal "${name}" refused: payload must be exactly {"answer": <non-empty string>} (got ${JSON.stringify(payload)}) — nothing queued`,
+        );
+      }
+      if (pending.options && pending.options.length > 0 && !pending.options.includes(answer)) {
+        throw new HostRefusalError(
+          `signal "${name}" refused: answer ${JSON.stringify(answer)} is not one of the declared options ${JSON.stringify(pending.options)} for run ${runId} — nothing queued`,
+        );
+      }
+      this.deliverGateAnswer(runId, { answer });
+      this.journalEvent(runId, {
+        event: "signal-delivered",
+        runId,
+        trapId: pending.trapId,
+        signal: name,
+        answer,
+      });
+      return { runId, signal: name, trapId: pending.trapId, status: "queued" as const };
+    });
+  }
+
+  /**
+   * Read a run's state mid-flight (signals + queries slice) —
+   * `agentts query <runId> [name]`. Journal + queue derived, drives
+   * nothing, writes nothing. With a name, the query is for that
+   * signal specifically: a run not waiting for that exact name is
+   * refused, named (the pending name, or the run's status). An
+   * unknown run is refused named. Without a name, any known run
+   * answers — held, queued, or terminal — with pendingSignal null
+   * when no named signal is pending.
+   */
+  queryRun(runId: string, name?: string): RunQuery {
+    if (name !== undefined && !/^[A-Za-z][A-Za-z0-9_-]*$/.test(name)) {
+      throw new HostRefusalError(
+        `query refused: ${JSON.stringify(name)} is not a valid signal name (must match /^[A-Za-z][A-Za-z0-9_-]*$/)`,
+      );
+    }
+    const queueEntry = this.latestQueueEntry(this.readQueue(), runId);
+    const events = this.journal(runId);
+    if (!queueEntry && !this.registry.has(runId) && events.length === 0) {
+      throw new HostRefusalError(`query refused: no run ${runId} in ${this.stateDir}`);
+    }
+    const pending = this.pendingSignal(runId);
+    if (name !== undefined && pending?.name !== name) {
+      throw new HostRefusalError(
+        pending
+          ? `query refused: run ${runId} is waiting for signal "${pending.name}", not "${name}"`
+          : `query refused: run ${runId} is not waiting for signal "${name}" (status ${queueEntry?.status ?? "unknown"})`,
+      );
+    }
+    let status = queueEntry?.status as string | undefined;
+    if (!status) {
+      if (events.some((e) => e.event === "lifecycle" && e.lifecycle === "completed")) status = "done";
+      else if (events.some((e) => e.event === "lifecycle" && e.lifecycle === "failed")) status = "failed";
+      else if (pending || this.pendingGateTrap(runId)) status = "held";
+      else status = "running";
+    }
+    const traps = events.filter((e) => e.event === "trap");
+    const last = traps.length ? traps[traps.length - 1] : null;
+    return {
+      runId,
+      status,
+      workflow: queueEntry?.workflowPath ?? null,
+      pendingSignal: pending,
+      trapsResolved: events.filter((e) => e.event === "trap-result" || e.event === "trap-error").length,
+      lastTrap: last ? { trapId: last.trapId, type: last.type } : null,
+    };
   }
 
   // -------------------------------------------------------- cancellation
