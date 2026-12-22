@@ -186,8 +186,12 @@
 //   blocked entry stays in the file with its failure named. The
 //   queue file is read in full (48KB bound) — when it approaches
 //   the bound the run rotates landed entries into a dated history
-//   file (see decision 4). Concurrent writers are not guarded:
-//   Landing drives one queue run at a time.
+//   file (see decision 4). Concurrent writers are CAS-guarded
+//   (Dec 22 slice 2): the persist step re-reads the queue file
+//   immediately before writing and refuses named when it changed
+//   since this run's read — a concurrent writer's update is
+//   never silently overwritten; re-run to retry on fresh state.
+//   Residual: the re-read-to-rename window itself is not locked.
 
 import { exec } from "../../src/agentts";
 import { shellQuote, cancelCheckScript, parseRunStatus } from "./triage";
@@ -201,7 +205,7 @@ import {
 /** The known-limit string, carried verbatim in every report. */
 export const LAND_QUEUE_KNOWN_LIMIT =
   "The queue orders; it never merges, verifies, or closes. A blocked entry stays in the file with its failure named. " +
-  "The queue file is read in full (48KB bound) — when it approaches the bound the run rotates landed entries into a dated history file (see decision 4). Concurrent writers are not guarded: Landing drives one queue run at a time.";
+  "The queue file is read in full (48KB bound) — when it approaches the bound the run rotates landed entries into a dated history file (see decision 4). Concurrent writers are CAS-guarded: persist re-reads and refuses named on change since this run's read, never silently overwriting; the re-read-to-rename window is not locked.";
 
 /** Queue-file read bound (bytes of decoded text): the live file is
  * 19,577 bytes at build time — past the brief's 16KB figure, so the
@@ -1480,6 +1484,27 @@ export function rotationChangedRefusalNote(historyName: string): string {
   );
 }
 
+
+/** Concurrent-writer CAS verdict (Dec 22 slice 2): compare the
+ * persist-time re-read against this run's initial read. Unchanged
+ * passes; changed/missing/unreadable refuses named — the other
+ * writer's update is never silently overwritten. Pure. */
+export function checkQueueUnchangedSinceRead(args: {
+  firstContent: string;
+  reRead: { kind: string; content?: string; reason?: string };
+}): { refuse: boolean; note: string | null } {
+  if (args.reRead.kind === "missing") {
+    return { refuse: true, note: "land-queue: queue file disappeared since this run read it — concurrent writer guard refusing, nothing written; re-run to retry on fresh state" };
+  }
+  if (args.reRead.kind !== "ok" || typeof args.reRead.content !== "string") {
+    return { refuse: true, note: "land-queue: queue file unreadable at persist (" + (args.reRead.reason ?? args.reRead.kind) + ") — concurrent writer guard refusing, nothing written; re-run to retry" };
+  }
+  if (args.reRead.content !== args.firstContent) {
+    return { refuse: true, note: "land-queue: queue file changed since this run read it (concurrent writer) — refusing, nothing written, the other writer's update is preserved; re-run to retry on fresh state" };
+  }
+  return { refuse: false, note: null };
+}
+
 /** Assemble the report. Pure. The verdict is "ordered" only when
  * the run wrote (or, in dry-run, planned) cleanly; "dry-run" when
  * the plan is clean and nothing was written; "failed" otherwise.
@@ -2012,6 +2037,21 @@ export default function landQueue(input: LandQueueInput): LandQueueReport {
     rotationRecord !== null
       ? applyRotationRecord({ ...top, items: ordered, updated: now }, rotationRecord)
       : { ...top, items: ordered, updated: now };
+  // Concurrent-writer CAS (Dec 22 slice 2): re-read immediately
+  // before persist; a change since this run's read refuses named
+  // and writes nothing — never overwrite a concurrent update.
+  const casReRead = readFileViaTrap(run.queuePath, LAND_QUEUE_READ_MAX_BYTES);
+  const cas = checkQueueUnchangedSinceRead({
+    firstContent: queueRead.content,
+    reRead: casReRead.kind === "ok"
+      ? { kind: "ok", content: casReRead.content }
+      : casReRead.kind === "missing"
+        ? { kind: "missing" }
+        : { kind: "error", reason: casReRead.reason },
+  });
+  if (cas.refuse) {
+    return refusedReport([cas.note ?? "land-queue: concurrent writer guard refusing, nothing written"], run.queueId);
+  }
   const tmpPath = (input as LandQueueInput).project.workDir + "/tmp/land-queue.json.tmp";
   const mk = exec({ cmd: "mkdir", args: ["-p", (input as LandQueueInput).project.workDir + "/tmp"] });
   if (mk.exitCode !== 0) {

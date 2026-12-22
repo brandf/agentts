@@ -123,6 +123,7 @@ import landQueue, {
   rotationHistoryFileName,
   rotationHistoryPath,
   rotationReReadChanged,
+  checkQueueUnchangedSinceRead,
   rotationChangedRefusalNote,
   LAND_QUEUE_KNOWN_LIMIT,
   LAND_QUEUE_READ_MAX_BYTES,
@@ -1107,6 +1108,22 @@ async function main(): Promise<number> {
       });
       check(rotationReReadChanged(firstRead, secondSame) === false, `ROTATE OK: an unchanged re-read is stable`);
       check(rotationReReadChanged(firstRead, secondAdded) === true, `ROTATE OK: an entry added mid-rotation is a change`);
+      // Dec 22 slice 2 concurrent-writer CAS (hostile + cross-shift:
+      // a prior shift's writer landing between read and persist).
+      check(checkQueueUnchangedSinceRead({ firstContent: firstRead, reRead: { kind: "ok", content: secondSame } }).refuse === false,
+        `CAS OK: unchanged re-read passes persist`);
+      const casChanged = checkQueueUnchangedSinceRead({ firstContent: firstRead, reRead: { kind: "ok", content: secondAdded } });
+      check(casChanged.refuse === true && /concurrent writer/.test(casChanged.note ?? "") && /nothing written/.test(casChanged.note ?? "") && /re-run to retry/.test(casChanged.note ?? ""),
+        `CAS OK: prior-shift writer's change refuses named, update preserved (got ${JSON.stringify(casChanged.note)})`);
+      check(checkQueueUnchangedSinceRead({ firstContent: firstRead, reRead: { kind: "missing" } }).refuse === true,
+        `CAS OK: queue file disappeared mid-run refuses named`);
+      const casErr = checkQueueUnchangedSinceRead({ firstContent: firstRead, reRead: { kind: "error", reason: "EACCES" } });
+      check(casErr.refuse === true && /EACCES/.test(casErr.note ?? ""),
+        `CAS OK: unreadable at persist refuses naming the reason, never overwrites blind`);
+      check(checkQueueUnchangedSinceRead({ firstContent: firstRead, reRead: { kind: "ok" } }).refuse === true,
+        `CAS OK: hostile ok-without-content re-read refuses, never throws`);
+      check(LAND_QUEUE_KNOWN_LIMIT.includes("CAS-guarded") && !LAND_QUEUE_KNOWN_LIMIT.includes("not guarded"),
+        `CAS OK: known limit now names the CAS guard + residual window`);
       check(
         rotationChangedRefusalNote("land-queue-rotated-20261122T074000Z.json").includes("changed during rotation") &&
           rotationChangedRefusalNote("land-queue-rotated-20261122T074000Z.json").includes("land-queue-rotated-20261122T074000Z.json"),
