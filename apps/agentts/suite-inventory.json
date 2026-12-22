@@ -403,6 +403,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "trap-cache",
+   "file": "tests/test-trap-cache.ts",
+   "tier": 1,
+   "estSeconds": 130,
+   "label": "cross-run trap result cache suite (backlog slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -45,10 +45,16 @@ export const HOLD = Symbol("adapter-hold");
  * exitCode: 0}` — so the host can mark the journal event and the
  * operator can see the result is simulated. A `cat` read, an
  * `echo hi`, and a queued (deliberate) answer never carry it. Like
- * auto it never crosses into the engine. */
+ * auto it never crosses into the engine. `cacheHit`/`cacheKey`
+ * (cross-run trap result cache) mark an exec answer the HOST served
+ * from <stateDir>/trap-cache/ instead of dispatching to the adapter
+ * — the command was not re-run; `cacheKey` names the cache entry
+ * (the sha256 of the key material) so the journal reader can find
+ * it on disk. Host-set only, never adapter-set. Like canned it
+ * never crosses into the engine. */
 export type TrapAnswer =
-  | { value: unknown; worker?: string; tokens?: number; auto?: boolean; canned?: boolean }
-  | { throw: unknown; worker?: string; tokens?: number; auto?: boolean; canned?: boolean };
+  | { value: unknown; worker?: string; tokens?: number; auto?: boolean; canned?: boolean; cacheHit?: boolean; cacheKey?: string }
+  | { throw: unknown; worker?: string; tokens?: number; auto?: boolean; canned?: boolean; cacheHit?: boolean; cacheKey?: string };
 
 /** What the host passes to the adapter for one trap. */
 export interface TrapContext {

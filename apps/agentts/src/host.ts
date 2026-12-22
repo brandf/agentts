@@ -1218,7 +1218,7 @@ export class Host {
   /** Per-trap dispatch provenance, recorded in driveStepOnce and
    * attached to the trap-result/trap-error event in ingestLog
    * (BRA-57). Keyed by trapId (globally unique: runId/trap-N). */
-  private pendingTrapMeta = new Map<string, { adapter: string; worker?: string; wallMs: number; tokens?: number; auto?: boolean; canned?: boolean }>();
+  private pendingTrapMeta = new Map<string, { adapter: string; worker?: string; wallMs: number; tokens?: number; auto?: boolean; canned?: boolean; cacheHit?: boolean; cacheKey?: string }>();
   private registry = new Map<string, RunEntry>();
   /** Final exit codes of runs that completed (their registry entries
    * are gone — the registry only holds in-flight runs). Lets driveToCompletion()
@@ -1282,7 +1282,7 @@ export class Host {
     this.hostPath = config.hostPath ?? resolveHostPath();
     this.stateDir = config.stateDir ?? config.workdir ?? fs.mkdtempSync(path.join(os.tmpdir(), "agentts-host-"));
     this.workdir = path.join(this.stateDir, "slices");
-    for (const d of ["slices", "blobs", "journals", "runs", "cache", "frozen"]) {
+    for (const d of ["slices", "blobs", "journals", "runs", "cache", "frozen", "trap-cache"]) {
       fs.mkdirSync(path.join(this.stateDir, d), { recursive: true });
     }
     this.cacheDir = path.join(this.stateDir, "cache");
@@ -4330,6 +4330,13 @@ export class Host {
           // BRA-120: same for canned — a journal reader sees the
           // exec result was simulated from the result event alone.
           if (meta.canned === true) ev.canned = true;
+          // Trap cache: same for a cache hit — a journal reader
+          // sees the exec was answered from trap-cache (and which
+          // entry) from the result event alone.
+          if (meta.cacheHit === true) {
+            ev.cacheHit = true;
+            if (typeof meta.cacheKey === "string") ev.cacheKey = meta.cacheKey;
+          }
         }
       }
       // BRA-73: promote the wrapper-captured call site to the trap
@@ -5897,6 +5904,112 @@ export class Host {
     });
   }
 
+  // ------------------------------------------ trap result cache (exec-dedup)
+  //
+  // Cross-run trap result cache, exec traps first: an exec spec
+  // with `cache: true` (opt-in, default off — see ExecSpec) is
+  // answered from <stateDir>/trap-cache/<key>.json when a prior
+  // run (any process over this state dir) already executed the
+  // identical exec and stored its validated exitCode-0 result.
+  // The cache lives in the Host, not the adapters: dispatchTrap is
+  // the one choke point every trap crosses, so the hit/miss/store
+  // rules and the journal naming exist exactly once, for every
+  // adapter. The key is sha256 over the JSON key material
+  // {v:1, type:"exec", adapter, cmd, args, cwd} — args normalized
+  // (absent == []), cwd resolved absolute (absent == null). The
+  // author asserting `cache: true` asserts cmd+args+cwd determine
+  // the result: the environment and the adapter's default cwd are
+  // deliberately NOT in the key (documented residual — a command
+  // depending on either must not opt in).
+  //
+  // Failure posture: the cache is an optimization, never a new
+  // failure mode. A corrupt, unreadable, or mismatched entry is a
+  // MISS (the exec runs for real and the store overwrites the bad
+  // entry); a failed store is dropped silently. Nothing here
+  // throws into dispatch.
+
+  /** The cache key material for one exec arg, or null when the
+   * trap is not a well-formed cache-opted-in exec (not exec,
+   * `cache` not exactly true, cmd not a non-empty string, args
+   * present but not all strings, cwd present but not a string).
+   * A malformed spec dispatches exactly as it did before the
+   * cache existed — the adapter's own refusal names it. */
+  private trapCacheKeyMaterial(
+    type: string,
+    arg: any,
+  ): { v: 1; type: "exec"; adapter: string; cmd: string; args: string[]; cwd: string | null } | null {
+    if (type !== "exec" || arg === null || typeof arg !== "object" || Array.isArray(arg)) return null;
+    if (arg.cache !== true) return null;
+    if (typeof arg.cmd !== "string" || arg.cmd === "") return null;
+    if (arg.args !== undefined && (!Array.isArray(arg.args) || !arg.args.every((a: any) => typeof a === "string"))) return null;
+    if (arg.cwd !== undefined && typeof arg.cwd !== "string") return null;
+    return {
+      v: 1,
+      type: "exec",
+      adapter: this.adapter.name,
+      cmd: arg.cmd,
+      args: arg.args ?? [],
+      cwd: typeof arg.cwd === "string" ? path.resolve(arg.cwd) : null,
+    };
+  }
+
+  private trapCacheKey(material: NonNullable<ReturnType<Host["trapCacheKeyMaterial"]>>): string {
+    return crypto.createHash("sha256").update(JSON.stringify(material)).digest("hex");
+  }
+
+  private trapCachePath(key: string): string {
+    return path.join(this.stateDir, "trap-cache", `${key}.json`);
+  }
+
+  /** Look up one cache entry. Returns the stored ExecResult value
+   * on a verified hit, null on any miss — absent, unreadable,
+   * unparseable, or an entry whose recorded key material does not
+   * match this dispatch exactly (a hand-edited or torn entry is
+   * never trusted). The stored value must be an exitCode-0
+   * ExecResult shape; anything else is a miss. Never throws. */
+  private trapCacheLookup(
+    material: NonNullable<ReturnType<Host["trapCacheKeyMaterial"]>>,
+    key: string,
+  ): { stdout: string; stderr?: string; exitCode: 0 } | null {
+    try {
+      const raw = fs.readFileSync(this.trapCachePath(key), "utf8");
+      const entry = JSON.parse(raw);
+      if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return null;
+      if (entry.v !== 1 || entry.key !== key || entry.type !== "exec") return null;
+      if (entry.adapter !== material.adapter || entry.cmd !== material.cmd) return null;
+      if (JSON.stringify(entry.args) !== JSON.stringify(material.args)) return null;
+      if ((entry.cwd ?? null) !== material.cwd) return null;
+      const value = entry.value;
+      if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+      if (typeof value.stdout !== "string" || value.exitCode !== 0) return null;
+      if (value.stderr !== undefined && typeof value.stderr !== "string") return null;
+      return value;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Store one validated exec result under its key (tmp + rename
+   * via atomicWriteFile, so a crash mid-store leaves the old entry
+   * or none, never a torn one; a corrupt prior entry is
+   * overwritten). Best-effort: a store failure never fails the
+   * dispatch that produced a good result. */
+  private trapCacheStore(
+    material: NonNullable<ReturnType<Host["trapCacheKeyMaterial"]>>,
+    key: string,
+    value: unknown,
+  ): void {
+    try {
+      fs.mkdirSync(path.join(this.stateDir, "trap-cache"), { recursive: true });
+      atomicWriteFile(
+        this.trapCachePath(key),
+        JSON.stringify({ ...material, key, value, storedAt: new Date().toISOString() }, null, 1) + "\n",
+      );
+    } catch {
+      /* best-effort — the result still delivers */
+    }
+  }
+
   /**
    * Dispatch a trap: resolve the canned answer, then enforce the
    * boundary BEFORE resuming:
@@ -5964,7 +6077,23 @@ export class Host {
       this.assertTrapPin(runId, trapId);
     }
 
-    let answer = this.resolveAnswer(type, arg, runId, trapId, ordinal);
+    // Trap result cache (exec-dedup): after the pin check (a hit
+    // is still an answer from this run's pinned trap code era —
+    // changed trap code refuses before any cached answer is
+    // served), before resolveAnswer. A hit becomes the answer and
+    // falls through the SAME JSON-clean + schema validation below
+    // as an adapter answer — the cache never bypasses the
+    // boundary. A miss (including corrupt/mismatched entry)
+    // dispatches normally; the store happens at validation
+    // success below.
+    const cacheMaterial = this.trapCacheKeyMaterial(type, arg);
+    const cacheKey = cacheMaterial ? this.trapCacheKey(cacheMaterial) : null;
+    const cachedValue =
+      cacheMaterial && cacheKey ? this.trapCacheLookup(cacheMaterial, cacheKey) : null;
+    let answer: TrapAnswer | typeof HOLD =
+      cachedValue !== null
+        ? { value: cachedValue, cacheHit: true, cacheKey: cacheKey! }
+        : this.resolveAnswer(type, arg, runId, trapId, ordinal);
     if (answer === HOLD) {
       if (type === "gate") {
         this.pendingGate.add(runId);
@@ -5993,7 +6122,7 @@ export class Host {
     // below that rebuilds the answer. BRA-119: `auto` rides the
     // same path — a repaired auto-answer is still an auto-answer,
     // and the journal must not lose the marking to a repair.
-    const provenance: { worker?: string; tokens?: number; auto?: boolean; canned?: boolean } = {
+    const provenance: { worker?: string; tokens?: number; auto?: boolean; canned?: boolean; cacheHit?: boolean; cacheKey?: string } = {
       ...(typeof (answer as any).worker === "string" ? { worker: (answer as any).worker as string } : {}),
       ...(typeof (answer as any).tokens === "number" ? { tokens: (answer as any).tokens as number } : {}),
       ...(answer as any).auto === true ? { auto: true as const } : {},
@@ -6001,6 +6130,13 @@ export class Host {
       // answer is still a canned answer, and the journal must not
       // lose the marking to a repair.
       ...(answer as any).canned === true ? { canned: true as const } : {},
+      // Trap cache: cacheHit/cacheKey ride the same path — a
+      // repaired cache-hit answer is still named as one, and the
+      // journal must not lose the marking to a repair.
+      ...(answer as any).cacheHit === true ? { cacheHit: true as const } : {},
+      ...(typeof (answer as any).cacheKey === "string"
+        ? { cacheKey: (answer as any).cacheKey as string }
+        : {}),
     };
     if ("throw" in answer) {
       // A throw payload crosses the same resume path as a value: it
@@ -6046,7 +6182,28 @@ export class Host {
         continue;
       }
       const schemaIssues = this.validator.validate(cleaned, site.outputSchema);
-      if (!schemaIssues.length) return { value: cleaned, ...provenance };
+      if (!schemaIssues.length) {
+        // Trap cache store: ONLY a first-attempt (attempt 0 —
+        // never a repaired value), non-canned, exitCode-0 result
+        // of a cache-opted-in exec is stored. A cache hit is not
+        // re-stored (it is already the entry). A nonzero exit is
+        // a real result the workflow sees, but it is never cached
+        // — the next identical exec re-runs, so a transient
+        // failure cannot pin itself into the cache.
+        if (
+          attempt === 0 &&
+          cacheMaterial &&
+          cacheKey &&
+          provenance.canned !== true &&
+          provenance.cacheHit !== true &&
+          cleaned !== null &&
+          typeof cleaned === "object" &&
+          (cleaned as any).exitCode === 0
+        ) {
+          this.trapCacheStore(cacheMaterial, cacheKey, cleaned);
+        }
+        return { value: cleaned, ...provenance };
+      }
       this.journalValidation(runId, trapId, "output", attempt, schemaIssues);
       if (attempt >= this.maxRepairAttempts) {
         return { throw: this.validationErrorRecord(trapId, "output", attempt, formatSchemaIssues(schemaIssues)), ...provenance };
@@ -6170,6 +6327,10 @@ export class Host {
             ...(typeof e.tokens === "number" ? { tokens: e.tokens } : {}),
             ...(e.auto === true ? { auto: true as const } : {}),
             ...(e.canned === true ? { canned: true as const } : {}),
+            // Trap cache: same for cacheHit/cacheKey — a
+            // re-delivered cache-hit answer stays named as one.
+            ...(e.cacheHit === true ? { cacheHit: true as const } : {}),
+            ...(typeof e.cacheKey === "string" ? { cacheKey: e.cacheKey } : {}),
           },
           ...(typeof e.adapter === "string" ? { adapter: e.adapter } : {}),
           ...(typeof e.wallMs === "number" ? { wallMs: e.wallMs } : {}),
@@ -6873,6 +7034,11 @@ export class Host {
           // BRA-120: same for canned.
           ...((recorded.answer as any).auto === true ? { auto: true as const } : {}),
           ...((recorded.answer as any).canned === true ? { canned: true as const } : {}),
+          // Trap cache: same for cacheHit/cacheKey.
+          ...((recorded.answer as any).cacheHit === true ? { cacheHit: true as const } : {}),
+          ...(typeof (recorded.answer as any).cacheKey === "string"
+            ? { cacheKey: (recorded.answer as any).cacheKey as string }
+            : {}),
         });
         if ("throw" in recorded.answer) rc = this.deliverThrow(runId, recorded.answer.throw);
         else rc = this.deliverResult(runId, recorded.answer.value);
@@ -6955,6 +7121,10 @@ export class Host {
       // answer carries it in `result`, via the TrapAnswer
       // provenance) so a journal reader sees the exec was simulated.
       const cannedExec = trapEv.type === "exec" && (ans as any).canned === true;
+      // Trap cache: a hit is named on the journal events, like
+      // canned — cacheHit + the cacheKey naming the entry on disk
+      // (the answer carries both in `result` too, via provenance).
+      const cacheHitExec = trapEv.type === "exec" && (ans as any).cacheHit === true;
       this.journalEvent(runId, {
         event: "trap-dispatched",
         runId,
@@ -6966,6 +7136,10 @@ export class Host {
         wallMs,
         ...(autoAnswered ? { auto: true as const } : {}),
         ...(cannedExec ? { canned: true as const } : {}),
+        ...(cacheHitExec ? { cacheHit: true as const } : {}),
+        ...(cacheHitExec && typeof (ans as any).cacheKey === "string"
+          ? { cacheKey: (ans as any).cacheKey as string }
+          : {}),
       });
       // TEST HOOK (BRA-75): crash after dispatch, before resume —
       // simulates a host SIGKILL in the G3 window (dispatch done,
@@ -6991,6 +7165,13 @@ export class Host {
         // the marking so a journal reader sees the exec was
         // simulated from the result event alone.
         ...(cannedExec ? { canned: true as const } : {}),
+        // Trap cache: same for cacheHit/cacheKey — the trap-result
+        // event names the hit so a journal reader sees the exec
+        // was not re-run, from the result event alone.
+        ...(cacheHitExec ? { cacheHit: true as const } : {}),
+        ...(cacheHitExec && typeof (ans as any).cacheKey === "string"
+          ? { cacheKey: (ans as any).cacheKey as string }
+          : {}),
       });
       if ("throw" in ans) rc = this.deliverThrow(runId, ans.throw);
       else rc = this.deliverResult(runId, ans.value);
@@ -7633,6 +7814,10 @@ export class Host {
         forkSeed: true,
         ...((recorded.answer as any).auto === true ? { auto: true as const } : {}),
         ...((recorded.answer as any).canned === true ? { canned: true as const } : {}),
+        ...((recorded.answer as any).cacheHit === true ? { cacheHit: true as const } : {}),
+        ...(typeof (recorded.answer as any).cacheKey === "string"
+          ? { cacheKey: (recorded.answer as any).cacheKey as string }
+          : {}),
       });
     }
     seeds.set(newRunId, [

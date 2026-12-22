@@ -522,11 +522,28 @@ export function job<Input, Output>(spec: JobSpec<Input>): Output {
 }
 
 // -------------------------------------------------------------------- exec
-/** Run a shell command. The result type is fixed by the trap type. */
+/**
+ * Run a shell command. The result type is fixed by the trap type.
+ *
+ * `cache: true` (cross-run trap result cache, exec-dedup first)
+ * opts this exec into the host's persistent result cache
+ * (<stateDir>/trap-cache/): a later run — including a later CLI
+ * process over the same state dir — whose exec trap has the same
+ * adapter, cmd, args, and cwd is answered from the cache without
+ * re-executing, and the journal names the hit (`cacheHit: true` +
+ * `cacheKey` on trap-dispatched/trap-result). Opt-in, default off:
+ * setting it is the author's assertion that cmd+args+cwd fully
+ * determine the result. The environment and the adapter's default
+ * cwd (when `cwd` is absent) are NOT part of the key — a command
+ * whose output depends on either must not set `cache`. Only a
+ * validated exitCode-0 result is stored; a canned (mock-simulated)
+ * answer never is.
+ */
 export interface ExecSpec {
   cmd: string;
   args?: string[];
   cwd?: string;
+  cache?: boolean;
 }
 
 export interface ExecResult {
