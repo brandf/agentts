@@ -68,6 +68,25 @@
  *           fresh from trap N on; default id <runId>-fork-at-N;
  *           unknown run / out-of-range N / duplicate id / unsettled
  *           history refused named, nothing enqueued; then queue run)
+ *   agentts replay <runId> [--workflow PATH] [--adapter NAME]
+ *           [--as ID] [--state-dir DIR]
+ *           (replay/eval: re-execute a settled recorded run from
+ *           trap 0 with fresh dispatches and the same input —
+ *           --workflow re-freezes new prompt/code, --adapter is
+ *           the new model, omitted both replay the recorded frozen
+ *           code through the source adapter; default id
+ *           <runId>-replay; unknown/unsettled source, duplicate id,
+ *           missing workflow, input the new workflow refuses, and
+ *           unknown adapter refused named, nothing enqueued; then
+ *           queue run, with --mock-answers / --workers-config /
+ *           --gates as the drive-time model under eval)
+ *   agentts replay diff <runId> <replayId> [--state-dir DIR]
+ *           (score a replay against its recorded source as JSON:
+ *           per-trap same/type-changed/arg-changed/answer-changed/
+ *           missing/extra named with hashes, first divergence,
+ *           trap score, status + output verdict; exit 0 identical,
+ *           2 differs, 1 refusal — a replay whose provenance does
+ *           not name the source is refused, never scored)
   agentts deliver-result <runId> [--state-dir DIR]
            (record a terminal run's delivery in the outbox — the
            tick agent's delivery path; exit 1 when the run is not
@@ -203,6 +222,8 @@ function usage(): never {
   agentts inbox resume <runId> [answer-json] [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (resume one parked decision via its validated path; then queue run)
   agentts inbox cancel <runId> [--reason R] [--launched-by SESSION | --owner SESSION] [--state-dir DIR] (cancel a parked run only)
   agentts fork <runId> --at-trap N [--as ID] [--state-dir DIR] (fork-from-trap: branch at trap ordinal N, replaying recorded answers before N and dispatching fresh from N; default id <runId>-fork-at-N; refusals named, nothing enqueued; then queue run)
+  agentts replay <runId> [--workflow PATH] [--adapter NAME] [--as ID] [--state-dir DIR] (replay/eval: re-execute a settled recorded run from trap 0, same input, fresh dispatches — --workflow new prompt/code, --adapter new model, omitted both = recorded code + source adapter; default id <runId>-replay; refusals named, nothing enqueued; then queue run)
+  agentts replay diff <runId> <replayId> [--state-dir DIR] (score a replay vs its recorded source: per-trap diff named, first divergence, trap score, status/output; exit 0 identical, 2 differs, 1 refusal)
   agentts run <workflow> --max-tokens N --max-wall-ms N [...] (run-level cost budget: per-run cap; crossing dispatch refused named, run parks held with usage)
   agentts budget <runId> [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (show/set/raise a run's cost cap + usage as JSON; parked run re-queues only when it fits, else exit 2 still parked)
   agentts deliver-result <runId> [--state-dir DIR]
@@ -812,6 +833,45 @@ async function cmdFork(args: string[]): Promise<number> {
   const host = await makeHost(args);
   const forked = host.forkRunAtTrap(runId, Number(atTrapRaw), as ? { as } : {});
   console.log(JSON.stringify({ ...forked, next: `agentts queue run --state-dir ${host.stateDir}` }));
+  return 0;
+}
+
+/** Replay/eval (replay slice): enqueue a fresh re-execution of a
+ * settled recorded run (new prompt/code via --workflow, new model
+ * via --adapter, or the recorded code + source adapter), or score
+ * a driven replay against its source with `replay diff`. Diff
+ * exits 0 identical / 2 differs (the eval gate) / 1 refusal;
+ * refusals are named (HostRefusalError -> REFUSED, nothing
+ * enqueued, nothing scored against the wrong golden). */
+async function cmdReplay(args: string[]): Promise<number> {
+  if (args[0] === "diff") {
+    const srcId = args[1];
+    const replayId = args[2];
+    if (!srcId || srcId.startsWith("--") || !replayId || replayId.startsWith("--")) usage();
+    const host = await makeHost(args);
+    const diff = host.replayDiff(srcId, replayId);
+    console.log(JSON.stringify(diff, null, 2));
+    return diff.identical ? 0 : 2;
+  }
+  const runId = args[0];
+  if (!runId || runId.startsWith("--")) usage();
+  for (const name of ["--workflow", "--adapter", "--as"]) {
+    const value = flag(args, name);
+    if (has(args, name) && (value === undefined || value.startsWith("--"))) {
+      console.error(`replay refused: ${name} needs a value — nothing enqueued`);
+      return 1;
+    }
+  }
+  const workflow = flag(args, "--workflow");
+  const adapter = flag(args, "--adapter");
+  const as = flag(args, "--as");
+  const host = await makeHost(args);
+  const replayed = await host.replayRun(runId, {
+    ...(workflow ? { workflowPath: workflow } : {}),
+    ...(adapter ? { adapter } : {}),
+    ...(as ? { as } : {}),
+  });
+  console.log(JSON.stringify({ ...replayed, next: `agentts queue run --state-dir ${host.stateDir}` }));
   return 0;
 }
 
@@ -1457,6 +1517,8 @@ async function main(): Promise<number> {
         return await cmdQuery(args);
       case "fork":
         return await cmdFork(args);
+      case "replay":
+        return await cmdReplay(args);
       case "budget":
         return await cmdBudget(args);
       case "inbox":

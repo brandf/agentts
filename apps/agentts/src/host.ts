@@ -323,6 +323,18 @@ export interface QueueEntry {
    * (the seed IS the replay record), and queue repair must not read
    * seeded events as dispatch activity. Absent for ordinary runs. */
   forkedFrom?: { runId: string; trapOrdinal: number };
+  /** Replay/eval provenance (replay slice): present when this run
+   * was enqueued by Host.replayRun to re-execute the recorded run
+   * `runId` from trap 0 with fresh dispatches — same input, and
+   * either the source's frozen workflow (identical replay) or a
+   * newly frozen workflow / different adapter (the new prompt /
+   * model / code under eval). No journal is seeded: every trap
+   * dispatches fresh, and Host.replayDiff scores the resulting
+   * trap sequence against the source's recorded one. The
+   * provenance is what replayDiff checks before scoring, so a
+   * diff can never silently score against the wrong golden run.
+   * Absent for ordinary runs and forks. */
+  replayOf?: { runId: string };
 }
 
 /** Driver lock (BRA-72, BRA-62 G13): one driver per state dir.
@@ -562,6 +574,99 @@ export interface ForkRunResult {
   /** Completed pre-boundary combinator branch journals seeded. */
   seededBranches: number;
   status: "queued" | "held";
+}
+
+/** What `agentts replay <runId> [--workflow PATH] [--adapter NAME]
+ * [--as ID]` returns (Host.replayRun): the replay run, queued to
+ * re-execute the recorded source from trap 0 with fresh dispatches. */
+export interface ReplayRunResult {
+  runId: string;
+  replayOf: { runId: string };
+  /** The workflow the replay will execute (the override, or the
+   * source's workflow path when replaying the recorded code). */
+  workflowPath: string;
+  /** True when a --workflow override froze to a different closure
+   * hash than the source's recorded frozen copy — the new prompt /
+   * code under eval. False for an identical-code replay (including
+   * an override file byte-identical to the recorded closure). */
+  workflowChanged: boolean;
+  /** The adapter the replay's traps will dispatch through (the
+   * override, or the source's adapter — the new model under eval
+   * when it differs). */
+  adapter: string;
+  /** Traps in the source's recorded sequence (root + combinator
+   * branches + child runs) the replay will be scored against. */
+  recordedTraps: number;
+  status: "queued" | "held";
+}
+
+/** One trap's verdict in a replay diff (Host.replayDiff), aligned by
+ * trap identity: branch path + ordinal (`trap-0` at the root,
+ * `fork-0/branch-1/trap-0` in a combinator branch,
+ * `trap-0/child/trap-0` in a child run). An inserted trap shifts
+ * later ordinals, so the cascade after an insertion is named trap
+ * by trap rather than hidden by sequence alignment. */
+export interface ReplayTrapDiff {
+  /** Trap identity (branch path + ordinal), stable across the two
+   * runs because trap ids are deterministic ordinals. */
+  key: string;
+  ordinal: number;
+  kind:
+    | "same"
+    | "type-changed"
+    | "arg-changed"
+    | "answer-changed"
+    | "missing-in-replay"
+    | "extra-in-replay"
+    | "unrecorded-in-source"
+    | "unresolved-in-replay";
+  source: { type: string; argHash: string; answerHash: string | null } | null;
+  replay: { type: string; argHash: string; answerHash: string | null } | null;
+  /** One line naming the verdict with the hashes that prove it. */
+  detail: string;
+}
+
+/** What `agentts replay diff <runId> <replayId>` returns
+ * (Host.replayDiff): the scored comparison of a replay's trap
+ * sequence, status, and output against the recorded source's.
+ * Pure journal + queue derivation — no timestamps, so a fresh
+ * process over the same state dir produces the identical diff
+ * (cross-shift). `identical` is the eval gate: every trap same,
+ * same terminal status, same output (or same failure). */
+export interface ReplayDiff {
+  sourceRunId: string;
+  replayRunId: string;
+  sourceStatus: string;
+  replayStatus: string;
+  statusMatch: boolean;
+  sourceWorkflow: string;
+  replayWorkflow: string;
+  workflowChanged: boolean;
+  sourceAdapter: string;
+  replayAdapter: string;
+  identical: boolean;
+  score: {
+    /** Traps whose type, arg, and answer all match the recording. */
+    matchedTraps: number;
+    recordedTraps: number;
+    replayTraps: number;
+    /** matched / max(recorded, replay); 1 when both are empty. */
+    trapScore: number;
+    outputMatch: boolean;
+  };
+  /** The first non-same trap in recorded order, or null. */
+  firstDivergence: { key: string; kind: ReplayTrapDiff["kind"]; detail: string } | null;
+  traps: ReplayTrapDiff[];
+  output: {
+    kind: "same" | "changed" | "source-only" | "replay-only" | "none";
+    sourceHash: string | null;
+    replayHash: string | null;
+    /** Hash of the failure message when that side failed. */
+    sourceErrorHash: string | null;
+    replayErrorHash: string | null;
+  };
+  /** One-line verdict naming the score and the first divergence. */
+  summary: string;
 }
 
 /** A delivery record (BRA-65): the outbox entry the tick agent
@@ -2504,7 +2609,7 @@ export class Host {
    * (latestQueueEntry) — a cancelled entry kept first no longer
    * shadows the re-queued entry, which dispatches and reports as
    * the live run. */
-  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number } } = {}): QueueEntry {
+  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string } } = {}): QueueEntry {
     // Run-level cost budget (backlog slice 4): validate the cap
     // before anything is written — a garbage cap refused named at
     // submit, never silently dropped (a dropped cap is an
@@ -2588,6 +2693,7 @@ export class Host {
       ...(opts.engineVersion ? { engineVersion: opts.engineVersion } : {}),
       ...(opts.trapPin ? { trapPin: opts.trapPin } : {}),
       ...(opts.forkedFrom ? { forkedFrom: opts.forkedFrom } : {}),
+      ...(opts.replayOf ? { replayOf: opts.replayOf } : {}),
       ...(costBudget ? { costBudget } : {}),
       ...(budgetHold ? { budgetHold } : {}),
       enqueuedAt: new Date().toISOString(),
@@ -8599,6 +8705,420 @@ export class Host {
       const nowMs = (answer as any).value?.nowMs;
       if (typeof nowMs === "number") this.advanceClockTo(nowMs, runId, "clock-replay");
     }
+  }
+
+  // ----------------------------------------------------- replay/eval
+  //
+  // Re-execute a recorded run against a new prompt / model / code
+  // and score the diff: `agentts replay <runId> [--workflow PATH]
+  // [--adapter NAME] [--as ID]`, drive with `queue run`, then
+  // `agentts replay diff <runId> <replayId>`. The eval loop this
+  // serves: a recorded run is the golden trap sequence; change the
+  // prompt (the workflow file), the model (the adapter / workers /
+  // mock answers at drive time), or the code, replay the same
+  // input, and read exactly which traps changed — type, arg
+  // (prompt), or answer — plus status and output, as a score.
+  //
+  // Mechanism: fork-at-0 without the seed. Fork branches at a
+  // boundary and replays recorded answers before it; replay
+  // dispatches EVERY trap fresh, so there is no seed journal —
+  // the replay is an ordinary queued run carrying replayOf
+  // provenance, the source's input, and either the source's frozen
+  // workflow + trap pin (identical code: a deterministic replay
+  // reproduces the recorded trap sequence exactly) or a newly
+  // frozen workflow (freeze + prepare + input validation + trap
+  // pin, the submit path, so new code is pinned as submitted and
+  // an input the new entry contract refuses is a named refusal
+  // with nothing enqueued, never a mid-drive surprise). The cost
+  // cap, priority, launchedBy, and owner inherit like a fork's;
+  // taskId and keep do not. Does NOT drive.
+  //
+  // The source must be settled (done or failed): scoring against a
+  // partial recording would name traps "missing" that simply had
+  // not happened yet. A failed source is a first-class golden —
+  // replaying it against a fix is the point — and its failure is
+  // part of the diff. Cancelled sources refuse: a cancel is not a
+  // recorded outcome to reproduce.
+  //
+  // Scoring (replayDiff) is pure journal + queue derivation, no
+  // new state file and no timestamps, so a fresh process over the
+  // same state dir scores identically (cross-shift), and a replay
+  // enqueued in one process, driven in a second, and scored in a
+  // third is the normal path. Traps align by identity — branch
+  // path + ordinal, root + combinator branches + child runs,
+  // recursively — because trap ids are deterministic ordinals.
+  // Answer comparison hashes {value} / {throw} only: adapter,
+  // worker, tokens, wall time, and auto/canned/cache marks are
+  // dispatch metadata, not the answer the workflow saw. The diff
+  // refuses named when the replay's provenance does not name the
+  // source: scoring against the wrong golden is worse than no
+  // score. A replay that has not settled yet still scores — every
+  // unreached trap named missing-in-replay, status named — it
+  // just never reads identical.
+
+  /**
+   * Enqueue a replay of the settled recorded run `srcRunId`.
+   * `opts.workflowPath` re-freezes that file as the new code /
+   * prompt (omit to replay the source's frozen closure);
+   * `opts.adapter` dispatches through a different adapter (the
+   * new model; omit for the source's adapter); `opts.as` names
+   * the replay (default `<src>-replay`). Every refusal is named
+   * with nothing enqueued and no journal written.
+   */
+  async replayRun(
+    srcRunId: string,
+    opts: { as?: string; workflowPath?: string; adapter?: string } = {},
+  ): Promise<ReplayRunResult> {
+    if (opts.as !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(opts.as)) {
+      throw new HostRefusalError(
+        `replay refused: --as ${JSON.stringify(opts.as)} is not a valid run id (letters, digits, ".", "_", "-", starting alphanumeric; no "/") — nothing enqueued`,
+      );
+    }
+    if (opts.adapter !== undefined && !opts.adapter) {
+      throw new HostRefusalError(`replay refused: --adapter must name an adapter — nothing enqueued`);
+    }
+    const q = this.readQueue();
+    const src = this.latestQueueEntry(q, srcRunId);
+    if (!src) {
+      throw new HostRefusalError(
+        `replay refused: no run ${srcRunId} in ${this.stateDir} — nothing enqueued`,
+      );
+    }
+    if (src.status !== "done" && src.status !== "failed") {
+      throw new HostRefusalError(
+        `replay refused: run ${srcRunId} is ${src.status}, not settled — replay scores against a recorded outcome, so drive it to done/failed first (a cancelled run has no outcome to reproduce) — nothing enqueued`,
+      );
+    }
+    if (this.journal(srcRunId).length === 0) {
+      throw new HostRefusalError(
+        `replay refused: run ${srcRunId} has no journal in ${this.stateDir} (status ${src.status}) — there is no recorded trap sequence to replay against — nothing enqueued`,
+      );
+    }
+    const newRunId = opts.as ?? `${srcRunId}-replay`;
+    if (newRunId === srcRunId) {
+      throw new HostRefusalError(
+        `replay refused: replay id ${newRunId} is the source run itself — name the replay with --as — nothing enqueued`,
+      );
+    }
+    if (q.some((e) => e.runId === newRunId)) {
+      throw new HostRefusalError(
+        `replay refused: run ${newRunId} already exists — replay ids are never reused; name this replay with --as — nothing enqueued`,
+      );
+    }
+    if (fs.existsSync(this.journalPath(newRunId))) {
+      throw new HostRefusalError(
+        `replay refused: a journal already exists for ${newRunId} (${this.journalPath(newRunId)}) — refusing to overwrite recorded history; name this replay with --as — nothing enqueued`,
+      );
+    }
+    const adapterName = opts.adapter ?? src.adapter;
+    // Resolve an explicitly named adapter before enqueue: an
+    // unknown adapter is a named refusal here, not a drive-time
+    // failure after the eval was believed queued. The instance
+    // also pins the trap code for the adapter that will answer.
+    let adapterObj: Adapter | null = null;
+    if (opts.adapter !== undefined) {
+      try {
+        adapterObj =
+          adapterName === this.adapter.name ? this.adapter : await Host.loadAdapter(adapterName);
+      } catch (e) {
+        throw new HostRefusalError(
+          `replay refused: unknown adapter ${JSON.stringify(adapterName)} (${e instanceof Error ? e.message : String(e)}) — nothing enqueued`,
+        );
+      }
+      this.applyWorkersConfig(adapterObj);
+    }
+    let workflowPath = src.workflowPath;
+    let frozenHash = src.frozenHash;
+    let frozenPath = src.frozenPath;
+    let trapPin = src.trapPin;
+    let engineVersion = src.engineVersion;
+    let input = src.input;
+    let workflowChanged = false;
+    if (opts.workflowPath !== undefined) {
+      workflowPath = path.resolve(opts.workflowPath);
+      if (!fs.existsSync(workflowPath) || !fs.statSync(workflowPath).isFile()) {
+        throw new HostRefusalError(
+          `replay refused: --workflow ${opts.workflowPath} does not exist (resolved ${workflowPath}) — nothing enqueued`,
+        );
+      }
+      try {
+        const frozen = this.freezeWorkflow(workflowPath);
+        this.frozenCopies.set(newRunId, frozen);
+        this.prepareRun(frozen.entryPath, newRunId);
+        this.validateAndStoreInput(newRunId, src.input);
+        // Pin for the adapter that will answer the replay's traps:
+        // the named one, else the source's (loaded fresh when this
+        // Host drives a different adapter), else this Host's.
+        const pinAdapter =
+          adapterObj ??
+          (adapterName === this.adapter.name
+            ? this.adapter
+            : await Host.loadAdapter(adapterName).catch(() => this.adapter));
+        this.applyWorkersConfig(pinAdapter);
+        trapPin = this.computeTrapPin(newRunId, pinAdapter);
+        this.trapPins.set(newRunId, trapPin);
+        frozenHash = frozen.hash;
+        frozenPath = frozen.entryPath;
+        engineVersion = this.engineVersion();
+        input = this.inputs.get(newRunId);
+        workflowChanged = frozen.hash !== src.frozenHash;
+      } catch (e) {
+        throw new HostRefusalError(
+          `replay refused: new workflow ${workflowPath} cannot replay run ${srcRunId}: ${e instanceof Error ? e.message : String(e)} — nothing enqueued`,
+        );
+      }
+    }
+    const entry = this.enqueue(workflowPath, newRunId, {
+      adapter: adapterName,
+      ...(typeof src.priority === "number" ? { priority: src.priority } : {}),
+      ...(src.launchedBy ? { launchedBy: src.launchedBy } : {}),
+      ...(src.owner ? { owner: src.owner } : {}),
+      ...(input !== undefined ? { input } : {}),
+      ...(frozenHash ? { frozenHash } : {}),
+      ...(frozenPath ? { frozenPath } : {}),
+      ...(engineVersion ? { engineVersion } : {}),
+      ...(trapPin ? { trapPin } : {}),
+      // The replay inherits the source's cost cap (same run
+      // intent); every trap dispatches fresh, so it is charged
+      // for the whole sequence, and a new workflow that spends
+      // past the cap parks named like any run (slice 4).
+      ...(src.costBudget ? { costBudget: src.costBudget } : {}),
+      replayOf: { runId: srcRunId },
+    });
+    this.notifyEvent("run-submitted", {
+      runId: newRunId,
+      detail: { workflowPath, replayOf: { runId: srcRunId } },
+    });
+    return {
+      runId: newRunId,
+      replayOf: { runId: srcRunId },
+      workflowPath,
+      workflowChanged,
+      adapter: adapterName,
+      recordedTraps: this.collectTrapTree(srcRunId).length,
+      status: entry.status === "held" ? ("held" as const) : ("queued" as const),
+    };
+  }
+
+  /** One run tree's recorded trap sequence: root traps plus every
+   * combinator branch and child run, recursively, each keyed by
+   * branch path + ordinal (see ReplayTrapDiff). Ordered by the
+   * trap events' wallTs (journal order breaks ties), so the
+   * sequence reads in the order the traps suspended. A branch or
+   * child with no journal (cancelled before it started) simply
+   * contributes no traps; the visited set guards a corrupt
+   * journal naming its own ancestor. */
+  private collectTrapTree(
+    rootRunId: string,
+  ): Array<{
+    key: string;
+    ordinal: number;
+    type: string;
+    argHash: string;
+    answerHash: string | null;
+    wallTs: string;
+  }> {
+    const out: Array<{
+      key: string;
+      ordinal: number;
+      type: string;
+      argHash: string;
+      answerHash: string | null;
+      wallTs: string;
+    }> = [];
+    const visited = new Set<string>();
+    const visit = (runId: string): void => {
+      if (visited.has(runId)) return;
+      visited.add(runId);
+      const rel =
+        runId === rootRunId
+          ? ""
+          : runId.startsWith(rootRunId + "/")
+            ? runId.slice(rootRunId.length + 1) + "/"
+            : runId + "/";
+      const events = this.journal(runId);
+      for (const e of events) {
+        if (e.event !== "trap") continue;
+        const ordinal = typeof e.ordinal === "number" ? e.ordinal : 0;
+        const recorded = this.recordedTrapResult(runId, e.trapId);
+        let answerHash: string | null = null;
+        if (recorded) {
+          const a = recorded.answer as any;
+          answerHash = trapArgHash("throw" in a ? { throw: a.throw } : { value: a.value });
+        }
+        out.push({
+          key: `${rel}trap-${ordinal}`,
+          ordinal,
+          type: String(e.type),
+          argHash: trapArgHash(e.arg),
+          answerHash,
+          wallTs: typeof e.wallTs === "string" ? e.wallTs : "",
+        });
+      }
+      for (const e of events) {
+        if (e.event === "fork" && Array.isArray(e.childRuns)) {
+          for (const child of e.childRuns) if (typeof child === "string") visit(child);
+        } else if (e.event === "run-child" && typeof e.childRunId === "string") {
+          visit(e.childRunId);
+        }
+      }
+    };
+    visit(rootRunId);
+    return out
+      .map((t, i) => ({ t, i }))
+      .sort((a, b) =>
+        a.t.wallTs === b.t.wallTs ? a.i - b.i : a.t.wallTs < b.t.wallTs ? -1 : 1,
+      )
+      .map(({ t }) => t);
+  }
+
+  /**
+   * Score `replayRunId` against the recorded `srcRunId` (see the
+   * replay/eval header). Refuses named when either run is unknown
+   * or the replay's provenance does not name the source. Pure
+   * read: writes nothing, drives nothing.
+   */
+  replayDiff(srcRunId: string, replayRunId: string): ReplayDiff {
+    const q = this.readQueue();
+    const src = this.latestQueueEntry(q, srcRunId);
+    if (!src) {
+      throw new HostRefusalError(`replay diff refused: no run ${srcRunId} in ${this.stateDir}`);
+    }
+    const rep = this.latestQueueEntry(q, replayRunId);
+    if (!rep) {
+      throw new HostRefusalError(`replay diff refused: no run ${replayRunId} in ${this.stateDir}`);
+    }
+    if (rep.replayOf?.runId !== srcRunId) {
+      throw new HostRefusalError(
+        `replay diff refused: run ${replayRunId} is not a replay of ${srcRunId}` +
+          (rep.replayOf
+            ? ` (its provenance names ${rep.replayOf.runId})`
+            : ` (it carries no replay provenance — enqueue one with: agentts replay ${srcRunId})`) +
+          ` — refusing to score against the wrong recorded run`,
+      );
+    }
+    const srcTraps = this.collectTrapTree(srcRunId);
+    const repTraps = this.collectTrapTree(replayRunId);
+    const repByKey = new Map(repTraps.map((t) => [t.key, t]));
+    const srcKeys = new Set(srcTraps.map((t) => t.key));
+    const traps: ReplayTrapDiff[] = [];
+    const side = (t: (typeof srcTraps)[number] | undefined) =>
+      t ? { type: t.type, argHash: t.argHash, answerHash: t.answerHash } : null;
+    for (const s of srcTraps) {
+      const r = repByKey.get(s.key);
+      if (!r) {
+        traps.push({
+          key: s.key,
+          ordinal: s.ordinal,
+          kind: "missing-in-replay",
+          source: side(s),
+          replay: null,
+          detail: `${s.key} (${s.type}) recorded but never reached in the replay`,
+        });
+        continue;
+      }
+      let kind: ReplayTrapDiff["kind"];
+      let detail: string;
+      if (s.type !== r.type) {
+        kind = "type-changed";
+        detail = `${s.key} type ${s.type} -> ${r.type} (argHash ${s.argHash} -> ${r.argHash})`;
+      } else if (s.argHash !== r.argHash) {
+        kind = "arg-changed";
+        detail = `${s.key} (${s.type}) arg changed: argHash ${s.argHash} -> ${r.argHash}`;
+      } else if (s.answerHash === null) {
+        kind = "unrecorded-in-source";
+        detail = `${s.key} (${s.type}) has no recorded answer in the source (the recording settled without resolving it)`;
+      } else if (r.answerHash === null) {
+        kind = "unresolved-in-replay";
+        detail = `${s.key} (${s.type}) reached in the replay but not yet resolved`;
+      } else if (s.answerHash !== r.answerHash) {
+        kind = "answer-changed";
+        detail = `${s.key} (${s.type}) answer changed: answerHash ${s.answerHash} -> ${r.answerHash}`;
+      } else {
+        kind = "same";
+        detail = `${s.key} (${s.type}) same: argHash ${s.argHash}, answerHash ${s.answerHash}`;
+      }
+      traps.push({ key: s.key, ordinal: s.ordinal, kind, source: side(s), replay: side(r), detail });
+    }
+    for (const r of repTraps) {
+      if (srcKeys.has(r.key)) continue;
+      traps.push({
+        key: r.key,
+        ordinal: r.ordinal,
+        kind: "extra-in-replay",
+        source: null,
+        replay: side(r),
+        detail: `${r.key} (${r.type}) dispatched in the replay but never recorded in the source`,
+      });
+    }
+    const srcRes = this.result(srcRunId);
+    const repRes = this.result(replayRunId);
+    const outputHash = (res: RunResult) =>
+      res.status === "done" && res.output !== undefined ? trapArgHash(res.output) : null;
+    const errorHash = (res: RunResult) =>
+      res.status === "failed" && res.error ? trapArgHash(res.error) : null;
+    const srcOut = outputHash(srcRes);
+    const repOut = outputHash(repRes);
+    const srcErr = errorHash(srcRes);
+    const repErr = errorHash(repRes);
+    const outputKind: ReplayDiff["output"]["kind"] =
+      srcOut !== null && repOut !== null
+        ? srcOut === repOut
+          ? "same"
+          : "changed"
+        : srcOut !== null
+          ? "source-only"
+          : repOut !== null
+            ? "replay-only"
+            : "none";
+    const outputMatch =
+      outputKind === "same" ||
+      (outputKind === "none" && srcRes.status === repRes.status && srcErr === repErr);
+    const matched = traps.filter((t) => t.kind === "same").length;
+    const total = Math.max(srcTraps.length, repTraps.length);
+    const trapScore = total === 0 ? 1 : matched / total;
+    const statusMatch = srcRes.status === repRes.status;
+    const identical = statusMatch && outputMatch && traps.every((t) => t.kind === "same");
+    const first = traps.find((t) => t.kind !== "same") ?? null;
+    const summary = identical
+      ? `replay ${replayRunId} identical to recorded ${srcRunId}: ${matched}/${total} traps same (score ${trapScore}), status ${srcRes.status}, output ${outputKind === "same" ? "same" : "none (same failure)"}`
+      : `replay ${replayRunId} differs from recorded ${srcRunId}: ${matched}/${total} traps same (score ${trapScore}), status ${srcRes.status} -> ${repRes.status}, output ${outputKind}` +
+        (first ? `; first divergence ${first.detail}` : `; trap sequence same, status/output differ`);
+    return {
+      sourceRunId: srcRunId,
+      replayRunId,
+      sourceStatus: srcRes.status,
+      replayStatus: repRes.status,
+      statusMatch,
+      sourceWorkflow: src.workflowPath,
+      replayWorkflow: rep.workflowPath,
+      workflowChanged:
+        src.frozenHash !== undefined && rep.frozenHash !== undefined
+          ? src.frozenHash !== rep.frozenHash
+          : src.workflowPath !== rep.workflowPath,
+      sourceAdapter: src.adapter,
+      replayAdapter: rep.adapter,
+      identical,
+      score: {
+        matchedTraps: matched,
+        recordedTraps: srcTraps.length,
+        replayTraps: repTraps.length,
+        trapScore,
+        outputMatch,
+      },
+      firstDivergence: first
+        ? { key: first.key, kind: first.kind, detail: first.detail }
+        : null,
+      traps,
+      output: {
+        kind: outputKind,
+        sourceHash: srcOut,
+        replayHash: repOut,
+        sourceErrorHash: srcErr,
+        replayErrorHash: repErr,
+      },
+      summary,
+    };
   }
 
   // -------------------------------------------------------- cancellation
