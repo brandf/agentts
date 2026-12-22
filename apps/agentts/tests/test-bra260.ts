@@ -41,6 +41,23 @@
 //   separately. All writes go to scratch dirs, never the real
 //   goal files, never live, never the production state dir, never
 //   the real origin.
+//   Exit 0 on PASS, 1 on any genuine mismatch, 137 only when the
+//   sole failure cause is kill-class exhaustion (below).
+//
+// Kill-class widening (rc137 class): a CLI/sh child externally
+// SIGKILLed past its retry budget (or a headroom refusal) used to
+// exit rc1, bypassing the section-level rc137 staged-headroom
+// retry, and the headroom wait proceeded anyway on expiry. Now
+// failure causes are accounted: sole-cause external-SIGKILL
+// exhaustion / headroom refusal exits 137 named KILL-CLASS
+// EXHAUSTION; any genuine FAIL exits 1. Retry headroom is
+// recurrence-raised and sustained (level 1: 2GiB/30s; level 2+:
+// 3GiB floor, 2.5GiB final floor, 60s; 600s bound, dip resets,
+// refusal by name, never below the final floor), and a section
+// attempt >1 (AGENTTS_SECTION_ATTEMPT, fallback identity suffix)
+// starts raised under a fresh namespaced workdir. Residual named:
+// server start failure (startServer throw, before any case)
+// stays a genuine exit 1, unchanged pre-existing shape.
 import { spawn, type Subprocess } from "bun";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -93,7 +110,39 @@ const COPY_ROOT = path.resolve(ROOT, "..", "..");
 const PUSH = path.join(ROOT, "workflows", "library", "push.ts");
 const HOME_TMP = path.join(os.homedir(), "tmp", "home-tmp");
 fs.mkdirSync(HOME_TMP, { recursive: true });
-const WORKDIR = process.env.BRA260_WORKDIR || fs.mkdtempSync(path.join(HOME_TMP, "push-"));
+const BASE_WORKDIR = process.env.BRA260_WORKDIR || fs.mkdtempSync(path.join(HOME_TMP, "push-"));
+// Section attempt (1-based): the section-level rc137 retry
+// exports AGENTTS_SECTION_ATTEMPT; the identity suffix (-a2/-a3
+// on the workdir) is the fallback when the env marker is absent.
+// Bogus values degrade to 1, never crash the section; capped 3.
+function sectionAttemptFrom(envValue: string | undefined, suffix: string): number {
+  const fromEnv = Number.parseInt(envValue ?? "", 10);
+  const fromSuffix = suffix.startsWith("-a") ? Number.parseInt(suffix.slice(2), 10) : 1;
+  const attempt = Math.max(
+    Number.isFinite(fromEnv) && fromEnv >= 1 ? fromEnv : 1,
+    Number.isFinite(fromSuffix) && fromSuffix >= 1 ? fromSuffix : 1,
+  );
+  return Math.min(attempt, 3);
+}
+const ATTEMPT_SUFFIX = (() => {
+  const m = path.basename(BASE_WORKDIR).match(/(-a\d+)$/);
+  return m ? m[1] : "";
+})();
+const SECTION_ATTEMPT = sectionAttemptFrom(process.env.AGENTTS_SECTION_ATTEMPT, ATTEMPT_SUFFIX);
+// Fresh identities across section attempts: attempt 1 keeps the
+// historical workdir; attempt >1 namespaces it (-aN), so a killed
+// attempt's state/fixtures are quarantined, never resumed blindly
+// by the section retry (run.sh reuses the same scratch).
+function identitySuffixFor(attempt: number): string {
+  return attempt > 1 ? `-a${attempt}` : "";
+}
+const IDENTITY_SUFFIX = identitySuffixFor(SECTION_ATTEMPT);
+const WORKDIR = IDENTITY_SUFFIX && !BASE_WORKDIR.endsWith(IDENTITY_SUFFIX)
+  ? `${BASE_WORKDIR}${IDENTITY_SUFFIX}`
+  : BASE_WORKDIR;
+if (SECTION_ATTEMPT > 1) {
+  console.log(`push: section attempt ${SECTION_ATTEMPT} — external-SIGKILL retry headroom starts at the recurrence-raised requirement, workdir namespaced ${IDENTITY_SUFFIX}`);
+}
 fs.mkdirSync(WORKDIR, { recursive: true });
 fs.mkdirSync(path.join(WORKDIR, "tmp"), { recursive: true });
 if (!process.env.TMPDIR) process.env.TMPDIR = path.join(WORKDIR, "tmp");
@@ -116,16 +165,51 @@ const IMPL_OWNER = "3e85493f-f748-4bcd-bec6-94be9c25b282";
 const DIRECTOR = "director";
 
 const FAILURES: string[] = [];
-function fail(msg: string): void {
+// Failure-cause accounting: every FAIL is tagged genuine (an
+// assertion about behaviour) or kill-class (a check downstream
+// of an external-SIGKILL exhaustion / headroom refusal in the
+// same flow). Only an all-kill-class failure set with a recorded
+// exhaustion may exit 137; any genuine FAIL pins exit 1.
+type FailureKind = "genuine" | "kill-class";
+const FAILURE_KINDS: FailureKind[] = [];
+const KILL_CLASS_EXHAUSTIONS: string[] = [];
+// Scoped per flow (§A/§B legs, §C, each §D drive): set when a
+// leg of the current flow exhausts kill-class, reset at each
+// flow entry, so downstream checks of THAT flow tag kill-class
+// while a later independent flow stays genuine.
+let killClassFlow = false;
+function fail(msg: string, kind?: FailureKind): void {
   console.log(`FAIL: ${msg}`);
   FAILURES.push(msg);
+  FAILURE_KINDS.push(kind ?? (killClassFlow ? "kill-class" : "genuine"));
 }
 function ok(msg: string): void {
   console.log(msg);
 }
-function check(cond: boolean, msg: string): void {
+function check(cond: boolean, msg: string, kind?: FailureKind): void {
   if (cond) ok(msg);
-  else fail(msg);
+  else fail(msg, kind);
+}
+const KILL_CLASS_EXIT_CODE = 137;
+function soleKillClassExitCode(kinds: FailureKind[], exhaustions: number): number {
+  return kinds.length > 0 && exhaustions > 0 && kinds.every((k) => k === "kill-class")
+    ? KILL_CLASS_EXIT_CODE
+    : 1;
+}
+// A harness throw is one more failure, tagged kill-class only
+// when it lands inside the same flow's kill-class cascade;
+// sole-cause accounting then decides 137 vs 1 exactly as for a
+// failed check. Pure, so the hostile check can prove every
+// combination without mutating the live accounting.
+function harnessThrowExitCode(
+  kinds: FailureKind[],
+  exhaustions: number,
+  inKillClassFlow: boolean,
+): number {
+  return soleKillClassExitCode(
+    [...kinds, inKillClassFlow ? "kill-class" : "genuine"],
+    exhaustions,
+  );
 }
 const sleep = (ms: number): Promise<void> => Bun.sleep(ms);
 
@@ -138,8 +222,11 @@ const sleep = (ms: number): Promise<void> => Bun.sleep(ms);
 // signal/error, so clean-path text is unchanged. Retry exactly
 // once, only on the external-SIGKILL signature (rc!=0, SIGKILL,
 // no spawn error, elapsed strictly inside the bound — a timeout
-// kill carries an error and never retries), after a bounded
-// headroom wait. Check/result/queue-run legs re-enter directly
+// kill carries an error and never retries), behind recurrence-
+// raised sustained headroom (below). A second SIGKILL, a
+// headroom refusal, or a killed single-attempt leg records
+// kill-class exhaustion (sole-cause exit 137). Check/result/
+// queue-run legs re-enter directly
 // (read-only / resume). Submit legs never blindly re-submit a
 // settled runId: retry only when no queue entry exists for the
 // runId (child died before enqueue, same identity safe); if an
@@ -149,8 +236,27 @@ const sleep = (ms: number): Promise<void> => Bun.sleep(ms);
 // entry that already existed before the attempt proves nothing).
 const CLI_TIMEOUT_MS = 900_000;
 const CLI_MAX_BUFFER = 16 * 1024 * 1024;
-const HEADROOM_WAIT_MS = 180_000;
-const HEADROOM_FLOOR_BYTES = 1024 * 1024 * 1024;
+// After an external SIGKILL, wait for recurrence-raised
+// sustained memory headroom before re-entering. Level 1 (first
+// kill, section attempt 1): 2GiB sustained 30s, final floor
+// 2GiB. Level 2+ (repeat kill, or section attempt >1): 3GiB
+// floor, 2.5GiB final floor, 60s sustain. Bound 600s; a dip
+// below the stage floor resets the sustain clock; expiry
+// refuses by name — never proceed below the final floor.
+const OOM_RETRY_POLL_MS = 5_000;
+const GIB = 1024 * 1024 * 1024;
+interface HeadroomRequirement {
+  deadlineMs: number;
+  floorBytes: number;
+  finalFloorBytes: number;
+  sustainMs: number;
+}
+function externalSigkillHeadroom(sigkillRetryIndex: number, sectionAttempt: number): HeadroomRequirement {
+  const level = sigkillRetryIndex + Math.max(0, sectionAttempt - 1);
+  return level <= 1
+    ? { deadlineMs: 600_000, floorBytes: 2 * GIB, finalFloorBytes: 2 * GIB, sustainMs: 30_000 }
+    : { deadlineMs: 600_000, floorBytes: 3 * GIB, finalFloorBytes: 2.5 * GIB, sustainMs: 60_000 };
+}
 type LegResult = { rc: number; out: string; err: string; signal: string | null; error?: string; elapsedMs: number };
 function legDetail(r: LegResult): string {
   const tail = (s: string) => JSON.stringify(s.slice(-300));
@@ -159,19 +265,80 @@ function legDetail(r: LegResult): string {
 function isExternalSigkill(r: LegResult): boolean {
   return r.rc !== 0 && r.signal === "SIGKILL" && !r.error && r.elapsedMs < CLI_TIMEOUT_MS;
 }
-function waitForHeadroom(): void {
-  const deadline = Date.now() + HEADROOM_WAIT_MS;
-  for (;;) {
-    let available = -1;
-    try {
-      const m = fs.readFileSync("/proc/meminfo", "utf8").match(/MemAvailable:\s+(\d+) kB/);
-      if (m) available = Number(m[1]) * 1024;
-    } catch { /* guarded: expiry retries anyway */ }
-    if (available >= HEADROOM_FLOOR_BYTES || Date.now() >= deadline) return;
-    try {
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
-    } catch { return; }
+function availableMemoryBytes(): number {
+  try {
+    const m = fs.readFileSync("/proc/meminfo", "utf8").match(/^MemAvailable:\s+(\d+)\s+kB/m);
+    if (m) return Number(m[1]) * 1024;
+  } catch {
+    // fall through to os.freemem()
   }
+  return os.freemem();
+}
+interface HeadroomResult { waitedMs: number; met: boolean; floorBytes: number }
+function waitForMemoryHeadroom(
+  req: HeadroomRequirement,
+  opts?: { available?: () => number; pollMs?: number },
+): HeadroomResult {
+  const available = opts?.available ?? availableMemoryBytes;
+  const pollMs = opts?.pollMs ?? OOM_RETRY_POLL_MS;
+  const started = Date.now();
+  // Stages descend floor -> final floor only; never below final.
+  const floors = req.floorBytes > req.finalFloorBytes
+    ? [req.floorBytes, req.finalFloorBytes]
+    : [req.finalFloorBytes];
+  const perStage = Math.max(1, Math.ceil(req.deadlineMs / floors.length));
+  for (const floorBytes of floors) {
+    const stageStart = Date.now();
+    // The floor must hold continuously for sustainMs; any dip
+    // resets the clock — a met floor inside a killing episode is
+    // not evidence the episode ended.
+    let sustainedSince: number | null = null;
+    for (;;) {
+      const now = Date.now();
+      if (available() >= floorBytes) {
+        if (sustainedSince === null) sustainedSince = now;
+        if (now - sustainedSince >= req.sustainMs) {
+          return { waitedMs: now - started, met: true, floorBytes };
+        }
+      } else {
+        sustainedSince = null;
+      }
+      if (now - stageStart >= perStage) break;
+      Atomics.wait(
+        new Int32Array(new SharedArrayBuffer(4)), 0, 0,
+        Math.min(pollMs, Math.max(1, perStage - (now - stageStart))),
+      );
+    }
+  }
+  return { waitedMs: Date.now() - started, met: false, floorBytes: floors[floors.length - 1] };
+}
+// Section-wide external-SIGKILL count: a repeat kill on a later
+// leg is recurrence evidence and raises that leg's headroom.
+let sectionSigkills = 0;
+function recordKillClassExhaustion(msg: string): void {
+  KILL_CLASS_EXHAUSTIONS.push(msg);
+  killClassFlow = true;
+}
+// Headroom gate before a retry: true only when the sustained
+// floor is met. Refusal records kill-class exhaustion naming
+// the kill and the final floor — the retry never proceeds
+// below it.
+function headroomGate(label: string, first: LegResult): boolean {
+  const headroom = externalSigkillHeadroom(sectionSigkills, SECTION_ATTEMPT);
+  console.log(
+    `${label} RETRY: external SIGKILL (${legDetail(first)}); ` +
+      `waiting for sustained memory headroom (floor ${headroom.floorBytes}B, final floor ${headroom.finalFloorBytes}B, sustain ${headroom.sustainMs}ms, bound ${headroom.deadlineMs}ms), then one retry`,
+  );
+  const waited = waitForMemoryHeadroom(headroom);
+  if (!waited.met) {
+    recordKillClassExhaustion(
+      `${label} headroom refusal after external SIGKILL (final floor ${waited.floorBytes}B sustained ${headroom.sustainMs}ms not met within ${headroom.deadlineMs}ms; first kill ${legDetail(first)})`,
+    );
+    console.log(`${label} RETRY: headroom refusal — final floor ${waited.floorBytes}B sustained ${headroom.sustainMs}ms not met within bound ${headroom.deadlineMs}ms (waited ${waited.waitedMs}ms, available ${availableMemoryBytes()} bytes); retry refused below floor, leg fails by name`);
+    return false;
+  }
+  console.log(`${label} RETRY: waited ${waited.waitedMs}ms for headroom (floor met ${waited.floorBytes}B sustained ${headroom.sustainMs}ms); re-running`);
+  return true;
 }
 type QueueEvidence =
   | { kind: "present"; status: string }
@@ -226,12 +393,29 @@ function runLegOnce(command: string, args: string[], opts: { cwd?: string; env?:
   }
   return result;
 }
-function capturedLeg(command: string, args: string[], opts: { cwd?: string; env?: Record<string, string | undefined>; input?: string }, retryOnSigkill: boolean): LegResult {
+function capturedLeg(label: string, command: string, args: string[], opts: { cwd?: string; env?: Record<string, string | undefined>; input?: string }, retryOnSigkill: boolean): LegResult {
   const first = runLegOnce(command, args, opts);
-  if (!retryOnSigkill || !isExternalSigkill(first)) return first;
-  waitForHeadroom();
+  if (!isExternalSigkill(first)) return first;
+  sectionSigkills++;
+  if (!retryOnSigkill) {
+    // Single-attempt leg (mutating sh fixture work): no blind
+    // re-run; the kill itself is the exhaustion.
+    recordKillClassExhaustion(
+      `${label} external SIGKILL on single-attempt leg, no blind re-run (${legDetail(first)})`,
+    );
+    console.log(`${label} KILL-CLASS: external SIGKILL (${legDetail(first)}); single-attempt leg not retried in-section — section-level retry re-runs under fresh identities`);
+    return first;
+  }
+  if (!headroomGate(label, first)) {
+    first.err += `[capture] headroom refusal: retry refused below final floor; first: ${legDetail(first)}\n`;
+    return first;
+  }
   const second = runLegOnce(command, args, opts);
   if (isExternalSigkill(second)) {
+    sectionSigkills++;
+    recordKillClassExhaustion(
+      `${label} external-SIGKILL budget exhausted (2 attempts); kill 1 (${legDetail(first)}); kill 2 (${legDetail(second)})`,
+    );
     second.err += `[capture] first attempt also SIGKILLed: ${legDetail(first)}\n`;
   } else if (second.rc === 0) {
     second.err += `[capture] recovered after external SIGKILL on first attempt: ${legDetail(first)}\n`;
@@ -245,7 +429,7 @@ function cli(args: string[], stdinText?: string): { rc: number; out: string; err
   const runId = args[0] === "run" ? argValue(args, "--run-id") : undefined;
   const stateDir = argValue(args, "--state-dir");
   if (!runId || !stateDir) {
-    const r = capturedLeg(BUN, command, opts, true);
+    const r = capturedLeg(`CLI ${args[0]}`, BUN, command, opts, true);
     return { rc: r.rc, out: r.out, err: r.err };
   }
   const before = queueEntryEvidence(stateDir, runId);
@@ -258,16 +442,26 @@ function cli(args: string[], stdinText?: string): { rc: number; out: string; err
   });
   const first = runLegOnce(BUN, command, opts);
   if (!isExternalSigkill(first)) return { rc: first.rc, out: first.out, err: first.err };
+  sectionSigkills++;
   const afterFirst = queueEntryEvidence(stateDir, runId);
   if (before.kind !== "present" && afterFirst.kind === "present") return proven(first, afterFirst);
   if (afterFirst.kind === "corrupt" || before.kind === "present") {
+    recordKillClassExhaustion(
+      `SUBMIT ${runId} external SIGKILL with no safe re-submit (queue evidence before=${before.kind} after=${afterFirst.kind}; ${legDetail(first)})`,
+    );
     return { rc: first.rc, out: first.out, err: first.err + `[capture] no submit retry: queue evidence before=${before.kind} after=${afterFirst.kind}\n` };
   }
-  waitForHeadroom();
+  if (!headroomGate(`SUBMIT ${runId}`, first)) {
+    return { rc: first.rc, out: first.out, err: first.err + `[capture] headroom refusal: retry refused below final floor; first: ${legDetail(first)}\n` };
+  }
   const second = runLegOnce(BUN, command, opts);
   if (isExternalSigkill(second)) {
+    sectionSigkills++;
     const afterSecond = queueEntryEvidence(stateDir, runId);
     if (afterSecond.kind === "present") return proven(second, afterSecond, first);
+    recordKillClassExhaustion(
+      `SUBMIT ${runId} external-SIGKILL budget exhausted (2 attempts); kill 1 (${legDetail(first)}); kill 2 (${legDetail(second)})`,
+    );
     second.err += `[capture] first attempt also SIGKILLed: ${legDetail(first)}\n`;
     return { rc: second.rc, out: second.out, err: second.err };
   }
@@ -295,6 +489,7 @@ function captureChecks(): void {
       detail.includes("signal=SIGKILL") && detail.includes("elapsedMs=1000") &&
       detail.includes(`boundMs=${CLI_TIMEOUT_MS}`) && detail.includes("o-tail") && detail.includes("e-tail"),
     "CAPTURE OK: only the external-SIGKILL signature retries (timeout/other-signal/clean/at-bound pinned) and the death detail names signal, elapsed, bound, and both tails",
+    "genuine",
   );
   // Cross-shift: queue-entry evidence is re-read from durable
   // state — present (with status) / absent / missing / corrupt
@@ -311,6 +506,7 @@ function captureChecks(): void {
     missing.kind === "missing" && present.kind === "present" && present.status === "queued" &&
       absent.kind === "absent" && corrupt.kind === "corrupt",
     "CAPTURE CROSS-SHIFT OK: queue-entry evidence re-read from durable state distinguishes present/absent/missing/corrupt (guarded)",
+    "genuine",
   );
 }
 
@@ -319,7 +515,7 @@ function captureChecks(): void {
  * bound) but never retried: sh() also drives mutating git
  * fixture setup, where a blind re-run is not idempotent. */
 function sh(script: string): { rc: number; out: string; err: string } {
-  const r = capturedLeg("/bin/sh", ["-c", script], {}, false);
+  const r = capturedLeg("SH", "/bin/sh", ["-c", script], {}, false);
   return { rc: r.rc, out: r.out, err: r.err };
 }
 
@@ -437,6 +633,7 @@ function fetchResult(runId: string): Record<string, any> | null {
  * result) and return the parsed report, or null on a CLI failure
  * (the failure is already recorded as a check). */
 function drivePush(runId: string, input: PushInput): Record<string, any> | null {
+  killClassFlow = false;
   if (!submitPush(runId, input)) return null;
   driveQueue();
   return fetchResult(runId);
@@ -474,6 +671,7 @@ function git(args: string, cwd?: string): { rc: number; out: string } {
 }
 
 function makeFixture(name: string): PushFixture {
+  killClassFlow = false;
   const dir = path.join(WORKDIR, name);
   fs.mkdirSync(dir, { recursive: true });
   const bare = path.join(dir, "origin.git");
@@ -589,6 +787,7 @@ async function main(): Promise<number> {
   }
 
   // --------------------------------------------- §C pure units
+  killClassFlow = false;
   console.log("\n=== §C pure units ===");
   {
     // validatePushInput: every guard.
@@ -951,14 +1150,84 @@ async function main(): Promise<number> {
     await stopServer();
   }
 
+  // Kill-class hostile + cross-shift (+2): sole-cause exhaustion
+  // exits 137, any genuine FAIL exits 1; recurrence raises the
+  // sustained headroom; section attempt >1 starts raised with fresh
+  // identities; sustain resets on a dip; a below-final-floor
+  // availability refuses by name instead of re-entering.
+  {
+    const firstKill = externalSigkillHeadroom(1, 1);
+    const repeatKill = externalSigkillHeadroom(2, 1);
+    const instant = waitForMemoryHeadroom(
+      { ...firstKill, deadlineMs: 5_000, sustainMs: 40 },
+      { available: () => firstKill.floorBytes, pollMs: 1 },
+    );
+    check(
+      soleKillClassExitCode(["kill-class", "kill-class"], 1) === KILL_CLASS_EXIT_CODE &&
+        soleKillClassExitCode(["kill-class", "genuine"], 1) === 1 &&
+        soleKillClassExitCode(["genuine"], 0) === 1 &&
+        soleKillClassExitCode(["kill-class"], 0) === 1 &&
+        soleKillClassExitCode([], 1) === 1 &&
+        harnessThrowExitCode(["kill-class"], 1, true) === KILL_CLASS_EXIT_CODE &&
+        harnessThrowExitCode([], 1, true) === KILL_CLASS_EXIT_CODE &&
+        harnessThrowExitCode(["kill-class"], 1, false) === 1 &&
+        harnessThrowExitCode(["genuine"], 1, true) === 1 &&
+        harnessThrowExitCode([], 0, false) === 1 &&
+        firstKill.floorBytes === 2 * GIB && firstKill.finalFloorBytes === 2 * GIB &&
+        firstKill.sustainMs === 30_000 && firstKill.deadlineMs === 600_000 &&
+        repeatKill.floorBytes === 3 * GIB && repeatKill.finalFloorBytes === 2.5 * GIB &&
+        repeatKill.sustainMs === 60_000 && repeatKill.deadlineMs === 600_000 &&
+        instant.met && instant.waitedMs >= 35,
+      `KILLCLASS HOSTILE OK: sole-cause kill-class exhaustion exits ${KILL_CLASS_EXIT_CODE} including a harness throw downstream of it, any genuine FAIL or throw exits 1; repeat kill raises headroom ${firstKill.floorBytes}B/${firstKill.sustainMs}ms sustain -> ${repeatKill.floorBytes}B/${repeatKill.sustainMs}ms sustain (final floor ${repeatKill.finalFloorBytes}B), met floor still waits the sustain window (waited ${instant.waitedMs}ms)`,
+      "genuine",
+    );
+    let reads = 0;
+    const dipped = waitForMemoryHeadroom(
+      { ...repeatKill, deadlineMs: 5_000, sustainMs: 40 },
+      { available: () => (++reads === 3 ? 0 : repeatKill.floorBytes), pollMs: 1 },
+    );
+    const belowFinal = waitForMemoryHeadroom(
+      { ...repeatKill, deadlineMs: 30, sustainMs: 5 },
+      { available: () => 2_210_082_816, pollMs: 1 },
+    );
+    check(
+      sectionAttemptFrom("2", "") === 2 &&
+        sectionAttemptFrom(undefined, "-a3") === 3 &&
+        sectionAttemptFrom("bogus", "") === 1 &&
+        sectionAttemptFrom("9", "") === 3 &&
+        externalSigkillHeadroom(1, 2).floorBytes === repeatKill.floorBytes &&
+        externalSigkillHeadroom(1, 2).sustainMs === repeatKill.sustainMs &&
+        identitySuffixFor(1) === "" && identitySuffixFor(2) === "-a2" &&
+        dipped.met && dipped.waitedMs >= 35 &&
+        !belowFinal.met && belowFinal.floorBytes === repeatKill.finalFloorBytes,
+      `KILLCLASS CROSS-SHIFT OK: section attempt >1 starts raised (env/suffix, bogus -> 1, capped 3) under fresh identity ${identitySuffixFor(2)}, sustain resets on dip then passes (waited ${dipped.waitedMs}ms), available 2210082816B refuses at raised final floor ${belowFinal.floorBytes}B`,
+      "genuine",
+    );
+  }
+
   console.log("\n=== summary ===");
   if (FAILURES.length > 0) {
     console.log(`FAIL test-bra260 (${FAILURES.length} failures)`);
-    return 1;
+    return soleKillClassExitCode(FAILURE_KINDS, KILL_CLASS_EXHAUSTIONS.length);
   }
   console.log("PASS test-bra260");
   return 0;
 }
 
-const code = await main();
+let code: number;
+try {
+  code = await main();
+} catch (e) {
+  // A throw downstream of a kill-class exhaustion is part of
+  // the cascade, not a genuine assertion; any other throw is
+  // genuine. Sole-cause accounting decides 137 vs 1.
+  code = harnessThrowExitCode(FAILURE_KINDS, KILL_CLASS_EXHAUSTIONS.length, killClassFlow);
+  console.error(`FAIL: test-bra260 harness threw: ${e instanceof Error ? e.message : String(e)}`);
+}
+if (code === KILL_CLASS_EXIT_CODE) {
+  console.log(
+    `KILL-CLASS EXHAUSTION: sole failure cause is ${KILL_CLASS_EXHAUSTIONS.join(" ;; ")}; ` +
+      `no genuine FAIL assertion — exiting ${KILL_CLASS_EXIT_CODE} for the section-level staged-headroom retry`,
+  );
+}
 process.exit(code);
