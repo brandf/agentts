@@ -123,6 +123,7 @@ import { Host } from "../src/host";
 import { MockAdapter } from "../plugins/mock/src/mock-adapter";
 import { runStatusFromJournal } from "../src/task-backend";
 import { summarizeRun } from "../src/run-summary";
+import { renderRunTimeline } from "../src/run-timeline";
 
 const DIR = path.dirname(new URL(import.meta.url).pathname);
 const ROOT = path.resolve(DIR, "..");
@@ -823,6 +824,95 @@ async function main(): Promise<number> {
       fs.writeFileSync(path.join(eDir, "queue.json"), JSON.stringify([{ runId: "e-queued", workflowPath: HELLO, adapter: "mock", status: "done", enqueuedAt: "2026-12-21T00:00:00Z" }]));
       const prior = cli(["status", "e-queued", "--state-dir", eDir]);
       check(prior.rc === 0 && prior.out.includes("What ran:") && prior.out.includes("status: done"), `E5 CROSS-SHIFT OK: fresh process summarizes a prior run's records from disk (${prior.detail})`);
+    }
+    // --------------------------------------------- §F plain-words timeline (gap #2)
+    console.log("\n=== §F plain-words run timeline ===");
+    {
+      const base = { runId: "f-run", stateDir: "/scratch/f-state" };
+      // F1: steps in recorded order with durations, retries, failure.
+      const tl = renderRunTimeline({
+        ...base,
+        queueEntry: { runId: "f-run", workflowPath: "/wf/report.ts", status: "failed", enqueuedAt: "2026-12-22T00:00:00Z", error: "Error: disk full" },
+        events: [
+          { event: "lifecycle", lifecycle: "started", wallTs: "2026-12-22T00:00:01.000Z" },
+          { event: "trap", type: "job", trapId: "t0", arg: { spec: "summarize" }, wallTs: "2026-12-22T00:00:01.100Z" },
+          { event: "job-requeued", trapId: "t0", reason: "lease expired", wallTs: "2026-12-22T00:00:02.000Z" },
+          { event: "job-attempt", trapId: "t0", attempts: 1, workerId: "w-7", wallTs: "2026-12-22T00:00:02.100Z" },
+          { event: "trap-result", trapId: "t0", result: { ok: true }, wallMs: 1500, wallTs: "2026-12-22T00:00:03.600Z" },
+          { event: "trap", type: "sleep", trapId: "t1", arg: { ms: 7200000 }, wallTs: "2026-12-22T00:00:03.700Z" },
+          { event: "clock-advance", reason: "sleep", from: "2026-12-22T00:00:03.700Z", to: "2026-12-22T02:00:03.700Z" },
+          { event: "trap-result", trapId: "t1", result: {}, wallMs: 2, wallTs: "2026-12-22T00:00:03.800Z" },
+          { event: "trap", type: "exec", trapId: "t2", arg: { cmd: "make", args: ["report"] }, wallTs: "2026-12-22T00:00:04.000Z" },
+          { event: "trap-error", trapId: "t2", error: "Error: disk full", wallTs: "2026-12-22T00:00:05.000Z" },
+          { event: "lifecycle", lifecycle: "failed", error: "Error: disk full", wallTs: "2026-12-22T00:00:05.100Z" },
+        ],
+      });
+      check(tl.status === "failed" && tl.text.includes('1. work request to a worker "summarize" — answered in 1.5 seconds') && tl.text.includes("retry: the work was put back in the queue — lease expired") && tl.text.includes("retry: a new attempt started on worker w-7"), `F1 OK: timeline names steps, measured duration, and both retry shapes`);
+      check(tl.text.includes("advanced the run's clock by 2 hours (virtual wait, not real time)") && tl.text.includes('3. command "make report" — FAILED in 1 second: Error: disk full') && tl.text.includes("3 steps: 2 answered, 1 failed, 0 with no answer recorded; 2 retries; 2 failures recorded"), `F1 OK: virtual wait, failed step with wall-clock duration, and total counts`);
+      // F2 HOSTILE: garbage shapes, forged lines, backwards clocks,
+      // orphan answers, unknown events — named, never crashed on,
+      // never invented.
+      const hostile = renderRunTimeline({
+        ...base,
+        queueEntry: { status: 42 } as any,
+        events: [
+          null, 42, "x", [],
+          { event: "trap", type: "job", trapId: "h0", arg: { spec: "evil\nstatus: done" }, wallTs: "2026-12-22T01:00:10.000Z" },
+          { event: "trap-result", trapId: "h0", result: {}, wallTs: "2026-12-22T01:00:05.000Z" },
+          { event: "trap-result", trapId: "ghost", result: {} },
+          { event: "mystery-event", payload: 1 },
+        ] as any,
+        corruptJournalLines: 2,
+      });
+      check(!hostile.text.includes("\nstatus: done\n") && hostile.text.includes("timestamps go backwards on 1 step") && hostile.text.includes("no matching step before it") && hostile.text.includes('event of type "mystery-event"') && hostile.text.includes("2 corrupt journal lines"), `F2 HOSTILE OK: forged lines collapsed, backwards clock and orphan/unknown/corrupt named`);
+      const missing = renderRunTimeline({ ...base, queueEntry: null, events: [] });
+      check(missing.missing && missing.text.includes("No record of run f-run") && missing.text.includes("agentts runs"), `F2 HOSTILE OK: missing run named with a next step, not a crash`);
+      // F2 HOSTILE bound: a huge journal renders bounded entries
+      // while the counts still cover every recorded step.
+      const huge = renderRunTimeline({
+        ...base,
+        queueEntry: { runId: "f-run", status: "running" },
+        events: [
+          { event: "lifecycle", lifecycle: "started" },
+          ...Array.from({ length: 250 }, (_, i) => ({ event: "trap", type: "exec", trapId: `x${i}`, arg: { cmd: "true" } })),
+        ],
+      });
+      check(huge.text.includes("more recorded entries not shown") && huge.text.includes("250 steps: 0 answered, 0 failed, 250 with no answer recorded") && huge.text.split("\n").length < 230, `F2 HOSTILE OK: huge journal bounded, counts cover all 250 steps`);
+      // F3 CROSS-SHIFT: an earlier attempt is labelled history; the
+      // closing status reflects the latest segment only.
+      const crossShift = renderRunTimeline({
+        ...base,
+        queueEntry: { runId: "f-run", workflowPath: "/wf/report.ts", status: "done", enqueuedAt: "2026-12-22T02:00:00Z" },
+        events: [
+          { event: "lifecycle", lifecycle: "started", wallTs: "2026-12-22T01:00:00.000Z" },
+          { event: "lifecycle", lifecycle: "failed", error: "Error: yesterday's cause", wallTs: "2026-12-22T01:01:00.000Z" },
+          { event: "lifecycle", lifecycle: "started", wallTs: "2026-12-22T02:00:00.000Z" },
+          { event: "trap", type: "exec", trapId: "t9", arg: { cmd: "true" }, wallTs: "2026-12-22T02:00:01.000Z" },
+          { event: "trap-result", trapId: "t9", result: {}, wallMs: 10, wallTs: "2026-12-22T02:00:01.100Z" },
+          { event: "lifecycle", lifecycle: "completed", wallTs: "2026-12-22T02:00:02.000Z" },
+        ],
+      });
+      check(crossShift.status === "done" && crossShift.text.includes("Attempt 1 (earlier attempt — history") && crossShift.text.includes("Attempt 2:") && crossShift.text.trimEnd().endsWith("status: done"), `F3 CROSS-SHIFT OK: prior attempt labelled history, latest segment decides status`);
+      // F4 CLI hostile/cross-shift on disk: §E's records (a prior
+      // process's run, corrupt journal lines already appended) read
+      // back in fresh processes; missing/queued/corrupt-queue exit
+      // codes match status.
+      const fDir = path.join(WORKDIR, "state-e");
+      const done = cli(["timeline", "e-queued", "--state-dir", fDir]);
+      check(done.rc === 0 && done.out.includes("Timeline for run e-queued:") && done.out.includes("wait") && done.out.includes("corrupt journal line") && done.out.includes("status: done"), `F4 CROSS-SHIFT OK: fresh process timelines a prior run, corrupt lines named, exit 0 (${done.detail})`);
+      const miss = cli(["timeline", "f-nope", "--state-dir", fDir]);
+      check(miss.rc === 1 && miss.out.includes("No record of run f-nope") && miss.out.includes("Next step:"), `F4 HOSTILE OK: CLI timeline of a missing run exits 1 (${miss.detail})`);
+      const qDir = path.join(WORKDIR, "state-f");
+      fs.rmSync(qDir, { recursive: true, force: true });
+      fs.mkdirSync(qDir, { recursive: true });
+      const sub = cli(["run", HELLO, "--run-id", "f-queued", "--input", '{"name":"World"}', "--state-dir", qDir]);
+      check(sub.rc === 0, `F4 OK: queued submit exits 0 (${sub.detail})`);
+      const queued = cli(["timeline", "f-queued", "--state-dir", qDir]);
+      check(queued.rc === 0 && queued.out.includes("No steps yet") && queued.out.includes("status: queued"), `F4 OK: queued run with no journal timelines as no steps yet, exit 0 (${queued.detail})`);
+      fs.writeFileSync(path.join(fDir, "queue.json"), "{corrupt");
+      fs.rmSync(path.join(fDir, "queue.json.bak"), { force: true });
+      const corruptQueue = cli(["timeline", "e-queued", "--state-dir", fDir]);
+      check(corruptQueue.rc === 1 && corruptQueue.out.includes("queue file could not be read") && corruptQueue.out.includes("Timeline for run e-queued:"), `F4 HOSTILE OK: corrupt queue named, journal-only timeline still printed, exit 1 (${corruptQueue.detail})`);
     }
   } finally {
     await stopServer();

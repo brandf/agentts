@@ -57,7 +57,7 @@ function clip(s: string, n = 300): string {
 
 /** Plain name for a trap (work-request) type. Unknown types keep
  * their recorded name — named, never relabeled by guesswork. */
-function plainStepType(type: string): string {
+export function plainStepType(type: string): string {
   switch (type) {
     case "job": return "work request to a worker";
     case "decide": return "decision";
