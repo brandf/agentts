@@ -68,11 +68,12 @@
 // runIds/workdir. Submit legs keep the queue-entry evidence
 // semantics: entry present = proven, no re-submit; absent +
 // SIGKILL = retry the same identity only when safe, else
-// kill-class exhaustion for the section retry. Residual: a
-// server-start throw (server-up bound expiry, child killed) is
-// unchanged — it still exits 1 via the fatal path, not 137,
-// because the child's death is not captured as an external
-// SIGKILL signature.
+// kill-class exhaustion for the section retry. Server-start
+// (Dec 22 slice 5): the child's exit signal is captured while
+// waiting for health — an external SIGKILL of the server child
+// is kill-class exhaustion (sole-cause exits 137 named); a
+// bound expiry with the child alive, or any other exit, is a
+// genuine fatal rc1 naming the bound/signal.
 
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -211,6 +212,13 @@ function recordKillClassExhaustion(msg: string): void {
   KILL_CLASS_EXHAUSTIONS.push(msg);
   killClassFlow = true;
 }
+// Server-start death classification (Dec 22 slice 5): only an
+// external SIGKILL signature is kill-class; other signals/codes
+// and bound expiry with a live child are genuine.
+function serverStartDeathKind(signal: string | null, code: number | null): FailureKind {
+  return signal === "SIGKILL" ? "kill-class" : "genuine";
+}
+const SERVER_KILL_CLASS_TAG = "SERVER-KILL-CLASS:";
 
 // CLI-leg capture (BACKLOG 12391): a CLI child killed under drive
 // load used to read as a bare rc1 with empty stderr (spawnSync
@@ -518,6 +526,14 @@ const LEASE_EXPIRY_POLL_DEADLINE_MS = 120_000;
 async function waitForServer(boundMs: number): Promise<void> {
   const deadline = Date.now() + boundMs;
   for (;;) {
+    const child = server as unknown as { exitCode: number | null; signalCode: string | null } | null;
+    if (child && (child.exitCode !== null || child.signalCode !== null)) {
+      const kind = serverStartDeathKind(child.signalCode, child.exitCode);
+      throw new Error(
+        (kind === "kill-class" ? SERVER_KILL_CLASS_TAG + " " : "") +
+        `bra160 server child died before health (signal=${child.signalCode} code=${child.exitCode})`,
+      );
+    }
     try {
       const res = await fetch(`${SERVER_URL}/health`);
       if (res.ok) return;
@@ -1035,6 +1051,21 @@ async function sectionD(): Promise<void> {
   }
   await startServer();
   check(Number.isFinite(SERVER_UP_DEADLINE_MS) && SERVER_UP_DEADLINE_MS >= 120_000 && server !== null && typeof server.pid === "number" && server.pid > 0, `MARGIN CROSS-SHIFT: shipped bound finite >=120s (${SERVER_UP_DEADLINE_MS}ms) and the server comes up clean on the same port after the killed hostile attempt`, "", "genuine");
+  // Dec 22 slice 5 hostile: external SIGKILL of the server child
+  // is captured as kill-class (tagged), not a bare bound expiry;
+  // then the server restarts clean for the rest of §D.
+  {
+    const victim = server as unknown as { kill: (sig: number) => void; exited: Promise<number> };
+    victim.kill(9);
+    await victim.exited;
+    let killErr = "";
+    try { await waitForServer(5_000); } catch (e) { killErr = e instanceof Error ? e.message : String(e); }
+    check(killErr.includes(SERVER_KILL_CLASS_TAG) && killErr.includes("signal=SIGKILL"),
+      `SERVER-KILL HOSTILE OK: SIGKILLed server child captured kill-class named (err ${JSON.stringify(killErr)})`, "", "genuine");
+    server = null;
+    await startServer();
+    check(server !== null, `SERVER-KILL CROSS-SHIFT OK: server restarts clean after SIGKILL capture`, "", "genuine");
+  }
   try {
     // The gate fixture workflow, written once here and reused by
     // the W1 setup (the target run parks at its gate, so its
@@ -1501,6 +1532,10 @@ function killclassChecks(): void {
       soleKillClassExitCode(["genuine"], 0) === 1 &&
       soleKillClassExitCode(["kill-class"], 0) === 1 &&
       soleKillClassExitCode([], 1) === 1 &&
+      serverStartDeathKind("SIGKILL", null) === "kill-class" &&
+      serverStartDeathKind("SIGTERM", null) === "genuine" &&
+      serverStartDeathKind(null, 1) === "genuine" &&
+      serverStartDeathKind(null, null) === "genuine",
       firstKill.floorBytes === 2 * GIB && firstKill.finalFloorBytes === 2 * GIB &&
       firstKill.sustainMs === 30_000 && firstKill.deadlineMs === 600_000 &&
       repeatKill.floorBytes === 3 * GIB && repeatKill.finalFloorBytes === 2.5 * GIB &&
@@ -1555,10 +1590,17 @@ async function main(): Promise<void> {
 }
 
 main().catch((e) => {
-  console.error(`bra160: fatal: ${e instanceof Error ? e.message : String(e)}`);
+  const msg = e instanceof Error ? e.message : String(e);
+  console.error(`bra160: fatal: ${msg}`);
+  // Server-start external SIGKILL (Dec 22 slice 5): record the
+  // exhaustion so sole-cause (no genuine FAIL) exits 137 named.
+  if (msg.includes(SERVER_KILL_CLASS_TAG)) {
+    recordKillClassExhaustion(msg);
+    FAILURE_KINDS.push("kill-class");
+  }
   // A fatal throw downstream of a recorded kill-class exhaustion
   // with no genuine FAIL is still sole-cause kill-class; any
-  // other fatal (incl. the server-start throw residual) exits 1.
+  // other fatal exits 1.
   const exitCode = soleKillClassExitCode(FAILURE_KINDS, KILL_CLASS_EXHAUSTIONS.length);
   if (exitCode === KILL_CLASS_EXIT_CODE) {
     console.error(
