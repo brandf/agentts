@@ -278,6 +278,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-checker-wiring-pass.ts": ["core-checker"],
   "apps/agentts/tests/workflows/workflow-clock.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-gate-hold.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-idempotency-key.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-judge-fix-loop.ts": ["core-gate"],
   "apps/agentts/tests/run-host-suite.ts": ["core-plugin"],
   "apps/agentts/tests/swap-test-host.ts": ["core-plugin"],

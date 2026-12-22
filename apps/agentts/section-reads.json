@@ -572,6 +572,11 @@
       "apps/agentts/tests/workflows/workflow-clock.ts",
       "apps/agentts/tests/workflows/workflow-gate-hold.ts"
     ],
+    "idempotency-key": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-idempotency-key.ts",
+      "apps/agentts/tests/workflows/workflow-idempotency-key.ts"
+    ],
     "improve": [
       "apps/agentts/tests/test-improve-loop.ts"
     ],
@@ -2427,6 +2432,17 @@
       "unresolved read arg: path.join(SLICES, prefixFor(\"run-gate-agent\") + \".out\")",
       "unresolved read arg: path.join(SLICES, prefixFor(\"run-gate-agent\") + \".snap\")",
       "unresolved read arg: path.join(SLICES, prefixFor(runId) + \".snap\")"
+    ],
+    "idempotency-key": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved const path: p = counter.txt",
+      "unresolved path segments: queue.json"
     ],
     "improve": [
       "unresolved read arg: out.improvedPath",

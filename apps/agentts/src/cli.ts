@@ -51,6 +51,14 @@
  *           queues behind them; --cancel-in-progress without a
  *           group, or a garbage group, refused named, nothing
  *           submitted or cancelled)
+ *   agentts run <workflow> --idempotency-key K [...]
+ *           (idempotent submit: the same key with the same
+ *           request returns the existing run — named as an
+ *           idempotent duplicate with its status — instead of
+ *           enqueueing a second run, in any status; the same
+ *           key with a different workflow/input/options, or a
+ *           garbage key, refused named, nothing submitted; a
+ *           fresh attempt needs a fresh key)
  *   agentts budget <runId> [--max-tokens N] [--max-wall-ms N]
  *           [--state-dir DIR]
  *           (show a run's cost cap + journal-derived usage as
@@ -195,7 +203,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { Host, HostRefusalError, defaultAdapterName, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, type RepairReport } from "./host";
+import { Host, HostRefusalError, defaultAdapterName, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateIdempotencyKey, type RepairReport } from "./host";
 import { MockAdapter } from "../plugins/mock/src/mock-adapter";
 import { DirectAdapter } from "../plugins/direct/src/direct-adapter";
 import {
@@ -252,6 +260,7 @@ function usage(): never {
   agentts from-chat '<instruction-json>' [--as ID] [--instruction-file FILE] [--launched-by SESSION] [--owner SESSION] [--keep] [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (workflow-from-chat: structured instruction {"title","steps":[exec|decide|gate|sleep]} compiles deterministically to a content-addressed workflow + gated first run suspending at chat-approve before any step; approve via signal/inbox, then queue run; refusals named, nothing enqueued)
   agentts run <workflow> --max-tokens N --max-wall-ms N [...] (run-level cost budget: per-run cap; crossing dispatch refused named, run parks held with usage)
   agentts run <workflow> --concurrency-group G [--cancel-in-progress] [...] (concurrency groups: with --cancel-in-progress the submit atomically cancels every older queued/running/held run in group G, named; without it the run queues behind them; cancel-in-progress without a group refused named)
+  agentts run <workflow> --idempotency-key K [...] (idempotent submit: same key + same request returns the existing run named as a duplicate, nothing enqueued, in any status; same key + different request or a garbage key refused named)
   agentts budget <runId> [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (show/set/raise a run's cost cap + usage as JSON; parked run re-queues only when it fits, else exit 2 still parked)
   agentts deliver-result <runId> [--state-dir DIR]
   agentts deliveries [--state-dir DIR] [--json]
@@ -423,7 +432,8 @@ async function cmdRun(args: string[]): Promise<number> {
   // BRA-112: "-" reads the workflow source from stdin (Unix
   // convention). A TTY with no piped input is a loud error, not a
   // silent block waiting for EOF; empty stdin is a loud error too.
-  let runId = flag(args, "--run-id");
+  const explicitRunId = flag(args, "--run-id");
+  let runId = explicitRunId;
   if (workflow === "-") {
     if (process.stdin.isTTY) {
       console.error(`agentts run - reads the workflow from stdin: pipe the source in (heredoc or here-string), do not run it on a terminal`);
@@ -492,6 +502,29 @@ async function cmdRun(args: string[]): Promise<number> {
     console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
     return 1;
   }
+  // Idempotency key (backlog slice 9): --idempotency-key K.
+  // Validated here, before submit, so a garbage key is refused
+  // named with nothing submitted. Same flag discipline as the
+  // concurrency group: a missing value must not swallow the
+  // next flag as the key, and a duplicated flag must not
+  // silently pick the first.
+  const keyFlags = args.filter((a) => a === "--idempotency-key").length;
+  if (keyFlags > 1) {
+    console.error(`idempotency-key refused: --idempotency-key given ${keyFlags} times — give it once; nothing submitted`);
+    return 1;
+  }
+  const idempotencyKeyRaw = flag(args, "--idempotency-key");
+  if (keyFlags === 1 && (idempotencyKeyRaw === undefined || idempotencyKeyRaw.startsWith("--"))) {
+    console.error(`idempotency-key refused: --idempotency-key needs a key value — nothing submitted`);
+    return 1;
+  }
+  let idempotencyKey: string | undefined;
+  try {
+    idempotencyKey = validateIdempotencyKey(idempotencyKeyRaw);
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
   const host = await makeHost(args);
   const inputFile = flag(args, "--input-file");
   const inputInline = flag(args, "--input");
@@ -517,20 +550,33 @@ async function cmdRun(args: string[]): Promise<number> {
     }
   }
   try {
-    const { runId: submitted, supersededRunIds } = host.submit(workflow, { runId, input, taskId, launchedBy, owner, keep: keep ? true : undefined, ...(Object.keys(costBudget).length ? { costBudget } : {}), ...(concurrencyGroup ? { concurrencyGroup } : {}), ...(cancelInProgress ? { cancelInProgress: true } : {}) });
+    // Slice 9: with a key and no explicit --run-id, let the
+    // host auto-generate — a duplicate then returns the
+    // existing run's id instead of conflicting with a fresh
+    // CLI-generated one. An explicit --run-id that differs
+    // from the keyed run is a named conflict in enqueue.
+    const { runId: submitted, supersededRunIds, idempotentDuplicate, status: submittedStatus } = host.submit(workflow, { runId: idempotencyKey && !explicitRunId ? undefined : runId, input, taskId, launchedBy, owner, keep: keep ? true : undefined, ...(Object.keys(costBudget).length ? { costBudget } : {}), ...(concurrencyGroup ? { concurrencyGroup } : {}), ...(cancelInProgress ? { cancelInProgress: true } : {}), ...(idempotencyKey ? { idempotencyKey } : {}) });
+    // Slice 9: a duplicate is named, never silent — the caller
+    // learns it got the existing run, and in what status.
+    const duplicateLine = idempotentDuplicate
+      ? `idempotent duplicate: key ${JSON.stringify(idempotencyKey)} already submitted as run ${submitted} (status ${submittedStatus}) — existing run returned, nothing enqueued`
+      : null;
     if (!has(args, "--wait")) {
       console.log(`RUN ${submitted}`);
+      if (duplicateLine) console.log(duplicateLine);
       if (launchedBy) console.log(`launched by: ${launchedBy}`);
       if (owner) console.log(`owner: ${owner}`);
       if (keep) console.log(`kept: true`);
       if (Object.keys(costBudget).length) console.log(`cost budget: ${JSON.stringify(costBudget)}`);
       if (concurrencyGroup) console.log(`concurrency group: ${concurrencyGroup}${cancelInProgress ? " (cancel-in-progress)" : ""}`);
+      if (idempotencyKey && !idempotentDuplicate) console.log(`idempotency key: ${idempotencyKey}`);
       // Slice 8: superseded runs are named, never silent.
       for (const old of supersededRunIds) {
         console.log(`superseded: ${old} cancelled (concurrency group ${JSON.stringify(concurrencyGroup)}, cancel-in-progress)`);
       }
       return 0;
     }
+    if (duplicateLine) console.log(duplicateLine);
     if (concurrencyGroup) console.log(`concurrency group: ${concurrencyGroup}${cancelInProgress ? " (cancel-in-progress)" : ""}`);
     for (const old of supersededRunIds) {
       console.log(`superseded: ${old} cancelled (concurrency group ${JSON.stringify(concurrencyGroup)}, cancel-in-progress)`);

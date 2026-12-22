@@ -457,6 +457,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "idempotency-key",
+   "file": "tests/test-idempotency-key.ts",
+   "tier": 1,
+   "estSeconds": 60,
+   "label": "idempotency-key submit suite (backlog slice 9)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

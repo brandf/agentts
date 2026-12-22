@@ -377,6 +377,64 @@ export interface QueueEntry {
   /** The older runs this run's enqueue cancelled (slice 8),
    * oldest first. Present only when non-empty. */
   supersededRunIds?: string[];
+  /** Idempotency key (backlog slice 9): recorded at submit via
+   * `agentts run --idempotency-key K`. A later submit carrying
+   * the same key and the same request (see
+   * idempotencyFingerprint) returns THIS entry instead of
+   * enqueueing a second run — in any status, including done /
+   * failed / cancelled (the key names the original attempt; a
+   * fresh attempt needs a fresh key). The key is remembered
+   * while this queue entry is retained; --keep preserves it
+   * past GC. Absent = no key (today's behavior: every submit
+   * is a new run). */
+  idempotencyKey?: string;
+  /** Hash of the keyed request (slice 9): frozen workflow
+   * content + validated input + execution options (adapter,
+   * cost budget, concurrency group, …), computed in enqueue.
+   * Same key + same fingerprint = duplicate, returns the
+   * existing run; same key + different fingerprint = conflict,
+   * refused named, nothing enqueued — a key must never
+   * silently return a run the caller did not ask for.
+   * Provenance (launchedBy/owner) is deliberately excluded:
+   * a retry by a different session is still the same request.
+   * Present exactly when idempotencyKey is. */
+  idempotencyFingerprint?: string;
+  /** Transient duplicate marker (slice 9): set ONLY on the
+   * copy enqueue returns for an idempotent duplicate submit,
+   * never persisted on the stored entry — the stored run was
+   * submitted once; the duplicate is a fact about the second
+   * submit call, not about the run. */
+  idempotentDuplicate?: true;
+}
+
+/** Validate an idempotency-key submit option (slice 9). Returns
+ * the key as given, or undefined for no key. Refusals are loud
+ * and named, before anything is written: an empty /
+ * whitespace-only key (every keyless-looking submit would
+ * collide on it), control characters (a newline in a key is
+ * log injection into every named duplicate line), or a key
+ * over 256 chars. The key is otherwise exact — "k" and " k"
+ * are different keys, as given. */
+export function validateIdempotencyKey(
+  key: string | undefined,
+): string | undefined {
+  if (key === undefined) return undefined;
+  if (typeof key !== "string" || key.trim().length === 0) {
+    throw new HostRefusalError(
+      `idempotency-key refused: key must be a non-empty string (got ${JSON.stringify(key)}) — nothing submitted`,
+    );
+  }
+  if (/[\u0000-\u001f\u007f]/.test(key)) {
+    throw new HostRefusalError(
+      `idempotency-key refused: key ${JSON.stringify(key)} contains control characters — nothing submitted`,
+    );
+  }
+  if (key.length > 256) {
+    throw new HostRefusalError(
+      `idempotency-key refused: key is ${key.length} chars (max 256) — nothing submitted`,
+    );
+  }
+  return key;
 }
 
 /** Validate a concurrency-group submit option (slice 8). Returns
@@ -601,6 +659,10 @@ export interface RunQuery {
   supersededBy: { runId: string; group: string } | null;
   /** Older runs this run superseded (slice 8), oldest first. */
   supersededRunIds: string[];
+  /** Idempotency key this run was submitted under (slice 9),
+   * or null when submitted without one. The fingerprint stays
+   * internal — the key is the caller-visible identity. */
+  idempotencyKey: string | null;
 }
 
 /** One parked decision (parked-decision inbox slice): a held run
@@ -2714,8 +2776,15 @@ export class Host {
    * Defect 25: the entry for a runId is its most recent one
    * (latestQueueEntry) — a cancelled entry kept first no longer
    * shadows the re-queued entry, which dispatches and reports as
-   * the live run. */
-  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; concurrencyGroup?: string; cancelInProgress?: boolean } = {}): QueueEntry {
+   * the live run.
+   * Slice 9: with an idempotencyKey, a duplicate submit (same
+   * key, same request fingerprint) returns the existing entry
+   * flagged idempotentDuplicate instead of enqueueing — one
+   * key, one run, in any status. Same key, different request
+   * is a named conflict refusal. The check is first inside the
+   * queue lock, so concurrent duplicates still create one run
+   * and a retry cancels nothing. */
+  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean } = {}): QueueEntry {
     // Run-level cost budget (backlog slice 4): validate the cap
     // before anything is written — a garbage cap refused named at
     // submit, never silently dropped (a dropped cap is an
@@ -2726,8 +2795,91 @@ export class Host {
     // refused named before anything is written or cancelled.
     const concurrencyGroup = validateConcurrencyGroup(opts.concurrencyGroup, opts.cancelInProgress);
     const cancelInProgress = concurrencyGroup !== undefined && opts.cancelInProgress === true;
+    // Idempotency key (backlog slice 9): same discipline — a
+    // garbage key is refused named before anything is written.
+    // The fingerprint names the REQUEST: frozen workflow
+    // content (the path only when no frozen copy exists, i.e.
+    // a direct enqueue), the validated input, and the execution
+    // options. launchedBy/owner are provenance, excluded on
+    // purpose — a retry from a different session is the same
+    // request and must return the existing run, not conflict.
+    // engineVersion/trapPin are excluded too: retrying after an
+    // upgrade returns the original run, never a conflict.
+    const idempotencyKey = validateIdempotencyKey(opts.idempotencyKey);
+    let idempotencyFingerprint: string | undefined;
+    if (idempotencyKey !== undefined) {
+      const material = {
+        v: 1,
+        workflow: opts.frozenHash
+          ? { frozenHash: opts.frozenHash }
+          : { path: path.resolve(workflowPath) },
+        adapter: opts.adapter ?? this.adapter.name,
+        hasInput: opts.input !== undefined,
+        input: opts.input ?? null,
+        taskId: opts.taskId ?? null,
+        keep: opts.keep === true,
+        priority: opts.priority ?? null,
+        tokensEst: opts.tokensEst ?? null,
+        splittable: opts.splittable === true,
+        costBudget: costBudget ?? null,
+        concurrencyGroup: concurrencyGroup ?? null,
+        cancelInProgress,
+        forkedFrom: opts.forkedFrom ?? null,
+        replayOf: opts.replayOf ?? null,
+        chatWorkflow: opts.chatWorkflow ?? null,
+      };
+      try {
+        // JSON-clean check first: stableStringify would recurse
+        // forever on a circular input; a keyed request that
+        // cannot be fingerprinted is refused, never guessed at.
+        JSON.stringify(material);
+      } catch {
+        throw new HostRefusalError(
+          `idempotency-key refused: the request for key ${JSON.stringify(idempotencyKey)} is not JSON-clean and cannot be fingerprinted — nothing submitted`,
+        );
+      }
+      idempotencyFingerprint = crypto
+        .createHash("sha256")
+        .update(stableStringify(material))
+        .digest("hex");
+    }
     return this.withQueueLock(() => {
     const q = this.readQueue();
+    // Idempotent duplicate (slice 9): checked FIRST inside the
+    // queue lock — before the duplicate-runId guard, defect 20,
+    // the token-budget check, and any cancel-in-progress
+    // supersede — so a retry returns the existing run in
+    // whatever status it reached, is never refused for being a
+    // re-submit, and cancels nothing (a retried superseder must
+    // not cancel the run that superseded IT). The lock is the
+    // atomic point: two concurrent submits with one key create
+    // exactly one entry; the loser returns the winner's run.
+    // Same key with a DIFFERENT request (fingerprint mismatch,
+    // or an explicitly requested runId that is not the existing
+    // run's) is a conflict: refused named, nothing enqueued,
+    // nothing cancelled — returning the wrong run silently is
+    // the failure the fingerprint exists to prevent. An
+    // auto-generated runId (runIdWasExplicit false, set by
+    // submit) never conflicts: the existing run's id is the
+    // answer. A stored keyed entry with no fingerprint (hand-
+    // edited queue) cannot be verified as the same request, so
+    // it conflicts too — fail closed.
+    if (idempotencyKey !== undefined) {
+      const existing = q.find((e) => e.idempotencyKey === idempotencyKey);
+      if (existing) {
+        if (existing.idempotencyFingerprint !== idempotencyFingerprint) {
+          throw new HostRefusalError(
+            `idempotency-key conflict: key ${JSON.stringify(idempotencyKey)} was already submitted as run ${existing.runId} with a different request (workflow/input/options differ) — nothing submitted; use a fresh key for a fresh run`,
+          );
+        }
+        if (opts.runIdWasExplicit !== false && runId !== existing.runId) {
+          throw new HostRefusalError(
+            `idempotency-key conflict: key ${JSON.stringify(idempotencyKey)} was already submitted as run ${existing.runId}, but this submit explicitly requested runId ${runId} — nothing submitted; drop --run-id to get the existing run, or use a fresh key`,
+          );
+        }
+        return { ...existing, idempotentDuplicate: true as const };
+      }
+    }
     if (q.some((e) => e.runId === runId && (e.status === "queued" || e.status === "running" || e.status === "held"))) {
       throw new Error(`run ${runId} is already queued/running/held`);
     }
@@ -2810,6 +2962,7 @@ export class Host {
       ...(budgetHold ? { budgetHold } : {}),
       ...(concurrencyGroup ? { concurrencyGroup } : {}),
       ...(cancelInProgress ? { cancelInProgress: true as const } : {}),
+      ...(idempotencyKey ? { idempotencyKey, idempotencyFingerprint } : {}),
       enqueuedAt: new Date().toISOString(),
     };
     // Concurrency groups, cancel-in-progress (backlog slice 8):
@@ -5341,11 +5494,20 @@ export class Host {
       /** Cancel-in-progress (slice 8): this submit cancels older
        * live runs in the group. Needs concurrencyGroup. */
       cancelInProgress?: boolean;
+      /** Idempotency key (slice 9): --idempotency-key K. A
+       * duplicate submit with the same key + same request
+       * returns the existing run (idempotentDuplicate true)
+       * instead of enqueueing a second one; same key +
+       * different request is refused named. Absent = every
+       * submit is a new run. Validated before freeze/enqueue. */
+      idempotencyKey?: string;
     } = {},
-  ): { runId: string; supersededRunIds: string[] } {
+  ): { runId: string; supersededRunIds: string[]; idempotentDuplicate: boolean; status: string } {
     // Slice 8: validate the group before freezing anything — a
     // refused group writes no files and cancels nothing.
     validateConcurrencyGroup(opts.concurrencyGroup, opts.cancelInProgress);
+    // Slice 9: same for the idempotency key.
+    validateIdempotencyKey(opts.idempotencyKey);
     const runId = opts.runId ?? `run-${path.basename(workflowPath, ".ts")}-${Date.now()}`;
     // BRA-71 G9: freeze the workflow closure FIRST, then prepare
     // (extract + gate) and drive from the frozen copy — the run
@@ -5375,16 +5537,47 @@ export class Host {
       chatWorkflow: opts.chatWorkflow,
       concurrencyGroup: opts.concurrencyGroup,
       cancelInProgress: opts.cancelInProgress,
+      idempotencyKey: opts.idempotencyKey,
+      // Slice 9: an auto-generated runId must not conflict with
+      // the existing keyed run — only an explicitly requested
+      // runId that differs from it is a conflict (see enqueue).
+      runIdWasExplicit: opts.runId !== undefined,
       input: this.inputs.get(runId),
       frozenHash: frozen.hash,
       frozenPath: frozen.entryPath,
       engineVersion: this.engineVersion(),
       trapPin,
     });
+    // Slice 9: an idempotent duplicate enqueued nothing — no
+    // run-submitted notification (there is no new work to wake
+    // for; the original submit already woke the driver), no
+    // superseded list re-reported (those cancels happened at
+    // the original submit), and the runId returned is the
+    // EXISTING run's, which may differ from the auto-generated
+    // one this call froze under — drop that call's in-process
+    // freeze/pin records so they cannot shadow a later submit.
+    if (enqueued.idempotentDuplicate) {
+      if (enqueued.runId !== runId) {
+        this.frozenCopies.delete(runId);
+        this.trapPins.delete(runId);
+        this.inputs.delete(runId);
+      }
+      return {
+        runId: enqueued.runId,
+        supersededRunIds: [],
+        idempotentDuplicate: true,
+        status: enqueued.status,
+      };
+    }
     // A submitted run is pending work — wake the tick agent so it
     // drives the queue instead of waiting out its tick timeout.
     this.notifyEvent("run-submitted", { runId, detail: { workflowPath: path.resolve(workflowPath) } });
-    return { runId, supersededRunIds: enqueued.supersededRunIds ?? [] };
+    return {
+      runId,
+      supersededRunIds: enqueued.supersededRunIds ?? [],
+      idempotentDuplicate: false,
+      status: enqueued.status,
+    };
   }
 
   /** The run's result file (<run>.result.json in slices/, written
@@ -8332,6 +8525,7 @@ export class Host {
       cancelInProgress: queueEntry?.cancelInProgress === true,
       supersededBy: queueEntry?.supersededBy ?? null,
       supersededRunIds: queueEntry?.supersededRunIds ?? [],
+      idempotencyKey: queueEntry?.idempotencyKey ?? null,
     };
   }
 
