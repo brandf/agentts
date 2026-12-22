@@ -234,9 +234,9 @@ export interface QueueEntry {
   cancelReason?: string;
   /** Keep this run past GC (BRA-178): a kept run is never
    * collected, at any age. Set at submit via `agentts run --keep`
-   * (default false — absent means not kept). The submitter (the
-   * launcher/owner at submit time) marks a run; the human-mark
-   * verb (`queue keep <runId>`) is a follow-up, not v0. */
+   * (default false — absent means not kept). Also settable after
+   * submit via the human-mark verb `queue keep <runId>`
+   * (--unkeep clears it; Dec 22 slice 4). */
   keep?: boolean;
   /** Run priority, Linear scale (1 urgent … 4 low, default 3).
    * runQueue drives highest priority first (FIFO inside a tier). */
@@ -2595,6 +2595,16 @@ export class Host {
       mutate(e);
       this.writeQueue(q);
       return true;
+    });
+  }
+
+  /** Human-mark verb (Dec 22 slice 4): set/clear keep on the most
+   * recent queue entry for runId, under the enqueue lock.
+   * Returns false when no entry exists (caller refuses named). */
+  setRunKeep(runId: string, keep: boolean): boolean {
+    return this.updateQueueEntry(runId, (e) => {
+      if (keep) e.keep = true;
+      else delete e.keep;
     });
   }
 

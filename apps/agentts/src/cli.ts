@@ -45,6 +45,7 @@
  *   agentts queue list [--state-dir DIR]
  *   agentts queue run [--state-dir DIR]
  *   agentts queue repair [--force] [--state-dir DIR]
+  agentts queue keep <runId> [--unkeep] [--state-dir DIR]  (human-mark: kept runs are never GC-collected; --unkeep clears)
  *           (repair stranded "running" entries without driving;
  *            --force breaks a held lock — human-only, never the
  *            tick agent)
@@ -760,6 +761,17 @@ async function cmdQueue(args: string[]): Promise<number> {
     for (const e of host.readQueue()) {
       console.log(`${e.status} ${e.runId} ${e.workflowPath}${e.taskId ? ` task=${e.taskId}` : ""}${typeof e.priority === "number" ? ` priority=${e.priority}` : ""}`);
     }
+    return 0;
+  }
+  if (sub === "keep") {
+    const runId = args[1];
+    if (!runId || runId.startsWith("--")) usage();
+    const keep = !has(args, "--unkeep");
+    if (!host.setRunKeep(runId, keep)) {
+      console.error(`queue keep: no queue entry for run ${runId} in ${host.stateDir} — nothing marked`);
+      return 1;
+    }
+    console.log(`${runId} kept: ${keep}`);
     return 0;
   }
   if (sub === "repair") {

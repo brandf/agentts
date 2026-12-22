@@ -21,8 +21,9 @@
 //   operator's to prune.
 // - The mark: a `keep?: boolean` flag on the queue entry
 //   (QueueEntry in src/host.ts), set at submit via `agentts run
-//   --keep` (default false). A kept run is never collected. The
-//   human-mark verb (`queue keep <runId>`) is a follow-up, not v0.
+//   --keep` (default false) or after submit via the human-mark
+//   verb `agentts queue keep <runId>` (--unkeep clears; Dec 22
+//   slice 4). A kept run is never collected.
 // - What is collected: the run's queue entry, its journal file
 //   (`<stateDir>/journals/<runId>.journal`), its work dir (the
 //   `workDir` recorded in the run's input, when one exists under
@@ -166,8 +167,7 @@
 // Known v0 limits, carried verbatim in every report:
 //
 // - Frozen closures are never deleted (shared, content-addressed);
-//   the human-mark verb (queue keep) is a follow-up; the archive
-//   dir is the operator's to prune.
+//   the archive dir is the operator's to prune.
 
 import { exec } from "../../src/agentts";
 import { cancelCheckScript, parseRunStatus, shellQuote } from "./triage";
@@ -285,7 +285,7 @@ export interface GarbageCollectReport {
 }
 
 export const GC_KNOWN_LIMIT =
-  "v0 limit: frozen closures are never deleted (shared, content-addressed); the human-mark verb (queue keep) is a follow-up; the archive dir is the operator's to prune.";
+  "v0 limit: frozen closures are never deleted (shared, content-addressed); the archive dir is the operator's to prune.";
 
 /** Queue-entry statuses GC treats as terminal (candidates). */
 export const GC_TERMINAL_STATUSES = ["done", "failed", "cancelled"] as const;

@@ -425,7 +425,7 @@ function sectionA(): void {
   eq(GC_DEFAULT_RETENTION_DAYS, 30, "A policy: the retention default is 30 days");
   eq(GC_COLLECTED_REASON, "retention-expired", "A policy: the collected reason is retention-expired");
   check(GC_KNOWN_LIMIT.includes("frozen closures are never deleted"), "A policy: the known limit names frozen closures");
-  check(GC_KNOWN_LIMIT.includes("queue keep"), "A policy: the known limit names the human-mark follow-up");
+  check(!GC_KNOWN_LIMIT.includes("follow-up"), "A policy: queue keep verb landed, known limit no longer names it a follow-up");
   check(GC_KNOWN_LIMIT.includes("operator's to prune"), "A policy: the known limit names archive pruning");
 
   // classifyRun: the decision order is live -> kept -> undated -> age.
@@ -1079,6 +1079,27 @@ async function sectionD(): Promise<void> {
       check(sub2.rc === 0, `D10 keep: the plain submit exits 0 (got ${sub2.rc})`);
       const plainEntry = readQueue(keepState).find((e) => e.runId === "run-d10-plain");
       check(plainEntry?.keep === undefined, "D10 keep: without --keep the entry carries no keep flag (default false)");
+    }
+    // D11 (Dec 22 slice 4): human-mark verb queue keep/--unkeep,
+    // each a separate CLI process (cross-shift shape); unknown
+    // run refuses named, marking nothing.
+    {
+      const keepState = path.join(WORKDIR, "d10-state");
+      const mark = cli(["queue", "keep", "run-d10-plain", "--state-dir", keepState]);
+      check(mark.rc === 0 && mark.out.includes("run-d10-plain kept: true"),
+        `D11 queue keep exits 0 naming the mark (got ${mark.rc}: ${(mark.out + mark.err).slice(0, 200)})`);
+      eq(readQueue(keepState).find((e) => e.runId === "run-d10-plain")?.keep, true,
+        "D11 queue keep sets keep: true on the entry (GC will skip it as kept)");
+      const unmark = cli(["queue", "keep", "run-d10-plain", "--unkeep", "--state-dir", keepState]);
+      check(unmark.rc === 0 && unmark.out.includes("kept: false"),
+        `D11 --unkeep exits 0 (got ${unmark.rc})`);
+      check(readQueue(keepState).find((e) => e.runId === "run-d10-plain")?.keep === undefined,
+        "D11 --unkeep clears the flag (entry collectable again)");
+      const unknown = cli(["queue", "keep", "run-nope", "--state-dir", keepState]);
+      check(unknown.rc === 1 && /no queue entry for run run-nope/.test(unknown.err),
+        `D11 hostile unknown run refuses named rc1 (got ${unknown.rc}: ${unknown.err.slice(0, 200)})`);
+      eq(readQueue(keepState).find((e) => e.runId === "run-d10-kept")?.keep, true,
+        "D11 other entries untouched by keep/unkeep/unknown");
     }
   } finally {
     await stopServer();
