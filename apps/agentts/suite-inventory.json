@@ -421,6 +421,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "parked-inbox",
+   "file": "tests/test-parked-inbox.ts",
+   "tier": 1,
+   "estSeconds": 90,
+   "label": "parked-decision inbox suite (backlog slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

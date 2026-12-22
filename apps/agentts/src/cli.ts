@@ -46,6 +46,21 @@
  *           JSON; with caps, set/raise them — a cost-parked run
  *           re-queues only when the pending trap now fits, else
  *           stays parked with the refreshed numbers, exit 2)
+ *   agentts inbox [--json] [--state-dir DIR]
+ *           (parked-decision inbox: every held run waiting on a
+ *           decision — human gate, named signal, cost-budget park,
+ *           token-budget hold, child gate — oldest first with age,
+ *           question/options/detail and the exact resume verb;
+ *           exit 2 while decisions are parked, 0 when empty)
+ *   agentts inbox resume <runId> [answer-json]
+ *           [--max-tokens N] [--max-wall-ms N] [--state-dir DIR]
+ *           (resume one parked decision through its validated
+ *           path: gate/signal answer {"answer":"..."} checked
+ *           against the declared options, cost park needs a cap
+ *           raise — still-over exits 2 still parked; then queue run)
+ *   agentts inbox cancel <runId> [--reason R]
+ *           [--launched-by SESSION | --owner SESSION] [--state-dir DIR]
+ *           (cancel a parked run only; non-parked refused named)
  *   agentts fork <runId> --at-trap N [--as ID] [--state-dir DIR]
  *           (fork-from-trap: branch a run at trap ordinal N — the
  *           new run replays the source's recorded answers for
@@ -184,6 +199,9 @@ function usage(): never {
   agentts deliver-gate <runId> <answer-json> [--state-dir DIR]
   agentts signal <runId> <name> <answer-json> [--state-dir DIR] (named signal gate: validated name + {"answer":"..."} payload, wrong name/duplicate refused named; then queue run)
   agentts query <runId> [name] [--state-dir DIR] (run state as JSON incl. pendingSignal; a named query is refused named when not waiting for that signal)
+  agentts inbox [--json] [--state-dir DIR] (parked-decision inbox: held runs waiting on a decision, oldest first with age + context + resume verb; exit 2 while parked, 0 empty)
+  agentts inbox resume <runId> [answer-json] [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (resume one parked decision via its validated path; then queue run)
+  agentts inbox cancel <runId> [--reason R] [--launched-by SESSION | --owner SESSION] [--state-dir DIR] (cancel a parked run only)
   agentts fork <runId> --at-trap N [--as ID] [--state-dir DIR] (fork-from-trap: branch at trap ordinal N, replaying recorded answers before N and dispatching fresh from N; default id <runId>-fork-at-N; refusals named, nothing enqueued; then queue run)
   agentts run <workflow> --max-tokens N --max-wall-ms N [...] (run-level cost budget: per-run cap; crossing dispatch refused named, run parks held with usage)
   agentts budget <runId> [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (show/set/raise a run's cost cap + usage as JSON; parked run re-queues only when it fits, else exit 2 still parked)
@@ -702,6 +720,77 @@ async function cmdBudget(args: string[]): Promise<number> {
   const updated = host.setRunCostBudget(runId, budget);
   console.log(JSON.stringify({ ...updated, next: `agentts queue run --state-dir ${host.stateDir}` }, null, 2));
   return updated.costPark ? 2 : 0;
+}
+
+/** Parked-decision inbox (backlog slice 5): list every held run
+ * waiting on a decision, oldest first, with age + context + the
+ * exact resume verb; resume one through its validated path;
+ * cancel a parked run only. List exits 2 while decisions are
+ * parked (the held convention), 0 when the inbox is empty.
+ * Refusals are named (HostRefusalError -> REFUSED, exit 1). */
+async function cmdInbox(args: string[]): Promise<number> {
+  const sub = args[0] && !args[0].startsWith("--") ? args[0] : undefined;
+  const host = await makeHost(args);
+  if (sub === undefined || sub === "list") {
+    const parked = host.parkedInbox();
+    if (has(args, "--json")) {
+      console.log(JSON.stringify({ count: parked.length, parked }, null, 2));
+    } else if (!parked.length) {
+      console.log("inbox empty — no parked decisions");
+    } else {
+      for (const p of parked) {
+        const age = p.ageMs < 60_000 ? `${Math.floor(p.ageMs / 1000)}s`
+          : p.ageMs < 3_600_000 ? `${Math.floor(p.ageMs / 60_000)}m`
+          : `${(p.ageMs / 3_600_000).toFixed(1)}h`;
+        console.log(`${age} ${p.kind} ${p.runId} ${p.workflow} — ${p.detail}`);
+        if (p.options?.length) console.log(`  options: ${p.options.join(", ")}`);
+        console.log(`  resume: ${p.resumeHint}`);
+        console.log(`  cancel: agentts inbox cancel ${p.runId} --state-dir ${host.stateDir}`);
+      }
+    }
+    return parked.length ? 2 : 0;
+  }
+  if (sub === "resume") {
+    const runId = args[1];
+    if (!runId || runId.startsWith("--")) usage();
+    const answerJson = args[2] && !args[2].startsWith("--") ? args[2] : undefined;
+    let answer: unknown;
+    if (answerJson !== undefined) {
+      try {
+        answer = JSON.parse(answerJson);
+      } catch {
+        console.error(`inbox resume refused: answer is not valid JSON: ${answerJson} — nothing queued`);
+        return 1;
+      }
+    }
+    const caps: { maxTokens?: number; maxWallMs?: number } = {};
+    for (const [flagName, key] of [["--max-tokens", "maxTokens"], ["--max-wall-ms", "maxWallMs"]] as const) {
+      const raw = flag(args, flagName);
+      if (raw === undefined) continue;
+      if (!/^\d+$/.test(raw) || Number(raw) <= 0) {
+        console.error(`inbox resume refused: ${flagName} must be a positive integer (got ${JSON.stringify(raw)}) — nothing changed`);
+        return 1;
+      }
+      caps[key] = Number(raw);
+    }
+    const resumed = host.resumeParked(runId, answer, caps);
+    console.log(JSON.stringify({ ...resumed, next: `agentts queue run --state-dir ${host.stateDir}` }, null, 2));
+    return resumed.status === "held" ? 2 : 0;
+  }
+  if (sub === "cancel") {
+    const runId = args[1];
+    if (!runId || runId.startsWith("--")) usage();
+    const cancelledBy = flag(args, "--launched-by") ?? flag(args, "--owner") ??
+      process.env.AGENTTS_LAUNCHED_BY ?? process.env.AGENTTS_OWNER;
+    const cancelled = host.cancelParked(runId, {
+      reason: flag(args, "--reason") ?? "cancelled from parked-decision inbox",
+      ...(cancelledBy ? { cancelledBy } : {}),
+    });
+    console.log(`CANCELLED ${cancelled.runId} (${cancelled.reason})`);
+    return 0;
+  }
+  console.error(`inbox refused: unknown subcommand ${JSON.stringify(sub)} — use: agentts inbox [list|resume <runId> [answer-json]|cancel <runId>]`);
+  return 1;
 }
 
 /** Fork a run at a trap boundary (fork-from-trap slice): the new
@@ -1370,6 +1459,8 @@ async function main(): Promise<number> {
         return await cmdFork(args);
       case "budget":
         return await cmdBudget(args);
+      case "inbox":
+        return await cmdInbox(args);
       case "deliver-result":
         return await cmdDeliverResult(args);
       case "deliveries":

@@ -503,6 +503,54 @@ export interface RunQuery {
   costPark: CostPark | null;
 }
 
+/** One parked decision (parked-decision inbox slice): a held run
+ * waiting on a human/agent decision, with the age + context an
+ * agent needs to triage it without opening the journal. Derived
+ * fresh from the queue entry + journal on every read (cross-shift:
+ * a fresh process over the same state dir lists the same inbox). */
+export interface ParkedDecision {
+  runId: string;
+  /** Why it is parked: an unnamed human gate, a named signal gate,
+   * a cost-budget park (slice 4), a token-budget hold (BRA-169),
+   * a child run's gate holding this parent (BRA-105), or a held
+   * entry with no recognized decision record ("held" — listed,
+   * never hidden, but resume refuses named). */
+  kind: "gate" | "signal" | "cost-budget" | "token-budget" | "held-child" | "held";
+  status: "held";
+  workflow: string;
+  taskId: string | null;
+  launchedBy: string | null;
+  owner: string | null;
+  priority: number | null;
+  enqueuedAt: string;
+  /** When the run parked (gate-held journal wallTs / costPark /
+   * budgetHold heldAt; enqueuedAt when no park record exists). */
+  parkedAt: string;
+  /** Milliseconds parked as of the inbox read (never negative). */
+  ageMs: number;
+  /** The decision context: gate question, or the park detail line. */
+  question: string | null;
+  options: string[] | null;
+  signal: string | null;
+  trapId: string | null;
+  /** For held-child: the descendant run actually at the gate. */
+  childRunId: string | null;
+  detail: string;
+  /** The exact verb that resumes this item. */
+  resumeHint: string;
+}
+
+/** What `agentts inbox resume <runId> ...` returns. */
+export interface ParkedResume {
+  runId: string;
+  kind: ParkedDecision["kind"];
+  /** "queued" = resumed, drive with queue run; "held" = the
+   * decision was applied but the run is still parked (a cost-cap
+   * raise that does not yet fit). */
+  status: "queued" | "held";
+  detail: string;
+}
+
 /** What `agentts fork <runId> --at-trap N [--as ID]` returns
  * (Host.forkRunAtTrap): the new run, queued, with its journal seeded
  * to replay the source's traps before the boundary. */
@@ -7949,6 +7997,285 @@ export class Host {
       usage: this.runCostUsage(runId),
       costPark: queueEntry?.costPark ?? null,
     };
+  }
+
+  // ------------------------------------- parked-decision inbox
+  //
+  // Suspended human/decide gates (and the other held decisions:
+  // named signals, cost-budget parks, token-budget holds, a child
+  // gate holding its parent) as ONE agent-triaged queue:
+  // `agentts inbox` lists every held run oldest-first with age +
+  // question/options/detail + the exact resume verb, so an agent
+  // triages decisions without scanning queue list + query per run.
+  // `agentts inbox resume <runId> [answer-json] [--max-tokens N]`
+  // dispatches to the existing validated path for the park kind
+  // (signalRun / deliverGate with answer+options validation /
+  // setRunCostBudget / releaseBudgetHold / the held child), and
+  // `agentts inbox cancel <runId>` cancels a parked run only.
+  // Everything is queue+journal derived — no new state file — so
+  // the inbox is identical in a fresh process after a restart.
+
+  /** The descendant run actually suspended at a gate under this
+   * run (BRA-105), deepest first, or null. */
+  private heldChildGate(runId: string): { childRunId: string; trap: any } | null {
+    for (const e of this.journal(runId)) {
+      if (e.event === "run-child" && typeof e.childRunId === "string") {
+        const child = e.childRunId;
+        const deeper = this.heldChildGate(child);
+        if (deeper) return deeper;
+        const trap = this.pendingGateTrap(child);
+        if (trap) return { childRunId: child, trap };
+      }
+    }
+    return null;
+  }
+
+  /** When a gate trap parked: its gate-held journal wallTs, else
+   * the trap event's wallTs, else null. */
+  private gateParkedAt(runId: string, trap: any): string | null {
+    let trapAt: string | null = typeof trap?.wallTs === "string" ? trap.wallTs : null;
+    for (const e of this.journal(runId)) {
+      if (e.event === "gate-held" && e.trapId === trap?.trapId && typeof e.wallTs === "string") {
+        trapAt = e.wallTs;
+      }
+    }
+    return trapAt;
+  }
+
+  /** Classify one held queue entry into its inbox item. */
+  private parkedDecisionFor(entry: QueueEntry, nowMs: number): ParkedDecision {
+    const base = {
+      runId: entry.runId,
+      status: "held" as const,
+      workflow: entry.workflowPath,
+      taskId: entry.taskId ?? null,
+      launchedBy: entry.launchedBy ?? null,
+      owner: entry.owner ?? null,
+      priority: entry.priority ?? null,
+      enqueuedAt: entry.enqueuedAt,
+      question: null as string | null,
+      options: null as string[] | null,
+      signal: null as string | null,
+      trapId: null as string | null,
+      childRunId: null as string | null,
+    };
+    const finish = (
+      kind: ParkedDecision["kind"],
+      parkedAt: string,
+      detail: string,
+      resumeHint: string,
+      extra: Partial<ParkedDecision> = {},
+    ): ParkedDecision => {
+      const parkedMs = Date.parse(parkedAt);
+      return {
+        ...base, ...extra, kind, parkedAt, detail, resumeHint,
+        ageMs: Number.isFinite(parkedMs) ? Math.max(0, nowMs - parkedMs) : 0,
+      };
+    };
+    const sd = `--state-dir ${this.stateDir}`;
+    if (entry.costPark) {
+      return finish("cost-budget", entry.costPark.parkedAt, entry.costPark.detail,
+        `agentts inbox resume ${entry.runId} --max-tokens N ${sd}`,
+        { trapId: entry.costPark.trapId });
+    }
+    if (entry.budgetHold) {
+      return finish("token-budget", entry.budgetHold.heldAt, entry.budgetHold.detail,
+        `agentts inbox resume ${entry.runId} ${sd}`);
+    }
+    const pending = this.pendingSignal(entry.runId);
+    if (pending) {
+      const trap = this.pendingGateTrap(entry.runId);
+      return finish("signal", this.gateParkedAt(entry.runId, trap) ?? entry.enqueuedAt,
+        `waiting for signal "${pending.name}"${pending.question ? `: ${pending.question}` : ""}`,
+        `agentts inbox resume ${entry.runId} '{"answer":"..."}' ${sd}`,
+        { question: pending.question, options: pending.options, signal: pending.name, trapId: pending.trapId });
+    }
+    const trap = this.pendingGateTrap(entry.runId);
+    if (trap) {
+      const question = typeof trap.arg?.question === "string" ? trap.arg.question : null;
+      return finish("gate", this.gateParkedAt(entry.runId, trap) ?? entry.enqueuedAt,
+        `held at a human gate${question ? `: ${question}` : ""}`,
+        `agentts inbox resume ${entry.runId} '{"answer":"..."}' ${sd}`,
+        {
+          question,
+          options: Array.isArray(trap.arg?.options)
+            ? trap.arg.options.filter((o: unknown) => typeof o === "string") : null,
+          trapId: trap.trapId,
+        });
+    }
+    const child = this.heldChildGate(entry.runId);
+    if (child) {
+      const question = typeof child.trap.arg?.question === "string" ? child.trap.arg.question : null;
+      const signal = typeof child.trap.arg?.signal === "string" ? child.trap.arg.signal : null;
+      return finish("held-child",
+        this.gateParkedAt(child.childRunId, child.trap) ?? entry.enqueuedAt,
+        `held by child run ${child.childRunId} at a ${signal ? `signal "${signal}"` : "human"} gate${question ? `: ${question}` : ""}`,
+        `agentts inbox resume ${entry.runId} '{"answer":"..."}' ${sd}`,
+        {
+          question, signal, trapId: child.trap.trapId, childRunId: child.childRunId,
+          options: Array.isArray(child.trap.arg?.options)
+            ? child.trap.arg.options.filter((o: unknown) => typeof o === "string") : null,
+        });
+    }
+    return finish("held", entry.enqueuedAt,
+      "held with no recognized decision record — inspect with agentts status/query, or cancel it from the inbox",
+      `agentts status ${entry.runId} ${sd}`);
+  }
+
+  /** Every parked decision in this state dir, oldest first (the
+   * triage order: longest-waiting decision on top). Only the
+   * LATEST entry per runId counts, and only while it is held —
+   * queued/running/terminal runs are not decisions. */
+  parkedInbox(nowMs: number = Date.now()): ParkedDecision[] {
+    const latest = new Map<string, QueueEntry>();
+    for (const e of this.readQueue()) latest.set(e.runId, e);
+    return [...latest.values()]
+      .filter((e) => e.status === "held")
+      .map((e) => this.parkedDecisionFor(e, nowMs))
+      .sort((a, b) => b.ageMs - a.ageMs || a.runId.localeCompare(b.runId));
+  }
+
+  /** Validate a gate/signal answer for inbox resume: exactly
+   * {"answer": <non-empty string>}, one of the declared options
+   * when the gate declared them. Refusals are named and queue
+   * nothing (the same bar signalRun sets; deliver-gate alone is
+   * looser, the inbox is the triage path and validates). */
+  private validateInboxAnswer(runId: string, answer: unknown, options: string[] | null): string {
+    if (answer === undefined) {
+      throw new HostRefusalError(
+        `inbox resume refused: run ${runId} is parked at a gate — pass an answer: agentts inbox resume ${runId} '{"answer":"..."}' --state-dir ${this.stateDir} — nothing queued`,
+      );
+    }
+    if (answer === null || typeof answer !== "object" || Array.isArray(answer)) {
+      throw new HostRefusalError(
+        `inbox resume refused: answer for run ${runId} must be a JSON object {"answer":"..."} (got ${JSON.stringify(answer) ?? String(answer)}) — nothing queued`,
+      );
+    }
+    const keys = Object.keys(answer as Record<string, unknown>);
+    const value = (answer as Record<string, unknown>).answer;
+    if (keys.length !== 1 || keys[0] !== "answer" || typeof value !== "string" || !value) {
+      throw new HostRefusalError(
+        `inbox resume refused: answer for run ${runId} must be exactly {"answer": <non-empty string>} (got ${JSON.stringify(answer)}) — nothing queued`,
+      );
+    }
+    if (options && options.length > 0 && !options.includes(value)) {
+      throw new HostRefusalError(
+        `inbox resume refused: answer ${JSON.stringify(value)} is not one of the declared options ${JSON.stringify(options)} for run ${runId} — nothing queued`,
+      );
+    }
+    return value;
+  }
+
+  /**
+   * Resume one parked decision from the inbox, dispatching on the
+   * park kind to its existing validated path. Does NOT drive —
+   * the next `queue run` resumes the run. Every refusal is named
+   * (HostRefusalError) with nothing queued/changed: unknown run,
+   * not parked (queued/running/terminal named), answer/caps that
+   * do not match the park kind, off-options answer, duplicate
+   * signal (signalRun), a token-budget hold that still does not
+   * fit (releaseBudgetHold). A cost-cap raise that still does not
+   * fit is applied and reported status "held", not refused.
+   */
+  resumeParked(
+    runId: string,
+    answer?: unknown,
+    opts: { maxTokens?: number; maxWallMs?: number } = {},
+  ): ParkedResume {
+    const entry = this.latestQueueEntry(this.readQueue(), runId);
+    if (!entry && !this.registry.has(runId) && this.journal(runId).length === 0) {
+      throw new HostRefusalError(`inbox resume refused: no run ${runId} in ${this.stateDir} — nothing queued`);
+    }
+    if (!entry || entry.status !== "held") {
+      // A child run at a gate has no queue entry of its own; its
+      // parent is the inbox item, but resuming the child directly
+      // is the same decision — allow it through the gate path.
+      const trap = !entry ? this.pendingGateTrap(runId) : null;
+      if (!trap) {
+        throw new HostRefusalError(
+          `inbox resume refused: run ${runId} is not parked (status ${entry?.status ?? "unknown"}) — only a held run in the inbox can resume; nothing queued`,
+        );
+      }
+    }
+    const item = entry
+      ? this.parkedDecisionFor(entry, Date.now())
+      : null;
+    const kind = item?.kind ?? (this.pendingSignal(runId) ? "signal" : "gate");
+    const hasCaps = opts.maxTokens !== undefined || opts.maxWallMs !== undefined;
+    if (hasCaps && kind !== "cost-budget") {
+      throw new HostRefusalError(
+        `inbox resume refused: run ${runId} is parked as ${kind}, not cost-budget — --max-tokens/--max-wall-ms do not apply; nothing changed`,
+      );
+    }
+    if (answer !== undefined && (kind === "cost-budget" || kind === "token-budget")) {
+      throw new HostRefusalError(
+        `inbox resume refused: run ${runId} is parked as ${kind} and takes no answer — ${item!.resumeHint}; nothing changed`,
+      );
+    }
+    switch (kind) {
+      case "cost-budget": {
+        if (!hasCaps) {
+          throw new HostRefusalError(
+            `inbox resume refused: run ${runId} is cost-parked — raise the cap: ${item!.resumeHint} — nothing changed`,
+          );
+        }
+        const updated = this.setRunCostBudget(runId, opts);
+        return {
+          runId, kind,
+          status: updated.costPark ? "held" : "queued",
+          detail: updated.costPark ? updated.costPark.detail : `cap raised, run ${runId} re-queued`,
+        };
+      }
+      case "token-budget": {
+        this.releaseBudgetHold(runId);
+        return { runId, kind, status: "queued", detail: `token-budget hold released, run ${runId} re-queued` };
+      }
+      case "signal": {
+        const pending = this.pendingSignal(runId)!;
+        this.validateInboxAnswer(runId, answer, pending.options);
+        this.signalRun(runId, pending.name, answer);
+        return { runId, kind, status: "queued", detail: `signal "${pending.name}" delivered, run ${runId} re-queued` };
+      }
+      case "gate": {
+        this.validateInboxAnswer(runId, answer, item?.options ?? null);
+        this.deliverGate(runId, answer);
+        return { runId, kind, status: "queued", detail: `gate answer delivered, run ${runId} re-queued` };
+      }
+      case "held-child": {
+        const child = this.heldChildGate(runId)!;
+        const value = this.validateInboxAnswer(runId, answer, item!.options);
+        if (item!.signal) this.signalRun(child.childRunId, item!.signal, { answer: value });
+        else this.deliverGate(child.childRunId, { answer: value });
+        return {
+          runId, kind, status: "queued",
+          detail: `child ${child.childRunId} gate answered, run ${runId} re-queued`,
+        };
+      }
+      default:
+        throw new HostRefusalError(
+          `inbox resume refused: run ${runId} is held with no recognized decision record — inspect with agentts status ${runId} --state-dir ${this.stateDir}, or cancel it from the inbox; nothing queued`,
+        );
+    }
+  }
+
+  /** Cancel a parked run from the inbox. Only a held run can be
+   * inbox-cancelled (a queued/running/terminal run is refused
+   * named — plain `agentts cancel` is that path); attribution
+   * rules are cancelWorkflowRun's, unchanged. */
+  cancelParked(
+    runId: string,
+    opts: { reason?: string; cancelledBy?: string } = {},
+  ): { runId: string; status: "cancelled"; reason: string } {
+    const entry = this.latestQueueEntry(this.readQueue(), runId);
+    if (!entry) {
+      throw new HostRefusalError(`inbox cancel refused: no run ${runId} in ${this.stateDir} — nothing changed`);
+    }
+    if (entry.status !== "held") {
+      throw new HostRefusalError(
+        `inbox cancel refused: run ${runId} is not parked (status ${entry.status}) — only a held run in the inbox can be inbox-cancelled; nothing changed`,
+      );
+    }
+    return this.cancelWorkflowRun(runId, opts);
   }
 
   // ------------------------------------------------- fork-from-trap
