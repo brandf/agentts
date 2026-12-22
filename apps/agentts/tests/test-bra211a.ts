@@ -80,6 +80,16 @@
  *      deterministic in-process test — the window is an await
  *      inside runQueue that the test cannot interleave with — so
  *      D8 proves the loop check and the helper is shared.
+ *   F. Idempotency key on submit (gap backlog #1, added Dec 22):
+ *      Host.submit + CLI --idempotency-key — duplicate submit
+ *      returns the existing run (DUPLICATE, named) with exactly
+ *      one queue entry and the key persisted on it; same key with
+ *      a different workflow/input refuses by name; a fresh Host
+ *      replays a done/cancelled keyed run from the persisted key
+ *      (cross-shift); enqueue dedups on canonical input (key
+ *      order is not identity); empty/whitespace/over-long keys and
+ *      a valueless CLI flag refuse instead of submitting unkeyed;
+ *      unkeyed submits are unchanged.
  *
  * Notes, stated plainly:
  * - A throwaway worker server runs on a random port and
@@ -823,6 +833,112 @@ async function main(): Promise<number> {
       fs.writeFileSync(path.join(eDir, "queue.json"), JSON.stringify([{ runId: "e-queued", workflowPath: HELLO, adapter: "mock", status: "done", enqueuedAt: "2026-12-21T00:00:00Z" }]));
       const prior = cli(["status", "e-queued", "--state-dir", eDir]);
       check(prior.rc === 0 && prior.out.includes("What ran:") && prior.out.includes("status: done"), `E5 CROSS-SHIFT OK: fresh process summarizes a prior run's records from disk (${prior.detail})`);
+    }
+
+    // --------------------------------------------- §F idempotency key
+    // Gap backlog #1: --idempotency-key / Host.submit's
+    // idempotencyKey dedups a submit. Same key + workflow + input
+    // returns the existing run (DUPLICATE, named) with exactly one
+    // queue entry; same key + different workflow/input refuses by
+    // name; the key is persisted on the queue entry so a fresh
+    // process (cross-shift) dedups too. Fresh state dirs per case
+    // so queue counts are exact and §D's counts are untouched.
+    console.log("\n=== §F idempotency key on submit ===");
+    {
+      const fDir = path.join(WORKDIR, "state-f");
+      fs.rmSync(fDir, { recursive: true, force: true });
+      fs.mkdirSync(fDir, { recursive: true });
+      const fHost = new Host({ stateDir: fDir, adapter: new MockAdapter({ gates: "hold" }) });
+      const fQueue = (): any[] => JSON.parse(fs.readFileSync(path.join(fDir, "queue.json"), "utf8"));
+      // F1: first submit queues + persists the key; the duplicate
+      // (different supplied runId) replays the existing run.
+      const first = fHost.submit(HELLO, { runId: "f1-hello", input: { name: "World" }, idempotencyKey: "f-key-1" });
+      check(first.runId === "f1-hello" && !first.duplicate, `F1 OK: first keyed submit queues f1-hello, not a duplicate`);
+      check(fQueue().length === 1 && fQueue()[0].idempotencyKey === "f-key-1", `F1 OK: key persisted on the queue entry in queue.json`);
+      const dup = fHost.submit(HELLO, { runId: "f1-again", input: { name: "World" }, idempotencyKey: "f-key-1" });
+      check(dup.runId === "f1-hello" && dup.duplicate === true, `F1 OK: duplicate submit returns the existing run flagged duplicate (got ${JSON.stringify(dup)})`);
+      check(fQueue().length === 1 && !fQueue().some((e) => e.runId === "f1-again"), `F1 OK: exactly one queue entry after the duplicate — f1-again never queued`);
+      // F2 HOSTILE: same key, different input / different workflow
+      // — named refusals, nothing queued.
+      let threw = "";
+      try {
+        fHost.submit(HELLO, { runId: "f2-mars", input: { name: "Mars" }, idempotencyKey: "f-key-1" });
+      } catch (e) {
+        threw = e instanceof Error ? e.message : String(e);
+      }
+      check(threw.includes("idempotency-key conflict") && threw.includes("different input") && threw.includes("f1-hello"), `F2 HOSTILE OK: same key + different input refuses naming the conflict and the existing run (got ${JSON.stringify(threw)})`);
+      threw = "";
+      try {
+        fHost.submit(GATE, { runId: "f2-gate", idempotencyKey: "f-key-1" });
+      } catch (e) {
+        threw = e instanceof Error ? e.message : String(e);
+      }
+      check(threw.includes("idempotency-key conflict") && threw.includes("different workflow"), `F2 HOSTILE OK: same key + different workflow refuses naming the conflict (got ${JSON.stringify(threw)})`);
+      check(fQueue().length === 1, `F2 HOSTILE OK: refused conflicts queued nothing (queue still 1 entry)`);
+      // F3 CROSS-SHIFT: drive to done, then a FRESH Host over the
+      // same dir replays the settled run from the persisted key —
+      // no re-queue, no defect-20 re-submit refusal. A cancelled
+      // keyed run likewise replays as cancelled (new attempt =
+      // new key).
+      await fHost.runQueue();
+      check(fHost.result("f1-hello").status === "done", `F3 OK: keyed run drives to done`);
+      const freshHost = new Host({ stateDir: fDir, adapter: new MockAdapter({ gates: "hold" }) });
+      const replay = freshHost.submit(HELLO, { input: { name: "World" }, idempotencyKey: "f-key-1" });
+      check(replay.runId === "f1-hello" && replay.duplicate === true, `F3 CROSS-SHIFT OK: fresh Host replays the done run from the persisted key`);
+      check(fQueue().length === 1 && freshHost.result("f1-hello").status === "done", `F3 CROSS-SHIFT OK: replay queued nothing and the settled result stands`);
+      freshHost.submit(HELLO, { runId: "f3-hello", input: { name: "World" }, idempotencyKey: "f-key-3" });
+      freshHost.cancelWorkflowRun("f3-hello", { reason: "f3 cancels" });
+      const cancelledReplay = freshHost.submit(HELLO, { runId: "f3-again", input: { name: "World" }, idempotencyKey: "f-key-3" });
+      check(cancelledReplay.runId === "f3-hello" && cancelledReplay.duplicate === true && freshHost.result("f3-hello").status === "cancelled", `F3 OK: duplicate of a cancelled keyed run replays the cancelled run, never resurrects it`);
+      check(fQueue().filter((e) => e.idempotencyKey === "f-key-3").length === 1, `F3 OK: exactly one entry carries f-key-3`);
+    }
+    {
+      // F4 CLI: --idempotency-key end to end in fresh processes.
+      const cliDir = path.join(WORKDIR, "state-f-cli");
+      fs.rmSync(cliDir, { recursive: true, force: true });
+      fs.mkdirSync(cliDir, { recursive: true });
+      const cliQueue = (): any[] => JSON.parse(fs.readFileSync(path.join(cliDir, "queue.json"), "utf8"));
+      const sub = cli(["run", HELLO, "--run-id", "f-cli", "--input", '{"name":"World"}', "--idempotency-key", "cli-key", "--state-dir", cliDir]);
+      check(sub.rc === 0 && sub.out.includes("RUN f-cli") && sub.out.includes("idempotency key: cli-key"), `F4 OK: CLI keyed submit prints RUN + the key (rc ${sub.rc}: ${sub.detail})`);
+      const dup = cli(["run", HELLO, "--run-id", "f-cli-again", "--input", '{"name":"World"}', "--idempotency-key", "cli-key", "--state-dir", cliDir]);
+      check(dup.rc === 0 && dup.out.includes("DUPLICATE f-cli") && dup.out.includes("existing run"), `F4 OK: CLI duplicate prints DUPLICATE naming the existing run, exit 0 (rc ${dup.rc}: ${dup.detail})`);
+      check(!dup.out.includes("RUN f-cli-again") && cliQueue().length === 1 && cliQueue()[0].idempotencyKey === "cli-key", `F4 OK: CLI duplicate queued nothing — one entry, key persisted`);
+      const conflict = cli(["run", HELLO, "--run-id", "f-cli-mars", "--input", '{"name":"Mars"}', "--idempotency-key", "cli-key", "--state-dir", cliDir]);
+      check(conflict.rc === 1 && (conflict.out + conflict.err).includes("REFUSED: idempotency-key conflict"), `F4 HOSTILE OK: CLI same key + different input exits 1 REFUSED by name (rc ${conflict.rc}: ${conflict.detail})`);
+      const noValue = cli(["run", HELLO, "--input", '{"name":"World"}', "--state-dir", cliDir, "--idempotency-key"]);
+      check(noValue.rc === 1 && (noValue.out + noValue.err).includes("--idempotency-key needs a value"), `F4 HOSTILE OK: --idempotency-key with no value refuses instead of submitting unkeyed (rc ${noValue.rc})`);
+      check(cliQueue().length === 1, `F4 HOSTILE OK: refused CLI submits queued nothing (queue still 1 entry)`);
+    }
+    {
+      // F5 HOSTILE + canonical input: enqueue's locked check is
+      // the authority (input key order is not identity); empty /
+      // whitespace / over-long keys refuse by name; unkeyed
+      // submits are unchanged (no dedup, no key recorded).
+      const eDir = path.join(WORKDIR, "state-f-enq");
+      fs.rmSync(eDir, { recursive: true, force: true });
+      fs.mkdirSync(eDir, { recursive: true });
+      const eHost = new Host({ stateDir: eDir, adapter: new MockAdapter({ gates: "hold" }) });
+      eHost.enqueue(HELLO, "f5-a", { input: { a: 1, b: { c: 2, d: 3 } }, idempotencyKey: "f-key-5" });
+      const reordered = eHost.enqueue(HELLO, "f5-b", { input: { b: { d: 3, c: 2 }, a: 1 }, idempotencyKey: "f-key-5" });
+      check(reordered.runId === "f5-a" && reordered.duplicate === true, `F5 OK: enqueue dedups on canonical input — key order is not identity`);
+      check((eHost.readQueue() as any[]).length === 1, `F5 OK: canonical duplicate queued nothing`);
+      for (const [badKey, name] of [["", "empty"], ["   ", "whitespace"], ["k".repeat(513), "over-long"]] as const) {
+        let threw = "";
+        try {
+          eHost.submit(HELLO, { runId: `f5-${name}`, input: { name: "World" }, idempotencyKey: badKey });
+        } catch (e) {
+          threw = e instanceof Error ? e.message : String(e);
+        }
+        check(threw.includes("idempotency-key"), `F5 HOSTILE OK: ${name} key refuses by name, never silently unkeyed (got ${JSON.stringify(threw.slice(0, 120))})`);
+      }
+      const nDir = path.join(WORKDIR, "state-f-nokey");
+      fs.rmSync(nDir, { recursive: true, force: true });
+      fs.mkdirSync(nDir, { recursive: true });
+      const nHost = new Host({ stateDir: nDir, adapter: new MockAdapter({ gates: "hold" }) });
+      nHost.submit(HELLO, { runId: "f5-n1", input: { name: "World" } });
+      nHost.submit(HELLO, { runId: "f5-n2", input: { name: "World" } });
+      const nQueue = nHost.readQueue() as any[];
+      check(nQueue.length === 2 && nQueue.every((e) => e.idempotencyKey === undefined), `F5 OK: unkeyed submits unchanged — both queue, no key recorded`);
     }
   } finally {
     await stopServer();

@@ -238,6 +238,19 @@ export interface QueueEntry {
    * submit via the human-mark verb `queue keep <runId>`
    * (--unkeep clears it; Dec 22 slice 4). */
   keep?: boolean;
+  /** Idempotency key (gap backlog #1): the caller-supplied key
+   * this run was submitted under (`agentts run
+   * --idempotency-key K` / Host.submit's idempotencyKey). A
+   * re-submit with the same key, workflow, and input returns
+   * THIS run instead of queueing a second one; the same key
+   * with a different workflow or input is refused by name.
+   * Persisted here so a fresh process (the retry after a
+   * timeout/crash) finds it. The key lives exactly as long as
+   * this queue entry: once GC collects the entry the key is
+   * forgotten and a re-submit queues a fresh run (submit with
+   * --keep to pin both). Absent = submitted without a key
+   * (legacy: every submit queues its own run). */
+  idempotencyKey?: string;
   /** Run priority, Linear scale (1 urgent … 4 low, default 3).
    * runQueue drives highest priority first (FIFO inside a tier). */
   priority?: number;
@@ -379,6 +392,99 @@ export async function flushNotifications(): Promise<void> {
   while (pendingNotifications.size > 0) {
     await Promise.allSettled([...pendingNotifications]);
   }
+}
+
+/** Idempotency-key bound (gap backlog #1): a key is a caller-chosen
+ * dedup token (a UUID, a request id, a content hash), persisted on
+ * the queue entry — 512 chars is generous for any of those and
+ * keeps a hostile/buggy caller from bloating queue.json. */
+export const IDEMPOTENCY_KEY_MAX_CHARS = 512;
+
+/** Validate a caller-supplied idempotency key, returning it
+ * unchanged (keys are compared exactly — never trimmed or folded,
+ * so "K" and " K" are different keys). An empty/whitespace-only or
+ * over-long key is a named refusal, never silently treated as
+ * "no key": a caller who asked for dedup and got none would queue
+ * the duplicate this feature exists to prevent. */
+function validateIdempotencyKey(key: unknown): string {
+  if (typeof key !== "string" || key.trim().length === 0) {
+    throw new HostRefusalError(
+      `idempotency-key: the key must be a non-empty string (got ${typeof key === "string" ? "an empty/whitespace key" : typeof key}) — refusing to submit without the dedup the caller asked for`,
+    );
+  }
+  if (key.length > IDEMPOTENCY_KEY_MAX_CHARS) {
+    throw new HostRefusalError(
+      `idempotency-key: the key is ${key.length} chars, over the ${IDEMPOTENCY_KEY_MAX_CHARS}-char bound — use a short dedup token (a UUID or request id), not a payload`,
+    );
+  }
+  return key;
+}
+
+/** Canonical JSON for idempotency input comparison: object keys
+ * sorted recursively (key order in the caller's JSON is not part
+ * of the input's identity), array order preserved, `undefined`
+ * (no input) distinct from `null`. Mirrors JSON persistence —
+ * what queue.json stores is what a later process compares
+ * against. Inputs reaching here are JSON-clean (submit validates
+ * via toJsonValue; the stored entry came from queue.json). */
+function canonicalInputJson(value: unknown, ancestors = new Set<object>()): string {
+  if (value === undefined) return "undefined";
+  if (value === null) return "null";
+  // Non-JSON primitives (bigint/function/symbol — reachable only
+  // via a direct enqueue; submit cleans first) get a distinct
+  // sentinel: they must never compare equal to a stored JSON
+  // input, and JSON.stringify(bigint) throws.
+  if (typeof value !== "object") {
+    return typeof value === "string" || typeof value === "number" || typeof value === "boolean"
+      ? JSON.stringify(value)
+      : `non-json:${typeof value}`;
+  }
+  if (ancestors.has(value)) return "non-json:circular";
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) return `[${value.map((v) => canonicalInputJson(v, ancestors)).join(",")}]`;
+    const rec = value as Record<string, unknown>;
+    const keys = Object.keys(rec).filter((k) => rec[k] !== undefined).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalInputJson(rec[k], ancestors)}`).join(",")}}`;
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
+/** The idempotency verdict for a submit/enqueue carrying `key`
+ * against the queue as read: the existing entry when the key,
+ * workflow, and input all match (a duplicate — return that run,
+ * queue nothing), a named HostRefusalError when the key matches
+ * but the workflow or input differs, and null when the key is
+ * new. Identity is the resolved workflow PATH + the canonical
+ * input — deliberately not the workflow's content: a retry after
+ * the author edited the file at the same path still replays the
+ * original (frozen) run, which is the point of the key; a
+ * genuinely different run takes a new key. Adapter / owner /
+ * launcher / keep / priority are not part of the identity either:
+ * the existing entry's values stand. */
+function idempotencyVerdict(
+  q: readonly QueueEntry[],
+  key: string,
+  workflowPath: string,
+  input: unknown,
+): QueueEntry | null {
+  const existing = q.find((e) => e.idempotencyKey === key);
+  if (!existing) return null;
+  const sameWorkflow = existing.workflowPath === path.resolve(workflowPath);
+  const sameInput = canonicalInputJson(existing.input) === canonicalInputJson(input);
+  if (sameWorkflow && sameInput) return existing;
+  const differs = !sameWorkflow && !sameInput
+    ? "a different workflow and a different input"
+    : !sameWorkflow
+      ? "a different workflow"
+      : "a different input";
+  throw new HostRefusalError(
+    `idempotency-key conflict: key ${JSON.stringify(key)} already belongs to run ${existing.runId} ` +
+      `(workflow ${existing.workflowPath}, status ${existing.status}) — this submit has ${differs}, ` +
+      `so it is not a retry of that run. Refusing to queue a second run under the same key; ` +
+      `use a new idempotency key for a different run.`,
+  );
 }
 
 /** What `agentts result <runId>` returns: the run's status, and the
@@ -2277,10 +2383,36 @@ export class Host {
    * Defect 25: the entry for a runId is its most recent one
    * (latestQueueEntry) — a cancelled entry kept first no longer
    * shadows the re-queued entry, which dispatches and reports as
-   * the live run. */
-  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean } = {}): QueueEntry {
+   * the live run.
+   * Idempotency key (gap backlog #1): opts.idempotencyKey dedups
+   * the enqueue — see the check at the top of the lock. The
+   * return is the queued entry, or the EXISTING entry with
+   * `duplicate: true` when the key already queued this exact
+   * workflow+input (nothing is written then). */
+  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; idempotencyKey?: string; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean } = {}): QueueEntry & { duplicate?: boolean } {
     return this.withQueueLock(() => {
     const q = this.readQueue();
+    // Idempotency key (gap backlog #1), checked FIRST and inside
+    // the enqueue lock — this is the authoritative check that
+    // makes concurrent duplicate submits safe (submit's pre-check
+    // is only a fast path; two racing retries both pass it, then
+    // serialize here and exactly one queues). A matching key +
+    // workflow + input returns the EXISTING entry flagged
+    // duplicate and writes nothing — whatever its status: a retry
+    // after completion replays the settled run (defect 20's
+    // re-submit refusal does not apply to a keyed retry — that
+    // refusal is for re-using a runId, this is re-asking for the
+    // same run), and a retry after a cancel returns the cancelled
+    // run (a fresh attempt takes a new key). A matching key with
+    // a different workflow/input is a named refusal. Both precede
+    // the runId guards and the budget check: a duplicate queues
+    // no new dispatch, so neither a taken runId nor an exhausted
+    // budget may refuse it.
+    if (opts.idempotencyKey !== undefined) {
+      const key = validateIdempotencyKey(opts.idempotencyKey);
+      const existing = idempotencyVerdict(q, key, workflowPath, opts.input);
+      if (existing) return { ...existing, duplicate: true };
+    }
     if (q.some((e) => e.runId === runId && (e.status === "queued" || e.status === "running" || e.status === "held"))) {
       throw new Error(`run ${runId} is already queued/running/held`);
     }
@@ -2350,6 +2482,7 @@ export class Host {
       ...(opts.launchedBy ? { launchedBy: opts.launchedBy } : {}),
       ...(opts.owner ? { owner: opts.owner } : {}),
       ...(opts.keep ? { keep: true } : {}),
+      ...(opts.idempotencyKey !== undefined ? { idempotencyKey: opts.idempotencyKey } : {}),
       ...(typeof opts.priority === "number" ? { priority: opts.priority } : {}),
       ...(opts.input !== undefined ? { input: opts.input } : {}),
       ...(opts.frozenHash ? { frozenHash: opts.frozenHash } : {}),
@@ -4580,7 +4713,14 @@ export class Host {
    * then enqueue. Returns the runId immediately; the run proceeds
    * when `queue run` drives it (or `run --wait` drives it inline).
    * This is the ONLY way to start a run — there is no in-process
-   * drive mode. */
+   * drive mode.
+   * Idempotency key (gap backlog #1): with opts.idempotencyKey, a
+   * re-submit of the same key + workflow + input returns the
+   * EXISTING run as `{ runId: <existing>, duplicate: true }` and
+   * queues nothing — the supplied/generated runId is ignored, and
+   * no second run-submitted event fires. The same key with a
+   * different workflow or input is a named HostRefusalError. A
+   * fresh key queues normally and is persisted on the entry. */
   submit(
     workflowPath: string,
     opts: {
@@ -4601,6 +4741,11 @@ export class Host {
        * entry at submit via `agentts run --keep`. Absent/false =
        * not kept (the default). */
       keep?: boolean;
+      /** Idempotency key (gap backlog #1): dedups this submit —
+       * see the submit doc. Recorded on the queue entry via
+       * `agentts run --idempotency-key K`. Absent = no dedup
+       * (every submit queues its own run, the legacy behavior). */
+      idempotencyKey?: string;
       /** Caller-supplied expected tokens for this run (BRA-169):
        * overrides the ledger median in the dispatch budget check.
        * Absent = the check reads the ledger. A CLI flag for this
@@ -4611,7 +4756,33 @@ export class Host {
        * holding. Absent/false = not splittable. */
       splittable?: boolean;
     } = {},
-  ): { runId: string } {
+  ): { runId: string; duplicate?: boolean } {
+    // Idempotency fast path (gap backlog #1): when the key already
+    // queued this exact workflow+input, replay that run WITHOUT
+    // freezing/gating — a retry must succeed even if the workflow
+    // file has since been edited or deleted, and must not pay the
+    // gate again. This read is unlocked, so it is only a fast
+    // path: two racing first-submits both miss here and the
+    // authoritative check inside enqueue's lock dedups them. A
+    // key conflict (different workflow/input) refuses here too,
+    // before any freeze side effect. An input that is not
+    // JSON-clean skips the fast path — the normal validation
+    // below refuses it by name, exactly as an unkeyed submit.
+    let idempotencyKey: string | undefined;
+    if (opts.idempotencyKey !== undefined) {
+      idempotencyKey = validateIdempotencyKey(opts.idempotencyKey);
+      let cleanInput: unknown;
+      let inputClean = true;
+      try {
+        cleanInput = opts.input === undefined ? undefined : toJsonValue(opts.input, "input");
+      } catch {
+        inputClean = false;
+      }
+      if (inputClean) {
+        const existing = idempotencyVerdict(this.readQueue(), idempotencyKey, workflowPath, cleanInput);
+        if (existing) return { runId: existing.runId, duplicate: true };
+      }
+    }
     const runId = opts.runId ?? `run-${path.basename(workflowPath, ".ts")}-${Date.now()}`;
     // BRA-71 G9: freeze the workflow closure FIRST, then prepare
     // (extract + gate) and drive from the frozen copy — the run
@@ -4628,13 +4799,14 @@ export class Host {
     // it without the submitting process.
     const trapPin = this.computeTrapPin(runId, this.adapter);
     this.trapPins.set(runId, trapPin);
-    this.enqueue(workflowPath, runId, {
+    const queued = this.enqueue(workflowPath, runId, {
       adapter: opts.adapter,
       taskId: opts.taskId,
       priority: opts.priority,
       launchedBy: opts.launchedBy,
       owner: opts.owner,
       keep: opts.keep,
+      idempotencyKey,
       tokensEst: opts.tokensEst,
       splittable: opts.splittable,
       input: this.inputs.get(runId),
@@ -4643,6 +4815,11 @@ export class Host {
       engineVersion: this.engineVersion(),
       trapPin,
     });
+    // The racing-retry path: a concurrent submit with the same
+    // key queued first while this one froze/gated, and enqueue's
+    // locked check caught it. Replay that run — no new entry was
+    // written and no run-submitted fires (the winner's did).
+    if (queued.duplicate) return { runId: queued.runId, duplicate: true };
     // A submitted run is pending work — wake the tick agent so it
     // drives the queue instead of waiting out its tick timeout.
     this.notifyEvent("run-submitted", { runId, detail: { workflowPath: path.resolve(workflowPath) } });

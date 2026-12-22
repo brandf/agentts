@@ -5,7 +5,11 @@
  *   agentts run <workflow> [--run-id ID] [--input-file FILE | --input JSON] [--wait]
  *           [--adapter mock|direct] [--clock virtual|real] [--state-dir DIR]
  *           [--task TASK] [--gates auto|hold] [--workers-config workers.json]
- *           [--mock-answers answers.json]
+ *           [--mock-answers answers.json] [--idempotency-key KEY]
+ *           (--idempotency-key dedups the submit: same key + workflow
+ *           + input prints DUPLICATE <existingRunId> and queues
+ *           nothing; same key with a different workflow/input is
+ *           REFUSED by name. The key is persisted on the queue entry.)
  *   agentts run - [--input-file FILE | --input JSON] [--wait] [...]
  *           (BRA-112: "-" reads the workflow source from stdin and
  *           materializes it, content-addressed, to
@@ -143,10 +147,10 @@ import {
 
 function usage(): never {
   console.error(`usage:
-  agentts run <workflow> [--run-id ID] [--input-file FILE | --input JSON] [--wait] [--adapter mock|direct] [--clock virtual|real] [--state-dir DIR] [--task TASK] [--gates auto|hold] [--workers-config workers.json] [--mock-answers answers.json] [--launched-by SESSION] [--owner SESSION] [--keep]
+  agentts run <workflow> [--run-id ID] [--input-file FILE | --input JSON] [--wait] [--adapter mock|direct] [--clock virtual|real] [--state-dir DIR] [--task TASK] [--gates auto|hold] [--workers-config workers.json] [--mock-answers answers.json] [--launched-by SESSION] [--owner SESSION] [--keep] [--idempotency-key KEY]
   agentts run - [--input-file FILE | --input JSON] [--wait] [...] (BRA-112: "-" reads the workflow source from stdin; materialized content-addressed to .agentts-scratch/inline/<hash>.ts under the cwd; relative imports resolve against .agentts-scratch/inline/)
   (--adapter default: direct on the production state dir ~/workspace/agentts-state, mock elsewhere)
-  (--launched-by default: $AGENTTS_LAUNCHED_BY; --owner default: $AGENTTS_OWNER. BRA-211: launchedBy is provenance — the session that submitted the run; owner is the session that executes and drives it. Only a job-looping session (a lead) can be an owner; the engine records the owner as given and does not validate lead-ness. The Director launches with owner set to the lead and never owns. Either field absent = legacy, nothing recorded. The owner OR the launcher may cancel the run; 'agentts runs --owner' lists the runs a lead drives, '--launched-by' the runs a session submitted. BRA-178: --keep marks the run kept past GC — a kept run is never collected, at any age; default false.)
+  (--launched-by default: $AGENTTS_LAUNCHED_BY; --owner default: $AGENTTS_OWNER. BRA-211: launchedBy is provenance — the session that submitted the run; owner is the session that executes and drives it. Only a job-looping session (a lead) can be an owner; the engine records the owner as given and does not validate lead-ness. The Director launches with owner set to the lead and never owns. Either field absent = legacy, nothing recorded. The owner OR the launcher may cancel the run; 'agentts runs --owner' lists the runs a lead drives, '--launched-by' the runs a session submitted. BRA-178: --keep marks the run kept past GC — a kept run is never collected, at any age; default false. --idempotency-key KEY dedups the submit: the same key + workflow + input prints DUPLICATE <existingRunId> and queues nothing (the retry after a timeout is safe); the same key with a different workflow or input is REFUSED by name — use a new key for a different run. The key is persisted on the queue entry and forgotten when GC collects it.)
   agentts runs [--owner SESSION] [--launched-by SESSION] [--limit N] [--json]
   agentts cancel <runId> [--reason R] [--launched-by SESSION | --owner SESSION] [--server URL]
   (--gates default auto: the mock adapter answers gates "yes" at once and logs GATE AUTO-ANSWERED; a real human checkpoint needs --gates hold on BOTH run/submit and queue run — run and queue run build separate Hosts (BRA-119). The direct and muse adapters always hold.)
@@ -356,6 +360,17 @@ async function cmdRun(args: string[]): Promise<number> {
   // BRA-178: --keep marks the run kept past GC — a kept run is
   // never collected, at any age. Default false (absent = not kept).
   const keep = has(args, "--keep");
+  // Idempotency key (gap backlog #1): --idempotency-key K dedups
+  // this submit — a re-submit with the same key + workflow + input
+  // prints DUPLICATE <existingRunId> and queues nothing; the same
+  // key with a different workflow/input is REFUSED by name. A
+  // flag with no value must refuse here: flag() would read it as
+  // absent and silently submit WITHOUT the dedup asked for.
+  const idempotencyKey = flag(args, "--idempotency-key");
+  if (has(args, "--idempotency-key") && !idempotencyKey) {
+    console.error(`--idempotency-key needs a value: agentts run <workflow> --idempotency-key <key> (refusing to submit without the dedup the flag asks for)`);
+    return 1;
+  }
   const host = await makeHost(args);
   const inputFile = flag(args, "--input-file");
   const inputInline = flag(args, "--input");
@@ -381,12 +396,19 @@ async function cmdRun(args: string[]): Promise<number> {
     }
   }
   try {
-    const { runId: submitted } = host.submit(workflow, { runId, input, taskId, launchedBy, owner, keep: keep ? true : undefined });
+    const { runId: submitted, duplicate } = host.submit(workflow, { runId, input, taskId, launchedBy, owner, keep: keep ? true : undefined, idempotencyKey });
+    if (duplicate) {
+      // Named, not a RUN line: no new run was queued — this is the
+      // existing run the key already belongs to. With --wait the
+      // drive below still runs and reports THAT run's result.
+      console.log(`DUPLICATE ${submitted} (existing run for idempotency key ${JSON.stringify(idempotencyKey)} — no new run queued)`);
+    }
     if (!has(args, "--wait")) {
-      console.log(`RUN ${submitted}`);
+      if (!duplicate) console.log(`RUN ${submitted}`);
       if (launchedBy) console.log(`launched by: ${launchedBy}`);
       if (owner) console.log(`owner: ${owner}`);
       if (keep) console.log(`kept: true`);
+      if (idempotencyKey && !duplicate) console.log(`idempotency key: ${idempotencyKey}`);
       return 0;
     }
     // --wait: submit, then drive the queue, then fetch the result —
