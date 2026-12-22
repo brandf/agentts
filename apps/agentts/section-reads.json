@@ -756,6 +756,10 @@
       "apps/agentts/tests/test-main-breakage.ts",
       "apps/agentts/workflows/README.md"
     ],
+    "matrix": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-matrix.ts"
+    ],
     "message-queue": [
       "apps/agentts/run.sh",
       "apps/agentts/scripts/message-queue-poll.ts",
@@ -2532,6 +2536,16 @@
       "unresolved read arg: path.join(REPO_ROOT, key)",
       "unresolved read arg: path.join(cliState, \"incidents\", secondId + \".json\")",
       "unresolved read arg: this.tickStatePath()"
+    ],
+    "matrix": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved const path: p = counter.txt"
     ],
     "message-queue": [
       "dynamic read arg: c",

@@ -56,8 +56,9 @@
 //
 // The combinators (all / any / race) are core builtins, re-exported
 // here for convenience. trap itself stays the low-level core global.
-// decisionCascade and the Decision shape live here — BRA-47 (see the
-// "decision cascade" section at the end of this file).
+// matrix (fanout over axis combinations, fail-fast/max-parallel)
+// and decisionCascade (BRA-47) are workflow-side helpers built on
+// the combinators/wrappers — see their sections below.
 //
 // Trap-boundary JSON rule (Brandon, 19:39 PST). Everything crossing a
 // trap boundary must be clean JSON data. Every wrapper below runs the
@@ -451,6 +452,276 @@ export function toJsonValue(value: unknown, what = "value"): unknown {
     }
   };
   return clean(value, "$", 0);
+}
+
+// ------------------------------------------------------------------ matrix
+/**
+ * Matrix fanout (backlog slice 10): one definition x combinations,
+ * with fail-fast / max-parallel policy — the GitHub Actions matrix
+ * shape, adapted to the combinators this engine already has.
+ *
+ *   const outcomes = matrix(
+ *     { variant: ["opus", "sonnet"], prompt: ["terse", "full"] },
+ *     (cell) => job<JudgeInput, JudgeVerdict>({
+ *       spec: "judge",
+ *       input: { variant: cell.variant, prompt: cell.prompt },
+ *     }),
+ *     { maxParallel: 2 },
+ *   );
+ *
+ * The cells are the cartesian product of the axes, in axis
+ * insertion order with the LAST axis varying fastest; every cell
+ * is named deterministically (`variant=opus, prompt=terse` — a
+ * string value outside [A-Za-z0-9._/-] is JSON-quoted in the name,
+ * so a hostile value cannot forge a second cell name or a log
+ * line). Results come back in cell order, never completion order.
+ *
+ * Policy:
+ *   - `maxParallel: N` bounds the branches in flight: cells run
+ *     in waves of at most N branches (one `all()` fork per wave,
+ *     so the journal's fork childRuns length is the proof), and
+ *     the next wave starts only after the previous joins. The
+ *     host drives branches sequentially today, so the bound is on
+ *     fork width / in-flight branches, not a wall-clock
+ *     concurrency claim. Absent = one wave, every cell (the
+ *     `all()` default). N larger than the cell count is one wave.
+ *   - `failFast: false` (the default, like `all()`) is
+ *     collect-all: every cell runs, and the result is one
+ *     MatrixOutcome per cell — `{ name, combo, ok: true, value }`
+ *     or `{ name, combo, ok: false, error }` with the branch
+ *     error as thrown. This is the variant/prompt evaluation
+ *     shape: one bad variant never hides the rest of the table.
+ *   - `failFast: true` returns bare MatrixCells on success and
+ *     throws the FIRST cell failure (cell order) at the call
+ *     site, named `matrix cell <name> failed: <message>` with
+ *     the original error name preserved. Siblings after the
+ *     failure in its wave are cancelled by the host (the join
+ *     journal records them) and later waves never start — no
+ *     trap of a cancelled or later cell ever dispatches. A
+ *     CancellationError is rethrown unwrapped: cancelling the
+ *     run is not a cell failure.
+ *
+ * `fn` runs inside the branch thunk `all()` invokes, so traps
+ * inside `fn` suspend exactly as traps inside an `all()` branch
+ * do, and the extractor sees them at their call sites in the
+ * workflow file (a job spec must still be a string literal).
+ * `fn` receives a fresh JSON-clean copy of the combo — mutating
+ * it touches neither the returned combo nor any other cell — and
+ * its return value is JSON-checked before it crosses the branch
+ * boundary (returning undefined is a named cell failure, not a
+ * silently dropped value).
+ *
+ * Everything is validated BEFORE any trap or fork: axes must be
+ * a plain object with 1-8 axes, axis names matching
+ * /^[A-Za-z][A-Za-z0-9_-]*$/, each axis 1-64 JSON-clean values
+ * with no duplicates, at most 256 cells total; `fn` must be a
+ * function; options must be a plain object carrying only
+ * `maxParallel` (an integer >= 1) and/or `failFast` (a boolean)
+ * — an unknown option key is refused named, because a typo'd
+ * `failFastt` silently ignored would be policy NOT honored.
+ * Every refusal throws synchronously naming the defect; nothing
+ * has dispatched when it throws.
+ */
+export type MatrixAxes = Record<string, readonly unknown[]>;
+export type MatrixCombo<A extends MatrixAxes> = { [K in keyof A]: A[K][number] };
+
+export interface MatrixOptions {
+  /** Max branches in flight (wave width). Absent = all cells. */
+  maxParallel?: number;
+  /** Throw the first cell failure, cancelling the rest. Default false (collect-all). */
+  failFast?: boolean;
+}
+
+export interface MatrixCell<A extends MatrixAxes, T> {
+  name: string;
+  combo: MatrixCombo<A>;
+  value: T;
+}
+
+export type MatrixOutcome<A extends MatrixAxes, T> =
+  | { name: string; combo: MatrixCombo<A>; ok: true; value: T }
+  | { name: string; combo: MatrixCombo<A>; ok: false; error: JsonValue };
+
+const MAX_MATRIX_AXES = 8;
+const MAX_MATRIX_AXIS_VALUES = 64;
+const MAX_MATRIX_CELLS = 256;
+
+function matrixPlainObject(v: unknown): v is Record<string, unknown> {
+  if (v === null || typeof v !== "object" || Array.isArray(v)) return false;
+  const proto: unknown = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+
+function matrixValueName(v: unknown): string {
+  if (typeof v === "string") {
+    return /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(v) ? v : JSON.stringify(v);
+  }
+  if (v === null || typeof v === "number" || typeof v === "boolean") return String(v);
+  return JSON.stringify(v);
+}
+
+export function matrix<A extends MatrixAxes, T>(
+  axes: A,
+  fn: (combo: MatrixCombo<A>) => T,
+  options: { failFast: true; maxParallel?: number },
+): MatrixCell<A, T>[];
+export function matrix<A extends MatrixAxes, T>(
+  axes: A,
+  fn: (combo: MatrixCombo<A>) => T,
+  options?: { failFast?: false; maxParallel?: number },
+): MatrixOutcome<A, T>[];
+export function matrix(axes: unknown, fn: unknown, options?: unknown): unknown {
+  const refuse = (detail: string): never => {
+    throw new Error(`matrix refused: ${detail} — nothing dispatched`);
+  };
+  if (!matrixPlainObject(axes)) {
+    refuse(`axes must be a plain object of axis name -> values (got ${axes === null ? "null" : Array.isArray(axes) ? "an array" : typeof axes})`);
+  }
+  const axisNames = Object.keys(axes as Record<string, unknown>);
+  if (axisNames.length === 0) refuse("axes is empty — a matrix needs at least one axis (an empty fanout running nothing is a bug, not a result)");
+  if (axisNames.length > MAX_MATRIX_AXES) refuse(`${axisNames.length} axes exceeds the cap of ${MAX_MATRIX_AXES}`);
+  const cleanAxes: { name: string; values: unknown[] }[] = [];
+  let cellCount = 1;
+  for (const name of axisNames) {
+    if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(name)) {
+      refuse(`axis name ${JSON.stringify(name)} is invalid — an axis name must match /^[A-Za-z][A-Za-z0-9_-]*$/ (e.g. "variant", "prompt-style")`);
+    }
+    const raw = (axes as Record<string, unknown>)[name];
+    if (!Array.isArray(raw)) refuse(`axis "${name}" must be an array of values (got ${raw === null ? "null" : typeof raw})`);
+    if ((raw as unknown[]).length === 0) refuse(`axis "${name}" is empty — every axis needs at least one value`);
+    if ((raw as unknown[]).length > MAX_MATRIX_AXIS_VALUES) {
+      refuse(`axis "${name}" has ${(raw as unknown[]).length} values, over the cap of ${MAX_MATRIX_AXIS_VALUES}`);
+    }
+    const values: unknown[] = [];
+    const seen = new Set<string>();
+    for (let i = 0; i < (raw as unknown[]).length; i++) {
+      let clean: unknown;
+      try {
+        clean = toJsonValue((raw as unknown[])[i], `matrix axis "${name}" value`);
+      } catch (e) {
+        refuse(`axis "${name}" value ${i} is not JSON-clean (${e instanceof Error ? e.message : String(e)})`);
+      }
+      const key = JSON.stringify(clean);
+      if (seen.has(key)) refuse(`axis "${name}" repeats value ${key} — duplicate values would run duplicate cells under one name`);
+      seen.add(key);
+      values.push(clean);
+    }
+    cellCount *= values.length;
+    if (cellCount > MAX_MATRIX_CELLS) {
+      refuse(`the axes multiply past the cap of ${MAX_MATRIX_CELLS} cells — split the matrix or trim an axis`);
+    }
+    cleanAxes.push({ name, values });
+  }
+  if (typeof fn !== "function") refuse(`the cell function must be a function (got ${fn === null ? "null" : typeof fn})`);
+  let maxParallel: number | undefined;
+  let failFast = false;
+  if (options !== undefined) {
+    if (!matrixPlainObject(options)) refuse(`options must be a plain object { maxParallel?, failFast? } (got ${options === null ? "null" : Array.isArray(options) ? "an array" : typeof options})`);
+    for (const k of Object.keys(options as Record<string, unknown>)) {
+      if (k !== "maxParallel" && k !== "failFast") {
+        refuse(`unknown option "${k}" — the only options are maxParallel and failFast (a typo here would silently drop the policy)`);
+      }
+    }
+    const o = options as Record<string, unknown>;
+    if (o.maxParallel !== undefined) {
+      if (typeof o.maxParallel !== "number" || !Number.isInteger(o.maxParallel) || o.maxParallel < 1) {
+        refuse(`maxParallel must be an integer >= 1 (got ${JSON.stringify(o.maxParallel) ?? String(o.maxParallel)})`);
+      }
+      maxParallel = o.maxParallel as number;
+    }
+    if (o.failFast !== undefined) {
+      if (typeof o.failFast !== "boolean") refuse(`failFast must be a boolean (got ${JSON.stringify(o.failFast) ?? String(o.failFast)})`);
+      failFast = o.failFast as boolean;
+    }
+  }
+
+  // Cartesian product, last axis varying fastest. Each combo is a
+  // fresh JSON-clean copy, so cells share no mutable state.
+  let combos: Record<string, unknown>[] = [{}];
+  for (const axis of cleanAxes) {
+    const next: Record<string, unknown>[] = [];
+    for (const combo of combos) {
+      for (const value of axis.values) {
+        next.push(toJsonValue({ ...combo, [axis.name]: value }, "matrix combo") as Record<string, unknown>);
+      }
+    }
+    combos = next;
+  }
+  const cells = combos.map((combo) => ({
+    name: axisNames.map((n) => `${n}=${matrixValueName(combo[n])}`).join(", "),
+    combo,
+  }));
+
+  const cellFn = fn as (combo: Record<string, unknown>) => unknown;
+  const thunkFor = (cell: { name: string; combo: Record<string, unknown> }) => () => {
+    try {
+      const value = cellFn(toJsonValue(cell.combo, "matrix combo") as Record<string, unknown>);
+      return {
+        name: cell.name,
+        combo: toJsonValue(cell.combo, "matrix combo"),
+        value: toJsonValue(value, `matrix cell ${cell.name} result`),
+      };
+    } catch (e) {
+      if (!failFast) throw e;
+      const rec = (typeof e === "object" && e !== null ? e : {}) as { name?: unknown; message?: unknown };
+      if (rec.name === "CancellationError") throw e;
+      const msg =
+        e instanceof Error
+          ? e.message
+          : typeof rec.message === "string"
+            ? rec.message
+            : typeof e === "string"
+              ? e
+              : (JSON.stringify(e) ?? String(e));
+      const wrapped = new Error(`matrix cell ${cell.name} failed: ${msg}`);
+      if (typeof rec.name === "string" && rec.name && rec.name !== "Error") wrapped.name = rec.name;
+      throw wrapped;
+    }
+  };
+
+  if (typeof all !== "function") {
+    refuse("the core all() combinator is not available — matrix runs inside a workflow on the engine, not in a plain host process");
+  }
+  const waveSize = maxParallel ?? cells.length;
+  const results: unknown[] = [];
+  for (let start = 0; start < cells.length; start += waveSize) {
+    const wave = cells.slice(start, start + waveSize);
+    const thunks: (() => { name: string; combo: unknown; value: unknown })[] = [];
+    for (const cell of wave) thunks.push(thunkFor(cell));
+    if (failFast) {
+      // Throws the first failure: later waves never start, and the
+      // host cancels this wave's siblings after the failure.
+      const values = all(thunks, true);
+      for (let i = 0; i < wave.length; i++) {
+        results.push({
+          name: wave[i].name,
+          combo: toJsonValue(wave[i].combo, "matrix combo"),
+          value: values[i].value,
+        });
+      }
+    } else {
+      const outcomes = all(thunks, false);
+      for (let i = 0; i < wave.length; i++) {
+        const o = outcomes[i];
+        if (o.ok) {
+          results.push({
+            name: wave[i].name,
+            combo: toJsonValue(wave[i].combo, "matrix combo"),
+            ok: true,
+            value: o.value.value,
+          });
+        } else {
+          results.push({
+            name: wave[i].name,
+            combo: toJsonValue(wave[i].combo, "matrix combo"),
+            ok: false,
+            error: o.error,
+          });
+        }
+      }
+    }
+  }
+  return results;
 }
 
 // --------------------------------------------------------------------- job

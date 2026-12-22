@@ -84,6 +84,7 @@ backticked file paths and the `Gate` column.)
 | daily-ai-briefing | `dogfood/daily-ai-briefing.ts` | workflow | `dailyAiBriefing` | check |
 | workflow-bugfix-bra54 | `dogfood/workflow-bugfix-bra54.ts` | workflow | `bugfixBra54` | check |
 | decisionCascade | `../src/agentts.ts` | helper | `decisionCascade` | via `tests/workflows/workflow-bra47-cascade.ts` |
+| matrix | `../src/agentts.ts` | helper | `matrix` | via `tests/workflows/workflow-matrix.ts` |
 | hello | `library/hello.ts` | workflow | `hello` | check |
 
 Kinds: `library` = a generic function a workflow imports and
@@ -3147,6 +3148,48 @@ null/absent run is refused, never dereferenced. Gate: `check`
 
 **What it does.** The Fleet Ops lead runs the four-alarm check by hand every 30 minutes: (1) is a build in flight — Implementation chat + land-queue.json; (2) is the next item briefed and ready the moment the current one lands — GOAL.md + the briefs; (3) is any lead idle over 30 minutes waiting on a person — all five lead chats; (4) time since the last landing against the ~7h bar in waking hours — Linear Done completions; plus the server health check and the PID watch line appended to server-pid-watch.txt. This workflow encodes the check as a standalone library workflow in four steps, in order: read-state — read the land queue (48KB bound), the tick state (state.json + the ledger's max-ts line), the server health (curl /health), the server PID (input-carried command), the boot id (/proc), and the previous PID-watch line; evaluate — evaluate the five alarms from the verified state (pure computation) + the PID classification + the parked determination; pid-watch — append the PID watch line (once — a re-run over a done pid-watch step appends nothing; append + read-back in one trap); report — build the check report + the Director message payload (on any trip) or the silent outcome (on all-clear). The workflow sends no messages; it returns the Director message payload on any trip (and null on all-clear) and the launcher sends it. On any trip, the message is plain, specific, with the numbers and who blocks what — even if the blocker is the Director. On a clean check, stay silent and append the PID watch line. The anti-noise rule: no landing and no build activity for over 12 hours is parked, not stalled — stay silent; if unsure, alarm. The workflow watches; it never restarts the server, recovers a VM, or files a P0. The lead chats, GOAL.md, and Linear are read by the launcher, not by the workflow: the launcher carries the newest turns, the primed state, and the last-landing time in the input; the workflow verifies from the carried state, never invents a turn, a landing, or a primed item. A field the launcher did not carry is recorded as "not carried" and its alarm evaluates to not-tripped with that reason — never tripped on an absence, never silent about the gap. A down server is a trip (the server-down exception), not a refusal. A VM replacement that interrupted a build in flight is an exception the Director is messaged about (the merge-dir check runs in the same turn, reporting the apply and the landing as two separate facts); a routine replacement is verified silently, never reported. The PID-watch (boot id across runs) is the AUTHORITATIVE source for whether a VM replacement occurred ([R-pid-watch-authoritative]): never classify from a wake-payload comparison; always compare the current boot id against the previous run's PID-watch record. The /health jobs/workers counters do NOT count the merge driver ([R-health-counters-not-driver]) — the workflow never concludes "no driver" from jobs/workers 0/0. The land-queue read bound is 49,152 bytes; the rotation trigger is 36,864 bytes. A land queue over the read bound is recorded and the Director message names it. The check record (`<stateDir>/four-alarm-check/<checkId>.json`, atomic chunked-base64 write + rename + read-back, one per step) is the durable state: a re-run resumes at the first unrecorded step, never re-appends the PID line. Owner is required, never assumed from the launcher. A null/absent run is refused, never dereferenced. Cancel is check-then-act. Dry-run plans and writes nothing.
 Gate: `check` — this file passes `agentts check`.
+
+### 1.38 `matrix` — the matrix fanout helper (backlog slice 10)
+
+**What it does.** Fans one cell function out over the cartesian
+product of named axes — agent variants x prompts is the canonical
+use — with GitHub-Actions-style `maxParallel` / `failFast` policy,
+built on the `all()` combinator. Cells are named deterministically
+(`variant=opus, prompt=terse`, last axis varying fastest) and
+results return in cell order. `maxParallel: N` runs waves of at
+most N branches (one fork per wave; the journal's fork childRuns
+length is the proof), the next wave starting after the previous
+joins. Collect-all is the default: one `MatrixOutcome` per cell,
+a failed variant never hiding the rest of the table.
+`failFast: true` returns bare cells on success and throws the
+first failure named (`matrix cell <name> failed: ...`, original
+error name preserved), with wave siblings cancelled by the host
+and later waves never starting.
+
+**Contract.**
+
+- Entry: `matrix(axes, fn, options?)` in `../src/agentts.ts`
+  (all three agentts.ts copies, byte-identical).
+- Traps inside `fn` extract at their workflow call sites and
+  suspend as `all()` branch traps do; a job spec stays a string
+  literal. `fn` gets a fresh JSON-clean combo copy (mutation is
+  isolated) and its return is JSON-checked at the branch
+  boundary.
+- Validation is total and before any trap: 1-8 axes, axis names
+  `/^[A-Za-z][A-Za-z0-9_-]*$/`, 1-64 JSON-clean duplicate-free
+  values per axis, at most 256 cells, options carrying only
+  `maxParallel` (integer >= 1) and/or `failFast` (boolean) — an
+  unknown option key is refused named, never silently dropped
+  policy.
+
+**When to use it.** Variant/prompt/model evaluation tables and
+any hand-rolled chunked `all()` loop. Hand-rolling waves loses
+the named cells, the cancellation record, and the validation.
+
+**State.** Tested (`tests/test-matrix.ts`, section `matrix`:
+unit hostile battery + CLI submit/drive/result cross-process,
+collect/fail-fast/decide/nested/mutate modes, journal fork-width
+proof). Gate: via the test consumer.
 
 ## 2. Versioning and pinning
 
