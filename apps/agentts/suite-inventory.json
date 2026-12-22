@@ -475,6 +475,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "automations",
+   "file": "tests/test-automations.ts",
+   "tier": 1,
+   "estSeconds": 60,
+   "label": "event-bus automations suite (backlog slice 11)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

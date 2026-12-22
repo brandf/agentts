@@ -120,6 +120,26 @@
  *           instruction runs ungated; invalid instructions,
  *           duplicate ids, and tampered content-addressed records
  *           refused named, nothing enqueued; then queue run)
+ *   agentts automation add <name> --on <event> --run <workflow>
+ *           [--input JSON | --input-file FILE]
+ *           [--match-run-id ID] [--match-workflow PATH]
+ *           [--adapter NAME] [--keep] [--state-dir DIR]
+ *           (event-bus automations, slice 11: a lifecycle event
+ *           starts the rule's workflow synchronously in the
+ *           process that emits it — no polling. Events:
+ *           run-submitted, workflow-completed (alias done),
+ *           workflow-failed, gate-held, gate-answered,
+ *           cost-budget-parked, timer-fired, run-cancelled.
+ *           Input strings may carry {{runId}} {{event}}
+ *           {{workflow}} {{status}}. Triggered runs get a
+ *           deterministic runId (duplicate event delivery starts
+ *           nothing twice), inherit owner + adapter, and are
+ *           driven in the same queue-run pass; chains depth-cap
+ *           at 8. Rules persist in <state-dir>/automations.json
+ *           and fire cross-process; a rule never retro-fires for
+ *           an event that already happened)
+ *   agentts automation list [--json] [--state-dir DIR]
+ *   agentts automation remove|enable|disable <name> [--state-dir DIR]
   agentts deliver-result <runId> [--state-dir DIR]
            (record a terminal run's delivery in the outbox — the
            tick agent's delivery path; exit 1 when the run is not
@@ -203,7 +223,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { Host, HostRefusalError, defaultAdapterName, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateIdempotencyKey, type RepairReport } from "./host";
+import { Host, HostRefusalError, AutomationRefusal, defaultAdapterName, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateIdempotencyKey, type AutomationRule, type RepairReport } from "./host";
 import { MockAdapter } from "../plugins/mock/src/mock-adapter";
 import { DirectAdapter } from "../plugins/direct/src/direct-adapter";
 import {
@@ -261,6 +281,9 @@ function usage(): never {
   agentts run <workflow> --max-tokens N --max-wall-ms N [...] (run-level cost budget: per-run cap; crossing dispatch refused named, run parks held with usage)
   agentts run <workflow> --concurrency-group G [--cancel-in-progress] [...] (concurrency groups: with --cancel-in-progress the submit atomically cancels every older queued/running/held run in group G, named; without it the run queues behind them; cancel-in-progress without a group refused named)
   agentts run <workflow> --idempotency-key K [...] (idempotent submit: same key + same request returns the existing run named as a duplicate, nothing enqueued, in any status; same key + different request or a garbage key refused named)
+  agentts automation add <name> --on <event> --run <workflow> [--input JSON|--input-file FILE] [--match-run-id ID] [--match-workflow PATH] [--adapter NAME] [--keep] [--state-dir DIR] (event-bus automations: a lifecycle event — run-submitted|workflow-completed (done)|workflow-failed|gate-held|gate-answered|cost-budget-parked|timer-fired|run-cancelled — starts the rule workflow synchronously, no polling; input {{runId}}/{{event}}/{{workflow}}/{{status}} substituted; deterministic triggered runId, chains depth-capped; refusals named, nothing written)
+  agentts automation list [--json] [--state-dir DIR]
+  agentts automation remove|enable|disable <name> [--state-dir DIR]
   agentts budget <runId> [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (show/set/raise a run's cost cap + usage as JSON; parked run re-queues only when it fits, else exit 2 still parked)
   agentts deliver-result <runId> [--state-dir DIR]
   agentts deliveries [--state-dir DIR] [--json]
@@ -1685,6 +1708,145 @@ async function cmdSnapshotConvert(args: string[]): Promise<number> {
   }
 }
 
+/** Event-bus automations (backlog slice 11): persisted rules
+ * that start a workflow when a run lifecycle event fires — the
+ * done event starts the next agent action, no polling. The CLI
+ * only manages rules; firing happens inside Host.notifyEvent in
+ * whichever process emits the event. Flag discipline matches
+ * the other slices: duplicated flags and missing values that
+ * would swallow the next flag are refused named, nothing
+ * written. */
+function automationFlag(args: string[], name: string): string | undefined {
+  const count = args.filter((a) => a === name).length;
+  if (count > 1) {
+    throw new AutomationRefusal(
+      `automation refused: ${name} given ${count} times — give it once; nothing written`,
+    );
+  }
+  const value = flag(args, name);
+  if (count === 1 && (value === undefined || value.startsWith("--"))) {
+    throw new AutomationRefusal(
+      `automation refused: ${name} needs a value — nothing written`,
+    );
+  }
+  return value;
+}
+
+function printAutomationRule(rule: AutomationRule): void {
+  const match = [
+    rule.matchRunId ? `run=${rule.matchRunId}` : null,
+    rule.matchWorkflow ? `workflow=${rule.matchWorkflow}` : null,
+  ].filter(Boolean).join(" ");
+  console.log(
+    `${rule.enabled ? "enabled" : "disabled"} ${rule.name}: on ${rule.on}${match ? ` (${match})` : ""} run ${rule.workflowPath}` +
+      `${rule.adapter ? ` adapter=${rule.adapter}` : ""}${rule.keep ? " keep" : ""}` +
+      ` fires=${rule.fireCount}${rule.lastTriggeredRunId ? ` last=${rule.lastTriggeredRunId}` : ""}` +
+      `${rule.lastError ? ` lastError=${JSON.stringify(rule.lastError)}` : ""}`,
+  );
+}
+
+async function cmdAutomation(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  try {
+    if (sub === "list") {
+      const host = await makeHost(rest);
+      const rules = host.listAutomations();
+      if (has(rest, "--json")) {
+        console.log(JSON.stringify(rules, null, 2));
+        return 0;
+      }
+      if (!rules.length) {
+        console.log(`no automation rules in ${host.stateDir}`);
+        return 0;
+      }
+      for (const rule of rules) printAutomationRule(rule);
+      return 0;
+    }
+    if (sub === "add") {
+      const name = rest[0];
+      if (!name || name.startsWith("--")) {
+        console.error(`automation refused: add needs a rule name — nothing written`);
+        return 1;
+      }
+      const on = automationFlag(rest, "--on");
+      const workflowPath = automationFlag(rest, "--run");
+      if (!on || !workflowPath) {
+        console.error(
+          `automation refused: add needs --on <event> and --run <workflow> — nothing written`,
+        );
+        return 1;
+      }
+      const inputInline = automationFlag(rest, "--input");
+      const inputFile = automationFlag(rest, "--input-file");
+      if (inputInline && inputFile) {
+        console.error(`automation refused: --input and --input-file conflict: give exactly one input source — nothing written`);
+        return 1;
+      }
+      let input: unknown;
+      if (inputInline) {
+        try {
+          input = JSON.parse(inputInline);
+        } catch (e) {
+          console.error(`automation refused: --input is not valid JSON: ${e instanceof Error ? e.message : String(e)} — nothing written`);
+          return 1;
+        }
+      }
+      if (inputFile) {
+        try {
+          input = JSON.parse(fs.readFileSync(inputFile, "utf8"));
+        } catch (e) {
+          console.error(`automation refused: --input-file ${inputFile} is not readable JSON: ${e instanceof Error ? e.message : String(e)} — nothing written`);
+          return 1;
+        }
+      }
+      const host = await makeHost(rest);
+      const rule = host.addAutomation({
+        name,
+        on,
+        workflowPath,
+        matchRunId: automationFlag(rest, "--match-run-id"),
+        matchWorkflow: automationFlag(rest, "--match-workflow"),
+        input,
+        adapter: automationFlag(rest, "--adapter"),
+        keep: has(rest, "--keep"),
+      });
+      console.log(
+        `automation ${JSON.stringify(rule.name)}: on ${rule.on} run ${rule.workflowPath} — the event starts it, no polling (state dir ${host.stateDir})`,
+      );
+      return 0;
+    }
+    if (sub === "remove" || sub === "enable" || sub === "disable") {
+      const name = rest[0];
+      if (!name || name.startsWith("--")) {
+        console.error(`automation refused: ${sub} needs a rule name — nothing changed`);
+        return 1;
+      }
+      const host = await makeHost(rest);
+      const rule =
+        sub === "remove"
+          ? host.removeAutomation(name)
+          : host.setAutomationEnabled(name, sub === "enable");
+      console.log(
+        sub === "remove"
+          ? `automation ${JSON.stringify(rule.name)} removed (was on ${rule.on} run ${rule.workflowPath}, fires=${rule.fireCount})`
+          : `automation ${JSON.stringify(rule.name)} ${sub === "enable" ? "enabled" : "disabled"} (on ${rule.on} run ${rule.workflowPath})`,
+      );
+      return 0;
+    }
+    console.error(
+      `automation refused: unknown subcommand ${JSON.stringify(sub ?? "")} — use add|list|remove|enable|disable`,
+    );
+    return 1;
+  } catch (e) {
+    if (e instanceof AutomationRefusal || e instanceof HostRefusalError) {
+      console.error(`REFUSED: ${e.message}`);
+      return 1;
+    }
+    throw e;
+  }
+}
+
 async function main(): Promise<number> {
   const [cmd, ...args] = process.argv.slice(2);
   try {
@@ -1707,6 +1869,8 @@ async function main(): Promise<number> {
         return await cmdReplay(args);
       case "from-chat":
         return await cmdFromChat(args);
+      case "automation":
+        return await cmdAutomation(args);
       case "budget":
         return await cmdBudget(args);
       case "inbox":

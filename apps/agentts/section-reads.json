@@ -6,6 +6,10 @@
       "apps/agentts/scripts/alarm-check-watchdog.ts",
       "apps/agentts/tests/test-alarm-check-watchdog.ts"
     ],
+    "automations": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-automations.ts"
+    ],
     "bench": [],
     "bottleneck-detect": [
       "apps/agentts/run.sh",
@@ -656,6 +660,7 @@
       "apps/agentts/src/admittance.ts",
       "apps/agentts/src/agentts-worker.ts",
       "apps/agentts/src/agentts.ts",
+      "apps/agentts/src/automations.ts",
       "apps/agentts/src/chat-workflow.ts",
       "apps/agentts/src/checker.ts",
       "apps/agentts/src/cli.ts",
@@ -967,6 +972,17 @@
       "dynamic read arg: f",
       "unresolved read arg: args.dir",
       "unresolved read arg: path.join(args.dir, f)"
+    ],
+    "automations": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved const path: p = counter.txt.log",
+      "unresolved path segments: automations.json"
     ],
     "bottleneck-detect": [
       "dynamic read arg: c",

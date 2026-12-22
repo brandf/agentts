@@ -3191,6 +3191,54 @@ unit hostile battery + CLI submit/drive/result cross-process,
 collect/fail-fast/decide/nested/mutate modes, journal fork-width
 proof). Gate: via the test consumer.
 
+### 1.39 `automation` — event-bus automations (backlog slice 11)
+
+**What it does.** A persisted rule starts a workflow when a run
+lifecycle event fires — the done event starts the next agent
+action, with no polling and no tick timeout in the chain.
+`agentts automation add <name> --on done --run <workflow>
+[--input JSON] [--match-run-id ID] [--match-workflow PATH]`
+stores the rule in `<state-dir>/automations.json`; firing
+happens synchronously inside `Host.notifyEvent` in whichever
+process emits the event (submit CLI, queue driver, worker
+server driver), through the ordinary submit path. Events:
+`run-submitted`, `workflow-completed` (alias `done`),
+`workflow-failed`, `gate-held`, `gate-answered`,
+`cost-budget-parked`, `timer-fired`, `run-cancelled` (manual
+cancel and concurrency-group supersede both emit it).
+Worker-pool events (`job-completed`, …) are refused named at
+creation — they are not host lifecycle events and a rule on
+them would silently never fire.
+
+**Contract.**
+
+- Input strings substitute `{{runId}}` / `{{event}}` /
+  `{{workflow}}` / `{{status}}`; an unknown placeholder refuses
+  at creation.
+- The triggered runId is deterministic (rule + event + source
+  run + trap), so a duplicate delivery of the same event starts
+  nothing twice. Provenance (`rule`, `event`, `sourceRunId`,
+  `depth`) rides the queue entry and `agentts query`; the
+  triggered run inherits the source's owner and adapter, with
+  `launchedBy: automation:<rule>`.
+- Triggered runs drive in a follow-up pass of the same
+  `queue run`, so A done -> B -> C completes in one drive.
+  Chains depth-cap at 8; the cap, a firing failure, and a
+  corrupt rule store are named in the source journal
+  (`automation-failed`) and the rule's `lastError`, and never
+  rewrite the source run's outcome.
+- A rule fires only on events after it exists (no retro-fire);
+  `automation list|remove|enable|disable` manages rules.
+  Hostile creation (unknown event, bad/duplicate name, missing
+  workflow, duplicated/missing flag values) refuses named,
+  nothing written.
+
+**State.** Tested (`tests/test-automations.ts`, section
+`automations`: done chain, failed/cancelled/gate-held/
+submitted triggers, hostile creation, disable/no-retro-fire,
+depth cap, collision, firing-failure and corrupt-store
+isolation, CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

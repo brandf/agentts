@@ -82,10 +82,26 @@ import {
   compileChatWorkflow,
   validateChatInstruction,
 } from "./chat-workflow";
+import {
+  AutomationRefusal,
+  MAX_AUTOMATION_DEPTH,
+  MAX_AUTOMATION_RULES,
+  automationMatches,
+  automationRunId,
+  readAutomations,
+  substituteAutomationInput,
+  validateAutomationRule,
+  writeAutomations,
+  type AutomationEvent,
+  type AutomationProvenance,
+  type AutomationRule,
+} from "./automations";
 
 /** Re-exported for callers that report on corrupt state (the shape
  * lives in corruption.ts, shared with the WorkerServer — BRA-76). */
 export type { CorruptionRecord } from "./corruption";
+export type { AutomationEvent, AutomationProvenance, AutomationRule } from "./automations";
+export { AutomationRefusal } from "./automations";
 
 /** The host refuses to start a workflow when the TypeScript compiler
  * is unavailable (or the pinned version is not the one loaded): the
@@ -405,6 +421,13 @@ export interface QueueEntry {
    * submitted once; the duplicate is a fact about the second
    * submit call, not about the run. */
   idempotentDuplicate?: true;
+  /** Automation provenance (backlog slice 11): present when this
+   * run was started by an automation rule firing on a lifecycle
+   * event (see automations.ts) — the rule, the event, the source
+   * run whose event fired it, and the chain depth (the depth cap
+   * reads it back when THIS run's events fire rules). Absent for
+   * hand-submitted runs (depth 0). */
+  automation?: AutomationProvenance;
 }
 
 /** Validate an idempotency-key submit option (slice 9). Returns
@@ -663,6 +686,9 @@ export interface RunQuery {
    * or null when submitted without one. The fingerprint stays
    * internal — the key is the caller-visible identity. */
   idempotencyKey: string | null;
+  /** Automation provenance (slice 11) when a rule started this
+   * run, else null. */
+  automation: AutomationProvenance | null;
 }
 
 /** One parked decision (parked-decision inbox slice): a held run
@@ -2784,7 +2810,7 @@ export class Host {
    * is a named conflict refusal. The check is first inside the
    * queue lock, so concurrent duplicates still create one run
    * and a retry cancels nothing. */
-  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean } = {}): QueueEntry {
+  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean } = {}): QueueEntry {
     // Run-level cost budget (backlog slice 4): validate the cap
     // before anything is written — a garbage cap refused named at
     // submit, never silently dropped (a dropped cap is an
@@ -2827,6 +2853,7 @@ export class Host {
         forkedFrom: opts.forkedFrom ?? null,
         replayOf: opts.replayOf ?? null,
         chatWorkflow: opts.chatWorkflow ?? null,
+        automation: opts.automation ?? null,
       };
       try {
         // JSON-clean check first: stableStringify would recurse
@@ -2958,6 +2985,7 @@ export class Host {
       ...(opts.forkedFrom ? { forkedFrom: opts.forkedFrom } : {}),
       ...(opts.replayOf ? { replayOf: opts.replayOf } : {}),
       ...(opts.chatWorkflow ? { chatWorkflow: opts.chatWorkflow } : {}),
+      ...(opts.automation ? { automation: opts.automation } : {}),
       ...(costBudget ? { costBudget } : {}),
       ...(budgetHold ? { budgetHold } : {}),
       ...(concurrencyGroup ? { concurrencyGroup } : {}),
@@ -3019,6 +3047,15 @@ export class Host {
         ...(opts.launchedBy ? { cancelledBy: opts.launchedBy } : {}),
         ...(s.entry.launchedBy ? { launchedBy: s.entry.launchedBy } : {}),
         ...(s.entry.owner ? { owner: s.entry.owner } : {}),
+      });
+      // Slice 11: a superseded run is a cancelled run — its
+      // lifecycle event fires automation rules like a manual
+      // cancel. notifyEvent defers firing while the queue lock
+      // is held, so the triggered submit cannot interleave with
+      // this enqueue's write.
+      this.notifyEvent("run-cancelled", {
+        runId: s.entry.runId,
+        detail: { reason: s.entry.cancelReason, trigger: "concurrency-cancel-in-progress", supersededBy: runId },
       });
     }
     return entry;
@@ -3285,6 +3322,15 @@ export class Host {
    * can auto-lock a bare write without deadlocking inside a
    * withQueueLock block. */
   private queueLockDepth = 0;
+  /** Lifecycle events whose automation firing is deferred until
+   * the queue lock is released (slice 11): an event emitted
+   * inside a queue-lock critical section (a concurrency-group
+   * supersede cancel) must not submit the triggered run until
+   * the section's write is durable and the lock is free. */
+  private pendingAutomationEvents: Array<{
+    type: SystemEventType;
+    detail: { runId?: string; jobId?: string; trapId?: string; detail?: unknown };
+  }> = [];
   private queueLockDir(): string {
     return path.join(this.stateDir, "queue.lock");
   }
@@ -3390,6 +3436,14 @@ export class Host {
            the next acquirer breaks it */
       }
     }
+    // Slice 11: fire automations deferred while the lock was
+    // held. Drained in emission order; a firing may itself
+    // submit (taking the lock again) and defer further events,
+    // which this loop then drains too.
+    while (this.pendingAutomationEvents.length > 0 && this.queueLockDepth === 0) {
+      const pending = this.pendingAutomationEvents.splice(0);
+      for (const ev of pending) this.fireAutomations(ev.type, ev.detail);
+    }
   }
   /** Run `fn` with the enqueue lock held (BRA-82): the lock makes
    * a queue read-modify-write atomic across processes. */
@@ -3484,9 +3538,7 @@ export class Host {
       } catch {
         /* event delivery is best-effort */
       }
-      return;
-    }
-    try {
+    } else try {
       const posted = fetch(`${workerServerUrl()}/event`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -3506,6 +3558,250 @@ export class Host {
       });
     } catch {
       /* event delivery is best-effort */
+    }
+    // Automations (slice 11): the lifecycle event itself starts
+    // the rule's workflow — synchronously, in the process that
+    // emitted the event, no polling. Deferred while the queue
+    // lock is held (releaseQueueLock drains), so a triggered
+    // submit never interleaves with a queue critical section.
+    // Firing never throws into the lifecycle path: the event is
+    // already durable; a firing failure is named in the source
+    // journal + the rule's lastError instead (fireAutomations).
+    if (this.queueLockDepth > 0) {
+      this.pendingAutomationEvents.push({ type, detail });
+    } else {
+      this.fireAutomations(type, detail);
+    }
+  }
+
+  // ------------------------------------------- automations (slice 11)
+  /** List automation rules (fresh read — cross-shift: a rule
+   * created by another process is listed). Corrupt store refuses
+   * named (AutomationRefusal), never an empty list. */
+  listAutomations(): AutomationRule[] {
+    return readAutomations(this.stateDir);
+  }
+
+  /** Create a rule. Validated named before anything is written;
+   * duplicate name refused; the store write is under the queue
+   * lock so it cannot race a firing's fireCount update. */
+  addAutomation(input: {
+    name: string;
+    on: string;
+    workflowPath: string;
+    matchRunId?: string;
+    matchWorkflow?: string;
+    input?: unknown;
+    adapter?: string;
+    keep?: boolean;
+  }): AutomationRule {
+    const fields = validateAutomationRule(input);
+    return this.withQueueLock(() => {
+      const rules = readAutomations(this.stateDir);
+      if (rules.some((r) => r.name === fields.name)) {
+        throw new AutomationRefusal(
+          `automation refused: rule ${JSON.stringify(fields.name)} already exists — remove it first or pick another name; nothing written`,
+        );
+      }
+      if (rules.length >= MAX_AUTOMATION_RULES) {
+        throw new AutomationRefusal(
+          `automation refused: ${rules.length} rules already exist (max ${MAX_AUTOMATION_RULES}) — remove one first; nothing written`,
+        );
+      }
+      const rule: AutomationRule = {
+        ...fields,
+        enabled: true,
+        createdAt: new Date().toISOString(),
+        fireCount: 0,
+      };
+      rules.push(rule);
+      writeAutomations(this.stateDir, rules);
+      return rule;
+    });
+  }
+
+  /** Remove a rule by name. Unknown name refused named. */
+  removeAutomation(name: string): AutomationRule {
+    return this.withQueueLock(() => {
+      const rules = readAutomations(this.stateDir);
+      const i = rules.findIndex((r) => r.name === name);
+      if (i < 0) {
+        throw new AutomationRefusal(
+          `automation refused: no rule ${JSON.stringify(name)} in ${this.stateDir} — nothing removed`,
+        );
+      }
+      const [removed] = rules.splice(i, 1);
+      writeAutomations(this.stateDir, rules);
+      return removed;
+    });
+  }
+
+  /** Enable/disable a rule. A disabled rule stays listed and
+   * never fires. Unknown name refused named. */
+  setAutomationEnabled(name: string, enabled: boolean): AutomationRule {
+    return this.withQueueLock(() => {
+      const rules = readAutomations(this.stateDir);
+      const rule = rules.find((r) => r.name === name);
+      if (!rule) {
+        throw new AutomationRefusal(
+          `automation refused: no rule ${JSON.stringify(name)} in ${this.stateDir} — nothing changed`,
+        );
+      }
+      rule.enabled = enabled;
+      writeAutomations(this.stateDir, rules);
+      return rule;
+    });
+  }
+
+  /** Fire every rule matching one lifecycle event (slice 11).
+   * Called synchronously from notifyEvent (or drained by
+   * releaseQueueLock for events emitted under the queue lock).
+   * Each matching rule starts its workflow through the ordinary
+   * submit path (freeze + gate + input validation + trap pin),
+   * with a deterministic runId so a duplicate delivery of the
+   * same event starts nothing twice. The triggered run inherits
+   * the source's owner (the lead who drives the chain) and,
+   * unless the rule names an adapter, its adapter; launchedBy
+   * names the rule. Never throws: a firing failure (deleted
+   * workflow, input the action refuses, corrupt store, depth
+   * cap) is journaled on the source run as automation-failed,
+   * recorded on the rule's lastError, and printed named — the
+   * source run's outcome is already durable and must not be
+   * rewritten by its automation. */
+  private fireAutomations(
+    type: SystemEventType,
+    detail: { runId?: string; jobId?: string; trapId?: string; detail?: unknown },
+  ): void {
+    let rules: AutomationRule[];
+    try {
+      rules = readAutomations(this.stateDir);
+    } catch (e) {
+      console.error(
+        `automation: cannot fire on ${type}${detail.runId ? ` for run ${detail.runId}` : ""}: ${e instanceof Error ? e.message : String(e)}`,
+      );
+      if (detail.runId && this.latestQueueEntry(this.readQueue(), detail.runId)) {
+        this.journalEvent(detail.runId, {
+          event: "automation-failed",
+          runId: detail.runId,
+          triggerEvent: type,
+          error: e instanceof Error ? e.message : String(e),
+        });
+      }
+      return;
+    }
+    if (rules.length === 0) return;
+    const source = detail.runId
+      ? this.latestQueueEntry(this.readQueue(), detail.runId)
+      : undefined;
+    // run-submitted carries the workflow in detail (the entry
+    // also has it); other events read it off the source entry.
+    const detailWorkflow =
+      detail.detail && typeof detail.detail === "object"
+        ? (detail.detail as { workflowPath?: unknown }).workflowPath
+        : undefined;
+    const sourceWorkflow =
+      source?.workflowPath ?? (typeof detailWorkflow === "string" ? detailWorkflow : null);
+    for (const rule of rules) {
+      if (!automationMatches(rule, type, { runId: detail.runId, workflowPath: sourceWorkflow })) {
+        continue;
+      }
+      const event = type as AutomationEvent;
+      const sourceRunId = detail.runId ?? "";
+      const fail = (error: string): void => {
+        console.error(
+          `automation ${JSON.stringify(rule.name)} failed on ${event} from run ${sourceRunId}: ${error}`,
+        );
+        if (detail.runId && source) {
+          this.journalEvent(detail.runId, {
+            event: "automation-failed",
+            runId: detail.runId,
+            rule: rule.name,
+            triggerEvent: event,
+            error,
+          });
+        }
+        try {
+          this.withQueueLock(() => {
+            const fresh = readAutomations(this.stateDir);
+            const r = fresh.find((x) => x.name === rule.name);
+            if (r) {
+              r.lastError = error;
+              writeAutomations(this.stateDir, fresh);
+            }
+          });
+        } catch {
+          /* the journal + stderr record stands */
+        }
+      };
+      if (!detail.runId || !source) {
+        fail(`event carries no source queue entry to chain from — nothing started`);
+        continue;
+      }
+      const depth = (source.automation?.depth ?? 0) + 1;
+      if (depth > MAX_AUTOMATION_DEPTH) {
+        fail(
+          `automation chain depth cap ${MAX_AUTOMATION_DEPTH} reached (source run ${sourceRunId} is depth ${source.automation?.depth}) — nothing started; a rule is triggering itself`,
+        );
+        continue;
+      }
+      const runId = automationRunId(rule.name, event, sourceRunId, detail.trapId);
+      const existing = this.latestQueueEntry(this.readQueue(), runId);
+      if (existing) {
+        const prov = existing.automation;
+        if (prov && prov.rule === rule.name && prov.event === event && prov.sourceRunId === sourceRunId) {
+          // Duplicate delivery of the same event: exactly-once.
+          console.error(
+            `automation ${JSON.stringify(rule.name)}: ${event} from run ${sourceRunId} already started ${runId} (status ${existing.status}) — duplicate delivery, nothing started`,
+          );
+          continue;
+        }
+        fail(`triggered runId ${runId} already exists without this rule's provenance (status ${existing.status}) — nothing started`);
+        continue;
+      }
+      try {
+        const input =
+          rule.input !== undefined
+            ? substituteAutomationInput(rule.input, {
+                runId: sourceRunId,
+                event,
+                workflow: sourceWorkflow ?? "",
+                status: source.status,
+              })
+            : undefined;
+        const submitted = this.submit(rule.workflowPath, {
+          runId,
+          input,
+          adapter: rule.adapter ?? source.adapter,
+          launchedBy: `automation:${rule.name}`,
+          ...(source.owner ? { owner: source.owner } : {}),
+          keep: rule.keep ? true : undefined,
+          automation: { rule: rule.name, event, sourceRunId, depth },
+        });
+        this.journalEvent(sourceRunId, {
+          event: "automation-fired",
+          runId: sourceRunId,
+          rule: rule.name,
+          triggerEvent: event,
+          triggeredRunId: submitted.runId,
+          depth,
+        });
+        console.error(
+          `automation ${JSON.stringify(rule.name)}: ${event} from run ${sourceRunId} started ${submitted.runId} (status ${submitted.status})`,
+        );
+        this.withQueueLock(() => {
+          const fresh = readAutomations(this.stateDir);
+          const r = fresh.find((x) => x.name === rule.name);
+          if (r) {
+            r.fireCount += 1;
+            r.lastFiredAt = new Date().toISOString();
+            r.lastTriggeredRunId = submitted.runId;
+            delete r.lastError;
+            writeAutomations(this.stateDir, fresh);
+          }
+        });
+      } catch (e) {
+        fail(e instanceof Error ? e.message : String(e));
+      }
     }
   }
   // ------------------------------------------- driver lock + repair (BRA-72)
@@ -3879,8 +4175,19 @@ export class Host {
       // driving. The report is stashed for the CLI to print; a repair
       // is never silent.
       this.lastRepairReport = this.repairStrandedEntries();
+      // Automations (slice 11): a lifecycle event during this
+      // drive starts the rule's run synchronously; that triggered
+      // run is driven in a follow-up pass of THIS drive, so the
+      // chain completes with no polling and no second queue run.
+      // Pass 0 is the ordinary snapshot (BRA-82: entries enqueued
+      // mid-drive by hand still wait for the next drive); later
+      // passes drive only automation-triggered entries not yet
+      // driven. Bounded by the chain depth cap + 1 passes.
+      const drivenThisDrive = new Set<string>();
+      for (let pass = 0; pass <= MAX_AUTOMATION_DEPTH + 1; pass++) {
       const q = this.readQueue();
       const order = q
+        .filter((e) => pass === 0 || (e.automation !== undefined && !drivenThisDrive.has(e.runId)))
         .map((e, i) => ({ e, i }))
         .sort((a, b) => {
           const pa = typeof a.e.priority === "number" ? a.e.priority : 3;
@@ -3890,8 +4197,10 @@ export class Host {
           return a.i - b.i;
         })
         .map((x) => x.e);
+      if (!order.some((e) => e.status === "queued")) break;
       for (const entry of order) {
         if (entry.status !== "queued") continue;
+        drivenThisDrive.add(entry.runId);
         // BRA-82: the status flip re-reads the queue under the
         // enqueue lock (updateQueueEntry) instead of writing back
         // this drive's snapshot — a submit landing mid-drive
@@ -4061,6 +4370,7 @@ export class Host {
             ...(entry.error ? { error: entry.error } : {}),
           });
         }
+      }
       }
       // BRA-82: return the current queue, not this drive's
       // snapshot — a concurrent submit's entry is in it.
@@ -5501,6 +5811,9 @@ export class Host {
        * different request is refused named. Absent = every
        * submit is a new run. Validated before freeze/enqueue. */
       idempotencyKey?: string;
+      /** Automation provenance (slice 11): set only by
+       * fireAutomations, recorded on the queue entry. */
+      automation?: AutomationProvenance;
     } = {},
   ): { runId: string; supersededRunIds: string[]; idempotentDuplicate: boolean; status: string } {
     // Slice 8: validate the group before freezing anything — a
@@ -5538,6 +5851,7 @@ export class Host {
       concurrencyGroup: opts.concurrencyGroup,
       cancelInProgress: opts.cancelInProgress,
       idempotencyKey: opts.idempotencyKey,
+      automation: opts.automation,
       // Slice 9: an auto-generated runId must not conflict with
       // the existing keyed run — only an explicitly requested
       // runId that differs from it is a conflict (see enqueue).
@@ -8526,6 +8840,7 @@ export class Host {
       supersededBy: queueEntry?.supersededBy ?? null,
       supersededRunIds: queueEntry?.supersededRunIds ?? [],
       idempotencyKey: queueEntry?.idempotencyKey ?? null,
+      automation: queueEntry?.automation ?? null,
     };
   }
 
@@ -10015,6 +10330,12 @@ export class Host {
       ...(opts.cancelledBy ? { cancelledBy: opts.cancelledBy } : {}),
       ...(qe.launchedBy ? { launchedBy: qe.launchedBy } : {}),
       ...(qe.owner ? { owner: qe.owner } : {}),
+    });
+    // Slice 11: cancellation is a lifecycle event — automation
+    // rules on run-cancelled fire from here, no polling.
+    this.notifyEvent("run-cancelled", {
+      runId,
+      detail: { reason, trigger: "cli-cancel" },
     });
     return { runId, status: "cancelled", reason };
   }
