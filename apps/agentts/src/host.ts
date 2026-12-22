@@ -73,6 +73,15 @@ import { QuotaTracker } from "./quotas";
 import { workerServerUrl, type SystemEvent, type SystemEventType } from "./worker-protocol";
 import { httpGetSync } from "./worker-http";
 import { atomicWriteFile, CorruptionLog, type CorruptionRecord } from "./corruption";
+import {
+  CHAT_APPROVE_SIGNAL,
+  CHAT_WORKFLOW_COMPILER,
+  ChatWorkflowRefusal,
+  canonicalJson,
+  chatWorkflowHash,
+  compileChatWorkflow,
+  validateChatInstruction,
+} from "./chat-workflow";
 
 /** Re-exported for callers that report on corrupt state (the shape
  * lives in corruption.ts, shared with the WorkerServer — BRA-76). */
@@ -335,6 +344,17 @@ export interface QueueEntry {
    * diff can never silently score against the wrong golden run.
    * Absent for ordinary runs and forks. */
   replayOf?: { runId: string };
+  /** Workflow-from-chat provenance (slice 7): present when this run
+   * was compiled from a structured chat instruction by
+   * Host.fromChat. `hash` is the content address of the normalized
+   * instruction (source + manifest under
+   * <stateDir>/chat-workflows/<hash>.*); `gated` is true when this
+   * run is a gated first run (it suspends at the chat-approve
+   * signal gate before any step), false for the approved variant.
+   * signalRun reads it to record the hash's approval when the
+   * chat-approve gate is answered "approve". Absent for ordinary
+   * runs. */
+  chatWorkflow?: { hash: string; title: string; gated: boolean };
 }
 
 /** Driver lock (BRA-72, BRA-62 G13): one driver per state dir.
@@ -573,6 +593,24 @@ export interface ForkRunResult {
   replayedTraps: number;
   /** Completed pre-boundary combinator branch journals seeded. */
   seededBranches: number;
+  status: "queued" | "held";
+}
+
+/** What `agentts from-chat '<instruction-json>' [--as ID]` returns
+ * (Host.fromChat): the chat-born run, queued. `hash` is the
+ * content address of the normalized instruction; `workflowPath` is
+ * the materialized source under <stateDir>/chat-workflows/;
+ * `gatedFirstRun` is true when this run suspends at the
+ * chat-approve gate before any step (no approval recorded for the
+ * hash yet), false when a prior approval lets it run ungated. */
+export interface FromChatResult {
+  runId: string;
+  hash: string;
+  title: string;
+  steps: number;
+  gatedFirstRun: boolean;
+  workflowPath: string;
+  manifestPath: string;
   status: "queued" | "held";
 }
 
@@ -2609,7 +2647,7 @@ export class Host {
    * (latestQueueEntry) — a cancelled entry kept first no longer
    * shadows the re-queued entry, which dispatches and reports as
    * the live run. */
-  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string } } = {}): QueueEntry {
+  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean } } = {}): QueueEntry {
     // Run-level cost budget (backlog slice 4): validate the cap
     // before anything is written — a garbage cap refused named at
     // submit, never silently dropped (a dropped cap is an
@@ -2694,6 +2732,7 @@ export class Host {
       ...(opts.trapPin ? { trapPin: opts.trapPin } : {}),
       ...(opts.forkedFrom ? { forkedFrom: opts.forkedFrom } : {}),
       ...(opts.replayOf ? { replayOf: opts.replayOf } : {}),
+      ...(opts.chatWorkflow ? { chatWorkflow: opts.chatWorkflow } : {}),
       ...(costBudget ? { costBudget } : {}),
       ...(budgetHold ? { budgetHold } : {}),
       enqueuedAt: new Date().toISOString(),
@@ -5164,6 +5203,9 @@ export class Host {
       /** Per-run cost cap (backlog slice 4): --max-tokens /
        * --max-wall-ms. Absent = uncapped. Validated in enqueue. */
       costBudget?: RunCostBudget;
+      /** Workflow-from-chat provenance (slice 7): set only by
+       * Host.fromChat, recorded on the queue entry. */
+      chatWorkflow?: { hash: string; title: string; gated: boolean };
     } = {},
   ): { runId: string } {
     const runId = opts.runId ?? `run-${path.basename(workflowPath, ".ts")}-${Date.now()}`;
@@ -5192,6 +5234,7 @@ export class Host {
       tokensEst: opts.tokensEst,
       splittable: opts.splittable,
       costBudget: opts.costBudget,
+      chatWorkflow: opts.chatWorkflow,
       input: this.inputs.get(runId),
       frozenHash: frozen.hash,
       frozenPath: frozen.entryPath,
@@ -8050,6 +8093,38 @@ export class Host {
         signal: name,
         answer,
       });
+      // Workflow-from-chat (slice 7): approving a gated first run
+      // records the hash's approval, so later submissions of the
+      // same instruction compile the approved (ungated) variant.
+      // Written after the answer is queued; a write failure fails
+      // closed (the next submission is gated again) and is named
+      // on stderr + journal, never silent. "reject" records
+      // nothing — the run fails named at the gate and the next
+      // submission is gated again.
+      const chat = queueEntry?.chatWorkflow;
+      if (chat?.gated && name === CHAT_APPROVE_SIGNAL && answer === "approve") {
+        const approvalPath = path.join(this.stateDir, "chat-workflows", `${chat.hash}.approval.json`);
+        try {
+          fs.mkdirSync(path.dirname(approvalPath), { recursive: true });
+          atomicWriteFile(
+            approvalPath,
+            `${JSON.stringify(
+              { hash: chat.hash, title: chat.title, runId, approvedAt: new Date().toISOString() },
+              null,
+              2,
+            )}\n`,
+          );
+          this.journalEvent(runId, {
+            event: "chat-workflow-approved",
+            runId,
+            hash: chat.hash,
+          });
+        } catch (e) {
+          console.error(
+            `chat-workflow approval for ${chat.hash.slice(0, 12)} could not be recorded (${e instanceof Error ? e.message : String(e)}) — the next submission will be gated again`,
+          );
+        }
+      }
       return { runId, signal: name, trapId: pending.trapId, status: "queued" as const };
     });
   }
@@ -8705,6 +8780,181 @@ export class Host {
       const nowMs = (answer as any).value?.nowMs;
       if (typeof nowMs === "number") this.advanceClockTo(nowMs, runId, "clock-replay");
     }
+  }
+
+  // ------------------------------------------- workflow-from-chat
+  //
+  // Compile a structured chat instruction to a durable workflow
+  // and queue its (gated) first run: `agentts from-chat
+  // '<instruction-json>' [--as ID]`, drive with `queue run`,
+  // approve via `agentts signal <runId> chat-approve
+  // '{"answer":"approve"}'` (or inbox resume), drive again.
+  //
+  // The compiler (src/chat-workflow.ts) is a deterministic
+  // template over exec/decide/gate/sleep steps — no LLM, no
+  // arbitrary code step, every string JSON-escaped. The workflow
+  // identity is the sha256 of the canonical normalized instruction
+  // + compiler version; source + manifest materialize
+  // content-addressed under <stateDir>/chat-workflows/<hash>.*
+  // (the gated variant <hash>.ts, the approved variant
+  // <hash>.approved.ts) and submit through the ordinary submit
+  // path (freeze + first-run gate + extraction + trap pin), so the
+  // chat-born run suspends/resumes/journals like any run.
+  //
+  // Gated first run: until an approval for the hash is recorded
+  // (<hash>.approval.json, written by signalRun when the
+  // chat-approve gate is answered "approve"), every submission
+  // compiles the gated variant, which suspends at that named-
+  // signal gate — always held, every adapter — before any step
+  // executes. After approval, submissions compile the approved
+  // variant (no opening gate). Reject records nothing.
+  //
+  // Hostile state fails closed, named, nothing enqueued: a
+  // tampered source/manifest whose bytes no longer match the
+  // deterministic regeneration, and a corrupt/mismatched approval
+  // record, are refusals — never silently overwritten or trusted.
+
+  /** Compile + materialize + queue a chat-born workflow run.
+   * `instruction` is the structured chat instruction (validated
+   * and normalized by the compiler); `opts.as` names the run
+   * (default `chat-<hash12>-<ts>`). Does NOT drive. */
+  fromChat(
+    instruction: unknown,
+    opts: {
+      as?: string;
+      launchedBy?: string;
+      owner?: string;
+      keep?: boolean;
+      costBudget?: RunCostBudget;
+    } = {},
+  ): FromChatResult {
+    let normalized;
+    try {
+      normalized = validateChatInstruction(instruction);
+    } catch (e) {
+      if (e instanceof ChatWorkflowRefusal) throw new HostRefusalError(e.message);
+      throw e;
+    }
+    if (opts.as !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(opts.as)) {
+      throw new HostRefusalError(
+        `from-chat refused: --as ${JSON.stringify(opts.as)} is not a valid run id (letters, digits, ".", "_", "-", starting alphanumeric; no "/") — nothing compiled, nothing enqueued`,
+      );
+    }
+    const hash = chatWorkflowHash(normalized);
+    const runId = opts.as ?? `chat-${hash.slice(0, 12)}-${Date.now()}`;
+    // Duplicate runId refuses BEFORE materializing anything (the
+    // enqueue guard's rule, checked early so a refusal writes no
+    // files): an active or settled entry owns the id.
+    const existing = this.latestQueueEntry(this.readQueue(), runId);
+    if (existing && existing.status !== "cancelled") {
+      throw new HostRefusalError(
+        `from-chat refused: run ${runId} already exists (${existing.status}) — name the run with --as; nothing compiled, nothing enqueued`,
+      );
+    }
+    const dir = path.join(this.stateDir, "chat-workflows");
+    fs.mkdirSync(dir, { recursive: true });
+    // Approval record: absent = gated first run. Present must be
+    // well-formed and name this hash — anything else fails closed.
+    const approvalPath = path.join(dir, `${hash}.approval.json`);
+    let approved = false;
+    if (fs.existsSync(approvalPath)) {
+      let rec: any = null;
+      try {
+        rec = JSON.parse(fs.readFileSync(approvalPath, "utf8"));
+      } catch {
+        /* refused below */
+      }
+      if (!rec || rec.hash !== hash || typeof rec.runId !== "string" || !rec.runId) {
+        throw new HostRefusalError(
+          `from-chat refused: approval record ${approvalPath} is corrupt or names a different workflow — refusing to trust it (delete it to re-gate the first run); nothing enqueued`,
+        );
+      }
+      approved = true;
+    }
+    const gated = !approved;
+    // The generated source imports the agentts module beside this
+    // host file; the specifier is relative to the materialized
+    // file so the frozen closure resolves it exactly.
+    const agenttsModule = path.join(import.meta.dir, "agentts");
+    let importPath = path.relative(dir, agenttsModule).split(path.sep).join("/");
+    if (!importPath.startsWith(".")) importPath = `./${importPath}`;
+    const gatedSource = compileChatWorkflow(normalized, { importPath, gated: true });
+    const approvedSource = compileChatWorkflow(normalized, { importPath, gated: false });
+    const gatedPath = path.join(dir, `${hash}.ts`);
+    const approvedPath = path.join(dir, `${hash}.approved.ts`);
+    const manifestPath = path.join(dir, `${hash}.json`);
+    const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
+    // Integrity: an existing manifest must describe THIS
+    // instruction + compiler, and existing sources must be
+    // byte-identical to the deterministic regeneration. A mismatch
+    // is tampering (or a compiler change without a version bump) —
+    // refuse named, never overwrite the content-addressed record.
+    if (fs.existsSync(manifestPath)) {
+      let manifest: any = null;
+      try {
+        manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+      } catch {
+        /* refused below */
+      }
+      if (
+        !manifest ||
+        manifest.hash !== hash ||
+        manifest.compiler !== CHAT_WORKFLOW_COMPILER ||
+        canonicalJson(manifest.instruction) !== canonicalJson(normalized) ||
+        manifest.gatedSourceSha256 !== sha(gatedSource) ||
+        manifest.approvedSourceSha256 !== sha(approvedSource)
+      ) {
+        throw new HostRefusalError(
+          `from-chat refused: manifest ${manifestPath} does not match the instruction hashing to ${hash.slice(0, 12)} — the content-addressed record was tampered with; nothing enqueued`,
+        );
+      }
+    }
+    for (const [file, source] of [
+      [gatedPath, gatedSource],
+      ...(approved ? [[approvedPath, approvedSource] as const] : []),
+    ] as const) {
+      if (fs.existsSync(file) && fs.readFileSync(file, "utf8") !== source) {
+        throw new HostRefusalError(
+          `from-chat refused: ${file} no longer matches the deterministic compilation of hash ${hash.slice(0, 12)} — the content-addressed source was tampered with; nothing enqueued`,
+        );
+      }
+    }
+    // Materialize atomically; identical re-submission reuses the
+    // same files byte-for-byte (content-addressed, never deleted).
+    if (!fs.existsSync(gatedPath)) atomicWriteFile(gatedPath, gatedSource);
+    if (approved && !fs.existsSync(approvedPath)) atomicWriteFile(approvedPath, approvedSource);
+    const manifest = {
+      compiler: CHAT_WORKFLOW_COMPILER,
+      hash,
+      title: normalized.title,
+      instruction: normalized,
+      gatedSourceSha256: sha(gatedSource),
+      approvedSourceSha256: sha(approvedSource),
+    };
+    const manifestJson = `${JSON.stringify(manifest, null, 2)}\n`;
+    if (!fs.existsSync(manifestPath) || fs.readFileSync(manifestPath, "utf8") !== manifestJson) {
+      atomicWriteFile(manifestPath, manifestJson);
+    }
+    const workflowPath = gated ? gatedPath : approvedPath;
+    this.submit(workflowPath, {
+      runId,
+      launchedBy: opts.launchedBy,
+      owner: opts.owner,
+      keep: opts.keep,
+      costBudget: opts.costBudget,
+      chatWorkflow: { hash, title: normalized.title, gated },
+    });
+    const entry = this.latestQueueEntry(this.readQueue(), runId);
+    return {
+      runId,
+      hash,
+      title: normalized.title,
+      steps: normalized.steps.length,
+      gatedFirstRun: gated,
+      workflowPath,
+      manifestPath,
+      status: entry?.status === "held" ? "held" : "queued",
+    };
   }
 
   // ----------------------------------------------------- replay/eval

@@ -439,6 +439,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "chat-workflow",
+   "file": "tests/test-chat-workflow.ts",
+   "tier": 1,
+   "estSeconds": 60,
+   "label": "workflow-from-chat suite (backlog slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

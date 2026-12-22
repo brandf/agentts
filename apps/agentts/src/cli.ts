@@ -87,6 +87,20 @@
  *           trap score, status + output verdict; exit 0 identical,
  *           2 differs, 1 refusal — a replay whose provenance does
  *           not name the source is refused, never scored)
+ *   agentts from-chat '<instruction-json>' [--as ID]
+ *           [--instruction-file FILE] [--state-dir DIR]
+ *           (workflow-from-chat: a structured chat instruction
+ *           {"title","steps":[{exec|decide|gate|sleep}...]} compiles
+ *           deterministically — no LLM — to a content-addressed
+ *           workflow under <state-dir>/chat-workflows/<hash>.ts +
+ *           manifest and queues a run; the first run of a hash is
+ *           gated: it suspends at the chat-approve signal gate
+ *           before any step until `agentts signal <runId>
+ *           chat-approve '{"answer":"approve"}'` (reject fails it
+ *           named, nothing executed); after approval the same
+ *           instruction runs ungated; invalid instructions,
+ *           duplicate ids, and tampered content-addressed records
+ *           refused named, nothing enqueued; then queue run)
   agentts deliver-result <runId> [--state-dir DIR]
            (record a terminal run's delivery in the outbox — the
            tick agent's delivery path; exit 1 when the run is not
@@ -224,6 +238,7 @@ function usage(): never {
   agentts fork <runId> --at-trap N [--as ID] [--state-dir DIR] (fork-from-trap: branch at trap ordinal N, replaying recorded answers before N and dispatching fresh from N; default id <runId>-fork-at-N; refusals named, nothing enqueued; then queue run)
   agentts replay <runId> [--workflow PATH] [--adapter NAME] [--as ID] [--state-dir DIR] (replay/eval: re-execute a settled recorded run from trap 0, same input, fresh dispatches — --workflow new prompt/code, --adapter new model, omitted both = recorded code + source adapter; default id <runId>-replay; refusals named, nothing enqueued; then queue run)
   agentts replay diff <runId> <replayId> [--state-dir DIR] (score a replay vs its recorded source: per-trap diff named, first divergence, trap score, status/output; exit 0 identical, 2 differs, 1 refusal)
+  agentts from-chat '<instruction-json>' [--as ID] [--instruction-file FILE] [--launched-by SESSION] [--owner SESSION] [--keep] [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (workflow-from-chat: structured instruction {"title","steps":[exec|decide|gate|sleep]} compiles deterministically to a content-addressed workflow + gated first run suspending at chat-approve before any step; approve via signal/inbox, then queue run; refusals named, nothing enqueued)
   agentts run <workflow> --max-tokens N --max-wall-ms N [...] (run-level cost budget: per-run cap; crossing dispatch refused named, run parks held with usage)
   agentts budget <runId> [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (show/set/raise a run's cost cap + usage as JSON; parked run re-queues only when it fits, else exit 2 still parked)
   agentts deliver-result <runId> [--state-dir DIR]
@@ -875,6 +890,86 @@ async function cmdReplay(args: string[]): Promise<number> {
   return 0;
 }
 
+/** Workflow-from-chat (backlog slice 7): compile a structured chat
+ * instruction deterministically to a content-addressed workflow
+ * and queue its gated first run. The instruction is the positional
+ * JSON or --instruction-file; the chat layer supplies structure,
+ * never code. Prints the run + hash as JSON with the exact next
+ * verbs; refusals are named (HostRefusalError -> REFUSED, exit 1,
+ * nothing enqueued). Does NOT drive: queue run suspends the gated
+ * first run at chat-approve, signal/inbox approves, queue run
+ * resumes it. */
+async function cmdFromChat(args: string[]): Promise<number> {
+  const instructionFile = flag(args, "--instruction-file");
+  const inline = args[0] && !args[0].startsWith("--") ? args[0] : undefined;
+  if ((inline === undefined) === (instructionFile === undefined)) {
+    console.error(
+      `from-chat refused: give exactly one instruction source — positional '<instruction-json>' or --instruction-file FILE — nothing enqueued`,
+    );
+    return 1;
+  }
+  let raw: string;
+  if (instructionFile !== undefined) {
+    try {
+      raw = fs.readFileSync(instructionFile, "utf8");
+    } catch {
+      console.error(`from-chat refused: cannot read --instruction-file ${instructionFile} — nothing enqueued`);
+      return 1;
+    }
+  } else {
+    raw = inline!;
+  }
+  let instruction: unknown;
+  try {
+    instruction = JSON.parse(raw);
+  } catch (e) {
+    console.error(
+      `from-chat refused: instruction is not valid JSON: ${e instanceof Error ? e.message : String(e)} — nothing enqueued`,
+    );
+    return 1;
+  }
+  for (const name of ["--as", "--launched-by", "--owner"]) {
+    const value = flag(args, name);
+    if (has(args, name) && (value === undefined || value.startsWith("--"))) {
+      console.error(`from-chat refused: ${name} needs a value — nothing enqueued`);
+      return 1;
+    }
+  }
+  const costBudget: { maxTokens?: number; maxWallMs?: number } = {};
+  for (const [flagName, key] of [["--max-tokens", "maxTokens"], ["--max-wall-ms", "maxWallMs"]] as const) {
+    const value = flag(args, flagName);
+    if (value === undefined) continue;
+    if (!/^\d+$/.test(value) || Number(value) <= 0) {
+      console.error(`from-chat refused: ${flagName} must be a positive integer (got ${JSON.stringify(value)}) — nothing enqueued`);
+      return 1;
+    }
+    costBudget[key] = Number(value);
+  }
+  const host = await makeHost(args);
+  const launchedBy = flag(args, "--launched-by") ?? process.env.AGENTTS_LAUNCHED_BY ?? undefined;
+  const owner = flag(args, "--owner") ?? process.env.AGENTTS_OWNER ?? undefined;
+  const created = host.fromChat(instruction, {
+    ...(flag(args, "--as") ? { as: flag(args, "--as") } : {}),
+    ...(launchedBy ? { launchedBy } : {}),
+    ...(owner ? { owner } : {}),
+    ...(has(args, "--keep") ? { keep: true } : {}),
+    ...(Object.keys(costBudget).length ? { costBudget } : {}),
+  });
+  console.log(
+    JSON.stringify(
+      {
+        ...created,
+        next: created.gatedFirstRun
+          ? `agentts queue run --state-dir ${host.stateDir} (suspends at chat-approve), then agentts signal ${created.runId} chat-approve '{"answer":"approve"}' --state-dir ${host.stateDir}, then agentts queue run --state-dir ${host.stateDir}`
+          : `agentts queue run --state-dir ${host.stateDir}`,
+      },
+      null,
+      2,
+    ),
+  );
+  return 0;
+}
+
 /** Plain-words run status (slice 6): what ran, what failed, why,
  * and the next step, read from the run's records (latest queue
  * entry + journal) — never jargon keys alone, never a raw event
@@ -1519,6 +1614,8 @@ async function main(): Promise<number> {
         return await cmdFork(args);
       case "replay":
         return await cmdReplay(args);
+      case "from-chat":
+        return await cmdFromChat(args);
       case "budget":
         return await cmdBudget(args);
       case "inbox":
