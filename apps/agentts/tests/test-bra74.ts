@@ -7,9 +7,10 @@
 //      loop re-executes from the blob. The journal carries host-crash + host-crash-resumed.
 //   B. G1 repair: a run whose registry records a C-host crash (rc 1, no lifecycle event) is
 //      re-queued by `queue repair` (not failed, not left-running) and completes on re-drive.
-//   C. G11 durable sleep deadline: the sleep deadline is recorded durably at dispatch
-//      (sleep-deadline event); a host killed mid-sleep resumes from the recorded deadline —
-//      the re-drive waits only the remainder, and the deadline event is reused, not re-recorded.
+//   C. G11 + gap #3 durable timer: the sleep deadline is recorded durably at dispatch
+//      (sleep-deadline + timer-held events, wakeAt on the queue entry); the drive RETURNS
+//      held instead of blocking, a not-yet-due drive skips the run by name, and the due
+//      drive fires the timer once and completes. Deadline/held events are recorded once.
 //   D. G14 adapter timeout: deriveJobTimeoutMs exceeds leaseMs x maxAttempts, and the muse
 //      adapter derives its job timeout from the server's /health — a never-settling job fails
 //      with JobTimeout in ~lease x attempts + margin, not after the old fixed 600s default.
@@ -27,6 +28,7 @@ import * as os from "node:os";
 import { spawn, type Subprocess } from "bun";
 import { spawnSync } from "node:child_process";
 import { deriveJobTimeoutMs } from "../plugins/muse/src/muse-adapter";
+import { Host } from "../src/host";
 
 const DIR = path.dirname(new URL(import.meta.url).pathname);
 const ROOT = path.resolve(DIR, "..");
@@ -342,84 +344,73 @@ async function testRepairAfterCrash(): Promise<void> {
   check(trapDispatched(runId, trapId).length === 1, `B JOURNAL OK: exactly one trap-dispatched (got ${trapDispatched(runId, trapId).length})`);
 }
 
-// ------------------------------------------------------------ C. G11 durable sleep deadline
+// ------------------------------------------------------------ C. G11 + gap #3 durable timer
 async function testSleepDeadline(): Promise<void> {
-  console.log("\n=== C. G11: sleep deadline recorded durably — restart mid-sleep waits only the remainder ===");
+  console.log("\n=== C. G11/gap#3: sleep suspends on a durable timer — drive returns held, due drive fires once ===");
   const runId = "bra74-c";
   const trapId = "bra74-c/trap-0";
-  const sleepMs = 6000;
-  const inputFile = writeInput("bra74-c-input.json", { sleepMs });
-  const driveProc = driveChild([
-    "run",
-    path.join(ROOT, "tests", "workflows", "workflow-bra75-sleep.ts"),
-    "--run-id",
-    runId,
-    "--input-file",
-    inputFile,
-    "--wait",
-    "--adapter",
-    "direct",
-    "--clock",
-    "real",
-    "--state-dir",
-    STATE_DIR,
-  ]);
-  try {
-    // Wait for the sleep trap to suspend (the trap event in the journal), then wait 3s — half
-    // the sleep — and kill the drive.
-    const trapped = await waitFor(
-      () => readJournal(runId).some((e) => e.event === "trap" && e.trapId === trapId),
-      20_000,
-      `trap ${trapId} in the journal`,
-    );
-    if (!trapped) return;
-    await sleep(3000);
-    check(driveProc.exitCode === null, `C KILL OK: drive child still running before the kill`);
-    driveProc.kill("SIGKILL");
-    await driveProc.exited;
-    check(trapDispatches(runId, trapId).length === 1, `C JOURNAL OK: one trap-dispatch from the crashed attempt`);
-    check(trapDispatched(runId, trapId).length === 0, `C JOURNAL OK: no trap-dispatched yet (the dispatch never completed)`);
-    // The deadline is a durable fact in the journal, recorded before the wait started: it must
-    // equal the trap's suspension wallTs + the sleep duration, exactly.
-    const trapEv = readJournal(runId).find((e) => e.event === "trap" && e.trapId === trapId);
-    const deadlines = readJournal(runId).filter((e) => e.event === "sleep-deadline" && e.trapId === trapId);
-    check(deadlines.length === 1, `C DEADLINE OK: exactly one sleep-deadline event (got ${deadlines.length})`);
-    const deadlineMs = deadlines[0]?.deadlineMs;
-    const trapWall = Date.parse(trapEv?.wallTs ?? "");
-    check(
-      typeof deadlineMs === "number" && Math.abs(deadlineMs - trapWall - sleepMs) < 5,
-      `C DEADLINE OK: deadline is the trap wallTs + ${sleepMs}ms (deadlineMs ${deadlineMs}, trap wallTs ${trapEv?.wallTs})`,
-    );
-    // Recover with the real clock in a fresh process. The remaining wait is ~3s, so the re-drive
-    // takes ~4s (wait + overhead). A full re-wait would take the 6s sleep plus overhead — 6s is
-    // the hard floor for a full re-wait, so <6000ms proves the recorded deadline was used;
-    // >2000ms proves the wait was not skipped entirely.
-    const t0 = Date.now();
-    const rec = cli(["queue", "run", "--clock", "real", "--state-dir", STATE_DIR]);
-    const recMs = Date.now() - t0;
-    check(rec.rc === 0, `C RECOVER OK: queue run exited 0 (got ${rec.rc})`);
-    if (rec.rc !== 0) fail(`C RECOVER ERR: ${rec.err.slice(0, 300)}`);
-    check(
-      recMs > 2000 && recMs < 6000,
-      `C TIMING OK: re-drive took ${recMs}ms (bounds 2000–6000ms — remaining time from the recorded deadline, not a full re-wait)`,
-    );
-    const out = getResult(runId);
-    check(out?.sleptMs === sleepMs, `C RESULT OK: run completed with sleptMs ${sleepMs} (got ${JSON.stringify(out)})`);
-    const deadlinesAfter = readJournal(runId).filter((e) => e.event === "sleep-deadline" && e.trapId === trapId);
-    check(
-      deadlinesAfter.length === 1,
-      `C DEADLINE OK: still exactly one sleep-deadline event after recovery — the re-dispatch reused it (got ${deadlinesAfter.length})`,
-    );
-    const dispatches = trapDispatches(runId, trapId);
-    check(dispatches.length === 2, `C JOURNAL OK: two trap-dispatch events (got ${dispatches.length})`);
-    check(dispatches[1]?.redispatched === true, `C JOURNAL OK: second trap-dispatch is redispatched`);
-  } finally {
-    try {
-      driveProc.kill("SIGKILL");
-    } catch {
-      /* already dead */
-    }
-  }
+  const sleepMs = 4000;
+  submit(path.join(ROOT, "tests", "workflows", "workflow-bra75-sleep.ts"), runId, { sleepMs });
+  const t0 = Date.now();
+  const drive = cli(["queue", "run", "--clock", "real", "--state-dir", STATE_DIR]);
+  check(drive.rc === 0, `C DRIVE OK: queue run exited 0 (got ${drive.rc})`);
+  check(queueStatus(runId) === "held", `C HOLD OK: ${runId} held on its timer, not done/failed (got ${queueStatus(runId)})`);
+  const entry = readQueue().find((e) => e.runId === runId);
+  const wakeAtMs = entry?.timerHold?.wakeAtMs;
+  check(
+    typeof wakeAtMs === "number" && wakeAtMs > Date.now(),
+    `C WAKEAT OK: queue entry persists a future wakeAt (got ${entry?.timerHold?.wakeAt}) — the drive returned before it, non-blocking`,
+  );
+  check(drive.out.includes(`held ${runId}`) && drive.out.includes("wakeAt="), `C NAMED OK: queue run names the held run + wakeAt`);
+  const trapEv = readJournal(runId).find((e) => e.event === "trap" && e.trapId === trapId);
+  const deadlines = readJournal(runId).filter((e) => e.event === "sleep-deadline" && e.trapId === trapId);
+  check(deadlines.length === 1, `C DEADLINE OK: exactly one sleep-deadline event (got ${deadlines.length})`);
+  const deadlineMs = deadlines[0]?.deadlineMs;
+  const trapWall = Date.parse(trapEv?.wallTs ?? "");
+  check(
+    typeof deadlineMs === "number" && Math.abs(deadlineMs - trapWall - sleepMs) < 5,
+    `C DEADLINE OK: deadline is the trap wallTs + ${sleepMs}ms (deadlineMs ${deadlineMs}, trap wallTs ${trapEv?.wallTs})`,
+  );
+  check(wakeAtMs === deadlineMs, `C WAKEAT OK: wakeAt is the recorded deadline (wakeAtMs ${wakeAtMs}, deadlineMs ${deadlineMs})`);
+  const heldEvs = readJournal(runId).filter((e) => e.event === "timer-held" && e.trapId === trapId);
+  check(heldEvs.length === 1 && heldEvs[0]?.wakeAtMs === deadlineMs, `C JOURNAL OK: one timer-held event carrying the wakeAt`);
+  check(
+    readJournal(runId).filter((e) => e.event === "timer-fired" && e.trapId === trapId).length === 0,
+    `C JOURNAL OK: no timer-fired before the timer is due`,
+  );
+  // Not yet due: a fresh drive skips the run BY NAME and changes nothing.
+  const skip = cli(["queue", "run", "--clock", "real", "--state-dir", STATE_DIR]);
+  check(skip.rc === 0, `C SKIP OK: not-yet-due queue run exited 0 (got ${skip.rc})`);
+  check(
+    skip.out.includes(`timer-held ${runId}`) && skip.out.includes("skipped, not yet due"),
+    `C SKIP OK: the skipped run is named with its wakeAt (got ${skip.out.slice(0, 200)})`,
+  );
+  check(queueStatus(runId) === "held", `C SKIP OK: still held after the skip (got ${queueStatus(runId)})`);
+  check(
+    readJournal(runId).filter((e) => e.event === "timer-fired" && e.trapId === trapId).length === 0,
+    `C SKIP OK: the skip did not fire the timer early`,
+  );
+  // Due: wait out the remainder, drive again — fires once, completes.
+  await sleep(Math.max(0, (wakeAtMs ?? Date.now()) - Date.now()) + 100);
+  const rec = cli(["queue", "run", "--clock", "real", "--state-dir", STATE_DIR]);
+  check(rec.rc === 0, `C RECOVER OK: due queue run exited 0 (got ${rec.rc})`);
+  if (rec.rc !== 0) fail(`C RECOVER ERR: ${rec.err.slice(0, 300)}`);
+  check(queueStatus(runId) === "done", `C QUEUE OK: ${runId} done after the due drive (got ${queueStatus(runId)})`);
+  const out = getResult(runId);
+  check(out?.sleptMs === sleepMs, `C RESULT OK: run completed with sleptMs ${sleepMs} (got ${JSON.stringify(out)})`);
+  check(
+    readJournal(runId).filter((e) => e.event === "sleep-deadline" && e.trapId === trapId).length === 1,
+    `C DEADLINE OK: still exactly one sleep-deadline after firing — the re-dispatch reused it`,
+  );
+  check(
+    readJournal(runId).filter((e) => e.event === "timer-held" && e.trapId === trapId).length === 1,
+    `C JOURNAL OK: still exactly one timer-held after firing`,
+  );
+  check(
+    readJournal(runId).filter((e) => e.event === "timer-fired" && e.trapId === trapId).length === 1,
+    `C FIRED OK: exactly one timer-fired`,
+  );
+  check(Date.now() - t0 >= sleepMs, `C TIMING OK: the full sleep elapsed across drives (${Date.now() - t0}ms >= ${sleepMs}ms) — not skipped`);
 }
 
 // ------------------------------------------------------------ D. G14 adapter timeout
@@ -568,6 +559,81 @@ async function testFirstSliceCrash(): Promise<void> {
   }
 }
 
+// ------------------------------------------------------------ F. gap #3 restart survival + fires-once
+async function testDurableTimerRestart(): Promise<void> {
+  console.log("\n=== F. gap#3: timer survives a host restart, fires exactly once (hostile re-drives) ===");
+  const dir = path.join(WORKDIR, "state-f");
+  fs.mkdirSync(dir, { recursive: true });
+  const runId = "bra74-f";
+  const trapId = "bra74-f/trap-0";
+  const host1 = new Host({ stateDir: dir, clock: "real" });
+  host1.submit(path.join(ROOT, "tests", "workflows", "workflow-bra75-sleep.ts"), {
+    runId,
+    input: { sleepMs: 2500 },
+  });
+  const q1 = await host1.runQueue();
+  const e1 = q1.find((e) => e.runId === runId);
+  check(e1?.status === "held" && !!e1?.timerHold, `F HOLD OK: first drive suspends held with a timerHold (got ${e1?.status})`);
+  const wakeAtMs = e1?.timerHold?.wakeAtMs ?? 0;
+  check(wakeAtMs > Date.now(), `F WAKEAT OK: wakeAt in the future (${e1?.timerHold?.wakeAt})`);
+  check(host1.result(runId).status === "held" && host1.result(runId).wakeAt === e1?.timerHold?.wakeAt,
+    `F RESULT OK: result() reports held + wakeAt, not a gate`);
+  // Host restart: a NEW Host over the same stateDir, before due.
+  const host2 = new Host({ stateDir: dir, clock: "real" });
+  check(host2.timerHoldFor(runId)?.wakeAtMs === wakeAtMs, `F RESTART OK: fresh Host reads the persisted wakeAt`);
+  const q2 = await host2.runQueue();
+  check(q2.find((e) => e.runId === runId)?.status === "held", `F SKIP OK: not-yet-due drive after restart leaves it held`);
+  check(
+    host2.lastTimerSkips.some((x) => x.runId === runId && x.wakeAt === e1?.timerHold?.wakeAt),
+    `F SKIP OK: the skip is named in lastTimerSkips`,
+  );
+  check(host2.journal(runId).filter((e) => e.event === "timer-fired").length === 0, `F SKIP OK: no early fire`);
+  // Due, in yet another Host (the restart that resumes it).
+  await sleep(Math.max(0, wakeAtMs - Date.now()) + 100);
+  const host3 = new Host({ stateDir: dir, clock: "real" });
+  const q3 = await host3.runQueue();
+  check(q3.find((e) => e.runId === runId)?.status === "done", `F DUE OK: due drive after restart completes the run`);
+  check((host3.result(runId).output as any)?.sleptMs === 2500, `F RESULT OK: sleptMs 2500 (got ${JSON.stringify(host3.result(runId).output)})`);
+  check(host3.journal(runId).filter((e) => e.event === "timer-fired" && e.trapId === trapId).length === 1,
+    `F FIRED OK: exactly one timer-fired`);
+  // HOSTILE fires-once: re-drive repeatedly, fresh Hosts included —
+  // a fired timer never fires again and the result never changes.
+  await host3.runQueue();
+  const host4 = new Host({ stateDir: dir, clock: "real" });
+  await host4.runQueue();
+  check(host4.journal(runId).filter((e) => e.event === "timer-fired" && e.trapId === trapId).length === 1,
+    `F HOSTILE OK: still exactly one timer-fired after hostile re-drives`);
+  check(host4.result(runId).status === "done", `F HOSTILE OK: still done after hostile re-drives`);
+  // Cron half: an absolute target holds the same way, fires once.
+  const cronRun = "bra74-f-cron";
+  const at = new Date(Date.now() + 2000).toISOString();
+  const host5 = new Host({ stateDir: dir, clock: "real" });
+  host5.submit(path.join(ROOT, "tests", "workflows", "workflow-bra67-cron.ts"), { runId: cronRun, input: { at } });
+  const qc1 = await host5.runQueue();
+  const ec = qc1.find((e) => e.runId === cronRun);
+  check(ec?.status === "held" && ec?.timerHold?.type === "cron" && ec?.timerHold?.wakeAt === at,
+    `F CRON OK: cron suspends held with wakeAt = target (got ${ec?.status} ${ec?.timerHold?.wakeAt})`);
+  await sleep(Math.max(0, Date.parse(at) - Date.now()) + 100);
+  const host6 = new Host({ stateDir: dir, clock: "real" });
+  const qc2 = await host6.runQueue();
+  check(qc2.find((e) => e.runId === cronRun)?.status === "done", `F CRON OK: due drive completes the cron run`);
+  check(host6.journal(cronRun).filter((e) => e.event === "timer-fired").length === 1, `F CRON OK: exactly one timer-fired`);
+  // Virtual mode unchanged: one drive completes, no timer events.
+  const vDir = path.join(WORKDIR, "state-f-virtual");
+  fs.mkdirSync(vDir, { recursive: true });
+  const vHost = new Host({ stateDir: vDir, clock: "virtual" });
+  vHost.submit(path.join(ROOT, "tests", "workflows", "workflow-bra75-sleep.ts"), {
+    runId: "bra74-f-virtual",
+    input: { sleepMs: 60_000 },
+  });
+  const qv = await vHost.runQueue();
+  check(qv.find((e) => e.runId === "bra74-f-virtual")?.status === "done", `F VIRTUAL OK: virtual sleep completes in one drive`);
+  check(
+    vHost.journal("bra74-f-virtual").filter((e) => e.event === "timer-held" || e.event === "timer-fired").length === 0,
+    `F VIRTUAL OK: no timer events in virtual mode`,
+  );
+}
+
 async function main(): Promise<number> {
   try {
     await testResumeSliceCrash();
@@ -575,6 +641,7 @@ async function main(): Promise<number> {
     await testSleepDeadline();
     await testAdapterTimeout();
     await testFirstSliceCrash();
+    await testDurableTimerRestart();
   } finally {
     if (serverProc) {
       try {
@@ -591,7 +658,7 @@ async function main(): Promise<number> {
     return 1;
   }
   console.log(
-    "\nPASS bra74 crash-resume suite (resume from last blob after C-host crash, durable sleep deadline, adapter timeout aligned with server settle time)",
+    "\nPASS bra74 crash-resume suite (resume from last blob after C-host crash, durable timer sleep/cron, adapter timeout aligned with server settle time)",
   );
   return 0;
 }

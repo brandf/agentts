@@ -616,28 +616,18 @@ async function main(): Promise<number> {
       check(zero.out.includes("no runs shown"), `D7 OK: --limit 0 reports no runs shown (got ${JSON.stringify(zero.out.slice(0, 120))})`);
     }
     {
-      // D8: check-then-act — a cancel landing MID-DRIVE stops the
-      // drive at the next step boundary. A fresh state dir (only
-      // this run is queued) so the child `queue run` drives exactly
-      // one run: D8_STEPS × D8_SLEEP_MS on a real clock (~60s of
-      // drive, named in the fixture). The prior ten 500ms sleeps
-      // (~5s) priced the cancel path at zero: under rotation-71
-      // drive load the cancel arrived after completion and seven
-      // checks cascaded. The window is now ≥60s by construction,
-      // the cancel leg captures signal/error/elapsed, and a
-      // premise-missed attempt (drive already completed when the
-      // cancel returns) retries ONCE under fresh run identity
-      // instead of cascading — premise missed is not product
-      // failure. Without the per-step check the driver would run
-      // all ten sleeps: 10 trap-dispatches and a lifecycle
-      // "completed". With the check: fewer than 10 dispatches, no
-      // "completed" lifecycle, status cancelled, no ledger entry,
-      // result() reports cancelled.
+      // D8: check-then-act + gap #3 — a cancel landing on a run
+      // held on a durable timer stops it for good: the drive
+      // returns held at the first sleep (no blocking drive to
+      // cancel mid-flight anymore), the cancel flips the held
+      // entry, and a later queue drive neither resumes nor fires
+      // the timer. Without the cancelled check the due drive would
+      // run all ten sleeps: 10 trap-dispatches and a lifecycle
+      // "completed". With it: 1 dispatch, no timer-fired, no
+      // "completed", status cancelled, no ledger entry.
       const D8_STEPS = 10;
       const D8_SLEEP_MS = 6_000;
       const D8_WINDOW_MS = D8_STEPS * D8_SLEEP_MS;
-      const D8_FIRST_DISPATCH_DEADLINE_MS = 120_000;
-      const D8_EXIT_DEADLINE_MS = 120_000;
       // Premise classifier: completed drive + refused cancel =
       // premise missed (retry); anything else is a real result.
       const d8PremiseMissed = (events: any[], cancelRc: number): boolean =>
@@ -669,49 +659,30 @@ async function main(): Promise<number> {
         };
         const sub = cli(["run", SLEEPS, "--run-id", runId, "--state-dir", dir2, "--adapter", "direct", "--clock", "real", "--launched-by", "session-d", "--owner", "session-l1"]);
         checks.push([sub.rc === 0, `D8 OK: sleeps run submits (got ${sub.rc}: ${(sub.out + sub.err).slice(0, 200)} ${sub.detail})`]);
-        const child = spawn([BUN, path.join(ROOT, "src", "cli.ts"), "queue", "run", "--state-dir", dir2, "--adapter", "direct", "--clock", "real", "--gates", "hold"], {
-          stdout: "ignore",
-          stderr: "ignore",
-          env: { ...process.env },
-        });
-        try {
-          let sawFirst = false;
-          const deadline = Date.now() + D8_FIRST_DISPATCH_DEADLINE_MS;
-          while (Date.now() < deadline) {
-            if (readJournal().some((e: any) => e.event === "trap-dispatched")) {
-              sawFirst = true;
-              break;
-            }
-            await sleep(100);
-          }
-          checks.push([sawFirst, `D8 OK: first sleep dispatched before the cancel (journal shows step 1, windowMs=${D8_WINDOW_MS})`]);
-          const cancel = cli(["cancel", runId, "--reason", "mid-drive", "--owner", "session-l1", "--state-dir", dir2, "--server", SERVER_URL]);
-          const premiseMissed = d8PremiseMissed(readJournal(), cancel.rc);
-          checks.push([cancel.rc === 0, `D8 OK: mid-drive cancel exits 0 (got ${cancel.rc}: ${(cancel.out + cancel.err).slice(0, 200)} ${cancel.detail})`]);
-          const exited = await Promise.race([
-            child.exited.then(() => true),
-            sleep(D8_EXIT_DEADLINE_MS).then(() => false),
-          ]);
-          checks.push([exited, `D8 OK: the child drive exits after the cancel (did not hang, boundMs=${D8_EXIT_DEADLINE_MS})`]);
-          const events = readJournal();
-          const dispatches = events.filter((e: any) => e.event === "trap-dispatched").length;
-          checks.push([dispatches >= 1 && dispatches < D8_STEPS, `D8 OK: drive stopped early — ${dispatches} trap-dispatch(es), not ${D8_STEPS}`]);
-          checks.push([!events.some((e: any) => e.event === "lifecycle" && e.lifecycle === "completed"), `D8 OK: no lifecycle completed — the run never finished`]);
-          checks.push([events.some((e: any) => e.event === "run-cancelled"), `D8 OK: journal carries run-cancelled`]);
-          const st = cli(["status", runId, "--state-dir", dir2]);
-          checks.push([st.out.includes("status: cancelled"), `D8 OK: status reads cancelled (got ${JSON.stringify(st.out.slice(0, 120))} ${st.detail})`]);
-          const res = cli(["result", runId, "--state-dir", dir2]);
-          checks.push([res.out.includes("cancelled"), `D8 OK: result reports cancelled (got ${JSON.stringify(res.out.slice(0, 120))} ${res.detail})`]);
-          const ledgerPath = path.join(dir2, "ledger", "run-ledger.jsonl");
-          const ledger = fs.existsSync(ledgerPath) ? fs.readFileSync(ledgerPath, "utf8") : "";
-          checks.push([!ledger.includes(runId), `D8 OK: no ledger entry for the cancelled run`]);
-          return { premiseMissed, checks, runId, dir2 };
-        } finally {
-          try {
-            child.kill(9);
-          } catch { /* already exited */ }
-          await child.exited;
-        }
+        const drive = cli(["queue", "run", "--state-dir", dir2, "--adapter", "direct", "--clock", "real", "--gates", "hold"]);
+        checks.push([drive.rc === 0, `D8 OK: drive returns held at the first sleep, non-blocking (got ${drive.rc})`]);
+        const heldEv = readJournal().find((e: any) => e.event === "timer-held");
+        checks.push([!!heldEv, `D8 OK: first sleep held on a durable timer before the cancel (wakeAt ${heldEv?.wakeAt})`]);
+        const cancel = cli(["cancel", runId, "--reason", "mid-drive", "--owner", "session-l1", "--state-dir", dir2, "--server", SERVER_URL]);
+        const premiseMissed = d8PremiseMissed(readJournal(), cancel.rc);
+        checks.push([cancel.rc === 0, `D8 OK: cancel of the timer-held run exits 0 (got ${cancel.rc}: ${(cancel.out + cancel.err).slice(0, 200)} ${cancel.detail})`]);
+        // A later drive must not resume or fire the cancelled timer.
+        const drive2 = cli(["queue", "run", "--state-dir", dir2, "--adapter", "direct", "--clock", "real", "--gates", "hold"]);
+        checks.push([drive2.rc === 0, `D8 OK: post-cancel drive exits 0 (got ${drive2.rc})`]);
+        const events = readJournal();
+        const dispatches = events.filter((e: any) => e.event === "trap-dispatch").length;
+        checks.push([dispatches >= 1 && dispatches < D8_STEPS, `D8 OK: drive stopped early — ${dispatches} trap-dispatch(es), not ${D8_STEPS}`]);
+        checks.push([!events.some((e: any) => e.event === "timer-fired"), `D8 OK: the cancelled timer never fired`]);
+        checks.push([!events.some((e: any) => e.event === "lifecycle" && e.lifecycle === "completed"), `D8 OK: no lifecycle completed — the run never finished`]);
+        checks.push([events.some((e: any) => e.event === "run-cancelled"), `D8 OK: journal carries run-cancelled`]);
+        const st = cli(["status", runId, "--state-dir", dir2]);
+        checks.push([st.out.includes("status: cancelled"), `D8 OK: status reads cancelled (got ${JSON.stringify(st.out.slice(0, 120))} ${st.detail})`]);
+        const res = cli(["result", runId, "--state-dir", dir2]);
+        checks.push([res.out.includes("cancelled"), `D8 OK: result reports cancelled (got ${JSON.stringify(res.out.slice(0, 120))} ${res.detail})`]);
+        const ledgerPath = path.join(dir2, "ledger", "run-ledger.jsonl");
+        const ledger = fs.existsSync(ledgerPath) ? fs.readFileSync(ledgerPath, "utf8") : "";
+        checks.push([!ledger.includes(runId), `D8 OK: no ledger entry for the cancelled run`]);
+        return { premiseMissed, checks, runId, dir2 };
       };
       let d8 = await d8Attempt(ATTEMPT_SUFFIX);
       if (d8.premiseMissed) {

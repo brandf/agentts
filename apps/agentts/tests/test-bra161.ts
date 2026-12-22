@@ -559,7 +559,13 @@ async function main(): Promise<number> {
   const host = new Host({ stateDir: STATE_DIR, adapter: new MockAdapter({ gates: "auto" }), clock: "real" });
   async function runFixture(runId: string, sleepMs: number): Promise<void> {
     host.submit(WORKFLOW, { runId, input: { sleepMs } });
-    await host.runQueue();
+    // Gap #3: real sleep suspends on a durable timer — drive until due.
+    for (let i = 0; i < 10; i++) {
+      const q = await host.runQueue();
+      const e = q.find((x) => x.runId === runId);
+      if (!e || e.status !== "held" || !e.timerHold) break;
+      await Bun.sleep(Math.max(0, e.timerHold.wakeAtMs - Date.now()) + 5);
+    }
   }
   const fixtureBefore = fs.readFileSync(WORKFLOW, "utf8");
   await runFixture("run-bra161-fast-1", 30);

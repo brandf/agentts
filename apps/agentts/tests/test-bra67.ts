@@ -35,14 +35,11 @@
  *       (full kill + clean-shell recovery) and D (missing engine
  *       binary fails loudly — the rebuild-step detector)
  *
- *   A. Cron across a host restart (G11, cron half): the host is
- *      SIGKILLed ~3s into a 15s cron wait (the target is 15s out so
- *      drive startup, ~6s, cannot eat the whole wait). Recovery waits
- *      only the REMAINING time to the absolute target in the
- *      journaled trap arg — the trap-to-completion span is one wait
- *      to the target (not two, not none) and the run completes with
- *      the scheduled target; the journal shows the re-dispatch as
- *      redispatched.
+ *   A. Cron across a host restart (G11, cron half; gap #3): the cron
+ *      trap suspends the run held on a durable timer (wakeAt = the
+ *      absolute target); a not-yet-due drive skips it by name and
+ *      the due drive fires once — completion is at/after the target
+ *      (not early, not two waits) with the scheduled target.
  *   B. Worker completes but complete-job never lands (audit row 7):
  *      a ghost worker takes the job, DOES the work (marker line),
  *      then exits without completing. The lease expires, the job is
@@ -53,7 +50,7 @@
  *      with the second worker's result. Distinct from pool-suite C,
  *      where the worker dies MID-job and no work is proven done.
  *   C. VM-replacement cold start (closest faithful test): a gate run
- *      is held and a sleep run is stranded mid-sleep; then EVERY
+ *      is held and a sleep run is held on a durable timer (gap #3); then EVERY
  *      AgentTS process is SIGKILLed (server, workers, driver) and
  *      recovery runs entirely from a clean shell — different cwd
  *      (/tmp), scrubbed env, fresh CLI processes only. The watchdog
@@ -342,97 +339,55 @@ async function waitExit(proc: Subprocess, timeoutMs: number, what: string): Prom
 
 // ------------------------------------------------------------ A. cron across a host restart
 async function testCronAcrossRestart(): Promise<void> {
-  console.log("\n=== A. cron across a host restart (G11, cron half): recovery waits only the remainder ===");
+  console.log("\n=== A. cron durable timer (G11, cron half; gap #3): hold, skip named, due fires once ===");
   const runId = "bra67-a";
   const trapId = "bra67-a/trap-0";
-  // 30s out: drive startup (extraction + gating + bundling) runs
-  // before the trap suspends, and on this VM startup is ~8-11s, not
-  // the ~6s this test originally assumed (BRA-102). With a 15s
-  // target the remaining wait after the 3s kill delay was only
-  // ~1-4s — below the noise floor of drive overhead — so A TIMING /
-  // A SPAN flipped pass/fail on startup jitter alone (observed span
-  // 4976-8107ms against an 8000ms lower bound). A 30s target leaves
-  // ~16-19s of remaining wait after the kill, large against the
-  // ~1-2s drive overhead, so the bounds below separate one wait
-  // from a skipped wait (~4-6s span) and from two waits (~36-48s).
-  // The target is absolute, so startup time does not change what
-  // the test proves — only that enough wait remains to kill into.
-  const at = new Date(Date.now() + 30000).toISOString();
+  // 20s out: drive startup (extraction + gating + bundling) runs
+  // before the trap suspends (~8-11s on this VM), leaving a real
+  // remainder to hold/skip in. The target is absolute.
+  const at = new Date(Date.now() + 20000).toISOString();
   const inputFile = writeInput("bra67-a-input.json", { at });
-  const driveProc = driveChild([
+  const sub = cli([
     "run",
     path.join(ROOT, "tests", "workflows", "workflow-bra67-cron.ts"),
-    "--run-id",
-    runId,
-    "--input-file",
-    inputFile,
-    "--wait",
-    "--adapter",
-    "direct",
-    "--clock",
-    "real",
-    "--state-dir",
-    STATE_DIR,
+    "--run-id", runId,
+    "--input-file", inputFile,
+    "--adapter", "direct",
+    "--clock", "real",
+    "--state-dir", STATE_DIR,
   ]);
-  try {
-    // Wait for the cron trap to suspend (the trap event in the
-    // journal), then wait 3s — half the wait — and kill the drive.
-    const trapped = await waitFor(
-      () => readJournal(runId).some((e) => e.event === "trap" && e.trapId === trapId),
-      20_000,
-      `trap ${trapId} in the journal`,
-    );
-    if (!trapped) return;
-    // The absolute target is the durable fact: the journaled trap
-    // arg carries it, so a re-dispatch recomputes target - now.
-    const trapEv = readJournal(runId).find((e) => e.event === "trap" && e.trapId === trapId);
-    check(trapEv?.arg?.at === at, `A JOURNAL OK: trap arg carries the absolute target ${at} (got ${trapEv?.arg?.at})`);
-    await sleep(3000);
-    check(driveProc.exitCode === null, `A KILL OK: drive child still running before the kill`);
-    driveProc.kill("SIGKILL");
-    await driveProc.exited;
-    check(trapDispatches(runId, trapId).length === 1, `A JOURNAL OK: one trap-dispatch from the crashed attempt`);
-    check(trapDispatched(runId, trapId).length === 0, `A JOURNAL OK: no trap-dispatched yet (the dispatch never completed)`);
-    // Recover with the real clock in a fresh process. The remaining
-    // wait is ~16-19s (30s target minus ~8-11s startup minus ~3s
-    // waited), so the re-drive takes ~16-19s + overhead — but the
-    // re-drive duration alone cannot prove the remainder was waited
-    // (a re-dispatch recomputes target - now either way). The proving
-    // assertion is the trap-to-completion span: one wait to the
-    // target (~19-22s from the trap, which dispatched ~8-11s after
-    // the target was set), not two waits (~36-48s) and not a skipped
-    // wait (~4-6s).
-    const repair = cli(["queue", "repair", "--state-dir", STATE_DIR]);
-    check(repair.rc === 0 && repair.out.includes(`REPAIR ${runId}: running -> queued`), `A REPAIR OK: queue repair re-queued ${runId}`);
-    const t0 = Date.now();
-    const rec = cli(["queue", "run", "--clock", "real", "--state-dir", STATE_DIR]);
-    const recMs = Date.now() - t0;
-    check(rec.rc === 0, `A RECOVER OK: queue run exited 0 (got ${rec.rc})`);
-    if (rec.rc !== 0) fail(`A RECOVER ERR: ${rec.err.slice(0, 300)}`);
-    check(
-      recMs > 12000 && recMs < 28000,
-      `A TIMING OK: re-drive took ${recMs}ms (bounds 12000–28000ms — the remaining wait, not a skipped wait)`,
-    );
-    const out = getResult(runId);
-    check(out?.scheduled === at, `A RESULT OK: run completed with scheduled ${at} (got ${JSON.stringify(out)})`);
-    check(queueStatus(runId) === "done", `A QUEUE OK: ${runId} done (got ${queueStatus(runId)})`);
-    const completedEv = readJournal(runId).find((e) => e.event === "lifecycle" && e.lifecycle === "completed");
-    const spanMs = Date.parse(completedEv?.wallTs ?? "") - Date.parse(trapEv?.wallTs ?? "");
-    check(
-      spanMs > 15000 && spanMs < 28000,
-      `A SPAN OK: trap to completion took ${spanMs}ms (bounds 15000–28000ms — one wait to the target, not two and not none)`,
-    );
-    const dispatches = trapDispatches(runId, trapId);
-    check(dispatches.length === 2, `A JOURNAL OK: two trap-dispatch events (got ${dispatches.length})`);
-    check(dispatches[1]?.redispatched === true, `A JOURNAL OK: second trap-dispatch is redispatched`);
-    check(trapDispatched(runId, trapId).length === 1, `A JOURNAL OK: one trap-dispatched (the recovery's)`);
-  } finally {
-    try {
-      driveProc.kill("SIGKILL");
-    } catch {
-      /* already dead */
-    }
-  }
+  check(sub.rc === 0, `A SUBMIT OK: submitted (rc ${sub.rc})`);
+  const drive = cli(["queue", "run", "--clock", "real", "--state-dir", STATE_DIR]);
+  check(drive.rc === 0, `A DRIVE OK: queue run exited 0 (got ${drive.rc})`);
+  check(queueStatus(runId) === "held", `A HOLD OK: held on its timer (got ${queueStatus(runId)})`);
+  const trapEv = readJournal(runId).find((e) => e.event === "trap" && e.trapId === trapId);
+  check(trapEv?.arg?.at === at, `A JOURNAL OK: trap arg carries the absolute target ${at} (got ${trapEv?.arg?.at})`);
+  const heldEv = readJournal(runId).find((e) => e.event === "timer-held" && e.trapId === trapId);
+  check(heldEv?.wakeAt === at, `A JOURNAL OK: timer-held wakeAt is the target (got ${heldEv?.wakeAt})`);
+  check(trapDispatched(runId, trapId).length === 0, `A JOURNAL OK: no trap-dispatched yet (timer not fired)`);
+  // Not yet due (fresh process = restart): skipped by name.
+  const skip = cli(["queue", "run", "--clock", "real", "--state-dir", STATE_DIR]);
+  check(skip.out.includes(`timer-held ${runId}`) && skip.out.includes("skipped, not yet due"),
+    `A SKIP OK: not-yet-due drive skips the run by name`);
+  check(queueStatus(runId) === "held", `A SKIP OK: still held (got ${queueStatus(runId)})`);
+  // Due: wait out the remainder, drive — fires once, completes.
+  await sleep(Math.max(0, Date.parse(at) - Date.now()) + 100);
+  const rec = cli(["queue", "run", "--clock", "real", "--state-dir", STATE_DIR]);
+  check(rec.rc === 0, `A RECOVER OK: due queue run exited 0 (got ${rec.rc})`);
+  if (rec.rc !== 0) fail(`A RECOVER ERR: ${rec.err.slice(0, 300)}`);
+  const out = getResult(runId);
+  check(out?.scheduled === at, `A RESULT OK: run completed with scheduled ${at} (got ${JSON.stringify(out)})`);
+  check(queueStatus(runId) === "done", `A QUEUE OK: ${runId} done (got ${queueStatus(runId)})`);
+  const completedEv = readJournal(runId).find((e) => e.event === "lifecycle" && e.lifecycle === "completed");
+  const doneMs = Date.parse(completedEv?.wallTs ?? "");
+  check(doneMs >= Date.parse(at) && doneMs < Date.parse(at) + 15000,
+    `A SPAN OK: completed at/after the target, within 15s of it (done ${completedEv?.wallTs}, target ${at}) — one wait, not early, not two`);
+  check(readJournal(runId).filter((e) => e.event === "timer-fired" && e.trapId === trapId).length === 1,
+    `A FIRED OK: exactly one timer-fired`);
+  const dispatches = trapDispatches(runId, trapId);
+  check(dispatches.length === 2, `A JOURNAL OK: two trap-dispatch events — hold + due fire (got ${dispatches.length})`);
+  check(dispatches[1]?.redispatched === true, `A JOURNAL OK: second trap-dispatch is redispatched`);
+  check(trapDispatched(runId, trapId).length === 1, `A JOURNAL OK: one trap-dispatched (the due fire's)`);
 }
 
 // ------------------------------------------------------------ B. complete-job never lands
@@ -546,45 +501,29 @@ async function testColdStartAfterFullKill(): Promise<void> {
   check(queueStatus(gateRun) === "held", `C HOLD OK: queue says ${gateRun} held (got ${queueStatus(gateRun)})`);
   check(fs.existsSync(path.join(STATE_DIR, "blobs", `${gateRun}.snap`)), `C HOLD OK: blob persisted for ${gateRun}`);
   check(fs.existsSync(path.join(STATE_DIR, "journals", `${gateRun}.journal`)), `C HOLD OK: journal persisted for ${gateRun}`);
-  // C2: a sleep run, stranded mid-sleep. Drive in a child, wait for
-  // the trap, wait 4s into the 12s sleep (remaining ~8s — long
-  // enough that the watchdog + clean-shell calls below, ~3s, cannot
-  // eat the whole remainder before the re-drive), kill it.
+  // C2: a sleep run held on a durable timer (gap #3). Submit +
+  // drive: the drive RETURNS held with a persisted wakeAt (12s
+  // sleep — long enough that the watchdog + clean-shell calls
+  // below cannot eat the whole remainder). No driver is left
+  // running to strand: the timer is the state.
   const sleepInput = writeInput("bra67-c-sleep-input.json", { sleepMs: 12000 });
-  const driveProc = driveChild([
+  const subSleep = cli([
     "run",
     path.join(ROOT, "tests", "workflows", "workflow-bra75-sleep.ts"),
-    "--run-id",
-    sleepRun,
-    "--input-file",
-    sleepInput,
-    "--wait",
-    "--adapter",
-    "direct",
-    "--clock",
-    "real",
-    "--state-dir",
-    STATE_DIR,
+    "--run-id", sleepRun,
+    "--input-file", sleepInput,
+    "--adapter", "direct",
+    "--clock", "real",
+    "--state-dir", STATE_DIR,
   ]);
-  try {
-    const trapped = await waitFor(
-      () => readJournal(sleepRun).some((e) => e.event === "trap" && e.trapId === sleepTrap),
-      20_000,
-      `trap ${sleepTrap} in the journal`,
-    );
-    if (!trapped) return;
-    await sleep(4000);
-    check(driveProc.exitCode === null, `C KILL OK: sleep drive still running before the kill`);
-    driveProc.kill("SIGKILL");
-    await driveProc.exited;
-    check(queueStatus(sleepRun) === "running", `C STRAND OK: ${sleepRun} entry stranded at "running" after the kill`);
-  } finally {
-    try {
-      driveProc.kill("SIGKILL");
-    } catch {
-      /* already dead */
-    }
-  }
+  check(subSleep.rc === 0, `C SUBMIT OK: ${sleepRun} submitted (rc ${subSleep.rc})`);
+  const driveSleep = cli(["queue", "run", "--clock", "real", "--state-dir", STATE_DIR]);
+  check(driveSleep.rc === 0, `C DRIVE OK: queue run exited 0 (got ${driveSleep.rc})`);
+  check(queueStatus(sleepRun) === "held", `C HOLD OK: ${sleepRun} held on its durable timer (got ${queueStatus(sleepRun)})`);
+  const sleepEntry = JSON.parse(fs.readFileSync(path.join(STATE_DIR, "queue.json"), "utf8"))
+    .find((e: any) => e.runId === sleepRun);
+  const sleepWakeAtMs = sleepEntry?.timerHold?.wakeAtMs ?? 0;
+  check(sleepWakeAtMs > Date.now(), `C WAKEAT OK: wakeAt persisted in the future (${sleepEntry?.timerHold?.wakeAt})`);
   // C3: the replacement itself — SIGKILL every AgentTS process
   // (the worker server, every loop worker, the ghost is long gone).
   // No graceful shutdown, like a VM going away.
@@ -624,8 +563,8 @@ async function testColdStartAfterFullKill(): Promise<void> {
       `C WATCHDOG OK: pending work lists the held gate ${gateRun}`,
     );
     check(
-      Array.isArray(report.pending?.stuckRunning) && report.pending.stuckRunning.includes(sleepRun),
-      `C WATCHDOG OK: pending work lists the stranded run ${sleepRun}`,
+      Array.isArray(report.pending?.heldRuns) && report.pending.heldRuns.includes(sleepRun),
+      `C WATCHDOG OK: pending work lists the timer-held run ${sleepRun} as held, not stuck-running`,
     );
   }
   // C5: recovery — everything from the clean shell (cwd /tmp,
@@ -639,21 +578,20 @@ async function testColdStartAfterFullKill(): Promise<void> {
   check(del.rc === 0, `C CLEAN OK: deliver-gate from /tmp exited 0 (got ${del.rc})`);
   check(queueStatus(gateRun) === "queued", `C CLEAN OK: ${gateRun} re-queued after delivery (got ${queueStatus(gateRun)})`);
   const repair = cliClean(["queue", "repair", "--state-dir", STATE_DIR]);
-  check(repair.rc === 0 && repair.out.includes(`REPAIR ${sleepRun}: running -> queued`), `C CLEAN OK: repair re-queued ${sleepRun} from /tmp`);
-  // The sleep's remaining wait is ~5s (12s sleep, 4s waited, ~3s
-  // of pre-recovery calls). A full re-wait would be 12s + overhead.
-  // Bounds 2500–9500ms prove the remainder was waited, not the full
-  // duration and not nothing; the trap-to-completion span below
-  // proves the same thing from the journal alone.
-  const t0 = Date.now();
+  check(repair.rc === 0 && !repair.out.includes(`REPAIR ${sleepRun}`),
+    `C CLEAN OK: repair leaves the timer-held ${sleepRun} alone — held is legitimate, not stranded`);
+  // First clean drive: the gate run completes; the sleep timer is
+  // not yet due and is skipped by name. Then wait out the remainder
+  // and drive again: the timer fires once and the run completes.
+  const rec1 = cliClean(["queue", "run", "--clock", "real", "--state-dir", STATE_DIR]);
+  check(rec1.rc === 0, `C RECOVER OK: first queue run from /tmp exited 0 (got ${rec1.rc})`);
+  check(rec1.out.includes(`timer-held ${sleepRun}`) && rec1.out.includes("skipped, not yet due"),
+    `C SKIP OK: not-yet-due sleep run skipped by name from the clean shell`);
+  check(queueStatus(sleepRun) === "held", `C SKIP OK: ${sleepRun} still held (got ${queueStatus(sleepRun)})`);
+  await sleep(Math.max(0, sleepWakeAtMs - Date.now()) + 100);
   const rec = cliClean(["queue", "run", "--clock", "real", "--state-dir", STATE_DIR]);
-  const recMs = Date.now() - t0;
-  check(rec.rc === 0, `C RECOVER OK: queue run from /tmp exited 0 (got ${rec.rc})`);
+  check(rec.rc === 0, `C RECOVER OK: due queue run from /tmp exited 0 (got ${rec.rc})`);
   if (rec.rc !== 0) fail(`C RECOVER ERR: ${rec.err.slice(0, 300)}`);
-  check(
-    recMs > 2500 && recMs < 9500,
-    `C TIMING OK: clean-shell re-drive took ${recMs}ms (bounds 2500–9500ms — remaining sleep, not a full re-wait)`,
-  );
   const gateOut = getResult(gateRun);
   check(gateOut?.done === true, `C RESULT OK: ${gateRun} completed with done true (got ${JSON.stringify(gateOut)})`);
   const sleepOut = getResult(sleepRun);
@@ -668,14 +606,14 @@ async function testColdStartAfterFullKill(): Promise<void> {
   check(sleepDispatches.length === 2, `C JOURNAL OK: ${sleepRun} has two trap-dispatch events (got ${sleepDispatches.length})`);
   check(sleepDispatches[1]?.redispatched === true, `C JOURNAL OK: ${sleepRun} second trap-dispatch is redispatched`);
   // The journal alone proves one 12s sleep, not two: trap to
-  // completion is ~12s (kill at 4s + ~5s remainder + overhead), not
-  // ~16s (a full 12s re-wait after the kill) and not ~5s (skipped).
+  // completion is ~12s + drive overhead, not ~24s (a re-wait) and
+  // not ~5s (skipped).
   const sleepTrapEv = readJournal(sleepRun).find((e) => e.event === "trap" && e.trapId === sleepTrap);
   const sleepDoneEv = readJournal(sleepRun).find((e) => e.event === "lifecycle" && e.lifecycle === "completed");
   const sleepSpanMs = Date.parse(sleepDoneEv?.wallTs ?? "") - Date.parse(sleepTrapEv?.wallTs ?? "");
   check(
-    sleepSpanMs > 10000 && sleepSpanMs < 14000,
-    `C SPAN OK: ${sleepRun} trap to completion took ${sleepSpanMs}ms (bounds 10000–14000ms — one 12s sleep across both attempts)`,
+    sleepSpanMs > 10000 && sleepSpanMs < 20000,
+    `C SPAN OK: ${sleepRun} trap to completion took ${sleepSpanMs}ms (bounds 10000–20000ms — one 12s sleep across the kill)`,
   );
 }
 

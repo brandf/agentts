@@ -391,8 +391,20 @@ async function cmdRun(args: string[]): Promise<number> {
     }
     // --wait: submit, then drive the queue, then fetch the result —
     // the same path `queue run` + `result` take, not a second mode.
-    const q = await host.runQueue();
-    const entry = [...q].reverse().find((e) => e.runId === submitted);
+    // Gap #3: a real-clock sleep/cron now suspends the run on a
+    // durable timer instead of blocking the drive; --wait is the
+    // blocking fetch, so it sleeps (async, host unblocked) until
+    // wakeAt and drives again. A gate/budget hold still returns 2.
+    let q = await host.runQueue();
+    let entry = [...q].reverse().find((e) => e.runId === submitted);
+    while (entry && entry.status === "held" && entry.timerHold) {
+      const waitMs = entry.timerHold.wakeAtMs - Date.now();
+      // Chunked: a far-future cron must not overflow the timer.
+      if (waitMs > 0) await Bun.sleep(Math.min(waitMs + 5, 3_600_000));
+      if (entry.timerHold.wakeAtMs > Date.now()) continue;
+      q = await host.runQueue();
+      entry = [...q].reverse().find((e) => e.runId === submitted);
+    }
     if (entry && entry.status === "held") {
       // BRA-169: a budget-held run is not gate-held — a deliver-gate
       // answer would not release it. Name the hold and the ways
@@ -429,6 +441,12 @@ function printResult(host: Host, runId: string): number {
     return 1;
   }
   if (res.status === "held") {
+    // Gap #3: a timer-held run resumes by driving the queue at or
+    // after wakeAt — no answer to deliver, not a budget decision.
+    if (res.wakeAt) {
+      console.log(`TIMER HELD ${runId} — wakeAt ${res.wakeAt}; drive the queue at/after wakeAt to resume`);
+      return 2;
+    }
     // BRA-169: host.result attaches the hold detail as `error`
     // only for budget holds — gate holds carry none. A budget-held
     // run must not be pointed at deliver-gate.
@@ -759,7 +777,7 @@ async function cmdQueue(args: string[]): Promise<number> {
   const host = await makeHost(args);
   if (sub === "list") {
     for (const e of host.readQueue()) {
-      console.log(`${e.status} ${e.runId} ${e.workflowPath}${e.taskId ? ` task=${e.taskId}` : ""}${typeof e.priority === "number" ? ` priority=${e.priority}` : ""}`);
+      console.log(`${e.status} ${e.runId} ${e.workflowPath}${e.taskId ? ` task=${e.taskId}` : ""}${typeof e.priority === "number" ? ` priority=${e.priority}` : ""}${e.timerHold ? ` wakeAt=${e.timerHold.wakeAt}` : ""}`);
     }
     return 0;
   }
@@ -798,8 +816,12 @@ async function cmdQueue(args: string[]): Promise<number> {
     if (repairReportPath) {
       fs.writeFileSync(repairReportPath, JSON.stringify(host.lastRepairReport));
     }
+    // Gap #3: not-yet-due timer runs this drive skipped, named.
+    for (const skip of host.lastTimerSkips) {
+      console.log(`timer-held ${skip.runId} wakeAt=${skip.wakeAt} (skipped, not yet due)`);
+    }
     for (const e of q) {
-      console.log(`${e.status} ${e.runId}${e.error ? ` — ${e.error}` : ""}`);
+      console.log(`${e.status} ${e.runId}${e.timerHold ? ` wakeAt=${e.timerHold.wakeAt}` : ""}${e.error ? ` — ${e.error}` : ""}`);
       // A run submitted with --task syncs to the task when the queue
       // drives it to a terminal status (the run path is async, so
       // the sync cannot live in `run` anymore).

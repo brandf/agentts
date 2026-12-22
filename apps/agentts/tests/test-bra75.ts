@@ -27,11 +27,11 @@
  *      the marker has TWO lines, but the journal shows TWO
  *      trap-dispatch events (the second redispatched: true): the
  *      duplicate is visible, not silent.
- *   E. Sleep remaining time (real clock): the host is SIGKILLed
- *      ~3s into a 6s sleep. Recovery waits only the REMAINING
- *      ~3s (from the trap's journaled wallTs), not the full 6s —
- *      the re-drive takes clearly less than 6s and the run
- *      completes with sleptMs 6000.
+ *   E. Durable timer (real clock, gap #3): a 6s sleep suspends the
+ *      run held with a persisted wakeAt instead of blocking the
+ *      drive; a not-yet-due drive skips it by name, the due drive
+ *      fires once and completes with sleptMs 6000. Killing the
+ *      driver no longer strands a sleeping run.
  *
  *   DURABLETS_HOST=<built C host> bun tests/test-bra75.ts
  *   (run.sh sets DURABLETS_HOST and runs this after the bra61 suite.)
@@ -465,70 +465,49 @@ async function testCrashDuringDispatchExec(): Promise<void> {
   }
 }
 
-// ------------------------------------------------------------ E. sleep remaining time (real clock)
+// ------------------------------------------------------------ E. durable timer (real clock, gap #3)
 async function testSleepRemaining(): Promise<void> {
-  console.log("\n=== E. sleep remaining time (real clock): recovery waits only what is left ===");
+  console.log("\n=== E. durable timer (real clock): sleep holds, not-yet-due skips named, due fires once ===");
   const runId = "bra75-e";
   const trapId = "bra75-e/trap-0";
   const sleepMs = 6000;
   const inputFile = writeInput("bra75-e-input.json", { sleepMs });
-  const driveProc = driveChild(
-    [
-      "run",
-      path.join(ROOT, "tests", "workflows", "workflow-bra75-sleep.ts"),
-      "--run-id",
-      runId,
-      "--input-file",
-      inputFile,
-      "--wait",
-      "--adapter",
-      "muse",
-      "--clock",
-      "real",
-      "--state-dir",
-      STATE_DIR,
-    ],
-  );
-  try {
-    // Wait for the sleep trap to suspend (the trap event in the
-    // journal), then wait 3s — half the sleep — and kill the drive.
-    const trapped = await waitFor(
-      () =>
-        readJournal(runId).some((e) => e.event === "trap" && e.trapId === trapId),
-      20_000,
-      `trap ${trapId} in the journal`,
-    );
-    if (!trapped) return;
-    await sleep(3000);
-    check(driveProc.exitCode === null, `E KILL OK: drive child still running before the kill`);
-    driveProc.kill("SIGKILL");
-    await driveProc.exited;
-    check(trapDispatches(runId, trapId).length === 1, `E JOURNAL OK: one trap-dispatch from the crashed attempt`);
-    check(trapDispatched(runId, trapId).length === 0, `E JOURNAL OK: no trap-dispatched yet (the dispatch never completed)`);
-    // Recover with the real clock. The remaining wait is ~3s, so
-    // the re-drive takes ~4s (wait + overhead). A full re-wait
-    // would take the 6s sleep plus overhead — 6s is the hard floor
-    // for a full re-wait, so <6000ms proves the remaining time was
-    // used; >2000ms proves the wait was not skipped entirely.
-    const rec = recover(runId, true);
-    check(rec.rc === 0, `E RECOVER OK: queue run exited 0 (got ${rec.rc})`);
-    if (rec.rc !== 0) fail(`E RECOVER ERR: ${rec.err.slice(0, 300)}`);
-    check(
-      rec.ms > 2000 && rec.ms < 6000,
-      `E TIMING OK: re-drive took ${rec.ms}ms (bounds 2000–6000ms — remaining time, not a full re-wait)`,
-    );
-    const out = getResult(runId);
-    check(out?.sleptMs === sleepMs, `E RESULT OK: run completed with sleptMs ${sleepMs} (got ${JSON.stringify(out)})`);
-    const dispatches = trapDispatches(runId, trapId);
-    check(dispatches.length === 2, `E JOURNAL OK: two trap-dispatch events (got ${dispatches.length})`);
-    check(dispatches[1]?.redispatched === true, `E JOURNAL OK: second trap-dispatch is redispatched`);
-  } finally {
-    try {
-      driveProc.kill("SIGKILL");
-    } catch {
-      /* already dead */
-    }
-  }
+  const sub = cli([
+    "run",
+    path.join(ROOT, "tests", "workflows", "workflow-bra75-sleep.ts"),
+    "--run-id", runId,
+    "--input-file", inputFile,
+    "--adapter", "muse",
+    "--clock", "real",
+    "--state-dir", STATE_DIR,
+  ]);
+  check(sub.rc === 0, `E SUBMIT OK: submitted (rc ${sub.rc})`);
+  const drive = cli(["queue", "run", "--clock", "real", "--state-dir", STATE_DIR]);
+  check(drive.rc === 0, `E DRIVE OK: queue run exited 0 (got ${drive.rc})`);
+  const q = JSON.parse(fs.readFileSync(path.join(STATE_DIR, "queue.json"), "utf8"));
+  const entry = q.find((e: any) => e.runId === runId);
+  check(entry?.status === "held" && !!entry?.timerHold, `E HOLD OK: held on a durable timer (got ${entry?.status})`);
+  const wakeAtMs = entry?.timerHold?.wakeAtMs ?? 0;
+  check(wakeAtMs > Date.now(), `E WAKEAT OK: wakeAt persisted in the future (${entry?.timerHold?.wakeAt})`);
+  check(trapDispatches(runId, trapId).length === 1, `E JOURNAL OK: one trap-dispatch (the hold)`);
+  check(trapDispatched(runId, trapId).length === 0, `E JOURNAL OK: no trap-dispatched yet (the timer has not fired)`);
+  // Not yet due: skipped by name, nothing fires early.
+  const skip = cli(["queue", "run", "--clock", "real", "--state-dir", STATE_DIR]);
+  check(skip.out.includes(`timer-held ${runId}`) && skip.out.includes("skipped, not yet due"),
+    `E SKIP OK: not-yet-due drive skips the run by name`);
+  check(readJournal(runId).filter((e) => e.event === "timer-fired").length === 0, `E SKIP OK: no early fire`);
+  // Due: fire once, complete. Total elapsed covers the full sleep.
+  await sleep(Math.max(0, wakeAtMs - Date.now()) + 100);
+  const rec = cli(["queue", "run", "--clock", "real", "--state-dir", STATE_DIR]);
+  check(rec.rc === 0, `E RECOVER OK: due queue run exited 0 (got ${rec.rc})`);
+  if (rec.rc !== 0) fail(`E RECOVER ERR: ${rec.err.slice(0, 300)}`);
+  const out = getResult(runId);
+  check(out?.sleptMs === sleepMs, `E RESULT OK: run completed with sleptMs ${sleepMs} (got ${JSON.stringify(out)})`);
+  check(readJournal(runId).filter((e) => e.event === "timer-fired" && e.trapId === trapId).length === 1,
+    `E FIRED OK: exactly one timer-fired`);
+  const dispatches = trapDispatches(runId, trapId);
+  check(dispatches.length === 2, `E JOURNAL OK: two trap-dispatch events — hold + due fire (got ${dispatches.length})`);
+  check(dispatches[1]?.redispatched === true, `E JOURNAL OK: second trap-dispatch is redispatched`);
 }
 
 async function main(): Promise<number> {
@@ -574,7 +553,7 @@ async function main(): Promise<number> {
     return 1;
   }
   console.log(
-    "\nPASS bra75 crash-recovery suite (journal check before re-dispatch, trapId enqueue dedupe, sleep remaining time)",
+    "\nPASS bra75 crash-recovery suite (journal check before re-dispatch, trapId enqueue dedupe, durable timer)",
   );
   return 0;
 }

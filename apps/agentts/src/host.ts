@@ -206,6 +206,18 @@ export interface TrapPin {
   files: Record<string, string>;
 }
 
+/** Durable timer hold (gap backlog #3): a real-clock sleep/cron trap
+ * suspends its run instead of blocking the drive. wakeAt is when a
+ * later queue drive may resume it; the journal carries the same fact
+ * as a `timer-held` event (and `timer-fired` when it fires, once). */
+export interface TimerHold {
+  trapId: string;
+  type: "sleep" | "cron";
+  wakeAt: string;
+  wakeAtMs: number;
+  heldAt: string;
+}
+
 /** One queue entry (plugin-internal dispatch queue — NOT Linear). */
 export interface QueueEntry {
   runId: string;
@@ -288,6 +300,10 @@ export interface QueueEntry {
    * could not verify its cost). The numbers the lead decides on;
    * releaseBudgetHold clears it when the run fits. Absent for
    * gate-held entries and for entries enqueued before BRA-169. */
+  /** Durable timer hold (gap #3): present while the entry is held
+   * at a real-clock sleep/cron trap; cleared when the timer fires
+   * or the run leaves the hold. Absent for gate/budget holds. */
+  timerHold?: TimerHold;
   budgetHold?: {
     workflow: string;
     budget: number;
@@ -391,6 +407,9 @@ export interface RunResult {
   output?: unknown;
   /** Why the run failed, or why the result is unavailable. */
   error?: string;
+  /** Timer-held runs only (gap #3): when the durable timer fires
+   * and a queue drive may resume the run. */
+  wakeAt?: string;
 }
 
 /** A delivery record (BRA-65): the outbox entry the tick agent
@@ -487,7 +506,8 @@ export interface HostConfig {
    *  (virtual mode). Real mode starts from wall time instead. */
   initialTime?: string | number;
   /** "virtual": sleep/cron jump the per-run clock instantly (tests);
-   *  "real": sleep/cron actually wait (production). Default "virtual". */
+   *  "real": sleep/cron suspend the run on a durable timer (gap #3)
+   *  until wakeAt, resumed by a later queue drive. Default "virtual". */
   clock?: "virtual" | "real";
   /** The environment adapter. Default: MockAdapter (gates auto). */
   adapter?: Adapter;
@@ -1192,6 +1212,15 @@ export class Host {
   private repairHandlers = new Map<string, RepairHandler>();
   private defaultRepair: RepairHandler | undefined;
   private pendingGate = new Set<string>();
+  /** Runs this Host suspended on a durable timer (gap #3), keyed by
+   * runId — the timer analogue of pendingGate. The durable record is
+   * the queue entry's timerHold + the journal's timer-held event; this
+   * map is only the in-process fast path. */
+  private pendingTimer = new Map<string, TimerHold>();
+  /** Timer-held runs the last runQueue skipped as not yet due
+   * (gap #3), named with their wakeAt — the CLI prints these so a
+   * skipped run is never silent. Reset at each drive. */
+  lastTimerSkips: { runId: string; wakeAt: string }[] = [];
   /** Validated inputs, per run (set by prepareRun/submit; the driver
    * embeds them). Also persisted in the queue entry, so a later
    * process can start the run from the queue alone. */
@@ -3006,7 +3035,7 @@ export class Host {
     }
   }
 
-  /** Drive every queued run to completion (or a held gate). This is
+  /** Drive every queued run to completion (or a held gate/timer). This is
    * THE run path — submit → runQueue → result. Priority order
    * (BRA-49): highest priority first (1 urgent … 4 low, missing =
    * 3), FIFO inside a tier. Sequential, coordinator executes
@@ -3022,6 +3051,30 @@ export class Host {
       // driving. The report is stashed for the CLI to print; a repair
       // is never silent.
       this.lastRepairReport = this.repairStrandedEntries();
+      // Gap #3: durable timers. A held entry whose timer is due is
+      // re-queued and driven below (its sleep/cron trap re-dispatches
+      // and fires); a not-yet-due timer-held entry is skipped and
+      // NAMED in lastTimerSkips (the CLI prints it — never silent).
+      // Gate/budget holds carry no timerHold and are untouched.
+      this.lastTimerSkips = [];
+      {
+        const now = Date.now();
+        this.withQueueLock(() => {
+          const queue = this.readQueue();
+          let changed = false;
+          for (const e of queue) {
+            if (e.status !== "held" || !e.timerHold) continue;
+            if (e.timerHold.wakeAtMs <= now) {
+              e.status = "queued";
+              delete e.timerHold;
+              changed = true;
+            } else {
+              this.lastTimerSkips.push({ runId: e.runId, wakeAt: e.timerHold.wakeAt });
+            }
+          }
+          if (changed) this.writeQueue(queue);
+        });
+      }
       const q = this.readQueue();
       const order = q
         .map((e, i) => ({ e, i }))
@@ -3035,6 +3088,15 @@ export class Host {
         .map((x) => x.e);
       for (const entry of order) {
         if (entry.status !== "queued") continue;
+        // Gap #3: a queued entry can still be timer-held in fact —
+        // repair re-queues a stranded run, deliverGate re-queues a
+        // parent whose child sleeps. The journal/queue timerHold is
+        // the record: not yet due means skip this drive, named.
+        const pendingTimer = this.timerHoldForTree(entry.runId);
+        if (pendingTimer && pendingTimer.wakeAtMs > Date.now()) {
+          this.lastTimerSkips.push({ runId: entry.runId, wakeAt: pendingTimer.wakeAt });
+          continue;
+        }
         // BRA-82: the status flip re-reads the queue under the
         // enqueue lock (updateQueueEntry) instead of writing back
         // this drive's snapshot — a submit landing mid-drive
@@ -3123,8 +3185,18 @@ export class Host {
             });
             rc = this.driveToCompletion(entry.runId);
           }
-          if (this.pendingGate.has(entry.runId) || this.hasHeldChildRun(entry.runId)) {
+          if (
+            this.pendingGate.has(entry.runId) ||
+            this.pendingTimer.has(entry.runId) ||
+            this.hasHeldChildRun(entry.runId)
+          ) {
             entry.status = "held";
+            // Gap #3: persist the wakeAt on the queue entry (own
+            // timer, or a held child's — the parent is the queued
+            // entry). A gate-only hold clears any stale timerHold.
+            const hold = this.timerHoldForTree(entry.runId);
+            if (hold) entry.timerHold = hold;
+            else delete entry.timerHold;
           } else if (rc === 0) {
             entry.status = "done";
           } else {
@@ -3160,10 +3232,15 @@ export class Host {
         // not reported.
         const finalStatus = entry.status;
         const finalError = entry.error;
+        const finalTimerHold = finalStatus === "held" ? entry.timerHold : undefined;
         this.updateQueueEntry(entry.runId, (e) => {
           if (e.status !== "cancelled") {
             e.status = finalStatus;
             if (finalError !== undefined) e.error = finalError;
+            // Gap #3: the timerHold rides the same flip — present
+            // exactly while held on a timer, cleared otherwise.
+            if (finalTimerHold) e.timerHold = finalTimerHold;
+            else delete e.timerHold;
           }
         });
         // BRA-211: re-read the live entry — a cancel landing
@@ -3179,7 +3256,12 @@ export class Host {
         } else if (terminalStatus === "failed") {
           this.notifyEvent("workflow-failed", { runId: entry.runId, detail: { error: entry.error ?? null } });
         } else if (terminalStatus === "held") {
-          this.notifyEvent("gate-held", { runId: entry.runId });
+          // A timer hold is not a gate hold: no gate-held event (a
+          // deliver-gate would be refused — no gate is pending). The
+          // timer-fired event fires when a due drive resumes it.
+          if (this.pendingGate.has(entry.runId) || this.hasGateHeldChildRun(entry.runId)) {
+            this.notifyEvent("gate-held", { runId: entry.runId });
+          }
         }
         // BRA-165: a terminal run leaves one ledger record (wall
         // clock + trap/job counts + tokens, explicit unknown when
@@ -3212,7 +3294,8 @@ export class Host {
    * advanced the clock to first (a shared clock made the second run
    * of the same workflow print different times, caught by the gate
    * re-gate test). Virtual mode jumps instantly (tests); real mode
-   * starts from wall time and sleep/cron actually wait. */
+   * starts from wall time and sleep/cron suspend on a durable timer
+   * (gap #3) instead of blocking the drive. */
   private clockMsFor(runId: string): number {
     const v = this.clocks.get(runId);
     if (v !== undefined) return v;
@@ -3240,12 +3323,6 @@ export class Host {
   }
   private advanceClockTo(targetMs: number, runId: string, reason: string): void {
     if (targetMs > this.clockMsFor(runId)) this.advanceClock(targetMs - this.clockMsFor(runId), runId, reason);
-  }
-  /** Actually wait (real clock mode only): Bun.sleepSync blocks the
-   * synchronous drive loop — the v0 drive is sync throughout, so a
-   * real sleep is a blocking wait, not a suspension to a timer. */
-  private waitReal(ms: number): void {
-    if (ms > 0) Bun.sleepSync(ms);
   }
 
   // ------------------------------------------------------- canned answers
@@ -4681,6 +4758,16 @@ export class Host {
       if (queued.status === "held" && queued.budgetHold) {
         return { runId, status: "held", error: queued.budgetHold.detail };
       }
+      // Gap #3: a timer-held run names its wakeAt — it resumes on
+      // the first queue drive at/after it, no answer to deliver.
+      if (queued.status === "held" && queued.timerHold) {
+        return {
+          runId,
+          status: "held",
+          wakeAt: queued.timerHold.wakeAt,
+          error: `timer held until ${queued.timerHold.wakeAt} — drive the queue at/after wakeAt to resume`,
+        };
+      }
       return { runId, status: queued.status === "held" ? "held" : queued.status === "running" ? "running" : "pending" };
     }
     // Not a queued run (stepwise/cancel tests): derive from the run
@@ -4694,6 +4781,14 @@ export class Host {
     const entry = this.registry.get(runId);
     if (entry) {
       if (entry.rc === 2 && this.isGateSuspended(runId)) return { runId, status: "held" };
+      if (entry.rc === 2 && this.isTimerSuspended(runId)) {
+        const hold = this.timerHoldFor(runId);
+        return {
+          runId,
+          status: "held",
+          ...(hold ? { wakeAt: hold.wakeAt, error: `timer held until ${hold.wakeAt} — drive the queue at/after wakeAt to resume` } : {}),
+        };
+      }
       // BRA-131: a registry entry with a terminal rc is a settled
       // run, not a running one — cancelRun (and the crash path) leave
       // the entry in place with rc 1, and a fresh process over the
@@ -5232,12 +5327,14 @@ export class Host {
       case "sleep": {
         const ms = typeof arg?.ms === "number" ? arg.ms : 0;
         if (this.clockMode === "real") {
-          // Real time: actually wait, then advance the clock.
-          // G3/G11 (BRA-75, BRA-74): wait only the REMAINING time. The
-          // trap's suspension wallTs (journaled) is the sleep's
-          // start, so a re-dispatched sleep resumes from where the
-          // crashed attempt left off instead of re-waiting the full
-          // duration. A first dispatch waits the full ms.
+          // Gap #3: durable non-blocking timer. Not yet due: HOLD
+          // (like a gate) with wakeAt persisted — the drive returns
+          // and other runs proceed; a queue drive at/after wakeAt
+          // re-dispatches this trap and it fires. Due: fire once.
+          // G3/G11 (BRA-75, BRA-74): the deadline is the trap's
+          // suspension wallTs + ms, so a re-dispatched sleep keeps
+          // the original wakeAt instead of re-waiting the full
+          // duration. A first dispatch holds for the full ms.
           const target = this.sleepTargetMs(runId, trapId, ms);
           // G11 (BRA-74): record the deadline durably BEFORE the wait starts, so a restart
           // mid-sleep resumes from the recorded deadline even if the trap event's wallTs is ever
@@ -5253,15 +5350,9 @@ export class Host {
               deadline: new Date(target).toISOString(),
             });
           }
-          const remaining = target - Date.now();
-          if (remaining > 0) this.waitReal(remaining);
+          if (target > Date.now()) return this.holdTimer(runId, trapId, "sleep", target, { ms });
           this.advanceClockTo(target, runId, "sleep");
-          // The drive was blocked on this timer and has resumed —
-          // a wake event (informational in the current architecture:
-          // the tick agent is blocked inside this same drive, so it
-          // cannot act on it; the event exists for a future async
-          // drive and for the record).
-          if (ms > 0) this.notifyEvent("timer-fired", { runId, detail: { type: "sleep", ms } });
+          if (ms > 0) this.fireTimer(runId, trapId, "sleep", target, { ms });
         } else {
           // Virtual time: the clock jumps by the duration instantly.
           // No real waiting, ever.
@@ -5274,12 +5365,13 @@ export class Host {
         const t = typeof at === "string" ? Date.parse(at) : NaN;
         if (!Number.isNaN(t)) {
           if (this.clockMode === "real") {
-            const wait = t - Date.now();
-            if (wait > 0) {
-              this.waitReal(wait);
-              // See the sleep case: the drive was blocked on this
-              // timer and has resumed.
-              this.notifyEvent("timer-fired", { runId, detail: { type: "cron", at } });
+            // Gap #3: same durable timer as sleep — HOLD until the
+            // absolute target, fire once on the due re-dispatch. A
+            // target already past at first dispatch never held, so
+            // it fires nothing (the old no-wait behavior).
+            if (t > Date.now()) return this.holdTimer(runId, trapId, "cron", t, { at });
+            if (this.journal(runId).some((e) => e.event === "timer-held" && e.trapId === trapId)) {
+              this.fireTimer(runId, trapId, "cron", t, { at });
             }
             // The run's clock is wall time in real mode.
             const fromMs = this.clockMsFor(runId);
@@ -5863,9 +5955,11 @@ export class Host {
           question: arg?.question ?? null,
         });
       }
-      // A non-gate HOLD is a run trap whose child is held (BRA-105):
+      // A non-gate HOLD is a sleep/cron trap on a durable timer
+      // (gap #3 — resolveAnswer journaled timer-held and recorded
+      // pendingTimer) or a run trap whose child is held (BRA-105):
       // the parent suspends WITHOUT a pending gate of its own — the
-      // child's gate is the pending one, and runQueue sees it via
+      // child's hold is the pending one, and runQueue sees it via
       // hasHeldChildRun. Recording a gate-held event here (or
       // pendingGate for the parent) would claim a gate that does not
       // exist and let deliverGate "answer" the parent's runId while
@@ -6790,6 +6884,7 @@ export class Host {
       });
       if (ans === HOLD) return 2;
       this.pendingGate.delete(runId);
+      this.pendingTimer.delete(runId);
       // G3: record the dispatch RESULT before resuming. The answer
       // is the final validated (possibly repaired) one — exactly
       // what deliverResult/deliverThrow will deliver. A crash
@@ -6948,7 +7043,7 @@ export class Host {
       // same holds for a run trap whose CHILD is held (BRA-105): the
       // re-dispatch would drive the same held child forever, so the
       // loop stops when the run is held directly or transitively.
-      if (this.pendingGate.has(runId) || this.hasHeldChildRun(runId)) return 2;
+      if (this.pendingGate.has(runId) || this.pendingTimer.has(runId) || this.hasHeldChildRun(runId)) return 2;
       if (opts.allowUnresolved && rc === 3) {
         const fork = this.lastFork(runId);
         if (fork && !fork.childRuns.length) return 3;
@@ -7000,8 +7095,8 @@ export class Host {
   }
 
   /**
-   * BRA-105: does this run have a run/call descendant held at a
-   * gate? A child held at a gate holds its parent transitively —
+   * BRA-105 (+ gap #3 timers): does this run have a run/call
+   * descendant held at a gate or on a durable timer? A child held at a gate holds its parent transitively —
    * the parent's drive ends rc 2 (suspended at the run trap) with
    * no gate pending under the PARENT's own runId, so runQueue
    * would mark it "failed" ("run exited 2") and never re-drive it.
@@ -7011,19 +7106,129 @@ export class Host {
    * recursion terminates.
    */
   private hasHeldChildRun(runId: string): boolean {
+    return this.hasHeldChildRunKind(runId, "any");
+  }
+  /** Gate-only variant: runQueue's gate-held notification must not
+   * fire for a child held on a timer (gap #3). */
+  private hasGateHeldChildRun(runId: string): boolean {
+    return this.hasHeldChildRunKind(runId, "gate");
+  }
+  private hasHeldChildRunKind(runId: string, kind: "any" | "gate"): boolean {
     for (const e of this.journal(runId)) {
       if (e.event === "run-child" && typeof e.childRunId === "string") {
         const child = e.childRunId;
         if (
           this.pendingGate.has(child) ||
           this.isGateSuspended(child) ||
-          this.hasHeldChildRun(child)
+          (kind === "any" && (this.pendingTimer.has(child) || this.isTimerSuspended(child))) ||
+          this.hasHeldChildRunKind(child, kind)
         ) {
           return true;
         }
       }
     }
     return false;
+  }
+
+  // ------------------------------------------------ durable timers (gap #3)
+  /** Suspend a run on a durable timer: journal `timer-held` once per
+   * trap (re-dispatches before wakeAt reuse it — the wakeAt never
+   * moves) and record the in-process hold. runQueue persists the
+   * same hold on the queue entry; the journal event alone suffices
+   * for a fresh Host over the stateDir to honor the wakeAt. */
+  private holdTimer(
+    runId: string,
+    trapId: string,
+    type: "sleep" | "cron",
+    wakeAtMs: number,
+    detail: Record<string, unknown>,
+  ): typeof HOLD {
+    const wakeAt = new Date(wakeAtMs).toISOString();
+    if (!this.journal(runId).some((e) => e.event === "timer-held" && e.trapId === trapId)) {
+      this.journalEvent(runId, { event: "timer-held", runId, trapId, type, wakeAt, wakeAtMs, ...detail });
+    }
+    this.pendingTimer.set(runId, { trapId, type, wakeAt, wakeAtMs, heldAt: new Date().toISOString() });
+    return HOLD;
+  }
+
+  /** Fire a due timer exactly once per trap: journal `timer-fired`
+   * and notify. A crash between this journal write and the resume
+   * re-dispatches the trap, sees the event, and does not fire again;
+   * a crash after the resume is covered by the BRA-75 recorded-
+   * answer check, which never re-dispatches at all. */
+  private fireTimer(
+    runId: string,
+    trapId: string,
+    type: "sleep" | "cron",
+    wakeAtMs: number,
+    detail: Record<string, unknown>,
+  ): void {
+    this.pendingTimer.delete(runId);
+    if (this.journal(runId).some((e) => e.event === "timer-fired" && e.trapId === trapId)) return;
+    this.journalEvent(runId, {
+      event: "timer-fired",
+      runId,
+      trapId,
+      type,
+      wakeAt: new Date(wakeAtMs).toISOString(),
+      wakeAtMs,
+      ...detail,
+    });
+    this.notifyEvent("timer-fired", { runId, detail: { type, ...detail } });
+  }
+
+  /** The run's unresolved timer hold, from the durable record: the
+   * queue entry's timerHold, else the journal's latest `timer-held`
+   * with no `timer-fired`/trap-result after it. Null when the run is
+   * not timer-held. Works in a fresh Host (host restart). */
+  timerHoldFor(runId: string): TimerHold | null {
+    const pending = this.pendingTimer.get(runId);
+    if (pending) return pending;
+    const queued = this.latestQueueEntry(this.readQueue(), runId);
+    if (queued?.timerHold && queued.status !== "done" && queued.status !== "failed" && queued.status !== "cancelled") {
+      return queued.timerHold;
+    }
+    let hold: TimerHold | null = null;
+    for (const e of this.journal(runId)) {
+      if (e.event === "timer-held" && typeof e.wakeAtMs === "number") {
+        hold = {
+          trapId: e.trapId,
+          type: e.type === "cron" ? "cron" : "sleep",
+          wakeAt: typeof e.wakeAt === "string" ? e.wakeAt : new Date(e.wakeAtMs).toISOString(),
+          wakeAtMs: e.wakeAtMs,
+          heldAt: typeof e.wallTs === "string" ? e.wallTs : new Date(e.wakeAtMs).toISOString(),
+        };
+      } else if (
+        hold &&
+        e.trapId === hold.trapId &&
+        (e.event === "timer-fired" || e.event === "trap-result" || e.event === "trap-error")
+      ) {
+        hold = null;
+      }
+    }
+    return hold;
+  }
+
+  /** Is a run suspended at a sleep/cron trap on a durable timer?
+   * Journal-derived like isGateSuspended, so a fresh Host sees it. */
+  isTimerSuspended(runId: string): boolean {
+    const entry = this.registry.get(runId);
+    if (!entry || entry.rc !== 2) return false;
+    return this.timerHoldFor(runId) !== null;
+  }
+
+  /** The timer hold holding this run or any run/call descendant —
+   * the wakeAt the queued (parent) entry carries. */
+  private timerHoldForTree(runId: string): TimerHold | null {
+    const own = this.timerHoldFor(runId);
+    if (own) return own;
+    for (const e of this.journal(runId)) {
+      if (e.event === "run-child" && typeof e.childRunId === "string") {
+        const child = this.timerHoldForTree(e.childRunId);
+        if (child) return child;
+      }
+    }
+    return null;
   }
 
   /** Deliver a held gate's answer, then re-queue the run so `queue
@@ -7361,7 +7566,9 @@ export class Host {
     this.updateQueueEntry(runId, (e) => {
       e.status = "cancelled";
       e.cancelReason = reason;
+      delete e.timerHold;
     });
+    this.pendingTimer.delete(runId);
     this.journalEvent(runId, {
       event: "run-cancelled",
       runId,

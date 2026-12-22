@@ -96,6 +96,8 @@ export function summarizeRun(input: RunSummaryInput): RunSummary {
   const gateEv = [...seg].reverse().find((e) => e.event === "gate-held");
   const queueStatus = str(q?.status);
   const budgetHold = isEv(q?.budgetHold) ? q.budgetHold : null;
+  const timerHold = isEv(q?.timerHold) ? q.timerHold : null;
+  const timerWakeAt = str(timerHold?.wakeAt);
 
   // Outcome: queue entry is the settled record when present (it is
   // what result() reads); the journal segment is the fallback for
@@ -179,6 +181,11 @@ export function summarizeRun(input: RunSummaryInput): RunSummary {
     failedLine = "nothing failed — the run was held because its expected cost did not fit the budget check.";
     whyLine = clip(str(budgetHold.detail) ?? str(budgetHold.reason) ?? "the budget hold record carries no detail.");
     nextLine = "raise the budget, or wait for token reporting, then release the hold (there is no CLI release verb yet).";
+  } else if (status === "held" && timerWakeAt) {
+    headline = `Run ${runId} is paused on a durable timer until ${timerWakeAt}.`;
+    failedLine = "nothing failed — the workflow asked to sleep/wait and suspended instead of blocking its driver.";
+    whyLine = `the timer fires at ${timerWakeAt}; a queue drive before then skips this run by name.`;
+    nextLine = `drive the queue at or after ${timerWakeAt} with: agentts queue run --state-dir ${stateDir}`;
   } else if (status === "held" || status === "suspended") {
     const question = str(gateEv?.question);
     headline = `Run ${runId} is paused, waiting for a human answer.`;

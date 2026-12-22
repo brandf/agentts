@@ -1943,7 +1943,7 @@ function testCrossProcessGate(): void {
 }
 
 async function testRealClock(): Promise<void> {
-  console.log("\n=== real clock (direct adapter, clock: real — actually waits) ===");
+  console.log("\n=== real clock (direct adapter, clock: real — durable timers, drive until due) ===");
   const runId = "run-host-real-clock";
   const host = new Host({ stateDir: WORKDIR, adapter: new DirectAdapter(), clock: "real" });
   const wallStart = Date.now();
@@ -1958,7 +1958,14 @@ async function testRealClock(): Promise<void> {
   // Drive to completion via the queue (the run was started
   // stepwise, so enqueue it for the queue to resume and drive).
   host.enqueue(path.join(TESTS, "workflow-host-real-clock.ts"), runId);
-  await host.runQueue();
+  // Gap #3: real sleep/cron suspend on durable timers — drive,
+  // wait for wakeAt, drive again until settled.
+  for (let i = 0; i < 10; i++) {
+    const q = await host.runQueue();
+    const e = q.find((x) => x.runId === runId);
+    if (!e || e.status !== "held" || !e.timerHold) break;
+    await Bun.sleep(Math.max(0, e.timerHold.wakeAtMs - Date.now()) + 5);
+  }
   const wallMs = Date.now() - wallStart;
   const res = host.result(runId);
   if (res.status !== "done") {
