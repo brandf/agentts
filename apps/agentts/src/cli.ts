@@ -36,6 +36,16 @@
  *           workflow, pendingSignal {name,question,options,
  *           trapId,delivered}; with a name, refused named when
  *           the run is not waiting for that exact signal)
+ *   agentts run <workflow> --max-tokens N --max-wall-ms N [...]
+ *           (run-level cost budget: per-run token/time cap; a
+ *           dispatch that would cross it is refused named and the
+ *           run parks held with its usage — see agentts budget)
+ *   agentts budget <runId> [--max-tokens N] [--max-wall-ms N]
+ *           [--state-dir DIR]
+ *           (show a run's cost cap + journal-derived usage as
+ *           JSON; with caps, set/raise them — a cost-parked run
+ *           re-queues only when the pending trap now fits, else
+ *           stays parked with the refreshed numbers, exit 2)
  *   agentts fork <runId> --at-trap N [--as ID] [--state-dir DIR]
  *           (fork-from-trap: branch a run at trap ordinal N — the
  *           new run replays the source's recorded answers for
@@ -175,6 +185,8 @@ function usage(): never {
   agentts signal <runId> <name> <answer-json> [--state-dir DIR] (named signal gate: validated name + {"answer":"..."} payload, wrong name/duplicate refused named; then queue run)
   agentts query <runId> [name] [--state-dir DIR] (run state as JSON incl. pendingSignal; a named query is refused named when not waiting for that signal)
   agentts fork <runId> --at-trap N [--as ID] [--state-dir DIR] (fork-from-trap: branch at trap ordinal N, replaying recorded answers before N and dispatching fresh from N; default id <runId>-fork-at-N; refusals named, nothing enqueued; then queue run)
+  agentts run <workflow> --max-tokens N --max-wall-ms N [...] (run-level cost budget: per-run cap; crossing dispatch refused named, run parks held with usage)
+  agentts budget <runId> [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (show/set/raise a run's cost cap + usage as JSON; parked run re-queues only when it fits, else exit 2 still parked)
   agentts deliver-result <runId> [--state-dir DIR]
   agentts deliveries [--state-dir DIR] [--json]
   agentts escalate '<json>' [--state-dir DIR]
@@ -377,6 +389,19 @@ async function cmdRun(args: string[]): Promise<number> {
   // BRA-178: --keep marks the run kept past GC — a kept run is
   // never collected, at any age. Default false (absent = not kept).
   const keep = has(args, "--keep");
+  // Run-level cost budget (backlog slice 4): --max-tokens /
+  // --max-wall-ms, positive integers. A garbage cap is refused
+  // named here, before submit — never silently dropped.
+  const costBudget: { maxTokens?: number; maxWallMs?: number } = {};
+  for (const [flagName, key] of [["--max-tokens", "maxTokens"], ["--max-wall-ms", "maxWallMs"]] as const) {
+    const raw = flag(args, flagName);
+    if (raw === undefined) continue;
+    if (!/^\d+$/.test(raw) || Number(raw) <= 0) {
+      console.error(`cost-budget refused: ${flagName} must be a positive integer (got ${JSON.stringify(raw)}) — nothing submitted`);
+      return 1;
+    }
+    costBudget[key] = Number(raw);
+  }
   const host = await makeHost(args);
   const inputFile = flag(args, "--input-file");
   const inputInline = flag(args, "--input");
@@ -402,12 +427,13 @@ async function cmdRun(args: string[]): Promise<number> {
     }
   }
   try {
-    const { runId: submitted } = host.submit(workflow, { runId, input, taskId, launchedBy, owner, keep: keep ? true : undefined });
+    const { runId: submitted } = host.submit(workflow, { runId, input, taskId, launchedBy, owner, keep: keep ? true : undefined, ...(Object.keys(costBudget).length ? { costBudget } : {}) });
     if (!has(args, "--wait")) {
       console.log(`RUN ${submitted}`);
       if (launchedBy) console.log(`launched by: ${launchedBy}`);
       if (owner) console.log(`owner: ${owner}`);
       if (keep) console.log(`kept: true`);
+      if (Object.keys(costBudget).length) console.log(`cost budget: ${JSON.stringify(costBudget)}`);
       return 0;
     }
     // --wait: submit, then drive the queue, then fetch the result —
@@ -418,6 +444,10 @@ async function cmdRun(args: string[]): Promise<number> {
       // BRA-169: a budget-held run is not gate-held — a deliver-gate
       // answer would not release it. Name the hold and the ways
       // out; the CLI release verb is a follow-up.
+      if (entry.costPark) {
+        console.log(entry.costPark.detail);
+        return 2;
+      }
       if (entry.budgetHold) {
         console.log(`BUDGET HELD ${submitted} — ${entry.budgetHold.detail}`);
         console.log(`  held for a budget decision: raise the budget, or wait for token reporting, then release (CLI release verb is a follow-up)`);
@@ -453,6 +483,10 @@ function printResult(host: Host, runId: string): number {
     // BRA-169: host.result attaches the hold detail as `error`
     // only for budget holds — gate holds carry none. A budget-held
     // run must not be pointed at deliver-gate.
+    if (res.error && res.error.startsWith("COST BUDGET PARKED")) {
+      console.log(res.error);
+      return 2;
+    }
     if (res.error) {
       console.log(`BUDGET HELD ${runId} — ${res.error}`);
       console.log(`  held for a budget decision: raise the budget, or wait for token reporting, then release (CLI release verb is a follow-up)`);
@@ -638,6 +672,36 @@ async function cmdQuery(args: string[]): Promise<number> {
   const host = await makeHost(args);
   console.log(JSON.stringify(host.queryRun(runId, name), null, 2));
   return 0;
+}
+
+/** Show/set/raise a run's cost cap (backlog slice 4): no cap
+ * flags prints cap + usage + park as JSON (agent-visible spend);
+ * with flags, Host.setRunCostBudget merges the raise and
+ * re-queues a parked run only when the pending trap now fits —
+ * still over prints the refreshed park and exits 2. Unknown or
+ * terminal runs refuse named (HostRefusalError -> REFUSED). */
+async function cmdBudget(args: string[]): Promise<number> {
+  const runId = args[0];
+  if (!runId || runId.startsWith("--")) usage();
+  const budget: { maxTokens?: number; maxWallMs?: number } = {};
+  for (const [flagName, key] of [["--max-tokens", "maxTokens"], ["--max-wall-ms", "maxWallMs"]] as const) {
+    const raw = flag(args, flagName);
+    if (raw === undefined) continue;
+    if (!/^\d+$/.test(raw) || Number(raw) <= 0) {
+      console.error(`cost-budget refused: ${flagName} must be a positive integer (got ${JSON.stringify(raw)}) — nothing changed`);
+      return 1;
+    }
+    budget[key] = Number(raw);
+  }
+  const host = await makeHost(args);
+  if (!Object.keys(budget).length) {
+    const q = host.queryRun(runId);
+    console.log(JSON.stringify({ runId, status: q.status, costBudget: q.costBudget, usage: q.usage, costPark: q.costPark }, null, 2));
+    return q.costPark ? 2 : 0;
+  }
+  const updated = host.setRunCostBudget(runId, budget);
+  console.log(JSON.stringify({ ...updated, next: `agentts queue run --state-dir ${host.stateDir}` }, null, 2));
+  return updated.costPark ? 2 : 0;
 }
 
 /** Fork a run at a trap boundary (fork-from-trap slice): the new
@@ -876,7 +940,7 @@ async function cmdQueue(args: string[]): Promise<number> {
       fs.writeFileSync(repairReportPath, JSON.stringify(host.lastRepairReport));
     }
     for (const e of q) {
-      console.log(`${e.status} ${e.runId}${e.error ? ` — ${e.error}` : ""}`);
+      console.log(`${e.status} ${e.runId}${e.error ? ` — ${e.error}` : ""}${e.costPark ? ` — ${e.costPark.detail}` : ""}`);
       // A run submitted with --task syncs to the task when the queue
       // drives it to a terminal status (the run path is async, so
       // the sync cannot live in `run` anymore).
@@ -1304,6 +1368,8 @@ async function main(): Promise<number> {
         return await cmdQuery(args);
       case "fork":
         return await cmdFork(args);
+      case "budget":
+        return await cmdBudget(args);
       case "deliver-result":
         return await cmdDeliverResult(args);
       case "deliveries":

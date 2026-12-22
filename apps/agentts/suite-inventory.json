@@ -412,6 +412,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "cost-budget",
+   "file": "tests/test-cost-budget.ts",
+   "tier": 1,
+   "estSeconds": 90,
+   "label": "run-level cost budget suite (backlog slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

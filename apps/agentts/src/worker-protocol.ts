@@ -339,7 +339,8 @@ export type SystemEventType =
   | "lease-expired"
   | "job-nudged"
   | "run-reassigned"
-  | "timer-fired";
+  | "timer-fired"
+  | "cost-budget-parked";
 export const SYSTEM_EVENT_TYPES: SystemEventType[] = [
   "run-submitted",
   "workflow-completed",
@@ -352,6 +353,7 @@ export const SYSTEM_EVENT_TYPES: SystemEventType[] = [
   "job-nudged",
   "run-reassigned",
   "timer-fired",
+  "cost-budget-parked",
 ];
 export interface SystemEvent {
   type: SystemEventType;

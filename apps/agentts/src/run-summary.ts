@@ -96,6 +96,7 @@ export function summarizeRun(input: RunSummaryInput): RunSummary {
   const gateEv = [...seg].reverse().find((e) => e.event === "gate-held");
   const queueStatus = str(q?.status);
   const budgetHold = isEv(q?.budgetHold) ? q.budgetHold : null;
+  const costPark = isEv(q?.costPark) ? q.costPark : null;
 
   // Outcome: queue entry is the settled record when present (it is
   // what result() reads); the journal segment is the fallback for
@@ -174,6 +175,11 @@ export function summarizeRun(input: RunSummaryInput): RunSummary {
       ? "that error is the recorded cause; the records do not say more about why it happened."
       : "the cause is not in the surviving records — do not guess it from the status alone.";
     nextLine = "fix the cause named above, then submit the workflow again as a new run.";
+  } else if (status === "held" && costPark) {
+    headline = `Run ${runId} is paused mid-run: it hit its cost budget.`;
+    failedLine = "nothing failed — the next step's dispatch was refused because it would cross the run's token/time cap, and the run parked there.";
+    whyLine = clip(str(costPark.detail) ?? "the cost park record carries no detail.");
+    nextLine = `raise the cap with: agentts budget ${runId} --max-tokens N --max-wall-ms N --state-dir ${stateDir} — then drive the queue with: agentts queue run --state-dir ${stateDir}`;
   } else if (status === "held" && budgetHold) {
     headline = `Run ${runId} is paused before starting, waiting on a budget decision.`;
     failedLine = "nothing failed — the run was held because its expected cost did not fit the budget check.";

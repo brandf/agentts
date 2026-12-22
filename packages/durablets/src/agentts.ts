@@ -503,6 +503,14 @@ export function toJsonValue(value: unknown, what = "value"): unknown {
 export interface JobSpec<Input> {
   spec: string;
   input: Input;
+  /** Declared expected tokens for this job (run-level cost
+   * budget): the host charges it against the run's --max-tokens
+   * cap before dispatch (a dispatch that would cross the cap is
+   * refused named and the run parks held), and counts it in the
+   * run's usage when the answer reports no actual tokens. Must
+   * be a finite number >= 0 — anything else fails loudly at
+   * dispatch. Absent = unknown token cost. */
+  tokensEst?: number;
   /** Dispatch target (BRA-211): `"owner"` resolves at dispatch to
    * the run's `owner` field. Any other value is refused loudly by
    * the host (a named agent is `targetName`, never a `target`
@@ -658,6 +666,8 @@ export function cron(spec: CronSpec): CronResult {
 export interface DecideSpec {
   question: string;
   options?: string[];
+  /** Declared expected tokens (see JobSpec.tokensEst). */
+  tokensEst?: number;
 }
 
 export function decide<Output>(spec: DecideSpec): Output {

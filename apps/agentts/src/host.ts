@@ -283,6 +283,21 @@ export interface QueueEntry {
   trapPin?: TrapPin;
   enqueuedAt: string;
   error?: string;
+  /** Run-level cost budget (backlog slice 4): the per-run cap the
+   * submitter set with --max-tokens / --max-wall-ms. Enforced in
+   * driveStepOnce BEFORE each fresh trap dispatch (see
+   * costParkFor): a dispatch that would cross the cap is refused
+   * named and the run parks held with a costPark record — it is
+   * not a failure, and raising the cap (agentts budget) re-queues
+   * it. Absent = no per-run cap (today's behavior). Distinct from
+   * budgetHold (BRA-169): that is the per-WORKFLOW expected-cost
+   * check at enqueue; this is THIS run's actual+declared spend. */
+  costBudget?: RunCostBudget;
+  /** Cost-budget park record (backlog slice 4): present while the
+   * run is parked held at a trap whose dispatch the cost cap
+   * refused. Carries the usage the agent decides on; cleared when
+   * a raised cap lets the pending trap dispatch. */
+  costPark?: CostPark;
   /** Token-budget hold (BRA-169): present when the entry was
    * enqueued held because the dispatch budget check held it (or
    * could not verify its cost). The numbers the lead decides on;
@@ -391,6 +406,56 @@ export async function flushNotifications(): Promise<void> {
   }
 }
 
+/** A per-run cost cap (backlog slice 4): token and/or trap-wall
+ * ceiling for ONE run, set at submit (--max-tokens / --max-wall-ms)
+ * and raisable mid-flight (agentts budget). At least one cap is
+ * required; each is a positive integer. */
+export interface RunCostBudget {
+  /** Max tokens this run may spend: adapter-reported actuals when
+   * an answer carries them, else the job/decide spec's declared
+   * tokensEst. A trap with neither is unknown-cost for tokens —
+   * counted in usage as neither reported nor declared, never
+   * invented as zero-cost proof. */
+  maxTokens?: number;
+  /** Max host-measured trap dispatch wall time (ms), summed over
+   * dispatched traps. Gate-hold waiting and workflow compute
+   * between traps are not dispatch wall and do not count; a
+   * real-mode sleep's declared ms is checked before it waits. */
+  maxWallMs?: number;
+}
+
+/** A run's cost usage so far (backlog slice 4), journal-derived
+ * from trap-dispatched events (fork-seed replays excluded — the
+ * fork did not re-pay for history), so a fresh process over the
+ * same state dir reads the same numbers (cross-shift). */
+export interface RunCostUsage {
+  /** Tokens spent: reported actuals + declared estimates. */
+  tokens: number;
+  /** Dispatched traps whose answer reported actual tokens. */
+  tokensReportedTraps: number;
+  /** Dispatched traps charged at their declared tokensEst. */
+  tokensDeclaredTraps: number;
+  /** Traps dispatched (trap-dispatched events, deduped by trapId). */
+  trapsDispatched: number;
+  /** Summed trap dispatch wall time (ms). */
+  wallMs: number;
+}
+
+/** The park record when a run's cost cap refuses a dispatch. */
+export interface CostPark {
+  reason: "cost-budget-exceeded";
+  /** One line naming cap, usage, and the refused trap. */
+  detail: string;
+  trapId: string;
+  type: string;
+  budget: RunCostBudget;
+  usage: RunCostUsage;
+  /** The refused trap's declared tokensEst, or null when it
+   * declared none (unknown token cost). */
+  nextTokensEst: number | null;
+  parkedAt: string;
+}
+
 /** What `agentts result <runId>` returns: the run's status, and the
  * validated output JSON once it is done. */
 export interface RunResult {
@@ -430,6 +495,12 @@ export interface RunQuery {
   /** Traps resolved so far (trap-result + trap-error events). */
   trapsResolved: number;
   lastTrap: { trapId: string; type: string } | null;
+  /** The run's cost cap, or null when none was set. */
+  costBudget: RunCostBudget | null;
+  /** Journal-derived usage so far (agent-visible spend). */
+  usage: RunCostUsage;
+  /** Present while parked held by the cost cap, else null. */
+  costPark: CostPark | null;
 }
 
 /** What `agentts fork <runId> --at-trap N [--as ID]` returns
@@ -1153,6 +1224,33 @@ export function bundleHasModuleSyntax(text: string, outPath: string): boolean {
   return scanned.exports.length > 0 || scanned.imports.some((i) => i.kind === "import-statement");
 }
 
+/** Validate a per-run cost cap (backlog slice 4): at least one
+ * cap, each a positive integer. Throws HostRefusalError naming
+ * the bad field — a garbage cap is refused at submit, never
+ * silently dropped or defaulted to unlimited. */
+export function validateRunCostBudget(budget: RunCostBudget): RunCostBudget {
+  if (!budget || typeof budget !== "object" || Array.isArray(budget)) {
+    throw new HostRefusalError(`cost-budget refused: budget must be an object {maxTokens?, maxWallMs?} (got ${JSON.stringify(budget)}) — nothing enqueued`);
+  }
+  const out: RunCostBudget = {};
+  for (const key of ["maxTokens", "maxWallMs"] as const) {
+    const v = budget[key];
+    if (v === undefined) continue;
+    if (typeof v !== "number" || !Number.isInteger(v) || v <= 0) {
+      throw new HostRefusalError(
+        `cost-budget refused: ${key} must be a positive integer (got ${JSON.stringify(v)}) — nothing enqueued`,
+      );
+    }
+    out[key] = v;
+  }
+  if (out.maxTokens === undefined && out.maxWallMs === undefined) {
+    throw new HostRefusalError(
+      `cost-budget refused: a cost budget needs at least one cap (--max-tokens and/or --max-wall-ms) — nothing enqueued`,
+    );
+  }
+  return out;
+}
+
 export class Host {
   readonly hostPath: string;
   /** BRA-214: whether this Host has verified its C host binary was
@@ -1266,6 +1364,12 @@ export class Host {
   private repairHandlers = new Map<string, RepairHandler>();
   private defaultRepair: RepairHandler | undefined;
   private pendingGate = new Set<string>();
+  /** Runs parked by their cost cap in this drive (backlog slice
+   * 4): the in-process twin of pendingGate — driveToCompletion
+   * stops and runQueue marks held on it. The durable record is
+   * the queue entry's costPark + the cost-budget-parked journal
+   * event, so a fresh process sees the park without this set. */
+  private pendingCostPark = new Map<string, CostPark>();
   /** Validated inputs, per run (set by prepareRun/submit; the driver
    * embeds them). Also persisted in the queue entry, so a later
    * process can start the run from the queue alone. */
@@ -2352,7 +2456,12 @@ export class Host {
    * (latestQueueEntry) — a cancelled entry kept first no longer
    * shadows the re-queued entry, which dispatches and reports as
    * the live run. */
-  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; forkedFrom?: { runId: string; trapOrdinal: number } } = {}): QueueEntry {
+  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number } } = {}): QueueEntry {
+    // Run-level cost budget (backlog slice 4): validate the cap
+    // before anything is written — a garbage cap refused named at
+    // submit, never silently dropped (a dropped cap is an
+    // uncapped run the submitter believes is capped).
+    const costBudget = opts.costBudget !== undefined ? validateRunCostBudget(opts.costBudget) : undefined;
     return this.withQueueLock(() => {
     const q = this.readQueue();
     if (q.some((e) => e.runId === runId && (e.status === "queued" || e.status === "running" || e.status === "held"))) {
@@ -2431,6 +2540,7 @@ export class Host {
       ...(opts.engineVersion ? { engineVersion: opts.engineVersion } : {}),
       ...(opts.trapPin ? { trapPin: opts.trapPin } : {}),
       ...(opts.forkedFrom ? { forkedFrom: opts.forkedFrom } : {}),
+      ...(costBudget ? { costBudget } : {}),
       ...(budgetHold ? { budgetHold } : {}),
       enqueuedAt: new Date().toISOString(),
     };
@@ -2476,6 +2586,189 @@ export class Host {
       delete entry.budgetHold;
       this.writeQueue(q);
       return entry;
+    });
+  }
+
+  // ------------------------------------- run-level cost budget (slice 4)
+  //
+  // The per-run cap, distinct from BRA-169's per-workflow
+  // expected-cost check at enqueue and BRA-49's pool-wide quotas:
+  // THIS run may spend at most maxTokens / maxWallMs, enforced
+  // before each fresh trap dispatch in driveStepOnce. A dispatch
+  // that would cross the cap is refused named (costParkFor) and
+  // the run parks held — snapshot intact at the trap, not failed —
+  // until an agent raises the cap (setRunCostBudget / `agentts
+  // budget`), which re-checks the pending trap and re-queues only
+  // when it now fits. Usage is journal-derived (runCostUsage), so
+  // the park, the query, and the release all read the same numbers
+  // in any process (cross-shift). A trap that itself crosses the
+  // cap (actuals over the estimate, a long exec) cannot be
+  // un-spent: the park lands at the NEXT dispatch, and a run whose
+  // final trap crosses completes with the overage visible in
+  // query usage. Residuals, named: combinator-branch and child-run
+  // traps dispatch under their own runIds and are not charged to
+  // the parent (the parent's run trap wallMs does include the
+  // child's drive); a job/decide trap with no declared tokensEst
+  // and no reported actuals is unknown token cost — it dispatches
+  // while usage is under the cap and parks once usage reaches it.
+
+  /** A run's cost usage from its journal: trap-dispatched events
+   * deduped by trapId (last wins), fork-seed replays excluded.
+   * Tokens: the answer's reported actuals when present, else the
+   * declared tokensEst recorded on the event, else unknown
+   * (neither count). Wall: summed dispatch wallMs. */
+  runCostUsage(runId: string): RunCostUsage {
+    const byTrap = new Map<string, any>();
+    for (const e of this.journal(runId)) {
+      if (e.event !== "trap-dispatched" || e.forkSeed === true) continue;
+      if (typeof e.trapId === "string") byTrap.set(e.trapId, e);
+    }
+    const usage: RunCostUsage = {
+      tokens: 0,
+      tokensReportedTraps: 0,
+      tokensDeclaredTraps: 0,
+      trapsDispatched: byTrap.size,
+      wallMs: 0,
+    };
+    for (const e of byTrap.values()) {
+      if (typeof e.wallMs === "number" && Number.isFinite(e.wallMs) && e.wallMs > 0) {
+        usage.wallMs += e.wallMs;
+      }
+      const reported = e.result?.tokens;
+      if (typeof reported === "number" && Number.isFinite(reported) && reported >= 0) {
+        usage.tokens += reported;
+        usage.tokensReportedTraps += 1;
+      } else if (typeof e.tokensEst === "number" && Number.isFinite(e.tokensEst) && e.tokensEst >= 0) {
+        usage.tokens += e.tokensEst;
+        usage.tokensDeclaredTraps += 1;
+      }
+    }
+    return usage;
+  }
+
+  /** Would dispatching this trap cross the run's cost cap? Returns
+   * the park record when it would, null when it fits (or no cap).
+   * Pure read: journal + the given budget; writes nothing. */
+  private costParkFor(runId: string, budget: RunCostBudget, trapEv: any): CostPark | null {
+    const usage = this.runCostUsage(runId);
+    const arg = trapEv.arg ?? {};
+    const nextTokensEst =
+      typeof arg.tokensEst === "number" && Number.isFinite(arg.tokensEst) && arg.tokensEst >= 0
+        ? arg.tokensEst
+        : null;
+    const breaches: string[] = [];
+    if (budget.maxTokens !== undefined) {
+      if (usage.tokens > budget.maxTokens) {
+        breaches.push(`tokens ${usage.tokens} already exceeds maxTokens ${budget.maxTokens}`);
+      } else if (nextTokensEst !== null && usage.tokens + nextTokensEst > budget.maxTokens) {
+        breaches.push(
+          `tokens ${usage.tokens} + next declared tokensEst ${nextTokensEst} exceeds maxTokens ${budget.maxTokens}`,
+        );
+      } else if (
+        nextTokensEst === null &&
+        (trapEv.type === "job" || trapEv.type === "decide") &&
+        usage.tokens >= budget.maxTokens
+      ) {
+        breaches.push(
+          `tokens ${usage.tokens} at maxTokens ${budget.maxTokens} and the next ${trapEv.type} trap declares no tokensEst (unknown token cost)`,
+        );
+      }
+    }
+    if (budget.maxWallMs !== undefined) {
+      if (usage.wallMs >= budget.maxWallMs) {
+        breaches.push(`trap wallMs ${usage.wallMs} at/over maxWallMs ${budget.maxWallMs}`);
+      } else if (
+        trapEv.type === "sleep" &&
+        this.clockMode === "real" &&
+        typeof arg.ms === "number" &&
+        usage.wallMs + arg.ms > budget.maxWallMs
+      ) {
+        breaches.push(
+          `trap wallMs ${usage.wallMs} + declared sleep ${arg.ms}ms exceeds maxWallMs ${budget.maxWallMs}`,
+        );
+      }
+    }
+    if (!breaches.length) return null;
+    const caps = [
+      budget.maxTokens !== undefined ? `maxTokens ${budget.maxTokens}` : null,
+      budget.maxWallMs !== undefined ? `maxWallMs ${budget.maxWallMs}` : null,
+    ].filter(Boolean).join(", ");
+    return {
+      reason: "cost-budget-exceeded",
+      detail:
+        `COST BUDGET PARKED run ${runId} at trap ${trapEv.trapId} (${trapEv.type}): ${breaches.join("; ")} ` +
+        `(usage tokens ${usage.tokens} [${usage.tokensReportedTraps} reported, ${usage.tokensDeclaredTraps} declared traps], ` +
+        `wallMs ${usage.wallMs}, ${usage.trapsDispatched} traps dispatched; cap ${caps}) — dispatch refused, ` +
+        `run parked held (not failed); raise with: agentts budget ${runId}` +
+        `${budget.maxTokens !== undefined ? " --max-tokens N" : ""}${budget.maxWallMs !== undefined ? " --max-wall-ms N" : ""}` +
+        ` --state-dir ${this.stateDir}, then queue run`,
+      trapId: trapEv.trapId,
+      type: trapEv.type,
+      budget,
+      usage,
+      nextTokensEst,
+      parkedAt: new Date().toISOString(),
+    };
+  }
+
+  /** Set/raise a run's cost cap (backlog slice 4) — the agent's
+   * answer to a cost park, and a way to cap a queued run before it
+   * drives. Merges over the existing cap (raising one dimension
+   * keeps the other). When the run is cost-parked, the pending
+   * trap is re-checked against the new cap: fits -> park cleared,
+   * held -> queued; still over -> the park record is refreshed
+   * with the new numbers and the run stays held (the raise is
+   * applied and reported, never silently dropped). Unknown or
+   * terminal runs refuse named, nothing changed. Does NOT drive. */
+  setRunCostBudget(
+    runId: string,
+    budget: RunCostBudget,
+  ): { runId: string; status: string; costBudget: RunCostBudget; usage: RunCostUsage; costPark: CostPark | null } {
+    const validated = validateRunCostBudget(budget);
+    return this.withQueueLock(() => {
+      const q = this.readQueue();
+      const entry = this.latestQueueEntry(q, runId);
+      if (!entry) {
+        throw new HostRefusalError(`cost-budget refused: no run ${runId} in ${this.stateDir} — nothing changed`);
+      }
+      if (entry.status === "done" || entry.status === "failed" || entry.status === "cancelled") {
+        throw new HostRefusalError(
+          `cost-budget refused: run ${runId} is ${entry.status} — a settled run's cap cannot change; nothing changed`,
+        );
+      }
+      const merged: RunCostBudget = { ...(entry.costBudget ?? {}), ...validated };
+      entry.costBudget = merged;
+      let released = false;
+      if (entry.costPark) {
+        const trapEv = this.lastTrap(runId);
+        const park = trapEv ? this.costParkFor(runId, merged, trapEv) : null;
+        if (park) {
+          entry.costPark = park;
+          entry.status = "held";
+        } else {
+          delete entry.costPark;
+          entry.status = "queued";
+          released = true;
+        }
+      }
+      this.writeQueue(q);
+      this.pendingCostPark.delete(runId);
+      if (this.journal(runId).length > 0) {
+        this.journalEvent(runId, {
+          event: "cost-budget-updated",
+          runId,
+          budget: merged,
+          released,
+          status: entry.status,
+        });
+      }
+      return {
+        runId,
+        status: entry.status,
+        costBudget: merged,
+        usage: this.runCostUsage(runId),
+        costPark: entry.costPark ?? null,
+      };
     });
   }
 
@@ -3212,7 +3505,7 @@ export class Host {
             });
             rc = this.driveToCompletion(entry.runId);
           }
-          if (this.pendingGate.has(entry.runId) || this.hasHeldChildRun(entry.runId)) {
+          if (this.pendingGate.has(entry.runId) || this.pendingCostPark.has(entry.runId) || this.hasHeldChildRun(entry.runId)) {
             entry.status = "held";
           } else if (rc === 0) {
             entry.status = "done";
@@ -3268,7 +3561,15 @@ export class Host {
         } else if (terminalStatus === "failed") {
           this.notifyEvent("workflow-failed", { runId: entry.runId, detail: { error: entry.error ?? null } });
         } else if (terminalStatus === "held") {
-          this.notifyEvent("gate-held", { runId: entry.runId });
+          // A cost-parked run wakes the tick agent under its own
+          // name, with the park detail — it needs a budget
+          // decision, not a gate answer.
+          const park = this.pendingCostPark.get(entry.runId);
+          if (park) {
+            this.notifyEvent("cost-budget-parked", { runId: entry.runId, trapId: park.trapId, detail: { detail: park.detail, usage: park.usage, budget: park.budget } });
+          } else {
+            this.notifyEvent("gate-held", { runId: entry.runId });
+          }
         }
         // BRA-165: a terminal run leaves one ledger record (wall
         // clock + trap/job counts + tokens, explicit unknown when
@@ -4706,6 +5007,9 @@ export class Host {
        * (BRA-169): an over-budget run then splits instead of
        * holding. Absent/false = not splittable. */
       splittable?: boolean;
+      /** Per-run cost cap (backlog slice 4): --max-tokens /
+       * --max-wall-ms. Absent = uncapped. Validated in enqueue. */
+      costBudget?: RunCostBudget;
     } = {},
   ): { runId: string } {
     const runId = opts.runId ?? `run-${path.basename(workflowPath, ".ts")}-${Date.now()}`;
@@ -4733,6 +5037,7 @@ export class Host {
       keep: opts.keep,
       tokensEst: opts.tokensEst,
       splittable: opts.splittable,
+      costBudget: opts.costBudget,
       input: this.inputs.get(runId),
       frozenHash: frozen.hash,
       frozenPath: frozen.entryPath,
@@ -4774,6 +5079,12 @@ export class Host {
       // BRA-169: a budget-held run's result is unavailable because
       // of the budget hold — the hold's detail is the why (gate
       // holds carry no error; the CLI tells them apart by it).
+      // Backlog slice 4: a cost-parked run's result is unavailable
+      // because the cap refused the next dispatch — the park
+      // detail (cap + usage) is the why, like budgetHold below.
+      if (queued.status === "held" && queued.costPark) {
+        return { runId, status: "held", error: queued.costPark.detail };
+      }
       if (queued.status === "held" && queued.budgetHold) {
         return { runId, status: "held", error: queued.budgetHold.detail };
       }
@@ -7044,6 +7355,54 @@ export class Host {
         else rc = this.deliverResult(runId, recorded.answer.value);
         return rc;
       }
+      // Run-level cost budget (backlog slice 4): refuse this
+      // dispatch named when it would cross the run's cap, and park
+      // held at the trap (rc 2, snapshot intact) instead of
+      // spending. Runs only on a fresh dispatch — a recorded
+      // answer above is already paid for and always delivers. A
+      // malformed declared tokensEst fails loudly here (never
+      // silently counted as zero — that would be an evasion), cap
+      // or no cap, like the gate signal-name check.
+      {
+        const arg = trapEv.arg ?? {};
+        if (
+          (trapEv.type === "job" || trapEv.type === "decide") &&
+          arg.tokensEst !== undefined &&
+          !(typeof arg.tokensEst === "number" && Number.isFinite(arg.tokensEst) && arg.tokensEst >= 0)
+        ) {
+          throw new Error(
+            `${trapEv.type} trap ${trapEv.trapId} for run ${runId} declares invalid tokensEst ${JSON.stringify(arg.tokensEst)} — tokensEst must be a finite number >= 0; dispatch refused`,
+          );
+        }
+        const budget = this.latestQueueEntry(this.readQueue(), runId)?.costBudget;
+        const park = budget ? this.costParkFor(runId, budget, trapEv) : null;
+        if (park) {
+          this.pendingCostPark.set(runId, park);
+          // Journal + queue record, deduped: a re-drive that parks
+          // at the same trap with the same numbers (release
+          // re-check already refreshed the record) does not spam
+          // the journal with identical parks.
+          const existing = this.latestQueueEntry(this.readQueue(), runId)?.costPark;
+          if (!existing || existing.trapId !== park.trapId || existing.detail !== park.detail) {
+            this.journalEvent(runId, {
+              event: "cost-budget-parked",
+              runId,
+              trapId: park.trapId,
+              type: park.type,
+              reason: park.reason,
+              detail: park.detail,
+              budget: park.budget,
+              usage: park.usage,
+              nextTokensEst: park.nextTokensEst,
+            });
+            this.updateQueueEntry(runId, (e) => {
+              e.costPark = park;
+            });
+          }
+          return 2;
+        }
+        this.pendingCostPark.delete(runId);
+      }
       // G3: record the dispatch start. A crash after this point
       // leaves a trap-dispatch with no trap-dispatched — the
       // recovery check can tell a re-dispatch from a first dispatch
@@ -7134,6 +7493,10 @@ export class Host {
         result: ans,
         adapter: fromHostGateQueue ? "host" : this.adapter.name,
         wallMs,
+        // Declared token estimate (backlog slice 4): recorded so
+        // runCostUsage can charge the trap in any process when the
+        // answer reported no actuals.
+        ...(typeof trapEv.arg?.tokensEst === "number" ? { tokensEst: trapEv.arg.tokensEst } : {}),
         ...(autoAnswered ? { auto: true as const } : {}),
         ...(cannedExec ? { canned: true as const } : {}),
         ...(cacheHitExec ? { cacheHit: true as const } : {}),
@@ -7265,7 +7628,7 @@ export class Host {
       // same holds for a run trap whose CHILD is held (BRA-105): the
       // re-dispatch would drive the same held child forever, so the
       // loop stops when the run is held directly or transitively.
-      if (this.pendingGate.has(runId) || this.hasHeldChildRun(runId)) return 2;
+      if (this.pendingGate.has(runId) || this.pendingCostPark.has(runId) || this.hasHeldChildRun(runId)) return 2;
       if (opts.allowUnresolved && rc === 3) {
         const fork = this.lastFork(runId);
         if (fork && !fork.childRuns.length) return 3;
@@ -7582,6 +7945,9 @@ export class Host {
       pendingSignal: pending,
       trapsResolved: events.filter((e) => e.event === "trap-result" || e.event === "trap-error").length,
       lastTrap: last ? { trapId: last.trapId, type: last.type } : null,
+      costBudget: queueEntry?.costBudget ?? null,
+      usage: this.runCostUsage(runId),
+      costPark: queueEntry?.costPark ?? null,
     };
   }
 
@@ -7734,6 +8100,10 @@ export class Host {
           ...(src.frozenPath ? { frozenPath: src.frozenPath } : {}),
           ...(src.engineVersion ? { engineVersion: src.engineVersion } : {}),
           ...(src.trapPin ? { trapPin: src.trapPin } : {}),
+          // The fork inherits the source's cost cap (same run
+          // intent); seeded replay traps are excluded from its
+          // usage, so it is charged only for fresh dispatches.
+          ...(src.costBudget ? { costBudget: src.costBudget } : {}),
           forkedFrom: { runId: srcRunId, trapOrdinal },
         });
         this.notifyEvent("run-submitted", {
