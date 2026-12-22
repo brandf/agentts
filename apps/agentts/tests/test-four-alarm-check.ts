@@ -84,9 +84,12 @@
 // run-fac-h2c becomes run-fac-h2c-a2 on the section retry).
 // Mutating submit legs are single-attempt (no blind re-submit);
 // drive (queue run) and read-only result/inventory/check legs
-// retry once resuming the same identity. Residual named: health
-// stub start failure (startHealthServer throw) is unchanged
-// pre-existing shape, outside this leg audit.
+// retry once resuming the same identity. A harness throw
+// downstream of a kill-class exhaustion (same §D case) is part
+// of that cascade and exits 137 sole-cause; any other throw is
+// genuine and exits 1. Residual named: health stub start
+// failure (startHealthServer throw, before any case) stays a
+// genuine exit 1, unchanged pre-existing shape.
 
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -222,6 +225,21 @@ function soleKillClassExitCode(kinds: FailureKind[], exhaustions: number): numbe
   return kinds.length > 0 && exhaustions > 0 && kinds.every((k) => k === "kill-class")
     ? KILL_CLASS_EXIT_CODE
     : 1;
+}
+// A harness throw is one more failure, tagged kill-class only
+// when it lands inside the same case's kill-class cascade;
+// sole-cause accounting then decides 137 vs 1 exactly as for a
+// failed check. Pure, so the hostile check can prove every
+// combination without mutating the live accounting.
+function harnessThrowExitCode(
+  kinds: FailureKind[],
+  exhaustions: number,
+  inKillClassFlow: boolean,
+): number {
+  return soleKillClassExitCode(
+    [...kinds, inKillClassFlow ? "kill-class" : "genuine"],
+    exhaustions,
+  );
 }
 
 // CLI legs run under a named finite bound with full death
@@ -1162,18 +1180,34 @@ async function main(): Promise<void> {
       { ...firstKill, deadlineMs: 5_000, sustainMs: 40 },
       { available: () => firstKill.floorBytes, pollMs: 1 },
     );
+    const killed: CliResult = { rc: 1, out: "out-tail", err: "err-tail", signal: "SIGKILL", error: null, timeoutMs: CLI_TIMEOUT_MS, elapsedMs: 140_000 };
+    const detail = cliFailureDetail(killed);
     check(
-      soleKillClassExitCode(["kill-class", "kill-class"], 1) === KILL_CLASS_EXIT_CODE &&
+      isExternalSigkill(killed) &&
+        !isExternalSigkill({ ...killed, signal: "SIGTERM", error: "ETIMEDOUT: timed out", elapsedMs: CLI_TIMEOUT_MS }) &&
+        !isExternalSigkill({ ...killed, error: "ENOENT: spawn failed" }) &&
+        !isExternalSigkill({ ...killed, elapsedMs: CLI_TIMEOUT_MS }) &&
+        !isExternalSigkill({ ...killed, signal: null }) &&
+        !isExternalSigkill({ ...killed, rc: 0 }) &&
+        Number.isFinite(CLI_TIMEOUT_MS) && CLI_TIMEOUT_MS >= 900_000 &&
+        detail.includes("SIGKILL") && detail.includes("elapsed 140000ms") &&
+        detail.includes("out-tail") && detail.includes("err-tail") &&
+        soleKillClassExitCode(["kill-class", "kill-class"], 1) === KILL_CLASS_EXIT_CODE &&
         soleKillClassExitCode(["kill-class", "genuine"], 1) === 1 &&
         soleKillClassExitCode(["genuine"], 0) === 1 &&
         soleKillClassExitCode(["kill-class"], 0) === 1 &&
         soleKillClassExitCode([], 1) === 1 &&
+        harnessThrowExitCode(["kill-class"], 1, true) === KILL_CLASS_EXIT_CODE &&
+        harnessThrowExitCode([], 1, true) === KILL_CLASS_EXIT_CODE &&
+        harnessThrowExitCode(["kill-class"], 1, false) === 1 &&
+        harnessThrowExitCode(["genuine"], 1, true) === 1 &&
+        harnessThrowExitCode([], 0, false) === 1 &&
         firstKill.floorBytes === 2 * GIB && firstKill.finalFloorBytes === 2 * GIB &&
         firstKill.sustainMs === 30_000 && firstKill.deadlineMs === 600_000 &&
         repeatKill.floorBytes === 3 * GIB && repeatKill.finalFloorBytes === 2.5 * GIB &&
         repeatKill.sustainMs === 60_000 && repeatKill.deadlineMs === 600_000 &&
         instant.met && instant.waitedMs >= 35,
-      `KILLCLASS HOSTILE: sole-cause kill-class exhaustion exits ${KILL_CLASS_EXIT_CODE}, any genuine FAIL exits 1; repeat kill raises headroom ${firstKill.floorBytes}B/${firstKill.sustainMs}ms sustain -> ${repeatKill.floorBytes}B/${repeatKill.sustainMs}ms sustain (final floor ${repeatKill.finalFloorBytes}B), met floor still waits the sustain window (waited ${instant.waitedMs}ms)`,
+      `KILLCLASS HOSTILE: killed submit child named/bounded (classifier retries external SIGKILL only, detail names signal/elapsed/tails: ${detail}), sole-cause kill-class exhaustion exits ${KILL_CLASS_EXIT_CODE} including a harness throw downstream of it, any genuine FAIL or throw exits 1; repeat kill raises headroom ${firstKill.floorBytes}B/${firstKill.sustainMs}ms sustain -> ${repeatKill.floorBytes}B/${repeatKill.sustainMs}ms sustain (final floor ${repeatKill.finalFloorBytes}B), met floor still waits the sustain window (waited ${instant.waitedMs}ms)`,
       "",
       "genuine",
     );
@@ -1215,6 +1249,22 @@ async function main(): Promise<void> {
 }
 
 main().catch((e) => {
+  // A throw downstream of a kill-class exhaustion is part of
+  // the cascade, not a genuine assertion; any other throw is
+  // genuine. Sole-cause accounting decides 137 vs 1.
+  failed++;
+  const exitCode = harnessThrowExitCode(
+    FAILURE_KINDS,
+    KILL_CLASS_EXHAUSTIONS.length,
+    killClassFlow,
+  );
   console.error(`FAIL: four-alarm-check harness threw: ${e instanceof Error ? e.message : String(e)}`);
-  process.exit(1);
+  console.log(`PASS four-alarm-check (${passed} passed, ${failed} failed)`);
+  if (exitCode === KILL_CLASS_EXIT_CODE) {
+    console.log(
+      `KILL-CLASS EXHAUSTION: sole failure cause is ${KILL_CLASS_EXHAUSTIONS.join(" ;; ")}; ` +
+        `no genuine FAIL assertion — exiting ${KILL_CLASS_EXIT_CODE} for the section-level staged-headroom retry`,
+    );
+  }
+  process.exit(exitCode);
 });
