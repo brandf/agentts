@@ -122,6 +122,7 @@ import { spawnSync } from "node:child_process";
 import { Host } from "../src/host";
 import { MockAdapter } from "../plugins/mock/src/mock-adapter";
 import { runStatusFromJournal } from "../src/task-backend";
+import { summarizeRun } from "../src/run-summary";
 
 const DIR = path.dirname(new URL(import.meta.url).pathname);
 const ROOT = path.resolve(DIR, "..");
@@ -477,8 +478,10 @@ async function main(): Promise<number> {
       const st = cli(["status", "d1-hello", "--state-dir", STATE_DIR]);
       check(st.rc === 0, `D1 OK: status exits 0`);
       check(st.out.includes("status: done"), `D1 OK: status reads done (got ${JSON.stringify(st.out.slice(0, 200))})`);
-      check(st.out.includes("launchedBy: session-d"), `D1 OK: status shows launchedBy session-d`);
-      check(st.out.includes("owner: session-l1"), `D1 OK: status shows owner session-l1`);
+      check(st.out.includes("submitted by session-d"), `D1 OK: status shows submitted by session-d in plain words`);
+      check(st.out.includes("driven by session-l1"), `D1 OK: status shows driven by session-l1 in plain words`);
+      check(st.out.includes("What ran:") && st.out.includes("What failed:") && st.out.includes("Next step:"), `D1 OK: status is a plain-words summary (what ran/failed/next step), not jargon keys alone`);
+      check(!st.out.includes("launchedBy:") && !st.out.includes('{"event"'), `D1 OK: status carries no jargon-key lines or raw event JSON`);
       const res = cli(["result", "d1-hello", "--state-dir", STATE_DIR]);
       check(res.rc === 0 && JSON.parse(res.out).greeting === "Hello, World!", `D1 OK: result returns the greeting`);
     }
@@ -491,8 +494,8 @@ async function main(): Promise<number> {
       const drive = cli(["queue", "run", "--state-dir", STATE_DIR, "--gates", "hold"]);
       check(drive.rc === 0, `D2 OK: queue run exits 0`);
       const st = cli(["status", "d2-hello", "--state-dir", STATE_DIR]);
-      check(st.out.includes("launchedBy: (none)"), `D2 OK: status shows launchedBy (none)`);
-      check(st.out.includes("owner: (none)"), `D2 OK: status shows owner (none)`);
+      check(!st.out.includes("submitted by"), `D2 OK: status invents no submitter for a legacy run`);
+      check(!st.out.includes("driven by"), `D2 OK: status invents no driver for a legacy run`);
     }
     {
       // D3: runs list — all, filtered by owner, filtered by
@@ -746,6 +749,80 @@ async function main(): Promise<number> {
           `D8 IDENTITY CROSS-SHIFT OK: re-derivation over carried WORKDIR differs from this attempt's suffix ${JSON.stringify(ATTEMPT_SUFFIX)} (next attempt never reuses)`,
         );
       }
+    }
+    // --------------------------------------------- §E plain-words status (slice 6)
+    console.log("\n=== §E plain-words run status summary ===");
+    {
+      const base = { runId: "e-run", stateDir: "/scratch/e-state" };
+      // E1: failed run names what ran, the error, and the next step.
+      const failed = summarizeRun({
+        ...base,
+        queueEntry: { runId: "e-run", workflowPath: "/wf/report.ts", status: "failed", enqueuedAt: "2026-12-21T00:00:00Z", error: "Error: disk full" },
+        events: [
+          { event: "lifecycle", lifecycle: "started" },
+          { event: "trap", type: "job", trapId: "t0" },
+          { event: "trap-result", trapId: "t0" },
+          { event: "lifecycle", lifecycle: "failed", error: "Error: disk full" },
+        ],
+      });
+      check(failed.status === "failed" && failed.text.includes("What ran: the workflow /wf/report.ts") && failed.text.includes("1 work request to a worker") && failed.text.includes("What failed:") && failed.text.includes("disk full") && failed.text.includes("Next step:"), `E1 OK: failed summary names workflow, steps, error, next step`);
+      // E2 HOSTILE: garbage shapes never crash and never invent.
+      const hostile = summarizeRun({
+        ...base,
+        queueEntry: { status: 42, workflowPath: null, budgetHold: "nope" } as any,
+        events: [null, 42, "x", [], { noEvent: true }, { event: "trap", type: 7 }] as any,
+        corruptJournalLines: 3,
+      });
+      check(hostile.text.includes("Record warning:") && hostile.text.includes("3 corrupt journal lines") && !hostile.text.includes("finished successfully"), `E2 HOSTILE OK: garbage records named as warnings, no invented outcome`);
+      const missing = summarizeRun({ ...base, queueEntry: null, events: [] });
+      check(missing.missing && missing.text.includes("No record of run e-run") && missing.text.includes("agentts runs"), `E2 HOSTILE OK: missing run named with a next step, not a crash`);
+      const partial = summarizeRun({
+        ...base,
+        queueEntry: null,
+        events: [{ event: "lifecycle", lifecycle: "started" }, { event: "lifecycle", lifecycle: "completed" }],
+      });
+      check(partial.status === "done" && partial.text.includes("no queue entry survives"), `E2 HOSTILE OK: journal-only partial record summarizes done with the gap named`);
+      // E3 CROSS-SHIFT: a prior attempt's failure/cancel in the same
+      // journal is history; the latest segment decides.
+      const crossShift = summarizeRun({
+        ...base,
+        queueEntry: { runId: "e-run", workflowPath: "/wf/report.ts", status: "done", enqueuedAt: "2026-12-21T01:00:00Z" },
+        events: [
+          { event: "lifecycle", lifecycle: "started" },
+          { event: "lifecycle", lifecycle: "failed", error: "Error: yesterday's cause" },
+          { event: "lifecycle", lifecycle: "started" },
+          { event: "trap", type: "exec", trapId: "t1" },
+          { event: "lifecycle", lifecycle: "completed" },
+        ],
+      });
+      check(crossShift.status === "done" && crossShift.text.includes("attempt 2") && !crossShift.text.includes("yesterday's cause"), `E3 CROSS-SHIFT OK: prior attempt is history, latest segment decides, old error not resurfaced`);
+      // E4 CLI hostile/cross-shift on disk: missing run, queued run
+      // with no journal yet, corrupt journal lines, corrupt queue —
+      // each in a fresh process reading records a prior process wrote.
+      const eDir = path.join(WORKDIR, "state-e");
+      fs.rmSync(eDir, { recursive: true, force: true });
+      fs.mkdirSync(eDir, { recursive: true });
+      const miss = cli(["status", "e-nope", "--state-dir", eDir]);
+      check(miss.rc === 1 && miss.out.includes("No record of run e-nope") && miss.out.includes("Next step:"), `E4 HOSTILE OK: CLI status of a missing run exits 1 with a plain summary (${miss.detail})`);
+      const sub = cli(["run", HELLO, "--run-id", "e-queued", "--input", '{"name":"World"}', "--state-dir", eDir]);
+      check(sub.rc === 0, `E4 OK: queued submit exits 0 (${sub.detail})`);
+      const queued = cli(["status", "e-queued", "--state-dir", eDir]);
+      check(queued.rc === 0 && queued.out.includes("queued and has not started") && queued.out.includes("status: queued"), `E4 OK: queued run with no journal summarizes as queued, exit 0 (${queued.detail})`);
+      const drive = cli(["queue", "run", "--state-dir", eDir]);
+      check(drive.rc === 0, `E4 OK: queue drive exits 0 (${drive.detail})`);
+      fs.appendFileSync(path.join(eDir, "journals", "e-queued.journal"), "not json at all\n{\"truncated\":\n");
+      const corrupt = cli(["status", "e-queued", "--state-dir", eDir]);
+      check(corrupt.rc === 0 && corrupt.out.includes("finished successfully") && corrupt.out.includes("corrupt journal line"), `E4 HOSTILE OK: corrupt journal lines named, outcome still read from good records (${corrupt.detail})`);
+      fs.writeFileSync(path.join(eDir, "queue.json"), "{corrupt");
+      fs.rmSync(path.join(eDir, "queue.json.bak"), { force: true });
+      const corruptQueue = cli(["status", "e-queued", "--state-dir", eDir]);
+      check(corruptQueue.rc === 1 && corruptQueue.out.includes("queue file could not be read") && corruptQueue.out.includes("finished successfully"), `E4 HOSTILE OK: corrupt queue named, journal-only summary still printed, exit 1 (${corruptQueue.detail})`);
+      // E5 CROSS-SHIFT: records from a prior run (written above by
+      // earlier processes) still summarize in a brand-new process
+      // after the queue is restored from a known-good copy.
+      fs.writeFileSync(path.join(eDir, "queue.json"), JSON.stringify([{ runId: "e-queued", workflowPath: HELLO, adapter: "mock", status: "done", enqueuedAt: "2026-12-21T00:00:00Z" }]));
+      const prior = cli(["status", "e-queued", "--state-dir", eDir]);
+      check(prior.rc === 0 && prior.out.includes("What ran:") && prior.out.includes("status: done"), `E5 CROSS-SHIFT OK: fresh process summarizes a prior run's records from disk (${prior.detail})`);
     }
   } finally {
     await stopServer();

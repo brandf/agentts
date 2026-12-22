@@ -38,7 +38,10 @@
            (tick-agent health check: exit 0 healthy / nothing
            pending, 2 tick agent dead AND pending work — restart
            it, 1 error)
- *   agentts status <runId> [--state-dir DIR]
+ *   agentts status <runId> [--state-dir DIR] (plain-words summary: what ran, what failed, why, next step)
+ *           (plain-words summary from the run's records: what
+ *           ran, what failed, why, next step; missing/corrupt/
+ *           partial records named, never crashed on)
  *   agentts queue list [--state-dir DIR]
  *   agentts queue run [--state-dir DIR]
  *   agentts queue repair [--force] [--state-dir DIR]
@@ -128,6 +131,7 @@ import { workerServerUrl } from "./worker-protocol";
 import { httpAsync } from "./worker-http";
 import { serverConfigFromArgs, WorkerServer } from "./agentts-worker";
 import { checkWatchdog, DEFAULT_WATCHDOG_STALE_MINUTES } from "./watchdog";
+import { summarizeRun } from "./run-summary";
 import {
   loadJournalTree,
   loadJournalTreeFromFile,
@@ -580,22 +584,53 @@ async function cmdDeliverGate(args: string[]): Promise<number> {
   return 0;
 }
 
+/** Plain-words run status (slice 6): what ran, what failed, why,
+ * and the next step, read from the run's records (latest queue
+ * entry + journal) — never jargon keys alone, never a raw event
+ * dump. Missing/corrupt/partial records are named in the summary,
+ * not crashed on and not papered over: a queued run with no
+ * journal yet summarizes as queued; a run with no records at all
+ * exits 1 saying so; a corrupt queue file degrades to a
+ * journal-only summary with the corruption named (exit 1). */
 async function cmdStatus(args: string[]): Promise<number> {
   const runId = args[0];
   if (!runId) usage();
   const host = await makeHost(args);
+  const corruptBefore = host.corruption.length;
   const events = host.journal(runId);
-  if (!events.length) {
-    console.log(`no journal for ${runId} in ${host.stateDir}`);
-    return 1;
+  const corruptJournalLines = host.corruption
+    .slice(corruptBefore)
+    .filter((c) => c.kind === "journal-line" && c.runId === runId).length;
+  let queueEntry: Record<string, unknown> | null = null;
+  let queueError: string | undefined;
+  try {
+    const entries = host.readQueue().filter((e) => e.runId === runId);
+    queueEntry = (entries[entries.length - 1] as unknown as Record<string, unknown>) ?? null;
+  } catch (e) {
+    queueError = e instanceof Error ? e.message : String(e);
   }
-  const attribution = host.runAttribution(runId);
-  console.log(`run: ${runId}`);
-  console.log(`status: ${runStatusFromJournal(events)}`);
-  console.log(`launchedBy: ${attribution?.launchedBy ?? "(none)"}`);
-  console.log(`owner: ${attribution?.owner ?? "(none)"}`);
-  console.log(`events: ${events.length}`);
-  for (const e of events.slice(-8)) console.log(`  ${JSON.stringify(e)}`);
+  // runAttribution re-reads the queue — on a corrupt queue it would
+  // throw and crash the very summary that must name the corruption.
+  let attribution: { launchedBy?: string; owner?: string } | null = null;
+  if (!queueError) {
+    try {
+      attribution = host.runAttribution(runId);
+    } catch {
+      attribution = null;
+    }
+  }
+  const summary = summarizeRun({
+    runId,
+    stateDir: host.stateDir,
+    queueEntry,
+    queueError,
+    events,
+    corruptJournalLines,
+    launchedBy: attribution?.launchedBy,
+    owner: attribution?.owner,
+  });
+  console.log(summary.text);
+  if (summary.missing || queueError) return 1;
   return 0;
 }
 
