@@ -29,8 +29,12 @@
 //
 // The workflow's steps (exec traps, direct adapter):
 //
-// 0. Refuse loudly, writing nothing, when a tier-1 is in flight
-//    (a run.sh process running against the live tree), when a real
+// 0. Refuse loudly, writing nothing, when a tier-1 driver is in
+//    flight (a run.sh process running against the live tree — the
+//    refusal names the driver pid), when a real merge would submit
+//    against a stale or corrupt per-section baseline record in live
+//    (the stale-state guard, decision 10 — the refusal names the
+//    baseline age), when a real
 //    (non-dry-run) merge carries no Landing authorization or a malformed
 //    one (the authorization guard — landings go through Landing first),
 //    when the copy-time manifest is missing or unparsable, when the
@@ -186,6 +190,34 @@
 //    is read as the validated authorization, null when absent or
 //    refused — the one place the literal wording does not hold).
 //    No other behavior changes (brief decision 3).
+// 10. Stale-state guard (slice 7): a real merge that will run
+//    tier-1 refuses before the diff step when live's per-section
+//    baseline record is corrupt (present but unparseable, wrong
+//    shape, or an unparseable/far-future updatedAt — named, never
+//    crashed on, never silently treated as the bootstrap no-record
+//    path) or stale (updatedAt older than
+//    STALE_BASELINE_MAX_AGE_MS, 48h — one missed daily full tier-1
+//    plus slack; the refusal names the baseline age, updatedAt,
+//    and the run that wrote it). A missing record still passes:
+//    bootstrap is legitimate and step 10b writes the record from
+//    this merge's own tier-1. Staleness has a named escape —
+//    input.staleBaselineOptOutReason, a non-empty reason recorded
+//    on the report as data (staleBaselineOptOut), never a note —
+//    because the first landing after a pause is the run that
+//    refreshes the record, and refusing it outright would deadlock
+//    the record stale forever. Corruption has no escape: the
+//    record must be inspected/repaired in live first. The guard
+//    does not fire on dry-run (a plan is not a submit; baseline age
+//    is live state that moves between plan and landing) or when
+//    runTier1 is false (no comparison, no record write). The
+//    record is probed in-shell (baselineRecordProbeScript): only
+//    present/updatedAt/runId/section-count cross the trap
+//    boundary, never the whole record. The tier-1-in-flight guard
+//    likewise names what it saw: the guard script echoes each
+//    matching driver pid and the refusal note + report field
+//    (tier1DriverPids) carry them — a dead prior driver matches
+//    nothing and a live non-driver pid (reuse) is not a run.sh
+//    against live, so neither refuses.
 //
 // Known v0 limits, carried verbatim in every report:
 //
@@ -434,6 +466,199 @@ export function shouldWriteSectionBaselineRecord(args: {
   return args.allPassed && args.explained;
 }
 
+/** Stale-state guard limit (slice 7, header decision 10): a real
+ * merge refuses to submit against a per-section baseline record
+ * older than this. 48h = one missed daily full tier-1 plus slack;
+ * past it the counts no longer describe live. */
+export const STALE_BASELINE_MAX_AGE_MS = 48 * 60 * 60 * 1000;
+
+/** What the in-shell probe saw of live's baseline record: presence,
+ * and when present and well-formed, its updatedAt/runId/section
+ * count. A present-but-corrupt record carries corruptReason — it is
+ * named and refused, never crashed on and never read as absent. */
+export interface BaselineRecordProbe {
+  present: boolean;
+  corruptReason?: string;
+  updatedAt?: string;
+  runId?: string;
+  sections?: number;
+}
+
+/** The baseline-record probe script: one python process reads the
+ * record in-shell and prints ONE bounded JSON line (present /
+ * corruptReason / updatedAt / runId / section count) — the whole
+ * record never crosses the trap boundary (design decision 7).
+ * Always exits 0 with a JSON line; every failure mode is data.
+ * Pure — the script's shape is unit-tested; §D drives it end to
+ * end through the workflow. */
+export function baselineRecordProbeScript(recordPath: string): string {
+  const py = [
+    "import json, os, sys",
+    "path = sys.argv[1]",
+    "def out(obj):",
+    "    print(json.dumps(obj, sort_keys=True))",
+    "if not os.path.exists(path):",
+    "    out({\"present\": False})",
+    "    raise SystemExit(0)",
+    "try:",
+    "    with open(path) as f:",
+    "        rec = json.load(f)",
+    "except Exception as e:",
+    "    out({\"present\": True, \"corruptReason\": \"not valid JSON: \" + str(e)[:160]})",
+    "    raise SystemExit(0)",
+    "if not isinstance(rec, dict) or rec.get(\"version\") != 1 or not isinstance(rec.get(\"sections\"), dict):",
+    "    out({\"present\": True, \"corruptReason\": \"wrong shape: needs version 1 and a sections object\"})",
+    "    raise SystemExit(0)",
+    "for slug, entry in rec[\"sections\"].items():",
+    "    if not slug or not isinstance(entry, dict) or not isinstance(entry.get(\"ok\"), (int, float)) or isinstance(entry.get(\"ok\"), bool):",
+    "        out({\"present\": True, \"corruptReason\": \"section \" + json.dumps(slug) + \" has no numeric ok count\"})",
+    "        raise SystemExit(0)",
+    "out({\"present\": True, \"updatedAt\": rec.get(\"updatedAt\") if isinstance(rec.get(\"updatedAt\"), str) else \"\", \"runId\": rec.get(\"runId\") if isinstance(rec.get(\"runId\"), str) else \"\", \"sections\": len(rec[\"sections\"])})",
+  ];
+  return (
+    "python3 - " +
+    shellQuote(recordPath) +
+    " <<'MERGE_BASELINE_PROBE_PY'\n" +
+    py.join("\n") +
+    "\nMERGE_BASELINE_PROBE_PY"
+  );
+}
+
+/** Parse the probe script's one JSON line. Hostile-safe: any
+ * malformation becomes a corruptReason naming it — the guard
+ * refuses on corrupt state, it never throws on it. Pure. */
+export function parseBaselineRecordProbe(text: string): BaselineRecordProbe {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse((text ?? "").trim());
+  } catch {
+    return { present: true, corruptReason: "baseline record probe output is not JSON: " + JSON.stringify((text ?? "").slice(0, 120)) };
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { present: true, corruptReason: "baseline record probe output is not an object" };
+  }
+  const p = parsed as Record<string, unknown>;
+  if (p.present === false) return { present: false };
+  if (p.present !== true) {
+    return { present: true, corruptReason: "baseline record probe output carries no present flag" };
+  }
+  if (typeof p.corruptReason === "string" && p.corruptReason !== "") {
+    return { present: true, corruptReason: p.corruptReason.slice(0, 300) };
+  }
+  if (typeof p.updatedAt !== "string" || typeof p.runId !== "string" || typeof p.sections !== "number") {
+    return { present: true, corruptReason: "baseline record probe output is missing updatedAt/runId/sections" };
+  }
+  return { present: true, updatedAt: p.updatedAt, runId: p.runId, sections: p.sections };
+}
+
+/** Plain-words age for a refusal note: minutes under an hour,
+ * hours under the 48h limit, days past it. Pure. */
+export function formatBaselineAge(ageMs: number): string {
+  const abs = Math.abs(ageMs);
+  const suffix = ageMs < 0 ? " in the future" : "";
+  if (abs < 60 * 60 * 1000) return Math.round(abs / 60000) + " minutes" + suffix;
+  if (abs < STALE_BASELINE_MAX_AGE_MS) return (abs / 3600000).toFixed(1) + " hours" + suffix;
+  return (abs / 86400000).toFixed(1) + " days" + suffix;
+}
+
+/** The stale-state guard's verdict: refuse (with the named note),
+ * or pass — recording the opt-out reason when staleness was
+ * explicitly accepted. ageMs is null when no record exists. */
+export interface StaleBaselineVerdict {
+  refuse: boolean;
+  note: string | null;
+  ageMs: number | null;
+  optOutUsed: string | null;
+}
+
+/** Decide whether a submit may proceed against the probed baseline
+ * record (header decision 10). Missing record passes (bootstrap);
+ * corrupt refuses with no escape; stale refuses unless a non-empty
+ * opt-out reason names why landing against it is safe. A small
+ * future skew passes (clock drift); a far-future updatedAt is
+ * corrupt state and refuses. Never throws. Pure — unit-tested
+ * directly. */
+export function checkStaleBaseline(args: {
+  probe: BaselineRecordProbe;
+  nowMs: number;
+  maxAgeMs?: number;
+  optOutReason?: string;
+}): StaleBaselineVerdict {
+  const maxAgeMs = args.maxAgeMs ?? STALE_BASELINE_MAX_AGE_MS;
+  const probe = args.probe;
+  if (!probe || probe.present !== true) {
+    return { refuse: false, note: null, ageMs: null, optOutUsed: null };
+  }
+  if (typeof probe.corruptReason === "string" && probe.corruptReason !== "") {
+    return {
+      refuse: true,
+      ageMs: null,
+      optOutUsed: null,
+      note:
+        "corrupt baseline record — merge refused, nothing was written: live's per-section baseline record (" +
+        TIER1_SECTION_BASELINES_PATH + ") is present but corrupt (" + probe.corruptReason +
+        "); a corrupt record is never read as absent and never overwritten blind — inspect/repair it in live, then resubmit",
+    };
+  }
+  const updatedMs = typeof probe.updatedAt === "string" && probe.updatedAt !== "" ? Date.parse(probe.updatedAt) : NaN;
+  if (!Number.isFinite(updatedMs)) {
+    return {
+      refuse: true,
+      ageMs: null,
+      optOutUsed: null,
+      note:
+        "corrupt baseline record — merge refused, nothing was written: live's per-section baseline record (" +
+        TIER1_SECTION_BASELINES_PATH + ") carries no parseable updatedAt (got " +
+        JSON.stringify(probe.updatedAt ?? null) +
+        "), so its age is unprovable — inspect/repair it in live, then resubmit",
+    };
+  }
+  const ageMs = args.nowMs - updatedMs;
+  if (ageMs < -maxAgeMs) {
+    return {
+      refuse: true,
+      ageMs,
+      optOutUsed: null,
+      note:
+        "corrupt baseline record — merge refused, nothing was written: live's per-section baseline record (" +
+        TIER1_SECTION_BASELINES_PATH + ") claims updatedAt " + probe.updatedAt + ", " +
+        formatBaselineAge(ageMs) + " — the clock or the record is wrong, and a future-dated baseline would mask staleness; inspect/repair it in live, then resubmit",
+    };
+  }
+  if (ageMs > maxAgeMs) {
+    const optOut = typeof args.optOutReason === "string" && args.optOutReason.trim() !== "" ? args.optOutReason : null;
+    if (optOut !== null) return { refuse: false, note: null, ageMs, optOutUsed: optOut };
+    return {
+      refuse: true,
+      ageMs,
+      optOutUsed: null,
+      note:
+        "stale baseline — merge refused, nothing was written: live's per-section baseline record (" +
+        TIER1_SECTION_BASELINES_PATH + ") was last updated " + probe.updatedAt +
+        (probe.runId ? " by " + probe.runId : "") + ", " + formatBaselineAge(ageMs) +
+        " old, past the " + Math.round(maxAgeMs / 3600000) +
+        "h limit — the comparison would run against counts that no longer describe live. Remedy: refresh the record with the daily full tier-1, or resubmit with staleBaselineOptOutReason naming why landing against this baseline is safe",
+    };
+  }
+  return { refuse: false, note: null, ageMs, optOutUsed: null };
+}
+
+/** Parse the tier-1 guard script's stdout: one driver pid per line.
+ * Hostile-safe — non-numeric lines, duplicates, and non-positive
+ * pids are dropped, the list is capped; never throws. Pure. */
+export function parseTier1GuardOutput(text: string): number[] {
+  const pids: number[] = [];
+  for (const line of (text ?? "").split("\n")) {
+    const t = line.trim();
+    if (!/^\d+$/.test(t)) continue;
+    const pid = Number(t);
+    if (!Number.isSafeInteger(pid) || pid <= 0 || pids.includes(pid)) continue;
+    pids.push(pid);
+    if (pids.length >= 8) break;
+  }
+  return pids;
+}
+
 /** The god-file: conflicts on it need a human at merge time. */
 export const MERGE_HOST_PATH = "apps/agentts/src/host.ts";
 /** The copy-time manifest, at the copy root. */
@@ -528,6 +753,13 @@ export interface MergeCopyInput {
    * landing driver passes the authorization Landing sent it; the
    * report carries it verbatim. */
   authorization?: MergeAuthorization;
+  /** Stale-baseline opt-out (slice 7, header decision 10): a
+   * non-empty reason naming why landing against a baseline record
+   * older than STALE_BASELINE_MAX_AGE_MS is safe (e.g. the first
+   * landing after a pause, baseline verified by hand). Recorded on
+   * the report as staleBaselineOptOut when used. Absent/empty =
+   * a stale baseline refuses. Never excuses a corrupt record. */
+  staleBaselineOptOutReason?: string;
   /** Git landing lock (Brandon, Dec 19 2026): a real landing
    * (tier-1 ran) is not complete until the applied tree is
    * committed to main and pushed. Defaults: branch "main",
@@ -629,6 +861,13 @@ export interface MergeReport {
   dryRun: boolean;
   /** A tier-1 run was in flight when the workflow started. */
   tier1InFlight: boolean;
+  /** The live tier-1 driver pid(s) the guard saw — present only
+   * when tier1InFlight and the guard named them (slice 7). */
+  tier1DriverPids?: number[];
+  /** The stale-baseline opt-out reason this merge landed under —
+   * present only when the baseline was stale and the input named
+   * a reason (slice 7). Data, never a note. */
+  staleBaselineOptOut?: string;
   /** Files copied to live (apply). Empty when nothing was written. */
   applied: string[];
   /** Files removed from live (delete). Empty when nothing was written. */
@@ -1749,22 +1988,28 @@ export function hashScript(root: string): string {
 /** The tier-1-in-flight guard script: exit 0 when a run.sh process
  * is running against the given live root, 1 when none is, anything
  * else never (no set -e, so a vanished pid or a missing /proc entry
- * just skips that pid). A matching pid counts only when its cwd is
+ * just skips that pid). Each matching driver pid is echoed on its
+ * own line (slice 7: the refusal names the pid — parse with
+ * parseTier1GuardOutput). A matching pid counts only when its cwd is
  * the live root or inside it, or its command line mentions the live
  * root — a run.sh elsewhere (the suite runner driving a scratch-tree
- * merge, an unrelated run.sh) must not refuse the merge. The [r]
+ * merge, an unrelated run.sh) must not refuse the merge, and neither
+ * must a dead prior driver (it matches nothing) or a live pid that
+ * merely reused a dead driver's number (it is not a run.sh against
+ * live). The [r]
  * spelling keeps pgrep from matching this script's own command line
  * (its text contains the pattern, never the literal "run.sh").
  * Pure — the guard's shape is testable without running it. */
 export function tier1GuardScript(liveRoot: string): string {
   return [
     "LIVE=" + shellQuote(liveRoot),
+    "found=1",
     "for pid in $(pgrep -f '[r]un\\.sh' 2>/dev/null); do",
     "  cwd=$(readlink \"/proc/$pid/cwd\" 2>/dev/null) || continue",
-    "  case \"$cwd\" in \"$LIVE\"|\"$LIVE\"/*) exit 0;; esac",
-    "  if tr '\\0' ' ' < \"/proc/$pid/cmdline\" 2>/dev/null | grep -F -q -- \"$LIVE\"; then exit 0; fi",
+    "  case \"$cwd\" in \"$LIVE\"|\"$LIVE\"/*) echo \"$pid\"; found=0; continue;; esac",
+    "  if tr '\\0' ' ' < \"/proc/$pid/cmdline\" 2>/dev/null | grep -F -q -- \"$LIVE\"; then echo \"$pid\"; found=0; fi",
     "done",
-    "exit 1",
+    "exit $found",
   ].join("\n");
 }
 
@@ -2792,6 +3037,12 @@ export function buildMergeReport(args: {
   verdict: "merged" | "failed" | "dry-run";
   dryRun: boolean;
   tier1InFlight: boolean;
+  /** Live tier-1 driver pid(s) the guard saw (slice 7). Optional;
+   * absent/empty keeps the generic in-flight note. */
+  tier1DriverPids?: number[];
+  /** Stale-baseline opt-out reason used (slice 7). Optional;
+   * recorded as data, never a note. */
+  staleBaselineOptOut?: string;
   applied: string[];
   deleted: string[];
   planned: string[];
@@ -2843,7 +3094,13 @@ export function buildMergeReport(args: {
 }): MergeReport {
   const notes: string[] = [...(args.extraNotes ?? [])];
   if (args.tier1InFlight) {
-    notes.push("tier-1 in flight — merge refused, nothing was written");
+    const pids = (args.tier1DriverPids ?? []).filter((p) => Number.isInteger(p) && p > 0);
+    notes.push(
+      pids.length > 0
+        ? "tier-1 driver in flight (pid " + pids.join(", pid ") +
+          ") — merge refused, nothing was written; wait for the driver to finish, then resubmit"
+        : "tier-1 in flight — merge refused, nothing was written",
+    );
   }
   if (args.baselinesRefused.length > 0) {
     notes.push(
@@ -2924,6 +3181,8 @@ export function buildMergeReport(args: {
     verdict: args.verdict,
     dryRun: args.dryRun,
     tier1InFlight: args.tier1InFlight,
+    ...((args.tier1DriverPids ?? []).length > 0 ? { tier1DriverPids: args.tier1DriverPids } : {}),
+    ...(args.staleBaselineOptOut !== undefined ? { staleBaselineOptOut: args.staleBaselineOptOut } : {}),
     applied: args.applied,
     deleted: args.deleted,
     planned: args.planned,
@@ -3037,6 +3296,9 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
   if (mk.exitCode !== 0) {
     throw new Error("merge: cannot create workDir " + input.workDir + " (rc " + mk.exitCode + ")");
   }
+  // Set by the stale-state guard (step 1b) when a stale baseline
+  // was explicitly accepted; carried as data on every later report.
+  let staleBaselineOptOutUsed: string | null = null;
   const refused = (
     extraNotes: string[],
     tier1InFlight = false,
@@ -3047,6 +3309,7 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
     // carrying a malformed object verbatim would violate the
     // report's type (see header decision 8).
     authorization: MergeAuthorization | null = input.authorization ?? null,
+    tier1DriverPids?: number[],
   ): MergeReport =>
     buildMergeReport({
       mergeId: input.mergeId,
@@ -3054,6 +3317,8 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
       verdict: "failed",
       dryRun,
       tier1InFlight,
+      ...(tier1DriverPids !== undefined ? { tier1DriverPids } : {}),
+      ...(staleBaselineOptOutUsed !== null ? { staleBaselineOptOut: staleBaselineOptOutUsed } : {}),
       applied: [],
       deleted: [],
       planned: [],
@@ -3116,10 +3381,13 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
   // 1. Tier-1-in-flight guard: a run.sh process running against the
   // live tree means a suite is running against it — writing the
   // tree now would invalidate its resume. Scoped to liveRoot (see
-  // tier1GuardScript): a run.sh elsewhere does not refuse. Exit 0
-  // = a match, 1 = none, anything else = the guard itself failed,
-  // loudly. The refusal carries the note exactly once: the flag
-  // alone triggers it in buildMergeReport, so no extraNotes here.
+  // tier1GuardScript): a run.sh elsewhere does not refuse, and
+  // neither does a dead prior driver or a reused pid that is not a
+  // run.sh against live. Exit 0 = a match (stdout names each driver
+  // pid, slice 7), 1 = none, anything else = the guard itself
+  // failed, loudly. The refusal carries the note exactly once: the
+  // flag alone triggers it in buildMergeReport, so no extraNotes
+  // here.
   const guard = exec({
     cmd: "/bin/sh",
     args: ["-c", tier1GuardScript(input.liveRoot)],
@@ -3133,7 +3401,30 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
     );
   }
   if (guard.exitCode === 0) {
-    return refused([], true);
+    return refused([], true, undefined, parseTier1GuardOutput(guard.stdout ?? ""));
+  }
+
+  // 1b. Stale-state guard (slice 7, header decision 10): a real
+  // merge that will run tier-1 refuses before the diff step when
+  // live's per-section baseline record is corrupt or stale — the
+  // refusal names the baseline age (or the corruption). Missing
+  // record passes (bootstrap); dry-run and runTier1 false skip.
+  // The probe is in-shell and bounded; corrupt state is a named
+  // refusal, never a crash.
+  if (runTier1 && !dryRun) {
+    const probeExec = exec({
+      cmd: "/bin/sh",
+      args: ["-c", baselineRecordProbeScript(input.liveRoot + "/" + TIER1_SECTION_BASELINES_PATH)],
+    });
+    const verdict = checkStaleBaseline({
+      probe: parseBaselineRecordProbe(probeExec.stdout ?? ""),
+      nowMs: Date.now(),
+      optOutReason: input.staleBaselineOptOutReason,
+    });
+    if (verdict.refuse) {
+      return refused([verdict.note ?? "stale baseline — merge refused, nothing was written"]);
+    }
+    staleBaselineOptOutUsed = verdict.optOutUsed;
   }
 
   // 2+3. The three-way diff, computed in-shell (sparseDiffScript):
@@ -3201,6 +3492,7 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
       verdict: "failed",
       dryRun,
       tier1InFlight: false,
+      ...(staleBaselineOptOutUsed !== null ? { staleBaselineOptOut: staleBaselineOptOutUsed } : {}),
       applied: [],
       deleted: [],
       planned: [...plan.plannedApply, ...plan.plannedDelete],
@@ -3226,6 +3518,7 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
       verdict: "dry-run",
       dryRun: true,
       tier1InFlight: false,
+      ...(staleBaselineOptOutUsed !== null ? { staleBaselineOptOut: staleBaselineOptOutUsed } : {}),
       applied: [],
       deleted: [],
       planned,
@@ -3272,6 +3565,7 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
       verdict: "failed",
       dryRun,
       tier1InFlight: false,
+      ...(staleBaselineOptOutUsed !== null ? { staleBaselineOptOut: staleBaselineOptOutUsed } : {}),
       applied: [],
       deleted: [],
       planned: [...plan.plannedApply, ...plan.plannedDelete],
@@ -3865,6 +4159,7 @@ export default function mergeCopy(input: MergeCopyInput): MergeReport {
     verdict: "merged",
     dryRun: false,
     tier1InFlight: false,
+    ...(staleBaselineOptOutUsed !== null ? { staleBaselineOptOut: staleBaselineOptOutUsed } : {}),
     applied,
     deleted,
     planned,

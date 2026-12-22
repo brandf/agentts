@@ -36,7 +36,11 @@
  *     carryForwardResume, claimedFiles, tier1ChangedFiles?,
  *     typecheck, runTier1, baseline: {label, ok, sections},
  *     expectedAdditions, expectedSectionAdditions, filingHeading,
- *     rotation }
+ *     rotation, staleBaselineOptOutReason? }
+ *   staleBaselineOptOutReason (slice 7): optional non-empty reason
+ *   carried into the input when present (16th key); absent keeps
+ *   the exact 15-key input. A present-but-empty/non-string value
+ *   fails loudly — an opt-out without a reason is not an opt-out.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -125,6 +129,11 @@ function main(): void {
     fail("config claimedFiles must be a non-empty list (the claimed set is config data, never hardcoded)");
   }
   const tier1ChangedFiles = cfg.tier1ChangedFiles ?? cfg.claimedFiles;
+  const staleBaselineOptOutReason = cfg.staleBaselineOptOutReason;
+  if (staleBaselineOptOutReason !== undefined &&
+      (typeof staleBaselineOptOutReason !== "string" || staleBaselineOptOutReason.trim() === "")) {
+    fail("config staleBaselineOptOutReason must be a non-empty string when present (an opt-out without a reason is not an opt-out)");
+  }
   const baselineStr = `${cfg.baseline.sections}/${cfg.baseline.ok}`;
   const authPath = join(outDir, "auth.json");
 
@@ -145,6 +154,7 @@ function main(): void {
       expectedAdditions: cfg.expectedAdditions,
       expectedSectionAdditions: cfg.expectedSectionAdditions,
       tier1ChangedFiles, filingHeading: cfg.filingHeading,
+      ...(staleBaselineOptOutReason !== undefined ? { staleBaselineOptOutReason } : {}),
     };
     writeJson(join(outDir, `input-${cfg.runId}-base.json`), base);
     const auth: Record<string, any> = {
@@ -198,9 +208,12 @@ function main(): void {
     liveRoot: cfg.liveRoot, mergeId: cfg.mergeId,
     resumeDir: cfg.resumeDir, runTier1: cfg.runTier1,
     tier1ChangedFiles, typecheck: cfg.typecheck, workDir: cfg.workDir,
+    ...(staleBaselineOptOutReason !== undefined ? { staleBaselineOptOutReason } : {}),
   };
   const keys = Object.keys(final).sort();
-  if (JSON.stringify(keys) !== JSON.stringify([...INPUT_KEYS].sort())) {
+  const expectedKeys = staleBaselineOptOutReason !== undefined
+    ? [...INPUT_KEYS, "staleBaselineOptOutReason"] : INPUT_KEYS;
+  if (JSON.stringify(keys) !== JSON.stringify([...expectedKeys].sort())) {
     fail(`final input key set is wrong: ${keys.join(",")}`);
   }
   writeJson(join(outDir, `input-${cfg.runId}.json`), final);

@@ -107,7 +107,12 @@
  *      sections green and the independent recount matches),
  *      U lost-result retry (a duplicate agreeing journal row
  *      deduplicates and counts once — the re-drive lands with the
- *      section counted once, no section counted twice).
+ *      section counted once, no section counted twice),
+ *      Y-AC stale-state guard (slice 7: stale baseline refuses
+ *      naming age + prior run, corrupt refuses named even with an
+ *      opt-out, fresh passes and lands, stale + named opt-out
+ *      passes recorded, dead prior driver + live non-driver pid
+ *      do not refuse; case J's refusal names the driver pid).
  *      The resume cases (O–U) run tier-1 against a FAKE run.sh
  *      installed in the scratch live tree (it simulates run.sh's
  *      observable contract: --resume-dir, fingerprint file, journal
@@ -218,6 +223,13 @@ import {
   rollbackScript,
   parseRolledBackLines,
   parseSectionBaselineRecord,
+  tier1GuardScript,
+  parseTier1GuardOutput,
+  baselineRecordProbeScript,
+  parseBaselineRecordProbe,
+  checkStaleBaseline,
+  formatBaselineAge,
+  STALE_BASELINE_MAX_AGE_MS,
   mergeSectionBaselineRecord,
   writeSectionBaselineRecordScript,
   shouldWriteSectionBaselineRecord,
@@ -2258,6 +2270,111 @@ async function main(): Promise<number> {
         check(fs.readFileSync(path.join(liveT, "edit.ts"), "utf8") === "// edit base\n" && !fs.existsSync(path.join(liveT, "add.ts")) && !fs.existsSync(path.join(liveT, "missing.ts")),
           "ROLLBACK OK: prior live state fully restored");
       }
+      // Slice 7 stale-state guard: the tier-1 guard names driver
+      // pids; the baseline guard refuses stale/corrupt records
+      // naming the age, passes fresh/missing, and records a named
+      // opt-out. Hostile shapes never throw; cross-shift records
+      // (written by a prior shift's run) decide by age alone.
+      {
+        const gs = tier1GuardScript("/live");
+        check(gs.includes("echo \"$pid\"") && gs.includes("pgrep -f '[r]un\\.sh'") && gs.includes("exit $found"),
+          `GUARD OK: tier1GuardScript echoes each matching driver pid (got ${JSON.stringify(gs.slice(0, 120))})`);
+        check(JSON.stringify(parseTier1GuardOutput("123\n456\n123\n")) === JSON.stringify([123, 456]),
+          `GUARD OK: guard output parses + dedupes pids`);
+        check(JSON.stringify(parseTier1GuardOutput("noise\n-5\n0\n3.5\n\n")) === JSON.stringify([]),
+          `GUARD OK: hostile guard output (noise/negative/zero/fraction) yields no pids, never throws`);
+        check(parseTier1GuardOutput(Array.from({ length: 20 }, (_, i) => String(i + 1)).join("\n")).length === 8,
+          `GUARD OK: guard pid list is capped at 8`);
+        const ps = baselineRecordProbeScript("/live/apps/agentts/bench/tier1-section-baselines.json");
+        check(ps.includes("python3 -") && ps.includes("tier1-section-baselines.json") && ps.includes("corruptReason"),
+          `GUARD OK: baseline probe script reads the record in-shell, bounded JSON out`);
+        const probeOk = parseBaselineRecordProbe(JSON.stringify({ present: true, updatedAt: "2026-12-21T00:00:00.000Z", runId: "PRIOR-SHIFT", sections: 95 }));
+        check(probeOk.present === true && probeOk.runId === "PRIOR-SHIFT" && probeOk.sections === 95,
+          `GUARD OK: probe output parses (got ${JSON.stringify(probeOk)})`);
+        check(parseBaselineRecordProbe(JSON.stringify({ present: false })).present === false,
+          `GUARD OK: missing record probes as absent (bootstrap)`);
+        const probeGarbage = parseBaselineRecordProbe("{not json");
+        check(probeGarbage.present === true && /not JSON/.test(probeGarbage.corruptReason ?? ""),
+          `GUARD OK: garbage probe output is corrupt-named, never a throw (got ${JSON.stringify(probeGarbage)})`);
+        const probeHostile = parseBaselineRecordProbe(JSON.stringify({ present: true, updatedAt: 42, runId: null, sections: "many" }));
+        check(/missing updatedAt/.test(probeHostile.corruptReason ?? ""),
+          `GUARD OK: hostile probe field types are corrupt-named (got ${JSON.stringify(probeHostile)})`);
+
+        const nowMs = Date.parse("2026-12-21T12:00:00.000Z");
+        const probeAt = (iso: string) => ({ present: true, updatedAt: iso, runId: "PRIOR-SHIFT", sections: 95 });
+        const missing = checkStaleBaseline({ probe: { present: false }, nowMs });
+        check(missing.refuse === false && missing.ageMs === null,
+          `GUARD OK: missing baseline passes (bootstrap, step 10b writes it)`);
+        const fresh = checkStaleBaseline({ probe: probeAt("2026-12-21T11:00:00.000Z"), nowMs });
+        check(fresh.refuse === false && fresh.ageMs === 3600000 && fresh.optOutUsed === null,
+          `GUARD OK: fresh baseline (1h) passes (got ageMs ${fresh.ageMs})`);
+        const boundary = checkStaleBaseline({ probe: { present: true, updatedAt: new Date(nowMs - STALE_BASELINE_MAX_AGE_MS).toISOString(), runId: "EDGE", sections: 1 }, nowMs });
+        check(boundary.refuse === false, `GUARD OK: baseline exactly at the 48h limit passes`);
+        const stale = checkStaleBaseline({ probe: probeAt("2026-12-17T12:00:00.000Z"), nowMs });
+        check(stale.refuse === true && /stale baseline/.test(stale.note ?? "") && /4\.0 days old/.test(stale.note ?? "") &&
+          /PRIOR-SHIFT/.test(stale.note ?? "") && /staleBaselineOptOutReason/.test(stale.note ?? ""),
+          `GUARD OK: stale baseline (4 days, prior shift) refuses naming age + run + remedy (got ${JSON.stringify(stale.note)})`);
+        const staleOptOut = checkStaleBaseline({ probe: probeAt("2026-12-17T12:00:00.000Z"), nowMs, optOutReason: "first landing after pause, verified by hand" });
+        check(staleOptOut.refuse === false && staleOptOut.optOutUsed === "first landing after pause, verified by hand",
+          `GUARD OK: stale baseline + named opt-out passes, reason recorded`);
+        const staleEmptyOptOut = checkStaleBaseline({ probe: probeAt("2026-12-17T12:00:00.000Z"), nowMs, optOutReason: "  " });
+        check(staleEmptyOptOut.refuse === true, `GUARD OK: blank opt-out reason does not excuse staleness`);
+        const corrupt = checkStaleBaseline({ probe: { present: true, corruptReason: "not valid JSON: x" }, nowMs, optOutReason: "trust me" });
+        check(corrupt.refuse === true && /corrupt baseline record/.test(corrupt.note ?? "") && /never read as absent/.test(corrupt.note ?? ""),
+          `GUARD OK: corrupt baseline refuses named; opt-out never excuses corruption (got ${JSON.stringify(corrupt.note)})`);
+        const badDate = checkStaleBaseline({ probe: probeAt("not-a-date"), nowMs });
+        check(badDate.refuse === true && /no parseable updatedAt/.test(badDate.note ?? ""),
+          `GUARD OK: unparseable updatedAt refuses named, never crashes`);
+        const skew = checkStaleBaseline({ probe: probeAt("2026-12-21T12:05:00.000Z"), nowMs });
+        check(skew.refuse === false, `GUARD OK: small future skew (5m clock drift) passes`);
+        const farFuture = checkStaleBaseline({ probe: probeAt("2026-12-25T12:00:00.000Z"), nowMs });
+        check(farFuture.refuse === true && /in the future/.test(farFuture.note ?? ""),
+          `GUARD OK: far-future updatedAt refuses named (would mask staleness)`);
+        check(formatBaselineAge(30 * 60000) === "30 minutes" && formatBaselineAge(5 * 3600000) === "5.0 hours" &&
+          formatBaselineAge(4 * 86400000) === "4.0 days",
+          `GUARD OK: baseline age formats in plain words (minutes/hours/days)`);
+        const inFlight = buildMergeReport({
+          mergeId: "GUARD", verdict: "failed", dryRun: false, tier1InFlight: true, tier1DriverPids: [4242, 4243],
+          applied: [], deleted: [], planned: [], alreadyApplied: [], liveOnlyPreserved: [], conflicts: [],
+          baselinesRefused: [], confinement: fakeConfinement(), typecheck: fakeTypecheck(), suite: fakeSuite(),
+          baseline: fakeBaseline(), manifestCopiedAt: "",
+        });
+        check(inFlight.notes.some((n) => /tier-1 driver in flight \(pid 4242, pid 4243\)/.test(n)) &&
+          JSON.stringify(inFlight.tier1DriverPids) === JSON.stringify([4242, 4243]),
+          `GUARD OK: in-flight refusal names driver pids in note + report field (got ${JSON.stringify(inFlight.notes)})`);
+        const inFlightBare = buildMergeReport({
+          mergeId: "GUARD", verdict: "failed", dryRun: false, tier1InFlight: true,
+          applied: [], deleted: [], planned: [], alreadyApplied: [], liveOnlyPreserved: [], conflicts: [],
+          baselinesRefused: [], confinement: fakeConfinement(), typecheck: fakeTypecheck(), suite: fakeSuite(),
+          baseline: fakeBaseline(), manifestCopiedAt: "",
+        });
+        check(inFlightBare.notes.some((n) => n === "tier-1 in flight — merge refused, nothing was written") &&
+          inFlightBare.tier1DriverPids === undefined,
+          `GUARD OK: in-flight without pids keeps the generic note, no field invented`);
+        // Probe script end-to-end on scratch records: missing /
+        // fresh / corrupt / wrong-shape — bounded JSON, rc 0 always.
+        const probeDir = path.join(WORKDIR, "baseline-probe");
+        fs.mkdirSync(probeDir, { recursive: true });
+        const runProbe = (name: string, content: string | null) => {
+          const p = path.join(probeDir, name);
+          if (content === null) fs.rmSync(p, { force: true });
+          else fs.writeFileSync(p, content);
+          const r = spawnSync("/bin/sh", ["-c", baselineRecordProbeScript(p)], { encoding: "utf8" });
+          return { rc: r.status, probe: parseBaselineRecordProbe(r.stdout ?? "") };
+        };
+        const pMissing = runProbe("missing.json", null);
+        check(pMissing.rc === 0 && pMissing.probe.present === false,
+          `GUARD OK: probe script on missing record: rc0 + absent (got rc ${pMissing.rc})`);
+        const pFresh = runProbe("fresh.json", JSON.stringify({ version: 1, label: "x", updatedAt: "2026-12-21T11:00:00.000Z", runId: "R1", sections: { a: { ok: 2, updatedAt: "2026-12-21T11:00:00.000Z", runId: "R1" } } }));
+        check(pFresh.rc === 0 && pFresh.probe.present === true && pFresh.probe.sections === 1 && pFresh.probe.runId === "R1",
+          `GUARD OK: probe script on fresh record: fields extracted in-shell (got ${JSON.stringify(pFresh.probe)})`);
+        const pCorrupt = runProbe("corrupt.json", "{not json");
+        check(pCorrupt.rc === 0 && /not valid JSON/.test(pCorrupt.probe.corruptReason ?? ""),
+          `GUARD OK: probe script on corrupt record: rc0 + corrupt named, never crash (got ${JSON.stringify(pCorrupt.probe)})`);
+        const pShape = runProbe("shape.json", JSON.stringify({ version: 2, sections: [] }));
+        check(pShape.rc === 0 && /wrong shape/.test(pShape.probe.corruptReason ?? ""),
+          `GUARD OK: probe script on wrong-shape record: corrupt named (got ${JSON.stringify(pShape.probe)})`);
+      }
     }
 
     // --------------------------------------------- §D live scratch-tree runs
@@ -2497,6 +2614,10 @@ async function main(): Promise<number> {
         if (out) {
           check(out.verdict === "failed", `J verdict failed (got ${out.verdict})`);
           check(out.tier1InFlight === true, `J tier1InFlight true (got ${out.tier1InFlight})`);
+          check((out.notes as string[]).some((n) => n.includes(`tier-1 driver in flight (pid ${fake.pid}`)),
+            `J refusal names the live driver pid ${fake.pid} (got ${JSON.stringify(out.notes)})`);
+          check(Array.isArray(out.tier1DriverPids) && out.tier1DriverPids.includes(fake.pid),
+            `J report carries tier1DriverPids incl. ${fake.pid} (got ${JSON.stringify(out.tier1DriverPids)})`);
           check(out.applied.length === 0, "J nothing applied");
           check(read(path.join(live, "apps/agentts/workflows/library/file1.ts")) === "// file1 base\n", "J live file1 unchanged");
         }
@@ -3111,6 +3232,170 @@ async function main(): Promise<number> {
       }
     }
 
+    // ---- Cases Y-AC (slice 7 stale-state guard): submit against
+    // a stale/corrupt baseline record refuses naming the age;
+    // fresh passes; stale + named opt-out passes recorded; a dead
+    // prior driver and a live non-driver pid (reuse) do not refuse.
+    {
+      const recordRel = "apps/agentts/bench/tier1-section-baselines.json";
+      const recordText = (updatedAt: string, runId: string) => JSON.stringify({
+        version: 1, label: "live tier-1 per-section baseline", updatedAt, runId, sections: {},
+      }, null, 2) + "\n";
+      const staleIso = new Date(Date.now() - 96 * 3600000).toISOString();
+      const freshIso = new Date(Date.now() - 3600000).toISOString();
+
+      // Y: stale baseline (prior shift, 4 days) refuses pre-diff.
+      {
+        const { live, copy } = buildCase("Y-stale-baseline", ({ live, copy }) => {
+          fs.writeFileSync(path.join(copy, "apps/agentts/workflows/library/file1.ts"), "// file1 CHANGED\n");
+          fs.mkdirSync(path.join(live, "apps/agentts/bench"), { recursive: true });
+          fs.writeFileSync(path.join(live, recordRel), recordText(staleIso, "PRIOR-SHIFT"));
+        });
+        const before = treeSnapshot(live);
+        const out = driveRun("run-bra159-Y", {
+          mergeId: "BRA-159-Y", copyRoot: copy, liveRoot: live,
+          workDir: path.join(WORKDIR, "cases", "Y-stale-baseline", "work"),
+          resumeDir: path.join(WORKDIR, "cases", "Y-stale-baseline", "resume"),
+          claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
+          typecheck: false, runTier1: true, dryRun: false,
+          tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"],
+          authorization: FIXTURE_AUTH,
+        });
+        if (out) {
+          check(out.verdict === "failed", `Y verdict failed (got ${out.verdict}: ${JSON.stringify(out.notes)})`);
+          check((out.notes as string[]).some((n) => /stale baseline/.test(n) && /4\.0 days old/.test(n) && /PRIOR-SHIFT/.test(n) && /staleBaselineOptOutReason/.test(n)),
+            `Y refusal names baseline age + prior run + remedy (got ${JSON.stringify(out.notes)})`);
+          check(out.applied.length === 0 && JSON.stringify(treeSnapshot(live)) === JSON.stringify(before),
+            `Y nothing written to live`);
+        }
+      }
+
+      // Z: corrupt baseline refuses named, never crashes, and an
+      // opt-out reason does not excuse corruption.
+      {
+        const { live, copy } = buildCase("Z-corrupt-baseline", ({ live, copy }) => {
+          fs.writeFileSync(path.join(copy, "apps/agentts/workflows/library/file1.ts"), "// file1 CHANGED\n");
+          fs.mkdirSync(path.join(live, "apps/agentts/bench"), { recursive: true });
+          fs.writeFileSync(path.join(live, recordRel), "{not json");
+        });
+        const before = treeSnapshot(live);
+        const out = driveRun("run-bra159-Z", {
+          mergeId: "BRA-159-Z", copyRoot: copy, liveRoot: live,
+          workDir: path.join(WORKDIR, "cases", "Z-corrupt-baseline", "work"),
+          resumeDir: path.join(WORKDIR, "cases", "Z-corrupt-baseline", "resume"),
+          claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
+          typecheck: false, runTier1: true, dryRun: false,
+          tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"],
+          staleBaselineOptOutReason: "trust me anyway",
+          authorization: FIXTURE_AUTH,
+        });
+        if (out) {
+          check(out.verdict === "failed", `Z verdict failed (got ${out.verdict}: ${JSON.stringify(out.notes)})`);
+          check((out.notes as string[]).some((n) => /corrupt baseline record/.test(n) && /not valid JSON/.test(n)),
+            `Z refusal names the corruption (got ${JSON.stringify(out.notes)})`);
+          check(out.applied.length === 0 && JSON.stringify(treeSnapshot(live)) === JSON.stringify(before),
+            `Z nothing written to live, corrupt record untouched`);
+        }
+      }
+
+      // AA: fresh baseline passes and the merge lands (fake tier-1).
+      // The identical record sits in copy+live and is claimed, so
+      // the plan sees it already-applied, never baselines-refused.
+      {
+        const { live, copy } = buildCase("AA-fresh-baseline", ({ live, copy }) => {
+          fs.writeFileSync(path.join(copy, "apps/agentts/workflows/library/file1.ts"), "// file1 CHANGED\n");
+          fs.mkdirSync(path.join(live, "apps/agentts/bench"), { recursive: true });
+          fs.mkdirSync(path.join(copy, "apps/agentts/bench"), { recursive: true });
+          fs.writeFileSync(path.join(live, recordRel), recordText(freshIso, "THIS-SHIFT"));
+          fs.writeFileSync(path.join(copy, recordRel), recordText(freshIso, "THIS-SHIFT"));
+          installFakeRunSh(live);
+        });
+        const out = driveRun("run-bra159-AA", {
+          mergeId: "BRA-159-AA", copyRoot: copy, liveRoot: live,
+          workDir: path.join(WORKDIR, "cases", "AA-fresh-baseline", "work"),
+          resumeDir: path.join(WORKDIR, "cases", "AA-fresh-baseline", "resume"),
+          claimedFiles: ["apps/agentts/workflows/library/file1.ts", recordRel],
+          typecheck: false, runTier1: true, dryRun: false,
+          tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"],
+          authorization: FIXTURE_AUTH,
+        });
+        if (out) {
+          check(out.verdict === "merged", `AA fresh baseline passes, verdict merged (got ${out.verdict}: ${JSON.stringify(out.notes)})`);
+          check(out.notes.length === 0 && out.staleBaselineOptOut === undefined,
+            `AA zero notes, no opt-out invented (got notes ${JSON.stringify(out.notes)}, optOut ${JSON.stringify(out.staleBaselineOptOut)})`);
+          check(JSON.stringify(out.applied) === JSON.stringify(["apps/agentts/workflows/library/file1.ts"]),
+            `AA applied [file1] (got ${JSON.stringify(out.applied)})`);
+        }
+      }
+
+      // AB: stale baseline + named opt-out passes, reason recorded
+      // on the report as data (the first landing after a pause
+      // refreshes the record instead of deadlocking on it).
+      {
+        const { live, copy } = buildCase("AB-stale-optout", ({ live, copy }) => {
+          fs.writeFileSync(path.join(copy, "apps/agentts/workflows/library/file1.ts"), "// file1 CHANGED\n");
+          fs.mkdirSync(path.join(live, "apps/agentts/bench"), { recursive: true });
+          fs.mkdirSync(path.join(copy, "apps/agentts/bench"), { recursive: true });
+          fs.writeFileSync(path.join(live, recordRel), recordText(staleIso, "PRIOR-SHIFT"));
+          fs.writeFileSync(path.join(copy, recordRel), recordText(staleIso, "PRIOR-SHIFT"));
+          installFakeRunSh(live);
+        });
+        const out = driveRun("run-bra159-AB", {
+          mergeId: "BRA-159-AB", copyRoot: copy, liveRoot: live,
+          workDir: path.join(WORKDIR, "cases", "AB-stale-optout", "work"),
+          resumeDir: path.join(WORKDIR, "cases", "AB-stale-optout", "resume"),
+          claimedFiles: ["apps/agentts/workflows/library/file1.ts", recordRel],
+          typecheck: false, runTier1: true, dryRun: false,
+          tier1ChangedFiles: ["apps/agentts/workflows/library/file1.ts"],
+          staleBaselineOptOutReason: "first landing after pause, baseline verified by hand",
+          authorization: FIXTURE_AUTH,
+        });
+        if (out) {
+          check(out.verdict === "merged", `AB stale + opt-out passes, verdict merged (got ${out.verdict}: ${JSON.stringify(out.notes)})`);
+          check(out.staleBaselineOptOut === "first landing after pause, baseline verified by hand" && out.notes.length === 0,
+            `AB opt-out reason recorded as data, zero notes (got ${JSON.stringify(out.staleBaselineOptOut)}, notes ${JSON.stringify(out.notes)})`);
+        }
+      }
+
+      // AC (cross-shift + pid-reuse hostile): a prior shift's
+      // driver that is now dead does not refuse, and a live pid
+      // that is not a run.sh against live (the reuse shape) does
+      // not refuse either — only a live driver does (case J).
+      {
+        const { live, copy } = buildCase("AC-dead-driver", ({ live, copy }) => {
+          fs.writeFileSync(path.join(copy, "apps/agentts/workflows/library/file1.ts"), "// file1 CHANGED\n");
+        });
+        const fakeDir = path.join(WORKDIR, "cases", "AC-dead-driver", "fake");
+        fs.mkdirSync(fakeDir, { recursive: true });
+        const fakeRunSh = path.join(fakeDir, "run.sh");
+        fs.writeFileSync(fakeRunSh, "#!/bin/sh\nsleep 30\n");
+        const deadDriver = spawn(["/bin/sh", fakeRunSh], { cwd: live, stdout: "ignore", stderr: "ignore" });
+        await sleep(300);
+        try { deadDriver.kill(9); } catch { /* already dead */ }
+        await deadDriver.exited;
+        const bystander = spawn(["/bin/sh", "-c", "sleep 30"], { cwd: live, stdout: "ignore", stderr: "ignore" });
+        await sleep(300);
+        try {
+          const out = driveRun("run-bra159-AC", {
+            mergeId: "BRA-159-AC", copyRoot: copy, liveRoot: live,
+            workDir: path.join(WORKDIR, "cases", "AC-dead-driver", "work"),
+            resumeDir: path.join(WORKDIR, "cases", "AC-dead-driver", "resume"),
+            claimedFiles: ["apps/agentts/workflows/library/file1.ts"],
+            typecheck: false, runTier1: false, authorization: FIXTURE_AUTH,
+          });
+          if (out) {
+            check(out.verdict === "merged" && out.tier1InFlight === false,
+              `AC dead prior driver + live non-driver pid do not refuse (got ${out.verdict}, inFlight ${out.tier1InFlight}: ${JSON.stringify(out.notes)})`);
+            check(read(path.join(live, "apps/agentts/workflows/library/file1.ts")) === "// file1 CHANGED\n",
+              `AC live file1 has the copy content`);
+          }
+        } finally {
+          try { bystander.kill(9); } catch { /* already dead */ }
+          await bystander.exited;
+        }
+      }
+    }
+
     // X. build-merge-input.ts (BACKLOG 10752): --real reads the
     //    filled auth.json from disk and never overwrites it; bare or
     //    ambiguous invocations fail loudly, never silently dry-run.
@@ -3180,6 +3465,23 @@ async function main(): Promise<number> {
         && final.authorization.expectedNewBaseline === "10/110"
         && fs.readFileSync(authPath, "utf8") === filledBytes,
         `X OK: --real assembles 15-key final input from filled auth.json on disk, auth untouched (rc ${real.rc})`);
+
+      // Slice 7: staleBaselineOptOutReason in config rides into
+      // the final input as the 16th key; a blank reason fails loud.
+      const optCfgPath = path.join(dir, "config-optout.json");
+      fs.writeFileSync(optCfgPath, JSON.stringify(
+        { ...cfg, staleBaselineOptOutReason: "first landing after pause" }, null, 2) + "\n");
+      const realOpt = runBuilder(["--real", "--config", optCfgPath, "--out-dir", dir]);
+      const finalOpt = JSON.parse(fs.readFileSync(path.join(dir, "input-x-fixture-merge.json"), "utf8"));
+      check(realOpt.rc === 0 && Object.keys(finalOpt).length === 16 &&
+        finalOpt.staleBaselineOptOutReason === "first landing after pause",
+        `X OK: --real carries staleBaselineOptOutReason as 16th key (rc ${realOpt.rc}, keys ${Object.keys(finalOpt).length})`);
+      const blankCfgPath = path.join(dir, "config-blank-optout.json");
+      fs.writeFileSync(blankCfgPath, JSON.stringify(
+        { ...cfg, staleBaselineOptOutReason: "  " }, null, 2) + "\n");
+      const blankOpt = runBuilder(["--real", "--config", blankCfgPath, "--out-dir", dir]);
+      check(blankOpt.rc !== 0 && /staleBaselineOptOutReason must be a non-empty string/.test(blankOpt.err),
+        `X OK: blank staleBaselineOptOutReason fails loudly (rc ${blankOpt.rc})`);
 
       const movedCfg = { ...cfg, claimedFiles: ["apps/agentts/run.sh"],
         expectedAdditions: [{ ok: 11, sections: 0, note: "moved" }] };

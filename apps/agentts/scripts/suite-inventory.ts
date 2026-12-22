@@ -166,6 +166,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/src/profiler.ts": ["core-plugin"],
   "apps/agentts/src/quotas.ts": ["scheduler"],
   "apps/agentts/src/run-ledger.ts": ["ledger"],
+  "apps/agentts/src/run-summary.ts": ["core-cli", "attribution"],
   "apps/agentts/src/scheduler.ts": ["scheduler"],
   "apps/agentts/src/snapshot-convert.ts": ["core-snapshot"],
   "apps/agentts/src/task-backend.ts": ["dispatch"],
