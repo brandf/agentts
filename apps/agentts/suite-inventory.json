@@ -646,6 +646,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "tool-call",
+   "file": "tests/test-tool-call.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "agent tool-call trap suite (PM 2026-12-23b slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

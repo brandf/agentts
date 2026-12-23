@@ -74,6 +74,10 @@ import { workerServerUrl, type SystemEvent, type SystemEventType } from "./worke
 import { httpGetSync } from "./worker-http";
 import { atomicWriteFile, CorruptionLog, type CorruptionRecord } from "./corruption";
 import {
+  resolveToolCallTrap,
+  type AgentTrapHost,
+} from "./agent-traps";
+import {
   CHAT_APPROVE_SIGNAL,
   CHAT_WORKFLOW_COMPILER,
   ChatWorkflowRefusal,
@@ -10398,6 +10402,18 @@ export class Host {
     });
   }
 
+  /** The agent-trap resolver context (PM 2026-12-23b). */
+  private agentTrapHost(): AgentTrapHost {
+    return {
+      stateDir: this.stateDir,
+      namespace: this.namespace,
+      journal: (runId) => this.journal(runId),
+      journalEvent: (runId, event) => this.journalEvent(runId, event),
+      takeGateAnswer: (runId) => this.takeGateAnswer(runId),
+      runChild: (parentRunId, trapId, arg) => this.resolveRunTrap(parentRunId, trapId, arg),
+    };
+  }
+
   private resolveAnswer(
     type: string,
     arg: any,
@@ -10623,6 +10639,13 @@ export class Host {
         // normally. A malformed marker refuses named
         // FanoutRefusal, nothing journaled as a transition.
         return this.resolveFanoutTrap(runId, trapId, arg);
+      }
+      case "toolCall": {
+        // Agent tool-call trap (PM 2026-12-23b slice 1):
+        // host-owned like fanout — the adapter never sees it,
+        // the registered tool runs host-side, attempts and
+        // cache hits journal (src/agent-traps.ts).
+        return resolveToolCallTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

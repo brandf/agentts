@@ -82,6 +82,7 @@ export const WRAPPER_NAMES = new Set([
   "run",
   "putArtifact",
   "getArtifact",
+  "toolCall",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -90,6 +91,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   gate: ["GateSpec", "GateResult"],
   sleep: ["SleepSpec", "SleepResult"],
   cron: ["CronSpec", "CronResult"],
+  toolCall: ["ToolCallSpec", "ToolCallResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

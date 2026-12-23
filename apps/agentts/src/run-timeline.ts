@@ -752,6 +752,22 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind.startsWith("tool-call-")) {
+          const op = kind.slice("tool-call-".length);
+          const toolName = str(ev.tool);
+          const attempt = num(ev.attempt) ?? num(ev.attempts);
+          const failure = str(ev.failure);
+          const plain: Record<string, string> = {
+            attempt: failure ? `tool attempt ${attempt ?? "?"} FAILED (${clean(failure, 160)})` : `tool attempt ${attempt ?? "?"} succeeded`,
+            done: ev.cacheHit === true ? "tool result served from cache (tool did not run)" : `tool finished after ${attempt ?? "?"} attempt(s)`,
+            failed: `tool FAILED after ${attempt ?? "?"} attempt(s)${failure ? ` (${clean(failure, 160)})` : ""}`,
+            "cache-corrupt": "tool cache entry was corrupt — treated as a miss",
+          };
+          const line = `${plain[op] ?? `recorded a tool-call event "${clean(op, 40)}"`}${toolName ? ` — tool "${clean(toolName, 80)}"` : ""}`;
+          if (op === "failed") { failures++; lastFailure = line; }
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         att.entries.push({ kind: "line", text: `recorded an event of type "${clean(kind, 60)}" (not interpreted here)` });
         break;
       }

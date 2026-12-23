@@ -198,6 +198,8 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-fanout.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-fanout-child.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-fanout-nonliteral.ts": ["core-plugin"],
+  "apps/agentts/src/agent-traps.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-tool-call.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

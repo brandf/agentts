@@ -4956,6 +4956,44 @@ mutation unpublished, hostile bind/patch, cross-namespace
 bound, SIGKILL cross-shift, mock, replay identical, fork;
 CLI cross-process with real exec).
 
+### 1.66 agent tool-call trap (PM sequence 2026-12-23b slice 1)
+
+**What.** `toolCall({ tool, input, retry?, cache?,
+timeoutMs? })` — a typed tool invocation as a durable,
+host-owned trap. The workflow names a tool and passes JSON
+input; it never names a command. An operator registers what
+a tool is per namespace (`agentts tool add <name> --cmd CMD
+[--arg A ...]`, `tool list`, `tool remove` over
+`<stateDir>/tools/<namespace>.json`); the host runs the
+registered command with the input JSON on stdin and parses
+stdout as the JSON output (empty stdout = null). Every
+attempt journals `tool-call-attempt`, then `tool-call-done`
+/ `tool-call-failed`; the result is the trap result, so a
+completed call never re-executes on resume/restart.
+`retry.maxAttempts` (1–5, optional `backoffMs`) re-runs on
+non-zero exit, timeout, or non-JSON stdout — at-least-once
+across retries or a kill mid-attempt, exactly-once once
+journaled. `cache: true` opts into the cross-run result
+cache (`<stateDir>/tool-cache/<namespace>/`, keyed by tool +
+registered command + canonical input); a hit is named
+(`cacheHit: true`, journal `cacheKey`) and the tool does
+not run; only successes cache, a corrupt entry is a named
+miss. Unknown tool, corrupt registry (fail closed),
+secret-named input keys at any depth, oversize input, and
+malformed retry/timeout refuse named `ToolCallRefusal`
+before anything runs; exhausting attempts throws
+`ToolCallFailed` naming tool, attempts, last failure.
+Host-owned: the mock adapter executes the real registered
+tool — a mock run is not a simulated tool. The tool child
+env is scrubbed to PATH + `AGENTTS_TOOL`/`AGENTTS_NAMESPACE`.
+
+**State.** Tested (`tests/test-tool-call.ts`, section
+`tool-call`: registry CLI + namespace scope + corrupt
+fail-closed, basic typed call + journal + timeline, retry
+to success + exhaust named, cache hit named tool not
+re-run, hostile + direct-trap refusals, SIGKILL cross-shift
+exactly-once, mock leg; CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

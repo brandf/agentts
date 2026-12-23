@@ -130,6 +130,7 @@ const TRAP_FRAME_NAMES = new Set([
   "getArtifact",
   "saga",
   "fanout",
+  "toolCall",
   "patched",
   "getVersion",
   "deprecatePatch",
@@ -332,7 +333,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -1356,6 +1357,62 @@ export function fanout(items: unknown, branchOrWorkflow: unknown, options?: unkn
   }
   fanoutMarker({ op: "done", fanout: name, succeeded, failed });
   return results;
+}
+
+
+// ---------------------------------------------------------------- toolCall
+/**
+ * Agent tool-call trap (PM sequence 2026-12-23b slice 1): a typed
+ * tool invocation as a durable, host-owned trap. The workflow
+ * names a tool and passes JSON input; it never names a command.
+ * An operator registers what a tool IS per namespace:
+ * `agentts tool add <name> --cmd CMD [--arg A ...]`. The host
+ * runs the registered command with the input JSON on stdin and
+ * parses stdout as the JSON output (empty stdout = null).
+ * Every attempt is journaled (`tool-call-attempt`, then
+ * `tool-call-done` / `tool-call-failed`); the result is the
+ * trap result, so a completed call is never re-executed on
+ * resume/restart. Retry policy is per call: `retry.maxAttempts`
+ * (1-5, default 1) re-runs on non-zero exit, timeout, or
+ * non-JSON stdout, with optional `backoffMs` between attempts —
+ * a tool with side effects therefore runs at-least-once across
+ * retries/kills mid-attempt, exactly-once once its result is
+ * journaled. `cache: true` opts into the cross-run result cache
+ * (<stateDir>/tool-cache/<namespace>/, keyed by tool + registered
+ * command + canonical input): a hit is named (`cacheHit: true`
+ * in the result and journal) and the tool does not run. Only a
+ * successful result is cached. Unknown tool, corrupt registry,
+ * secret-named input keys (any depth), oversize input, and
+ * malformed retry/timeout refuse named ToolCallRefusal before
+ * anything runs; exhausting attempts throws ToolCallFailed
+ * naming the tool, attempts, and last failure. Host-owned:
+ * every adapter (mock included) executes the real registered
+ * command — a mock run is not a simulated tool.
+ */
+export interface ToolCallRetry {
+  maxAttempts: number;
+  backoffMs?: number;
+}
+export interface ToolCallSpec {
+  tool: string;
+  input?: JsonValue;
+  retry?: ToolCallRetry;
+  cache?: boolean;
+  timeoutMs?: number;
+}
+export interface ToolCallResult {
+  tool: string;
+  output: JsonValue;
+  attempts: number;
+  cacheHit: boolean;
+}
+export function toolCall(spec: ToolCallSpec): ToolCallResult {
+  if (!spec || typeof spec.tool !== "string" || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(spec.tool)) {
+    throw new Error(
+      `toolCall tool ${JSON.stringify(spec?.tool)} is invalid — a tool name must match /^[A-Za-z][A-Za-z0-9_-]*$/ (register it with: agentts tool add <name> --cmd CMD)`,
+    );
+  }
+  return trapAndRefreshBoundLocals("toolCall", withTrapSite(toJsonValue(spec, "toolCall arg"), captureTrapSite())) as ToolCallResult;
 }
 
 // --------------------------------------------------------------------- job
