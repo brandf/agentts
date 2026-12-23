@@ -41,6 +41,29 @@
  *      + edit + resume observes the edit.
  *   I. Fork: a fork of a held edited run inherits the
  *      edited document + edit history and observes it.
+ *   J. Bound snapshot locals: bindRunState locals object
+ *      refreshed in place on gate resume — edited plan /
+ *      attempts / deleted note / added key / nested cfg all
+ *      observed via locals with NO getRunState() re-read;
+ *      plain copy stays draft (named residual); binding
+ *      journaled + named on show/edit/query/timeline.
+ *   K. Bound signal gate + local mutation: signal-held edit
+ *      lands in locals; mutating the bound object publishes
+ *      nothing — journal document wins at resume refresh.
+ *   L. Hostile bound: secret/bad/non-object bind + direct
+ *      trap bind garbage refused named, nothing journaled;
+ *      hostile patches on a bound held run refuse, valid
+ *      edit still lands in locals.
+ *   M. Namespace bound: cross-namespace show/edit unknown,
+ *      no bound/state leak; home edit lands in locals.
+ *   N. Cross-shift kill bound: edit, resume, SIGKILL
+ *      mid-exec, bound state survives, restart exactly once.
+ *   O. Mock bound: mock-held edit observed in locals.
+ *   P. Replay bound: replay honors the recorded edit and
+ *      the replay's bound locals refresh to it; diff
+ *      identical, edited fields named honored.
+ *   Q. Fork bound: fork of a held edited bound run inherits
+ *      binding + edited document, locals observe it.
  *
  * Every leg drives through fresh CLI processes over a state
  * dir, so cross-shift is by construction, not a special case.
@@ -469,6 +492,260 @@ async function waitFor(cond: () => boolean, timeoutMs: number, what: string): Pr
   const r = result(sd, "fork1");
   check(r.value === "observed-fork-revised",
     `I OK: fork resume observes the inherited edit (${r.value})`);
+}
+
+
+// ---------------------------------------------------------------- J
+{
+  const sd = stateDirFor("bound-gate");
+  check(submit(sd, "bound1", "bound-gate").rc === 0, `J OK: bound-gate run submitted`);
+  drive(sd);
+  check(queueStatus(sd, "bound1") === "held", `J OK: bound run held at the gate`);
+  const show = stateShow(sd, "bound1");
+  check(show.rc === 2 && show.parsed?.boundLocals === true &&
+      show.parsed?.state?.plan === "draft",
+    `J OK: state show names boundLocals with the published document (${JSON.stringify(show.parsed?.boundLocals)})`);
+  const edit = stateEdit(sd, "bound1",
+    JSON.stringify({ plan: "revised", attempts: 2, note: null, extra: true, cfg: { depth: 9 } }),
+    ["--by", "brandon"]);
+  check(edit.rc === 2 && edit.parsed?.boundLocals === true &&
+      edit.parsed?.diff?.plan?.before === "draft" && edit.parsed?.diff?.plan?.after === "revised" &&
+      edit.parsed?.diff?.cfg?.before?.depth === 1 && edit.parsed?.diff?.cfg?.after?.depth === 9 &&
+      edit.parsed?.detail?.includes("bound snapshot locals refresh in place"),
+    `J OK: edit journals before/after and names bound-locals refresh (${edit.parsed?.detail})`);
+  const setEvents = journalEvents(sd, "bound1").filter((e) => e.event === "state-set");
+  const editedEvents = journalEvents(sd, "bound1").filter((e) => e.event === "state-edited");
+  check(setEvents.length === 1 && setEvents[0].boundLocals === true &&
+      editedEvents.length === 1 && editedEvents[0].boundLocals === true &&
+      editedEvents[0].diff.plan.after === "revised",
+    `J OK: binding journaled on state-set and state-edited`);
+  const query = JSON.parse(cli(["query", "bound1", "--state-dir", sd]).out);
+  check(query.boundLocals === true && query.runState?.plan === "revised",
+    `J OK: query surfaces boundLocals + edited document`);
+  const tl = cli(["timeline", "bound1", "--state-dir", sd]);
+  check(tl.rc === 0 && tl.out.includes("bound its snapshot locals") &&
+      tl.out.includes("bound snapshot locals refresh in place") && !tl.out.includes("revised"),
+    `J OK: timeline names binding + bound refresh, never values`);
+  cli(["inbox", "resume", "bound1", JSON.stringify({ answer: "approve" }), "--state-dir", sd]);
+  drive(sd);
+  const r = result(sd, "bound1");
+  check(queueStatus(sd, "bound1") === "done" &&
+      r.value === "locals-revised-2-deleted-true-cfg9-plain-draft" &&
+      JSON.stringify(JSON.parse(r.stateJson)) ===
+        JSON.stringify({ plan: "revised", attempts: 2, cfg: { depth: 9 }, extra: true }) &&
+      JSON.stringify(counter(sd)) === JSON.stringify(["locals-revised-2-deleted-true-cfg9-plain-draft"]),
+    `J OK: bound locals observed the edit with no getRunState re-read; plain copy stayed draft (${r.value} ${r.stateJson})`);
+}
+
+// ---------------------------------------------------------------- K
+{
+  const sd = stateDirFor("bound-signal");
+  submit(sd, "bsig1", "bound-signal");
+  drive(sd);
+  check(queueStatus(sd, "bsig1") === "held", `K OK: bound signal run held`);
+  const edit = stateEdit(sd, "bsig1", JSON.stringify({ plan: "signal-revised" }));
+  check(edit.rc === 2 && edit.parsed?.boundLocals === true, `K OK: bound signal-held edit lands`);
+  cli(["inbox", "resume", "bsig1", JSON.stringify({ answer: "approve" }), "--state-dir", sd]);
+  drive(sd);
+  const r = result(sd, "bsig1");
+  check(r.value === "locals-signal-revised-1-orig-noextra-cfg1-plain-draft",
+    `K OK: signal resume refreshes bound locals (${r.value})`);
+
+  const sdMut = stateDirFor("bound-mutation");
+  submit(sdMut, "bmut1", "bound-mutation");
+  drive(sdMut);
+  const showMut = stateShow(sdMut, "bmut1");
+  check(showMut.parsed?.state?.plan === "draft" && !("ghost" in (showMut.parsed?.state ?? {})),
+    `K OK: local mutation of the bound object published nothing`);
+  cli(["inbox", "resume", "bmut1", JSON.stringify({ answer: "approve" }), "--state-dir", sdMut]);
+  drive(sdMut);
+  const rMut = result(sdMut, "bmut1");
+  check(rMut.value === "locals-draft-1-orig-noextra-cfg1-plain-draft",
+    `K OK: journal document wins over local mutation at resume refresh (${rMut.value})`);
+}
+
+// ---------------------------------------------------------------- L
+{
+  const sd = stateDirFor("bound-hostile");
+  submit(sd, "bh1", "bound-hostile");
+  drive(sd);
+  const r = result(sd, "bh1");
+  const notes: string[] = r.notes ?? [];
+  const noteFor = (label: string) => notes.find((n) => n.startsWith(`${label}:`)) ?? "";
+  check(/StateEditRefusal:.*names a secret/.test(noteFor("bind-secret")) &&
+      /StateEditRefusal:.*names a secret/.test(noteFor("bind-nested-secret")) &&
+      /StateEditRefusal:.*is invalid/.test(noteFor("bind-bad-key")) &&
+      /StateEditRefusal:.*state object/.test(noteFor("bind-non-object")),
+    `L HOSTILE OK: secret/bad/non-object bindRunState refused named (${noteFor("bind-secret").slice(0, 100)})`);
+  check(/StateEditRefusal:.*names a secret/.test(noteFor("direct-bind-secret")) &&
+      /StateEditRefusal:.*unknown field/.test(noteFor("direct-bind-unknown-field")),
+    `L HOSTILE OK: direct-trap bind garbage refused named by the host`);
+  const setEvents = journalEvents(sd, "bh1").filter((e) => e.event === "state-set");
+  check(noteFor("empty-before") === "empty-before:{}" &&
+      setEvents.length === 1 && setEvents[0].boundLocals === true &&
+      !JSON.stringify(setEvents).includes("hunter2") &&
+      r.value === "bound-clean-draft",
+    `L OK: refused binds journaled nothing; clean bind recovers, no secret in any state event`);
+
+  const sdPatch = stateDirFor("bound-hostile-patch");
+  submit(sdPatch, "bhp1", "bound-gate");
+  drive(sdPatch);
+  const secret = stateEdit(sdPatch, "bhp1", '{"apiToken":"hunter2"}');
+  const noop = stateEdit(sdPatch, "bhp1", '{"plan":"draft"}');
+  check(secret.rc === 1 && secret.err.includes("names a secret") &&
+      noop.rc === 1 && noop.err.includes("changes nothing") &&
+      journalEvents(sdPatch, "bhp1").filter((e) => e.event === "state-edited").length === 0 &&
+      queueStatus(sdPatch, "bhp1") === "held",
+    `L HOSTILE OK: secret/no-op patches on a bound held run refused, nothing journaled`);
+  const ok = stateEdit(sdPatch, "bhp1", '{"plan":"after-hostile"}');
+  check(ok.rc === 2 && ok.parsed?.boundLocals === true,
+    `L OK: valid edit still lands on the bound run after refusals`);
+  cli(["inbox", "resume", "bhp1", JSON.stringify({ answer: "approve" }), "--state-dir", sdPatch]);
+  drive(sdPatch);
+  check(result(sdPatch, "bhp1").value ===
+      "locals-after-hostile-1-orig-noextra-cfg1-plain-draft",
+    `L OK: bound locals observe the post-hostile edit`);
+}
+
+// ---------------------------------------------------------------- M
+{
+  const sd = stateDirFor("bound-namespace");
+  cli(["namespace", "add", "proj-a", "--state-dir", sd]);
+  submit(sd, "bns1", "bound-gate", { namespace: "proj-a" });
+  drive(sd, { namespace: "proj-a" });
+  check(queueStatus(sd, "bns1") === "held", `M OK: proj-a bound run held`);
+  const crossShow = stateShow(sd, "bns1");
+  const crossEdit = stateEdit(sd, "bns1", '{"plan":"cross"}');
+  check(crossShow.rc === 1 && crossShow.err.includes("no run bns1") &&
+      !crossShow.err.includes("proj-a") && !crossShow.out.includes("draft") &&
+      !crossShow.out.includes("boundLocals"),
+    `M OK: cross-namespace bound show answers exactly like unknown (no state/binding leak)`);
+  check(crossEdit.rc === 1 && crossEdit.err.includes("no run bns1") &&
+      !crossEdit.err.includes("proj-a"),
+    `M OK: cross-namespace bound edit answers exactly like unknown`);
+  const homeEdit = cli(["state", "edit", "bns1", '{"plan":"home-revised"}',
+    "--namespace", "proj-a", "--state-dir", sd]);
+  check(homeEdit.rc === 2 && homeEdit.out.includes("home-revised") &&
+      homeEdit.out.includes('"boundLocals": true'),
+    `M OK: home bound edit lands and names the binding`);
+  cli(["inbox", "resume", "bns1", JSON.stringify({ answer: "approve" }),
+    "--namespace", "proj-a", "--state-dir", sd]);
+  drive(sd, { namespace: "proj-a" });
+  check(result(sd, "bns1", "proj-a").value ===
+      "locals-home-revised-1-orig-noextra-cfg1-plain-draft",
+    `M OK: home resume refreshes bound locals with the home edit`);
+}
+
+// ---------------------------------------------------------------- N
+{
+  const sd = stateDirFor("bound-kill");
+  submit(sd, "bkill1", "bound-kill");
+  drive(sd);
+  check(queueStatus(sd, "bkill1") === "held", `N OK: bound kill leg held at the gate`);
+  const edit = stateEdit(sd, "bkill1", '{"plan":"kill-revised"}', ["--by", "agent"]);
+  check(edit.rc === 2 && edit.parsed?.boundLocals === true, `N OK: bound edit lands while held`);
+  cli(["inbox", "resume", "bkill1", JSON.stringify({ answer: "approve" }), "--state-dir", sd]);
+  const driver = cliAsync(
+    ["queue", "run", "--adapter", "direct", "--gates", "hold", "--state-dir", sd], true);
+  const saw = await waitFor(
+    () => counter(sd).includes("locals-kill-revised-1-orig-noextra-cfg1-plain-draft"),
+    60_000, "resumed slow exec observing edited bound locals");
+  check(saw, `N OK: resumed exec observed edited bound locals before the kill (counter=${counter(sd).join(",")})`);
+  try { process.kill(-driver.pid, "SIGKILL"); } catch { /* already gone */ }
+  await driver.done;
+  const show = stateShow(sd, "bkill1");
+  check(show.parsed?.boundLocals === true && show.parsed?.state?.plan === "kill-revised" &&
+      show.parsed?.edits?.length === 1,
+    `N OK: bound state + edit history survive the driver SIGKILL cross-shift`);
+  const drv2 = drive(sd);
+  const r = result(sd, "bkill1");
+  const lines = counter(sd);
+  check(drv2.rc === 0 && queueStatus(sd, "bkill1") === "done" &&
+      JSON.parse(r.stateJson).plan === "kill-revised" &&
+      lines.filter((l) => l === "kill-done").length === 1 &&
+      journalEvents(sd, "bkill1").filter((e) => e.event === "state-edited").length === 1,
+    `N OK: restart finishes exactly once observing the bound edit (${r.stateJson} counter=${lines.join(",")})`);
+}
+
+// ---------------------------------------------------------------- O
+{
+  const sd = stateDirFor("bound-mock");
+  submit(sd, "bmock1", "bound-gate", { adapter: "mock" });
+  drive(sd, { adapter: "mock" });
+  check(queueStatus(sd, "bmock1") === "held", `O OK: mock bound gate held under --gates hold`);
+  const edit = stateEdit(sd, "bmock1", '{"plan":"mock-revised"}');
+  check(edit.rc === 2 && edit.parsed?.boundLocals === true, `O OK: mock bound-held state edited`);
+  cli(["deliver-gate", "bmock1", JSON.stringify({ answer: "approve" }), "--state-dir", sd]);
+  drive(sd, { adapter: "mock" });
+  const r = result(sd, "bmock1");
+  // Mock exec is canned (stdout ""), so the bound document
+  // itself is the observable: stateJson is JSON.stringify of
+  // the bound locals object after the gate, no re-read.
+  check(queueStatus(sd, "bmock1") === "done" &&
+      JSON.parse(r.stateJson).plan === "mock-revised" &&
+      JSON.parse(r.stateJson).note === "orig",
+    `O OK: mock resume refreshes bound locals (${r.stateJson})`);
+}
+
+// ---------------------------------------------------------------- P
+{
+  const sd = stateDirFor("bound-replay");
+  submit(sd, "brep-src", "bound-gate");
+  drive(sd);
+  stateEdit(sd, "brep-src", JSON.stringify({ plan: "final", attempts: 2, note: null }),
+    ["--by", "eval-probe"]);
+  cli(["inbox", "resume", "brep-src", JSON.stringify({ answer: "approve" }), "--state-dir", sd]);
+  drive(sd);
+  const srcRes = result(sd, "brep-src");
+  check(queueStatus(sd, "brep-src") === "done" &&
+      srcRes.value === "locals-final-2-deleted-noextra-cfg1-plain-draft",
+    `P OK: recorded bound run observed the edit in locals (${srcRes.value})`);
+  const replay = cli(["replay", "brep-src", "--state-dir", sd]);
+  const replayJson = (() => { try { return JSON.parse(replay.out); } catch { return null; } })();
+  check(replay.rc === 0 && replayJson?.editedKeys?.join(",") === "attempts,note,plan" &&
+      replayJson?.stateEdits?.[0]?.applyBeforeTrapOrdinal === 1,
+    `P OK: replay enqueue names edited fields + apply point before the gate trap (${replay.out.slice(0, 160)})`);
+  drive(sd);
+  check(queueStatus(sd, "brep-src-replay") === "held", `P OK: replay parks at the same gate`);
+  const replayShow = stateShow(sd, "brep-src-replay");
+  check(replayShow.parsed?.boundLocals === true &&
+      replayShow.parsed?.state?.plan === "final" &&
+      replayShow.parsed?.edits?.length === 1,
+    `P OK: replay bound + edited document honored at the gate`);
+  cli(["inbox", "resume", "brep-src-replay", JSON.stringify({ answer: "approve" }), "--state-dir", sd]);
+  drive(sd);
+  const repRes = result(sd, "brep-src-replay");
+  check(queueStatus(sd, "brep-src-replay") === "done" &&
+      repRes.value === "locals-final-2-deleted-noextra-cfg1-plain-draft",
+    `P OK: replay bound locals refreshed to the recorded edit (${repRes.value})`);
+  const diff = cli(["replay", "diff", "brep-src", "brep-src-replay", "--state-dir", sd]);
+  const diffJson = (() => { try { return JSON.parse(diff.out); } catch { return null; } })();
+  check(diff.rc === 0 && diffJson?.identical === true &&
+      diffJson?.stateEdits?.honored === true &&
+      diffJson?.stateEdits?.editedKeys?.join(",") === "attempts,note,plan" &&
+      diffJson?.stateEdits?.stateMatch === true,
+    `P OK: bound replay identical, edited fields named honored (rc ${diff.rc} ${diffJson?.summary})`);
+}
+
+// ---------------------------------------------------------------- Q
+{
+  const sd = stateDirFor("bound-fork");
+  submit(sd, "bfork-src", "bound-gate");
+  drive(sd);
+  stateEdit(sd, "bfork-src", '{"plan":"fork-revised"}');
+  const fork = cli(["fork", "bfork-src", "--at-trap", "1", "--as", "bfork1", "--state-dir", sd]);
+  check(fork.rc === 0, `Q OK: fork of the held edited bound run enqueued (${fork.rc} ${fork.err.trim().slice(0, 140)})`);
+  drive(sd);
+  check(queueStatus(sd, "bfork1") === "held", `Q OK: bound fork parks at the same gate`);
+  const show = stateShow(sd, "bfork1");
+  check(show.parsed?.boundLocals === true && show.parsed?.state?.plan === "fork-revised" &&
+      show.parsed?.edits?.length === 1,
+    `Q OK: fork inherits binding + edited document + edit history`);
+  cli(["inbox", "resume", "bfork1", JSON.stringify({ answer: "approve" }), "--state-dir", sd]);
+  drive(sd);
+  check(result(sd, "bfork1").value ===
+      "locals-fork-revised-1-orig-noextra-cfg1-plain-draft",
+    `Q OK: fork bound locals observe the inherited edit`);
 }
 
 console.log(

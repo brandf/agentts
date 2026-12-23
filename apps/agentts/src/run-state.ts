@@ -1,4 +1,5 @@
-// Run state + state-edit at gate (next-slices slice 5).
+// Run state + state-edit at gate (next-slices slice 5) +
+// bound snapshot locals (state-edit snapshot-locals slice).
 //
 // A workflow publishes its working state with setRunState({...})
 // and reads it back with getRunState() (agentts.ts, one
@@ -8,8 +9,19 @@
 // state before resume (`agentts state edit <runId> '<patch>'`,
 // Host.editRunState): the patch is validated, the diff is
 // journaled (`state-edited`, before/after per changed key), and
-// the resumed workflow's next getRunState() observes the edited
-// values. The state document itself is journal-derived (the
+// the resumed workflow observes the edited values — via its
+// next getRunState(), and in BOUND SNAPSHOT LOCALS:
+// bindRunState({...}) publishes the document and returns a
+// locals object (stable identity in the snapshot heap) that
+// agentts.ts mirrors in place from the journal document after
+// every wrapper trap settles, so `locals.plan` after the gate
+// is the edited value with no re-read. The binding is
+// journaled (`state-set` with boundLocals: true; the
+// `state-edited` event carries it too), so show/query/timeline
+// and replay name it. Precise residual: plain copies already
+// read into local variables are snapshot values — the snapshot
+// format has no name-to-slot map, so no edit reaches those.
+// The state document itself is journal-derived (the
 // last `state-set` / `state-edited` event carries the full
 // document), so it survives process death and driver SIGKILL
 // with no extra store to keep in sync.
@@ -254,6 +266,27 @@ export function diffRunState(before: RunState, after: RunState): RunStateDiff {
     if (!jsonEqual(b, a)) diff[k] = { before: b, after: a };
   }
   return diff;
+}
+
+/** Did this run bind snapshot locals (bindRunState)? Derived
+ * from the journal state events: a `state-set` journaled with
+ * boundLocals: true. The binding lasts the run's life (the
+ * registry lives in the snapshot heap; a later setRunState
+ * replaces the document, not the binding), and a fork seeds
+ * the state events, so a fork of a bound run is bound. A
+ * continue-as-new successor starts unbound until it binds —
+ * its carried document has no state-set of its own. Anything
+ * malformed in the events reads as unbound, never a throw:
+ * this names surfaces, it does not gate the edit (editability
+ * is Host.runStateEditability's held check, unchanged). */
+export function boundLocalsFromStateEvents(events: unknown[]): boolean {
+  return events.some(
+    (e) =>
+      e !== null &&
+      typeof e === "object" &&
+      (e as { event?: unknown }).event === "state-set" &&
+      (e as { boundLocals?: unknown }).boundLocals === true,
+  );
 }
 
 /** Apply a validated patch to a state document. The result is

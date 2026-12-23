@@ -96,7 +96,7 @@ bun src/cli.ts webhook deliver <name> '<payload-json>' --state-dir ./.agentts-st
 bun src/cli.ts run <workflow> --deadline-in 30m --warn-before 5m --state-dir ./.agentts-state
 bun src/cli.ts forecast check --state-dir ./.agentts-state
 bun src/cli.ts worker status --namespace camwise --server http://127.0.0.1:18741
-bun src/cli.ts state edit <runId> '{"plan":"revised"}' --state-dir ./.agentts-state
+bun src/cli.ts state edit <runId> '{"plan":"revised"}' --state-dir ./.agentts-state  # held runs only; diff journaled, bound snapshot locals (bindRunState) refresh in place on resume
 bun src/cli.ts replay <runId> [--workflow PATH] [--adapter NAME] --state-dir ./.agentts-state  # then queue run; recorded state edits honored, named in replay diff
 bun src/cli.ts store search jatoba --tag wood --state-dir ./.agentts-state
 bun src/cli.ts queue list --state-dir ./.agentts-state

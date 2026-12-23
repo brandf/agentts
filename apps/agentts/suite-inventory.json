@@ -623,7 +623,7 @@
    "file": "tests/test-state-edit.ts",
    "tier": 1,
    "estSeconds": 120,
-   "label": "agent state-edit at gate suite (next-slices slice 5)",
+   "label": "agent state-edit at gate + bound snapshot locals suite (next-slices slice 5)",
    "area": "core-plugin",
    "alwaysRun": false
   },

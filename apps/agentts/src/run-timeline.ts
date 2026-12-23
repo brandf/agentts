@@ -547,9 +547,12 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           ? Object.keys(ev.diff as Record<string, unknown>).sort()
           : [];
         const by = str(ev.editedBy);
+        const bound = ev.boundLocals === true;
         const line = kind === "state-set"
-          ? `published its working state${diff.length ? ` (${diff.slice(0, 8).map((k) => clean(k, 60)).join(", ")})` : ""}`
-          : `a human${by ? ` (${clean(by, 60)})` : ""} edited the held run's state before resume${diff.length ? ` (${diff.slice(0, 8).map((k) => clean(k, 60)).join(", ")})` : ""} — the diff is in the journal`;
+          ? bound
+            ? `bound its snapshot locals to its working state${diff.length ? ` (${diff.slice(0, 8).map((k) => clean(k, 60)).join(", ")})` : ""} — a held-state edit refreshes them in place on resume`
+            : `published its working state${diff.length ? ` (${diff.slice(0, 8).map((k) => clean(k, 60)).join(", ")})` : ""}`
+          : `a human${by ? ` (${clean(by, 60)})` : ""} edited the held run's state before resume${diff.length ? ` (${diff.slice(0, 8).map((k) => clean(k, 60)).join(", ")})` : ""}${bound ? " — the bound snapshot locals refresh in place on resume" : ""} — the diff is in the journal`;
         if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
         break;
       }

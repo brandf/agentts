@@ -4095,9 +4095,11 @@ agentts queue run --state-dir ./.agentts-state
   replaces the whole document, `getRunState()` reads the
   current one ({} when never set) — one host-owned
   lifecycle trap, every adapter, mock included. Publish
-  before the gate and re-read after: values already in
-  local variables are the snapshot's and no edit reaches
-  into those. Caps: 64 keys, 32KiB serialized, keys match
+  before the gate and re-read after — or bind snapshot
+  locals (§1.65) and read the edited values off the bound
+  object with no re-read; plain copies already in local
+  variables are the snapshot's and no edit reaches into
+  those. Caps: 64 keys, 32KiB serialized, keys match
   `/^[A-Za-z][A-Za-z0-9_-]*$/`.
 - **Edit while held only.** `agentts state edit` takes a
   patch (value sets a key, null deletes it, `--by` names
@@ -4809,6 +4811,21 @@ agentts namespace set-token camwise --token-env NEW_TOKEN  # rotate:
 curl -H 'X-AgentTS-Namespace: camwise' \
      -H "X-AgentTS-Namespace-Token: $CAMWISE_TOKEN" \
      localhost:18741/queue/list
+
+### 1.65 bound snapshot locals — held edits reach locals (state-edit snapshot-locals slice)
+
+**What it does.** `bindRunState({...})` publishes the
+run-state document exactly like `setRunState` (§1.54) and
+returns a locals object with stable identity for the life
+of the run. A held-state edit (`agentts state edit`) is
+refreshed into that object **in place** on resume, so the
+workflow reads the edited values off locals it already
+holds — no `getRunState()` re-read after the gate.
+
+```ts
+const locals = bindRunState({ plan: "draft", attempts: 1 });
+gate({ question: "ship this plan?", options: ["yes", "no"] });
+locals.plan; // the edited value, already refreshed
 ```
 
 **Contract.**
@@ -4858,6 +4875,60 @@ secret absent from state-dir grep + trap child env,
 server 401 matrix incl. query/body token + correct-token
 enqueue/get-job/complete/queue-run, server restart and
 driver SIGKILL cross-shift, mock leg).
+- **Refresh on every wrapper-trap settle.** After each
+  job/exec/gate/sleep/cron/decide/run/artifact trap (and
+  fanout child run) settles — value or throw — agentts.ts
+  re-reads the journal-derived document over one lifecycle
+  `getRunState` trap and mirrors it into every bound object
+  in place (keys deleted/set, nested values replaced
+  wholesale, deep-copied per view) before workflow code
+  reads locals again. Gate/signal answers, cost-park and
+  heartbeat-park re-dispatches, and sleep wakes all land
+  the edit; a throw refreshes too, so compensation reads
+  edited locals (a refresh failure there never masks the
+  original throw). Workflows that never bind pay nothing:
+  empty registry, no inserted trap.
+- **Binding journaled and named.** Bind journals
+  `state-set` with `boundLocals: true`; an edit on a bound
+  run journals `state-edited` with `boundLocals: true`
+  plus the before/after diff. `agentts state <runId>`, the
+  edit result, and `agentts query` carry `boundLocals`;
+  the timeline names the binding and the in-place refresh,
+  keys only. Editability is unchanged
+  (`Host.runStateEditability`: held only; queued/running/
+  terminal refuse named; unknown and cross-namespace
+  answer exactly like unknown), as are patch validation,
+  secret-named-key refusal at every depth, and no-op
+  refusal — nothing journaled or applied on a refusal. A
+  refused bind (secret/bad/non-object, direct-trap garbage)
+  journals nothing and registers no locals.
+- **Replay and fork honor it.** A recorded held edit is
+  applied before the held trap dispatches (§1.57), so a
+  replay's bound locals refresh to the edited document and
+  the replay stays identical with edited fields named. A
+  fork seeds the state events, so it inherits the binding
+  and the edited document.
+- **Precise residual.** Plain copies already read into
+  local variables (`let plan = locals.plan` before the
+  gate, destructured primitives) are snapshot values — the
+  snapshot format carries no name-to-slot map, so no edit
+  reaches those; bind the object and read properties off
+  it. Mutating a bound object locally publishes nothing —
+  the journal document wins at the next refresh; publish
+  with `setRunState()`/`bindRunState()` (both mirror bound
+  views immediately). Direct `trap()` calls and the
+  `all`/`any`/`race` join do not refresh by themselves —
+  the next wrapper trap does (inside a combinator branch,
+  that branch's copy refreshes on its own wrapper traps).
+  Nested identity is not preserved across a refresh;
+  top-level object identity is the binding.
+
+**State.** Tested (`tests/test-state-edit.ts` legs J–Q,
+section `state-edit`: bound gate edit observed in locals
+with no re-read + plain-copy residual, signal, local
+mutation unpublished, hostile bind/patch, cross-namespace
+bound, SIGKILL cross-shift, mock, replay identical, fork;
+CLI cross-process with real exec).
 
 ## 2. Versioning and pinning
 

@@ -1540,7 +1540,8 @@ export function extractWorkflow(
       }
       // Slice 19: a patched / getVersion / deprecatePatch /
       // continueAsNew / upsertSearchAttributes call (slice 5:
-      // getRunState / setRunState, slice 6: the store*
+      // getRunState / setRunState / bindRunState (bound
+      // snapshot locals), slice 6: the store*
       // cross-thread memory helpers too) synthesizes the
       // host-owned lifecycle site (key "lifecycle",
       // LifecycleSpec -> LifecycleResult from the module) for
@@ -1559,6 +1560,7 @@ export function extractWorkflow(
           resolved === "upsertSearchAttributes" ||
           resolved === "getRunState" ||
           resolved === "setRunState" ||
+          resolved === "bindRunState" ||
           resolved === "storePut" ||
           resolved === "storeGet" ||
           resolved === "storeDelete" ||

@@ -40,10 +40,12 @@
  *           (state-edit at gate, next-slices slice 5: edit a
  *           HELD run's state before resume — patch value sets
  *           a key, null deletes it; diff journaled as
- *           state-edited, run stays held (exit 2), resumed
- *           getRunState() observes the edit; non-held /
- *           malformed / secret-named / no-op patches refused
- *           named, nothing journaled)
+ *           state-edited before/after, run stays held
+ *           (exit 2), resumed getRunState() and bound
+ *           snapshot locals (bindRunState) observe the edit
+ *           in place; non-held / malformed / secret-named /
+ *           no-op / cross-namespace patches refused named,
+ *           nothing journaled)
  *   agentts query <runId> [name] [--state-dir DIR]
  *           (read a run's state mid-flight as JSON: status,
  *           workflow, pendingSignal {name,question,options,
@@ -511,7 +513,7 @@ function usage(): never {
   agentts inbox resume <runId> [answer-json] [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (resume one parked decision via its validated path — gate/signal answer, cost-cap raise, token-budget release, heartbeat-timeout park re-queued for a fresh attempt; then queue run)
   agentts inbox cancel <runId> [--reason R] [--launched-by SESSION | --owner SESSION] [--state-dir DIR] (cancel a parked run only)
   agentts state <runId> [--state-dir DIR] (show the run's published state document + editability + edit history as JSON; exit 2 while held/editable)
-  agentts state edit <runId> '<patch-json>' [--by NAME] [--state-dir DIR] (state-edit at gate: edit a HELD run's state before resume — value sets a key, null deletes; diff journaled, run stays held exit 2, resumed getRunState() observes it; non-held/malformed/secret-named/no-op refused named, nothing journaled; workflows publish with setRunState/getRunState)
+  agentts state edit <runId> '<patch-json>' [--by NAME] [--state-dir DIR] (state-edit at gate: edit a HELD run's state before resume — value sets a key, null deletes; diff journaled before/after, run stays held exit 2, resumed getRunState() and bound snapshot locals (bindRunState) observe it in place; non-held/malformed/secret-named/no-op/cross-namespace refused named, nothing journaled; workflows publish with setRunState/getRunState/bindRunState)
   agentts fork <runId> --at-trap N [--as ID] [--state-dir DIR] (fork-from-trap: branch at trap ordinal N, replaying recorded answers before N and dispatching fresh from N; default id <runId>-fork-at-N; refusals named, nothing enqueued; then queue run)
   agentts replay <runId> [--workflow PATH] [--adapter NAME] [--as ID] [--state-dir DIR] (replay/eval: re-execute a settled recorded run from trap 0, same input, fresh dispatches — --workflow new prompt/code, --adapter new model, omitted both = recorded code + source adapter; default id <runId>-replay; refusals named, nothing enqueued; then queue run)
   agentts replay diff <runId> <replayId> [--state-dir DIR] (score a replay vs its recorded source: per-trap diff named, first divergence, trap score, status/output; exit 0 identical, 2 differs, 1 refusal)

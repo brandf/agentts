@@ -16,8 +16,22 @@
 //    host-owned lifecycle trap.
 //  - "slow": publish, slow exec (edit-while-running refusal),
 //    get, return.
+//  - "bound-gate" / "bound-signal" / "bound-kill": bindRunState
+//    snapshot locals, gate, then read locals WITHOUT any
+//    getRunState() re-read — a held edit must already be in
+//    the bound object (closure read + property reads), while
+//    a plain copy taken before the gate stays the snapshot
+//    value (the named residual). bound-kill slow-appends the
+//    observed locals plan (driver SIGKILL cross-shift).
+//  - "bound-mutation": bind, mutate the bound object locally
+//    (publish nothing), gate with no edit — the journal
+//    document wins at the resume refresh.
+//  - "bound-hostile": secret/bad/non-object bindRunState +
+//    direct-trap bind garbage refused named StateEditRefusal,
+//    nothing journaled; then a clean bind proves recovery.
 declare function trap<I, O>(type: string, arg: unknown): O;
 import {
+  bindRunState,
   exec,
   gate,
   getRunState,
@@ -82,6 +96,73 @@ export default function run(input: StateEditInput): StateEditResult {
     const plan = typeof state.plan === "string" ? state.plan : "missing";
     out.value = append(cf, `observed-${plan}`, input.mode === "kill");
     if (input.mode === "kill") append(cf, "kill-done");
+    return out;
+  }
+  if (
+    input.mode === "bound-gate" ||
+    input.mode === "bound-signal" ||
+    input.mode === "bound-kill" ||
+    input.mode === "bound-mutation"
+  ) {
+    const locals = bindRunState({
+      plan: "draft",
+      attempts: 1,
+      note: "orig",
+      cfg: { depth: 1 },
+    });
+    const plainCopy = locals.plan;
+    const readPlan = (): unknown => locals.plan;
+    if (input.mode === "bound-mutation") {
+      locals.plan = "local-mutation";
+      locals.ghost = true;
+    }
+    const g = gate({
+      question: "ship this plan?",
+      options: ["approve", "reject"],
+      ...(input.mode === "bound-signal" ? { signal: "approve-plan" } : {}),
+    });
+    out.answer = g.answer;
+    // No getRunState() here: the bound locals object itself
+    // must already carry any held edit (closure + properties).
+    const cfg = locals.cfg as { depth?: unknown } | undefined;
+    out.stateJson = JSON.stringify(locals);
+    out.value = append(
+      cf,
+      `locals-${String(readPlan())}-${String(locals.attempts)}-` +
+        `${locals.note === undefined ? "deleted" : String(locals.note)}-` +
+        `${locals.extra === undefined ? "noextra" : String(locals.extra)}-` +
+        `cfg${String(cfg?.depth)}-plain-${String(plainCopy)}` +
+        `${locals.ghost === undefined ? "" : "-ghost"}`,
+      input.mode === "bound-kill",
+    );
+    if (input.mode === "bound-kill") append(cf, "kill-done");
+    return out;
+  }
+  if (input.mode === "bound-hostile") {
+    attempt("bind-secret", () => bindRunState({ apiToken: "hunter2" }));
+    attempt("bind-nested-secret", () =>
+      bindRunState({ cfg: { password: "hunter2" } } as never),
+    );
+    attempt("bind-bad-key", () => bindRunState({ "no spaces": "x" }));
+    attempt("bind-non-object", () => bindRunState("nope" as never));
+    attempt("direct-bind-secret", () =>
+      trap<LifecycleSpec, LifecycleResult>("lifecycle", {
+        op: "bindRunState",
+        state: { client_secret: "hunter2" },
+      } as never),
+    );
+    attempt("direct-bind-unknown-field", () =>
+      trap<LifecycleSpec, LifecycleResult>("lifecycle", {
+        op: "bindRunState",
+        state: { plan: "x" },
+        bogus: 1,
+      } as never),
+    );
+    const before = getRunState();
+    out.notes.push(`empty-before:${JSON.stringify(before)}`);
+    const locals = bindRunState({ plan: "draft", attempts: 1 });
+    out.stateJson = JSON.stringify(locals);
+    out.value = append(cf, `bound-clean-${String(locals.plan)}`);
     return out;
   }
   if (input.mode === "slow") {

@@ -193,6 +193,7 @@ export {
 import {
   StateEditRefusal,
   applyRunStatePatch,
+  boundLocalsFromStateEvents,
   diffRunState,
   validateRunState,
   validateRunStatePatch,
@@ -1387,6 +1388,11 @@ export interface RunQuery {
    * workflow never set state. While the run is held,
    * `agentts state edit <runId> '<patch>'` edits it. */
   runState: RunState;
+  /** Bound snapshot locals: the workflow called
+   * bindRunState(), so a held-state edit refreshes its bound
+   * locals object in place on resume (journal-derived from
+   * the boundLocals state-set). False when never bound. */
+  boundLocals: boolean;
   /** Held-state edits (next-slices slice 5), journal-derived
    * from state-edited events, oldest first — who edited,
    * which keys changed (values live in the journal diff),
@@ -1433,12 +1439,17 @@ export interface RunQuery {
  * diff and the full state document after the edit. The run
  * stays held — resume it through its normal verb
  * (deliver-gate / inbox resume / budget raise) and the
- * workflow's next getRunState() observes `state`. */
+ * workflow's next getRunState() — and its bound snapshot
+ * locals, when bound — observes `state`. */
 export interface StateEditResult {
   runId: string;
   status: "held";
   diff: RunStateDiff;
   state: RunState;
+  /** The run bound snapshot locals (bindRunState): the edit
+   * refreshes the bound locals object in place on resume,
+   * no getRunState() re-read needed. */
+  boundLocals: boolean;
   detail: string;
 }
 
@@ -1451,6 +1462,9 @@ export interface RunStateInfo {
   status: string;
   editable: boolean;
   state: RunState;
+  /** The workflow bound snapshot locals (bindRunState): an
+   * edit refreshes the bound locals in place on resume. */
+  boundLocals: boolean;
   edits: { editedBy: string | null; keys: string[]; wallTs: string | null }[];
 }
 
@@ -11210,12 +11224,12 @@ export class Host {
     const refuse = (name: string, message: string): TrapAnswer => ({
       throw: { name, message },
     });
-    const ops = ["patched", "getVersion", "deprecatePatch", "continueAsNew", "upsertSearchAttributes", "getRunState", "setRunState", "storePut", "storeGet", "storeDelete", "storeList", "storeSearch"];
+    const ops = ["patched", "getVersion", "deprecatePatch", "continueAsNew", "upsertSearchAttributes", "getRunState", "setRunState", "bindRunState", "storePut", "storeGet", "storeDelete", "storeList", "storeSearch"];
     const op = arg?.op;
     if (typeof op !== "string" || !ops.includes(op)) {
       return refuse(
         "VersionRefusal",
-        `lifecycle trap ${trapId} for run ${runId} carries op ${JSON.stringify(op) ?? String(op)} — op must be one of ${ops.join("|")} (use patched/getVersion/deprecatePatch/continueAsNew/upsertSearchAttributes/getRunState/setRunState/storePut/storeGet/storeDelete/storeList/storeSearch from the agentts module); nothing journaled or enqueued`,
+        `lifecycle trap ${trapId} for run ${runId} carries op ${JSON.stringify(op) ?? String(op)} — op must be one of ${ops.join("|")} (use patched/getVersion/deprecatePatch/continueAsNew/upsertSearchAttributes/getRunState/setRunState/bindRunState/storePut/storeGet/storeDelete/storeList/storeSearch from the agentts module); nothing journaled or enqueued`,
       );
     }
     const allowed: Record<string, string[]> = {
@@ -11226,6 +11240,7 @@ export class Host {
       upsertSearchAttributes: ["op", "searchAttributes"],
       getRunState: ["op"],
       setRunState: ["op", "state"],
+      bindRunState: ["op", "state"],
       storePut: ["op", "key", "value", "tags"],
       storeGet: ["op", "key"],
       storeDelete: ["op", "key"],
@@ -11239,7 +11254,7 @@ export class Host {
             ? "ContinueAsNewRefusal"
             : op === "upsertSearchAttributes"
               ? "SearchAttributeRefusal"
-              : op === "getRunState" || op === "setRunState"
+              : op === "getRunState" || op === "setRunState" || op === "bindRunState"
                 ? "StateEditRefusal"
                 : op.startsWith("store")
                   ? "StoreRefusal"
@@ -11255,8 +11270,10 @@ export class Host {
       if (op === "getRunState") {
         return { value: { op, state: this.runStateFor(runId) } };
       }
-      if (op === "setRunState") {
-        return { value: this.setRunStateTrap(runId, trapId, arg.state) };
+      if (op === "setRunState" || op === "bindRunState") {
+        return {
+          value: this.setRunStateTrap(runId, trapId, arg.state, op === "bindRunState"),
+        };
       }
       if (op.startsWith("store")) {
         return { value: this.resolveStoreTrap(runId, trapId, op, arg) };
@@ -11423,9 +11440,13 @@ export class Host {
   // ------------------------------------- run state (next-slices slice 5)
   //
   // The workflow publishes a working document with
-  // setRunState(); while the run is HELD an agent/human edits
-  // it (editRunState) and the resumed workflow's next
-  // getRunState() observes the edit. The document is
+  // setRunState() — or bindRunState(), which also binds
+  // snapshot locals the edit refreshes in place on resume
+  // (agentts.ts registry + wrapper-trap refresh; the host
+  // journals the binding and names it on show/edit/query).
+  // While the run is HELD an agent/human edits it
+  // (editRunState) and the resumed workflow observes the
+  // edit. The document is
   // journal-derived — the last state-set/state-edited event
   // carries it whole — so there is no extra store, and an
   // edit survives process death / driver SIGKILL exactly
@@ -11489,25 +11510,39 @@ export class Host {
       }));
   }
 
-  /** In-workflow setRunState: validate the whole document,
-   * journal state-set with the diff from the previous
-   * document, return it. A refusal journals nothing. */
+  /** Did this run bind snapshot locals (bindRunState)?
+   * Journal-derived (run-state.ts boundLocalsFromStateEvents),
+   * read fresh like the document itself. */
+  private boundLocalsFor(runId: string): boolean {
+    return boundLocalsFromStateEvents(this.runStateEvents(runId));
+  }
+
+  /** In-workflow setRunState / bindRunState: validate the
+   * whole document, journal state-set with the diff from the
+   * previous document (boundLocals: true when binding, so
+   * show/query/timeline and the state-edited event name the
+   * binding), return it. A refusal journals nothing — a
+   * refused bind registers no locals in-workflow either (the
+   * throw lands before the registry push in agentts.ts). */
   private setRunStateTrap(
     runId: string,
     trapId: string,
     rawState: unknown,
+    boundLocals = false,
   ): Record<string, unknown> {
-    const what = `lifecycle setRunState trap ${trapId} for run ${runId}`;
+    const op = boundLocals ? "bindRunState" : "setRunState";
+    const what = `lifecycle ${op} trap ${trapId} for run ${runId}`;
     const state = validateRunState(rawState, what);
     const diff = diffRunState(this.runStateFor(runId), state);
     this.journalEvent(runId, {
       event: "state-set",
       runId,
       trapId,
+      ...(boundLocals ? { boundLocals: true } : {}),
       diff,
       state,
     });
-    return { op: "setRunState", state };
+    return { op, state };
   }
 
   // --------------------------------- cross-thread store (slice 6)
@@ -11696,6 +11731,7 @@ export class Host {
       status,
       editable,
       state: this.runStateFor(runId),
+      boundLocals: this.boundLocalsFor(runId),
       edits: this.stateEditsFor(runId),
     };
   }
@@ -11753,10 +11789,12 @@ export class Host {
       const what = `state edit for run ${runId}`;
       const patch = validateRunStatePatch(rawPatch, what);
       const { after, diff } = applyRunStatePatch(this.runStateFor(runId), patch, what);
+      const boundLocals = this.boundLocalsFor(runId);
       this.journalEvent(runId, {
         event: "state-edited",
         runId,
         ...(opts.editedBy ? { editedBy: opts.editedBy } : {}),
+        ...(boundLocals ? { boundLocals: true } : {}),
         diff,
         state: after,
       });
@@ -11766,9 +11804,13 @@ export class Host {
         status: "held" as const,
         diff,
         state: after,
+        boundLocals,
         detail:
           `edited held state of ${runId} (${keys.join(", ")}) — diff journaled as state-edited; ` +
-          `the run stays held, resume it through its normal verb and getRunState() observes the edit`,
+          `the run stays held, resume it through its normal verb and ` +
+          (boundLocals
+            ? `the bound snapshot locals refresh in place on resume (getRunState() observes the edit too)`
+            : `getRunState() observes the edit`),
       };
     });
   }
@@ -15289,6 +15331,7 @@ export class Host {
         recoveries: events.filter((e) => e.event === "durability-recovery").length,
       },
       runState: this.runStateFor(runId),
+      boundLocals: this.boundLocalsFor(runId),
       stateEdits: this.stateEditsFor(runId),
       store: events
         .filter((e) => e.event === "store-put" || e.event === "store-delete")

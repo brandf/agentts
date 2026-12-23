@@ -140,6 +140,9 @@ const TRAP_FRAME_NAMES = new Set([
   "storeDelete",
   "storeList",
   "storeSearch",
+  "bindRunState",
+  "refreshBoundLocals",
+  "trapAndRefreshBoundLocals",
   "captureTrapSite",
   "toJsonValue",
 ]);
@@ -207,6 +210,98 @@ function withTrapSite(cleanArg: unknown, site: TrapSite | null): unknown {
     return { ...(cleanArg as Record<string, unknown>), [TRAP_SITE_KEY]: site };
   }
   return cleanArg;
+}
+
+// ------------------------------------------- bound snapshot locals
+// bindRunState() (run-lifecycle section below) registers the
+// object it returns here. The registry and the bound objects
+// live in the snapshot heap, so they survive suspension
+// exactly like any other local. Every wrapper trap
+// (job/exec/gate/sleep/cron/decide/run/artifact, fanout child
+// runs) refreshes the bound objects in place after it settles
+// — value or throw — by re-reading the journal-derived state
+// document over one lifecycle getRunState trap. That is what
+// lets a held-state edit (`agentts state edit`, journaled
+// state-edited before/after) reach locals the workflow
+// already holds: the run parks held at a trap, the edit lands
+// in the journal, and on resume the wrapper refreshes the
+// bound object before the workflow's next line reads it — no
+// getRunState() re-read needed. Workflows that never bind pay
+// nothing: an empty registry refreshes as a no-op and inserts
+// no trap. The precise residual: plain copies
+// (`let plan = state.plan`, destructured primitives) are
+// snapshot values with no name-to-slot map in the snapshot
+// format, so no edit reaches those — bind the object, read
+// properties off it. Direct trap() calls and the all/any/race
+// join do not refresh by themselves; the next wrapper trap
+// does (inside a combinator branch, that branch's copy
+// refreshes on its own wrapper traps).
+const boundLocalsRegistry: Record<string, unknown>[] = [];
+let boundLocalsRefreshing = false;
+
+/** Mirror `state` into every bound locals object IN PLACE:
+ * object identity is the binding, so keys are deleted/set on
+ * the same object the workflow holds. Values are deep-copied
+ * per object (state is JSON-clean by construction) so two
+ * bound views never alias one nested object. Local mutations
+ * of a bound object are NOT published — the journal document
+ * wins at the next refresh; publish with setRunState() /
+ * bindRunState(). */
+function applyBoundLocals(state: Record<string, unknown>): void {
+  for (const locals of boundLocalsRegistry) {
+    for (const key of Object.keys(locals)) {
+      if (!(key in state)) delete locals[key];
+    }
+    for (const [key, value] of Object.entries(state)) {
+      locals[key] =
+        value !== null && typeof value === "object"
+          ? JSON.parse(JSON.stringify(value))
+          : value;
+    }
+  }
+}
+
+/** Re-read the state document and mirror it into the bound
+ * locals. One host-owned lifecycle trap; the host reads the
+ * document fresh from the journal, so an edit journaled by
+ * another process while this run was held is what lands. */
+function refreshBoundLocals(): void {
+  if (!boundLocalsRegistry.length || boundLocalsRefreshing) return;
+  boundLocalsRefreshing = true;
+  try {
+    const result = trap(
+      "lifecycle",
+      withTrapSite({ op: "getRunState" }, captureTrapSite()),
+    ) as { state?: Record<string, unknown> } | null;
+    applyBoundLocals(result?.state ?? {});
+  } finally {
+    boundLocalsRefreshing = false;
+  }
+}
+
+/** Every wrapper trap goes through here so a resume — gate
+ * answer, signal, cost-park/heartbeat-park re-dispatch, sleep
+ * wake — refreshes bound snapshot locals before workflow code
+ * reads them again. On a throw the refresh still runs (a
+ * compensation reading locals after a held edit sees the
+ * edit); a refresh failure on that path never masks the
+ * original throw. On the value path a refresh failure (e.g.
+ * cancellation delivered at the refresh trap) propagates
+ * named like any trap throw. */
+function trapAndRefreshBoundLocals(type: string, arg: unknown): unknown {
+  let result: unknown;
+  try {
+    result = trap(type, arg);
+  } catch (e) {
+    try {
+      refreshBoundLocals();
+    } catch {
+      /* the original throw is the one that matters */
+    }
+    throw e;
+  }
+  refreshBoundLocals();
+  return result;
 }
 
 /**
@@ -1167,7 +1262,7 @@ export function fanout(items: unknown, branchOrWorkflow: unknown, options?: unkn
       const itemCopy = toJsonValue(cleanItems[index], `fanout item ${index}`);
       const raw =
         workflow !== null
-          ? trap(
+          ? trapAndRefreshBoundLocals(
               "run",
               withTrapSite(
                 toJsonValue({ workflow, input: itemCopy }, "fanout child run arg"),
@@ -1349,7 +1444,7 @@ export function job<Input, Output>(spec: JobSpec<Input>): Output {
       `job stream must be a boolean when present, got ${JSON.stringify(spec.stream) ?? String(spec.stream)} — streaming is opt-in with stream: true, never coerced`,
     );
   }
-  return trap("job", withTrapSite(toJsonValue(spec, "job arg"), captureTrapSite())) as Output;
+  return trapAndRefreshBoundLocals("job", withTrapSite(toJsonValue(spec, "job arg"), captureTrapSite())) as Output;
 }
 
 // -------------------------------------------------------------------- exec
@@ -1448,7 +1543,7 @@ export function exec(spec: ExecSpec): ExecResult {
       );
     }
   }
-  return trap("exec", withTrapSite(toJsonValue(spec, "exec arg"), captureTrapSite())) as ExecResult;
+  return trapAndRefreshBoundLocals("exec", withTrapSite(toJsonValue(spec, "exec arg"), captureTrapSite())) as ExecResult;
 }
 
 // -------------------------------------------------------------------- gate
@@ -1505,7 +1600,7 @@ export function gate(spec: GateSpec): GateResult {
       `gate signal name ${JSON.stringify(spec.signal)} is invalid — a signal name must match /^[A-Za-z][A-Za-z0-9_-]*$/ (e.g. "approve", "budget-ok")`,
     );
   }
-  return trap("gate", withTrapSite(toJsonValue(spec, "gate arg"), captureTrapSite())) as GateResult;
+  return trapAndRefreshBoundLocals("gate", withTrapSite(toJsonValue(spec, "gate arg"), captureTrapSite())) as GateResult;
 }
 
 // ------------------------------------------------------------------- sleep
@@ -1519,7 +1614,7 @@ export interface SleepResult {
 }
 
 export function sleep(spec: SleepSpec): SleepResult {
-  return trap("sleep", withTrapSite(toJsonValue(spec, "sleep arg"), captureTrapSite())) as SleepResult;
+  return trapAndRefreshBoundLocals("sleep", withTrapSite(toJsonValue(spec, "sleep arg"), captureTrapSite())) as SleepResult;
 }
 
 // -------------------------------------------------------------------- cron
@@ -1536,7 +1631,7 @@ export interface CronResult {
 }
 
 export function cron(spec: CronSpec): CronResult {
-  return trap("cron", withTrapSite(toJsonValue(spec, "cron arg"), captureTrapSite())) as CronResult;
+  return trapAndRefreshBoundLocals("cron", withTrapSite(toJsonValue(spec, "cron arg"), captureTrapSite())) as CronResult;
 }
 
 // ------------------------------------------------------------------ decide
@@ -1564,7 +1659,7 @@ export interface DecideSpec {
 
 export function decide<Output>(spec: DecideSpec): Output {
   checkTrapTimeouts("decide", spec.timeouts);
-  return trap("decide", withTrapSite(toJsonValue(spec, "decide arg"), captureTrapSite())) as Output;
+  return trapAndRefreshBoundLocals("decide", withTrapSite(toJsonValue(spec, "decide arg"), captureTrapSite())) as Output;
 }
 
 // --------------------------------------------------------------------- run
@@ -1698,7 +1793,7 @@ export function run<Input, Output>(spec: RunSpec<Input>): Output {
       `run: parentClosePolicy must be "terminate", "request-cancel", or "abandon" (got ${JSON.stringify(policy)}) — nothing started`,
     );
   }
-  return trap("run", withTrapSite(toJsonValue(spec, "run arg"), captureTrapSite())) as Output;
+  return trapAndRefreshBoundLocals("run", withTrapSite(toJsonValue(spec, "run arg"), captureTrapSite())) as Output;
 }
 
 
@@ -1768,7 +1863,7 @@ function checkArtifactName(name: unknown, verb: string): void {
 
 export function putArtifact<T>(spec: ArtifactPutSpec<T>): ArtifactRef {
   checkArtifactName(spec?.name, "putArtifact");
-  return trap(
+  return trapAndRefreshBoundLocals(
     "artifact",
     withTrapSite(
       toJsonValue({ op: "put", name: spec.name, value: spec.value }, "putArtifact arg"),
@@ -1784,7 +1879,7 @@ export function getArtifact<T>(spec: ArtifactGetSpec): T {
       `getArtifact version must be an integer >= 1, got ${JSON.stringify(spec.version) ?? String(spec.version)} — nothing dispatched`,
     );
   }
-  return trap(
+  return trapAndRefreshBoundLocals(
     "artifact",
     withTrapSite(
       toJsonValue(
@@ -2171,9 +2266,10 @@ export function saga<T>(name: string, body: (s: SagaContext) => T): T {
  *
  *   upsertSearchAttributes({ team: "platform", attempt: 2 });
  *
- *   setRunState({ plan: "draft", attempts: 1 });
+ *   const locals = bindRunState({ plan: "draft", attempts: 1 });
  *   gate({ question: "ship this plan?", options: ["yes", "no"] });
- *   const state = getRunState(); // sees any held-state edit
+ *   locals.plan; // already the edited value — no re-read
+ *   const state = getRunState(); // same document, fresh copy
  *
  *   return continueAsNew<NextInput>({ input: nextState });
  *
@@ -2266,10 +2362,30 @@ export function saga<T>(name: string, body: (s: SagaContext) => T): T {
  * and terminal runs refuse named; a patch that changes
  * nothing refuses named), the diff is journaled
  * (`state-edited`, before/after per changed key), and the
- * resumed workflow's next getRunState() observes the edited
- * values. Publish state BEFORE the gate and re-read it
- * AFTER — values already read into local variables are the
- * snapshot's, and no edit reaches into those. State is
+ * resumed workflow observes the edited values two ways:
+ * getRunState() re-reads the document, and BOUND SNAPSHOT
+ * LOCALS are refreshed in place — bindRunState({...})
+ * publishes the document (like setRunState) and returns a
+ * locals object whose identity is stable for the run; after
+ * every wrapper trap settles (gate/signal answer, cost-park
+ * or heartbeat-park re-dispatch, sleep wake, job/exec/decide
+ * settle, value or throw) the object is mirrored from the
+ * journal document before workflow code reads it again, so
+ * `locals.plan` after the gate IS the edited value with no
+ * re-read. The binding is journaled (`state-set` with
+ * boundLocals, `state-edited` likewise; `agentts state` /
+ * query name it), and replay honors it: a replayed held edit
+ * is applied before the held trap dispatches, so the
+ * replay's bound locals refresh to the edited document too.
+ * Precise residual: plain copies already read into local
+ * variables (`let plan = state.plan`, destructured
+ * primitives) are snapshot values — the snapshot format
+ * carries no name-to-slot map, so no edit reaches those;
+ * bind the object and read properties off it. Mutating a
+ * bound object locally publishes nothing — the journal
+ * document wins at the next refresh; publish with
+ * setRunState()/bindRunState(). Nested values are replaced
+ * wholesale on refresh (top-level identity only). State is
  * journal-derived (the last state-set/state-edited event),
  * so it survives restarts and driver kills. Caps: 64 keys,
  * 32KiB serialized, keys match /^[A-Za-z][A-Za-z0-9_-]*$/.
@@ -2280,7 +2396,7 @@ export function saga<T>(name: string, body: (s: SagaContext) => T): T {
  * inherits this document (see above) unless the spec's
  * runState replaces it.
  *
- * All seven helpers fire one host-owned "lifecycle" trap
+ * All helpers fire one host-owned "lifecycle" trap
  * (synthesized at extraction like saga), so every adapter,
  * mock included, decides/journals identically and
  * `agentts query` lists version markers, search
@@ -2411,6 +2527,7 @@ export interface LifecycleSpec {
     | "upsertSearchAttributes"
     | "getRunState"
     | "setRunState"
+    | "bindRunState"
     | "storePut"
     | "storeGet"
     | "storeDelete"
@@ -2627,21 +2744,67 @@ function checkRunState(state: unknown, verb: string): RunState {
  * document; {} clears it). While the run is held at a gate,
  * a human/agent may edit it with `agentts state edit` — the
  * diff is journaled and getRunState() after resume observes
- * the edit. Returns the published document. */
+ * the edit. Bound snapshot locals (bindRunState) mirror the
+ * new document immediately. Returns the published document. */
 export function setRunState(state: RunState): RunState {
   const checked = checkRunState(state, "setRunState");
-  return (
+  const published =
     lifecycleTrap({
       op: "setRunState",
       state: toJsonValue(checked, "setRunState state") as RunState,
-    }).state ?? {}
-  );
+    }).state ?? {};
+  applyBoundLocals(published);
+  return published;
 }
 
 /** Read this run's current state document — including any
- * edit made while the run was held. {} when never set. */
+ * edit made while the run was held. {} when never set.
+ * Bound snapshot locals mirror the document read. */
 export function getRunState(): RunState {
-  return lifecycleTrap({ op: "getRunState" }).state ?? {};
+  const state = lifecycleTrap({ op: "getRunState" }).state ?? {};
+  applyBoundLocals(state);
+  return state;
+}
+
+/** A bound snapshot-locals object: the run-state document
+ * mirrored in place into this object after every wrapper
+ * trap settles (see the section header). Same shape as
+ * RunState; identity, not shape, is the binding. */
+export type BoundRunState = RunState;
+
+/** Publish `initial` as this run's state document (exactly
+ * like setRunState — replaces the whole document, same
+ * validation, same secret-key refusal) and return BOUND
+ * SNAPSHOT LOCALS: an object with stable identity for the
+ * life of the run that every wrapper-trap resume refreshes
+ * in place from the journal document. A held-state edit
+ * (`agentts state edit`) therefore reaches locals the
+ * workflow already holds:
+ *
+ *   const locals = bindRunState({ plan: "draft", attempts: 1 });
+ *   gate({ question: "ship this plan?" });
+ *   locals.plan; // the edited value, no getRunState() re-read
+ *
+ * Read properties off the bound object after a trap; plain
+ * copies (`let plan = locals.plan` before the gate) are
+ * snapshot values no edit reaches. Mutating the bound object
+ * publishes nothing — the journal document wins at the next
+ * refresh. Binding again publishes the new document and
+ * returns another view; every bound view mirrors the one
+ * document. The binding is journaled (`state-set` with
+ * boundLocals) so `agentts state`/query and the state-edited
+ * event name it. */
+export function bindRunState(initial: RunState): BoundRunState {
+  const checked = checkRunState(initial, "bindRunState");
+  const published =
+    lifecycleTrap({
+      op: "bindRunState",
+      state: toJsonValue(checked, "bindRunState state") as RunState,
+    }).state ?? {};
+  const locals: Record<string, unknown> = {};
+  boundLocalsRegistry.push(locals);
+  applyBoundLocals(published);
+  return locals as BoundRunState;
 }
 
 // ------------------------------------------------- cross-thread store
