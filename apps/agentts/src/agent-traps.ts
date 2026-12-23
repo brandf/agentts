@@ -15,7 +15,8 @@
 // diff,
 // assertion,
 // routing,
-// deduplication. Each is a durable
+// deduplication,
+// batching. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -5902,5 +5903,212 @@ export function resolveDeduplicationTrap(
     event: duplicate ? "deduplication-duplicate" : "deduplication-seen",
     runId, trapId, ...value,
   });
+  return { value };
+}
+
+// --------------------------------------------------------------- batching
+export const MAX_BATCHING_SIZE = 256;
+export const MIN_BATCHING_AGE_MS = 50;
+export const MAX_BATCHING_AGE_MS = 3_600_000;
+/** One batching trap (2026-12-23g slice 2) — see
+ * agentts.ts batching(). Journal-derived per name
+ * per run: batching-added carries item/size/
+ * maxAgeMs/addedAtMs, batching-flushed carries the
+ * batch, batchIndex, flushReason (size/age/manual)
+ * and partial flag, so pending items and flush
+ * history are exact across SIGKILL and a flush
+ * journals exactly once. Reaching `size` flushes;
+ * an add landing after the oldest pending item
+ * aged past maxAgeMs flushes the pending batch
+ * first (reason age, partial named) then adds;
+ * flush op flushes pending partial named, empty
+ * flush refuses named. Replay returns the stored
+ * result exactly once per call. */
+export function resolveBatchingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BatchingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`batching trap ${trapId} for run ${runId} carries a non-object spec — batching is {name?, op, item?, size?, maxAgeMs?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "item", "size", "maxAgeMs"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `batching trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a batching trap (they would journal); nothing journaled`
+      : `batching trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`batching trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`batching trap ${trapId} name "${name}" is secret-named — name the batch, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (op !== "add" && op !== "flush" && op !== "status") {
+    return refuse(`batching "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be "add", "flush", or "status"; nothing journaled`);
+  }
+  if (op === "add") {
+    if (typeof arg.item !== "string" || arg.item.length > 128 ||
+        !AGENT_NAME_RE.test(arg.item)) {
+      return refuse(`batching "${name}" trap ${trapId} item ${JSON.stringify(arg.item)?.slice(0, 40)} is invalid — an item must match ${AGENT_NAME_RE} and be at most 128 chars; nothing journaled`);
+    }
+    if (isSecretStateKey(arg.item)) {
+      return refuse(`batching "${name}" trap ${trapId} item "${arg.item}" is secret-named — name the item, never a credential; nothing journaled`);
+    }
+  } else if (arg.item !== undefined) {
+    return refuse(`batching "${name}" trap ${trapId} op "${op}" carries item — item belongs to add only; nothing journaled`);
+  }
+  if (arg.size !== undefined &&
+      (!Number.isInteger(arg.size) || arg.size < 1 ||
+       arg.size > MAX_BATCHING_SIZE)) {
+    return refuse(`batching "${name}" trap ${trapId} carries size ${JSON.stringify(arg.size)?.slice(0, 40)} — size must be an integer from 1 to ${MAX_BATCHING_SIZE}; nothing journaled`);
+  }
+  if (arg.maxAgeMs !== undefined &&
+      (!Number.isInteger(arg.maxAgeMs) || arg.maxAgeMs < MIN_BATCHING_AGE_MS ||
+       arg.maxAgeMs > MAX_BATCHING_AGE_MS)) {
+    return refuse(`batching "${name}" trap ${trapId} carries maxAgeMs ${JSON.stringify(arg.maxAgeMs)?.slice(0, 40)} — maxAgeMs must be an integer from ${MIN_BATCHING_AGE_MS} to ${MAX_BATCHING_AGE_MS}; nothing journaled`);
+  }
+  if (op !== "add" && (arg.size !== undefined || arg.maxAgeMs !== undefined)) {
+    return refuse(`batching "${name}" trap ${trapId} op "${op}" carries size/maxAgeMs — thresholds belong to add only; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const events = ["batching-added", "batching-flushed", "batching-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "batching", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`batching "${name}" trap ${trapId} for run ${runId} journaled a batching transition but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  let declaredSize: number | null = null;
+  let declaredAge: number | null | undefined = undefined;
+  let pending: string[] = [];
+  let pendingSinceMs: number | null = null;
+  let flushCount = 0;
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "batching-added") {
+      if (declaredSize === null && Number.isInteger(e.size)) declaredSize = e.size;
+      if (declaredAge === undefined) declaredAge = e.maxAgeMs ?? null;
+      if (typeof e.item === "string") {
+        if (!pending.length && typeof e.addedAtMs === "number") {
+          pendingSinceMs = e.addedAtMs;
+        }
+        pending.push(e.item);
+      }
+    } else if (e.event === "batching-flushed") {
+      flushCount++;
+      const batch: string[] = Array.isArray(e.batch) ? e.batch : [];
+      pending = pending.slice(batch.length);
+      if (!pending.length) pendingSinceMs = null;
+    }
+  }
+  const size: number | null = arg.size === undefined ? declaredSize : arg.size;
+  if (declaredSize !== null && arg.size !== undefined && arg.size !== declaredSize) {
+    return refuse(`batching "${name}" trap ${trapId} size ${arg.size} drifts from the declared size ${declaredSize} — the size threshold is fixed per name per run; nothing journaled`);
+  }
+  const maxAgeMs: number | null = arg.maxAgeMs === undefined
+    ? (declaredAge ?? null) : arg.maxAgeMs;
+  if (declaredAge !== undefined && declaredAge !== null &&
+      arg.maxAgeMs !== undefined && arg.maxAgeMs !== declaredAge) {
+    return refuse(`batching "${name}" trap ${trapId} maxAgeMs ${arg.maxAgeMs} drifts from the declared maxAgeMs ${declaredAge} — the age threshold is fixed per name per run; nothing journaled`);
+  }
+  const now = Date.now();
+  const flushedBatches: { batch: string[]; batchIndex: number;
+    flushReason: string; partial: boolean }[] = [];
+  let value: any;
+  if (op === "status") {
+    value = {
+      name, op, item: null, size, maxAgeMs,
+      pending: [...pending], pendingCount: pending.length,
+      flushed: false, batch: null, batchIndex: null,
+      flushReason: null, partial: false, flushCount,
+    };
+    writeTrapResult(host, "batching", runId, trapId, value);
+    host.journalEvent(runId, { event: "batching-status", runId, trapId, ...value });
+    return { value };
+  }
+  if (op === "flush") {
+    if (!pending.length) {
+      return refuse(`batching "${name}" trap ${trapId} flush but the batch is empty — nothing pending to flush; nothing journaled`);
+    }
+    const batch = [...pending];
+    const partial = size !== null && batch.length < size;
+    value = {
+      name, op, item: null, size, maxAgeMs,
+      pending: [], pendingCount: 0,
+      flushed: true, batch, batchIndex: flushCount,
+      flushReason: "manual", partial, flushCount: flushCount + 1,
+    };
+    writeTrapResult(host, "batching", runId, trapId, value);
+    host.journalEvent(runId, {
+      event: "batching-flushed", runId, trapId, name, op,
+      batch, batchIndex: flushCount, flushReason: "manual",
+      partial, size, maxAgeMs, flushedAtMs: now,
+    });
+    return { value };
+  }
+  if (size === null) {
+    return refuse(`batching "${name}" trap ${trapId} add without size — the first add declares the size threshold (1 to ${MAX_BATCHING_SIZE}); nothing journaled`);
+  }
+  if (pending.length && maxAgeMs !== null && pendingSinceMs !== null &&
+      now - pendingSinceMs >= maxAgeMs) {
+    flushedBatches.push({
+      batch: [...pending], batchIndex: flushCount,
+      flushReason: "age", partial: pending.length < size,
+    });
+    pending = [];
+    pendingSinceMs = null;
+    flushCount++;
+  }
+  pending.push(arg.item);
+  if (pending.length >= size) {
+    flushedBatches.push({
+      batch: [...pending], batchIndex: flushCount,
+      flushReason: "size", partial: false,
+    });
+    pending = [];
+    pendingSinceMs = null;
+    flushCount++;
+  }
+  const last = flushedBatches[flushedBatches.length - 1] ?? null;
+  value = {
+    name, op, item: arg.item, size, maxAgeMs,
+    pending: [...pending], pendingCount: pending.length,
+    flushed: last !== null, batch: last?.batch ?? null,
+    batchIndex: last?.batchIndex ?? null,
+    flushReason: last?.flushReason ?? null,
+    partial: last?.partial ?? false, flushCount,
+  };
+  writeTrapResult(host, "batching", runId, trapId, value);
+  for (const f of flushedBatches) {
+    if (f.flushReason === "age") {
+      host.journalEvent(runId, {
+        event: "batching-flushed", runId, trapId, name, op,
+        batch: f.batch, batchIndex: f.batchIndex,
+        flushReason: f.flushReason, partial: f.partial,
+        size, maxAgeMs, flushedAtMs: now,
+      });
+    }
+  }
+  host.journalEvent(runId, {
+    event: "batching-added", runId, trapId, name, op,
+    item: arg.item, size, maxAgeMs, addedAtMs: now,
+    pendingCount: value.pendingCount,
+  });
+  for (const f of flushedBatches) {
+    if (f.flushReason === "size") {
+      host.journalEvent(runId, {
+        event: "batching-flushed", runId, trapId, name, op,
+        batch: f.batch, batchIndex: f.batchIndex,
+        flushReason: f.flushReason, partial: f.partial,
+        size, maxAgeMs, flushedAtMs: now,
+      });
+    }
+  }
   return { value };
 }

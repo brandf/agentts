@@ -970,6 +970,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "batching",
+   "file": "tests/test-batching.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "batching trap suite (PM 2026-12-23g slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -161,6 +161,7 @@ const TRAP_FRAME_NAMES = new Set([
   "assertion",
   "routing",
   "deduplication",
+  "batching",
   "observe",
   "delegate",
   "checkpoint",
@@ -369,7 +370,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -3625,6 +3626,70 @@ export function deduplication(spec: DeduplicationSpec): DeduplicationResult {
     );
   }
   return trapAndRefreshBoundLocals("deduplication", withTrapSite(toJsonValue(spec, "deduplication arg"), captureTrapSite())) as DeduplicationResult;
+}
+
+// --------------------------------------------------------------- batching
+/**
+ * Batching trap (PM sequence 2026-12-23g slice 2):
+ * durable named batch accumulation, host-owned and
+ * journaled. `batching({ name?, op, item?, size?,
+ * maxAgeMs? })` with op "add" | "flush" | "status":
+ * the first add declares `size` (1..256) and
+ * optionally `maxAgeMs` (50..3600000), fixed per
+ * name per run (drift refuses). Adds accumulate
+ * pending items; reaching `size` flushes the batch
+ * exactly once (`flushReason: "size"`); an add
+ * landing after the oldest pending item aged past
+ * `maxAgeMs` flushes the pending batch first
+ * (`flushReason: "age"`, `partial` named) then
+ * adds; op "flush" flushes pending partial named
+ * (`flushReason: "manual"`), an empty flush refuses
+ * named; op "status" reports pending without
+ * flushing. State is journal-derived
+ * (`batching-added` / `batching-flushed` /
+ * `batching-status`), exact across SIGKILL replay,
+ * which returns the stored result exactly once per
+ * call — a flush never journals twice. Result:
+ * `{name, op, item, size, maxAgeMs, pending,
+ * pendingCount, flushed, batch, batchIndex,
+ * flushReason, partial, flushCount}`. Queryable
+ * outside the run: `agentts batching list <runId>
+ * [--name NAME] [--json]`. Bad op/item/size/
+ * maxAgeMs, threshold drift, item/thresholds on
+ * flush/status, secret-named name/field/item,
+ * unknown fields, and direct-trap garbage refuse
+ * named `BatchingRefusal`, nothing journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface BatchingSpec {
+  name?: string;
+  op: "add" | "flush" | "status";
+  item?: string;
+  size?: number;
+  maxAgeMs?: number;
+}
+export interface BatchingResult {
+  name: string;
+  op: "add" | "flush" | "status";
+  item: string | null;
+  size: number | null;
+  maxAgeMs: number | null;
+  pending: string[];
+  pendingCount: number;
+  flushed: boolean;
+  batch: string[] | null;
+  batchIndex: number | null;
+  flushReason: "size" | "age" | "manual" | null;
+  partial: boolean;
+  flushCount: number;
+}
+export function batching(spec: BatchingSpec): BatchingResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `batching spec ${JSON.stringify(spec)} is invalid — write batching({ op: "add", item, size })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("batching", withTrapSite(toJsonValue(spec, "batching arg"), captureTrapSite())) as BatchingResult;
 }
 
 // --------------------------------------------------------------------- job

@@ -119,6 +119,7 @@ export const WRAPPER_NAMES = new Set([
   "assertion",
   "routing",
   "deduplication",
+  "batching",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -164,6 +165,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   assertion: ["AssertionSpec", "AssertionResult"],
   routing: ["RoutingSpec", "RoutingResult"],
   deduplication: ["DeduplicationSpec", "DeduplicationResult"],
+  batching: ["BatchingSpec", "BatchingResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

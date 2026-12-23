@@ -1177,6 +1177,20 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind.startsWith("batching-")) {
+          const batch = Array.isArray(ev.batch)
+            ? ev.batch.map((a: any) => clean(str(a) ?? "?", 60)).join(", ")
+            : "";
+          const line =
+            `batching "${clean(str(ev.name) ?? "?", 60)}" ${kind.slice(9)}` +
+            (kind === "batching-flushed"
+              ? ` [${batch}] (${clean(str(ev.flushReason) ?? "?", 20)}${ev.partial ? ", partial" : ""})`
+              : kind === "batching-added"
+                ? ` ${clean(str(ev.item) ?? "?", 60)} pending=${num(ev.pendingCount) ?? "?"}`
+                : ` pending=${num(ev.pendingCount) ?? "?"}`);
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

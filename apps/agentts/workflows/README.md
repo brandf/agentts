@@ -6232,6 +6232,39 @@ window eviction exact, hostile + direct refusals,
 SIGKILL cross-shift exactly-once, mock leg; CLI
 cross-process).
 
+### 1.102 batching trap (PM sequence 2026-12-23g slice 2)
+
+**What.** `batching({ name?, op, item?, size?,
+maxAgeMs? })` accumulates a durable named batch
+per name per run, host-owned and journaled
+(`batching-added` / `batching-flushed` /
+`batching-status`; a SIGKILL replay returns the
+stored result exactly once, a flush never journals
+twice). The first `add` declares `size` (1..256)
+and optionally `maxAgeMs` (50..3600000), fixed per
+name — drift refuses. Reaching `size` flushes
+(`flushReason: "size"`); an add landing after the
+oldest pending item aged past `maxAgeMs` flushes
+the pending batch first (`"age"`, `partial` named)
+then adds; op `"flush"` flushes pending partial
+named (`"manual"`), an empty flush refuses named;
+op `"status"` reports pending. Result: `{name, op,
+item, size, maxAgeMs, pending, pendingCount,
+flushed, batch, batchIndex, flushReason, partial,
+flushCount}`. Queryable with `agentts batching
+list <runId> [--name NAME] [--json]`; timeline
+plain words. Bad op/item/size/maxAgeMs, threshold
+drift, secret-named name/field/item, unknown
+fields, and direct-trap garbage refuse named
+`BatchingRefusal`. Host-owned: the mock adapter
+batches identically.
+
+**State.** Tested (`tests/test-batching.ts`,
+section `batching`: size/age/manual thresholds
+exact, partial named, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI
+cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

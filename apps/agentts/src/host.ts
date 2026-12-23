@@ -105,6 +105,7 @@ import {
   resolveAssertionTrap,
   resolveRoutingTrap,
   resolveDeduplicationTrap,
+  resolveBatchingTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -8239,6 +8240,32 @@ export class Host {
       }));
   }
 
+  /** Queryable batching (PM 2026-12-23g slice 2):
+   * journaled batching-added, batching-flushed, batching-status records, optionally filtered by name. */
+  listBatching(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`batching refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`batching refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["batching-added", "batching-flushed", "batching-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        item: e.item ?? null,
+        batch: e.batch ?? null,
+        batchIndex: e.batchIndex ?? null,
+        flushReason: e.flushReason ?? null,
+        partial: e.partial ?? null,
+        size: e.size ?? null,
+        pendingCount: e.pendingCount ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -11374,6 +11401,11 @@ export class Host {
         // Deduplication trap (PM 2026-12-23g slice 1):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveDeduplicationTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "batching": {
+        // Batching trap (PM 2026-12-23g slice 2):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveBatchingTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
