@@ -151,6 +151,7 @@ const TRAP_FRAME_NAMES = new Set([
   "consensusVote",
   "reflection",
   "fileWatch",
+  "dependencyWait",
   "observe",
   "delegate",
   "checkpoint",
@@ -359,7 +360,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -2985,6 +2986,94 @@ export function fileWatch(spec: FileWatchSpec): FileWatchResult {
     );
   }
   return trapAndRefreshBoundLocals("fileWatch", withTrapSite(toJsonValue(spec, "fileWatch arg"), captureTrapSite())) as FileWatchResult;
+}
+
+// ---------------------------------------------------------- dependency-wait
+/**
+ * Dependency-wait trap (PM sequence 2026-12-23e slice 6):
+ * wait on named run/artifact states, host-owned and
+ * journaled. `dependencyWait({ name?, dependencies,
+ * timeoutMs, pollMs? })` waits until EVERY dependency
+ * is satisfied: `{kind:"run", runId, state?}` (state
+ * default "done"; one of queued/running/held/done/
+ * failed/cancelled) is satisfied when that run — in
+ * this namespace; another namespace's run reads as
+ * missing, never confirmed — reaches the named state,
+ * and `{kind:"artifact", artifact, version?}` when
+ * the named artifact exists at version >= `version`
+ * (default 1). A missing run/artifact is waited on (it
+ * may be submitted/published later), never an instant
+ * refusal. A run reaching a terminal state (done/
+ * failed/cancelled) other than the named one can
+ * never satisfy, so the wait returns named failed
+ * (`failed: true`, reason "failed") at once. The wait
+ * is bounded by `timeoutMs` (0 = one check): expiry
+ * returns named (`timedOut: true`, reason "timeout"),
+ * never a hang. Polling sleeps `pollMs` between
+ * checks (no busy-spin; `polls` is journaled). Start
+ * journals `dependency-wait-started` with the
+ * dependencies and deadline, so a SIGKILL mid-wait
+ * resumes the SAME bound on replay — dependencies
+ * satisfied while the driver was dead are seen, the
+ * terminal event (`dependency-wait-satisfied` /
+ * `-failed` / `-timeout`) journals exactly once, and
+ * a replayed terminal returns its journaled result.
+ * Result: `{name, satisfied, failed, timedOut,
+ * reason, dependencies: [{kind, id, desired, state,
+ * satisfied, failed, version, hash}], timeoutMs,
+ * pollMs, polls, waitedMs}` (artifact state is
+ * present/missing with its latest version+hash; run
+ * state is its queue state or missing). Queryable:
+ * `agentts dependency-wait list <runId> [--name NAME]
+ * [--json]`. Empty/oversized/duplicate dependencies,
+ * self-dependency, bad kind/runId/state/artifact/
+ * version, timeout/poll out of range, secret-named
+ * name/field/dependency, unknown fields, spec drift
+ * on replay, corrupt artifact, and direct-trap
+ * garbage refuse named `DependencyWaitRefusal`,
+ * nothing journaled (a refusal after start journals
+ * no terminal). Caps: 32 dependencies, timeoutMs
+ * 0-60000, pollMs 10-5000, version 1-1000000.
+ * Host-owned: mock included, identical.
+ */
+export type DependencyWaitDependency =
+  | { kind: "run"; runId: string; state?: "queued" | "running" | "held" | "done" | "failed" | "cancelled" }
+  | { kind: "artifact"; artifact: string; version?: number };
+export interface DependencyWaitSpec {
+  name?: string;
+  dependencies: DependencyWaitDependency[];
+  timeoutMs: number;
+  pollMs?: number;
+}
+export interface DependencyWaitDependencyState {
+  kind: "run" | "artifact";
+  id: string;
+  desired: string;
+  state: string;
+  satisfied: boolean;
+  failed: boolean;
+  version: number | null;
+  hash: string | null;
+}
+export interface DependencyWaitResult {
+  name: string;
+  satisfied: boolean;
+  failed: boolean;
+  timedOut: boolean;
+  reason: "satisfied" | "failed" | "timeout";
+  dependencies: DependencyWaitDependencyState[];
+  timeoutMs: number;
+  pollMs: number;
+  polls: number;
+  waitedMs: number;
+}
+export function dependencyWait(spec: DependencyWaitSpec): DependencyWaitResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `dependencyWait spec ${JSON.stringify(spec)} is invalid — write dependencyWait({ dependencies, timeoutMs })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("dependencyWait", withTrapSite(toJsonValue(spec, "dependencyWait arg"), captureTrapSite())) as DependencyWaitResult;
 }
 
 // --------------------------------------------------------------------- job

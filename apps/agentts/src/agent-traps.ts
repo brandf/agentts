@@ -6,7 +6,8 @@
 // trace-span, feedback, agent-plan, retrieval, memory-recall,
 // budget-alert, checkpoint, delegation, observation,
 // retry-policy, circuit-breaker, fallback-chain,
-// consensus-vote, reflection, file-watch. Each is a durable
+// consensus-vote, reflection, file-watch, dependency-wait.
+// Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -19,6 +20,11 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { HOLD, type TrapAnswer } from "./adapter";
+import {
+  ARTIFACT_NAME_RE,
+  MAX_ARTIFACT_NAME_CHARS,
+  readArtifact,
+} from "./artifacts";
 import { atomicWriteFile } from "./corruption";
 import { isSecretStateKey } from "./run-state";
 import { SchemaValidator } from "./validate";
@@ -32,6 +38,11 @@ export interface AgentTrapHost {
   takeGateAnswer(runId: string): { found: boolean; value?: unknown };
   /** Drive a child workflow (handoff): the host's run trap. */
   runChild(parentRunId: string, trapId: string, arg: any): TrapAnswer | typeof HOLD;
+  /** Current state of another run in this namespace
+   * (dependency-wait): queued/running/held/done/failed/
+   * cancelled, or null when no such run is visible here
+   * (unknown and another namespace's run alike). */
+  dependencyRunState(runId: string): string | null;
 }
 
 export const AGENT_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
@@ -4379,6 +4390,228 @@ export function resolveFileWatchTrap(
       writeTrapResult(host, "file-watch", runId, trapId, value);
       host.journalEvent(runId, {
         event: matched ? "file-watch-changed" : "file-watch-timeout",
+        runId, trapId, ...value,
+      });
+      return { value };
+    }
+    sleepSync(Math.min(pollMs, deadlineMs - now));
+  }
+}
+
+// ---------------------------------------------------------- dependency-wait
+export const MAX_DEPENDENCY_WAIT_TIMEOUT_MS = 60_000;
+export const MAX_DEPENDENCIES = 32;
+const RUN_STATES = ["queued", "running", "held", "done", "failed", "cancelled"];
+const TERMINAL_RUN_STATES = new Set(["done", "failed", "cancelled"]);
+const DEP_RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.\/-]*$/;
+interface NormalizedDependency {
+  kind: "run" | "artifact";
+  id: string;
+  desired: string;
+  state: string | null;
+  version: number | null;
+}
+/** One dependency-wait trap (2026-12-23e slice 6) — see
+ * agentts.ts dependencyWait(). dependency-wait-started
+ * journals the normalized dependencies and deadline
+ * before waiting; polling sleeps pollMs (Atomics.wait,
+ * no busy-spin) until every dependency is satisfied, a
+ * run dependency reaches a terminal state other than
+ * the named one (failed, named at once), or the
+ * deadline passes (timeout, named). Terminal
+ * dependency-wait-satisfied / -failed / -timeout
+ * journals exactly once; replay after SIGKILL resumes
+ * the journaled deadline, dependencies satisfied while
+ * dead are seen, a replayed terminal returns the
+ * stored result. Run state comes from the host
+ * (namespace-scoped: another namespace's run reads as
+ * missing); artifact state from the namespace's
+ * artifact store (latest version + hash). */
+export function resolveDependencyWaitTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "DependencyWaitRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`dependency-wait trap ${trapId} for run ${runId} carries a non-object spec — dependencyWait is {name?, dependencies, timeoutMs, pollMs?}; nothing journaled`);
+  }
+  const allowed = ["name", "dependencies", "timeoutMs", "pollMs"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `dependency-wait trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a dependency-wait trap (they would journal); nothing journaled`
+      : `dependency-wait trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`dependency-wait trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`dependency-wait trap ${trapId} name "${name}" is secret-named — name the wait, never a credential; nothing journaled`);
+  }
+  const timeoutMs = arg.timeoutMs;
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > MAX_DEPENDENCY_WAIT_TIMEOUT_MS) {
+    return refuse(`dependency-wait "${name}" trap ${trapId} carries timeoutMs ${JSON.stringify(arg.timeoutMs)?.slice(0, 40)} — timeoutMs must be an integer from 0 to ${MAX_DEPENDENCY_WAIT_TIMEOUT_MS}; nothing journaled`);
+  }
+  const pollMs = arg.pollMs === undefined ? 100 : arg.pollMs;
+  if (!Number.isInteger(pollMs) || pollMs < 10 || pollMs > 5000) {
+    return refuse(`dependency-wait "${name}" trap ${trapId} carries pollMs ${JSON.stringify(arg.pollMs)?.slice(0, 40)} — pollMs must be an integer from 10 to 5000 (polling sleeps, never busy-spins); nothing journaled`);
+  }
+  if (!Array.isArray(arg.dependencies) || arg.dependencies.length === 0 ||
+      arg.dependencies.length > MAX_DEPENDENCIES) {
+    return refuse(`dependency-wait "${name}" trap ${trapId} dependencies must be an array of 1 to ${MAX_DEPENDENCIES} named run/artifact dependencies; nothing journaled`);
+  }
+  const deps: NormalizedDependency[] = [];
+  const seen = new Set<string>();
+  for (const d of arg.dependencies) {
+    if (!d || typeof d !== "object" || Array.isArray(d)) {
+      return refuse(`dependency-wait "${name}" trap ${trapId} carries a non-object dependency — each dependency is {kind:"run", runId, state?} or {kind:"artifact", artifact, version?}; nothing journaled`);
+    }
+    if (d.kind === "run") {
+      const extra = unknownField(d, ["kind", "runId", "state"]);
+      if (extra) {
+        return refuse(isSecretStateKey(extra)
+          ? `dependency-wait "${name}" trap ${trapId} run dependency carries secret-named field "${extra}" — secrets never cross a dependency-wait trap (they would journal); nothing journaled`
+          : `dependency-wait "${name}" trap ${trapId} run dependency carries unknown field "${extra}" — allowed fields are kind, runId, state; nothing journaled`);
+      }
+      const depRunId = d.runId;
+      if (typeof depRunId !== "string" || depRunId.length > 128 ||
+          !DEP_RUN_ID_RE.test(depRunId) || depRunId.includes("..") ||
+          depRunId.endsWith("/") || depRunId.includes("//")) {
+        return refuse(`dependency-wait "${name}" trap ${trapId} run dependency runId ${JSON.stringify(depRunId)?.slice(0, 40)} is invalid — a runId must match ${DEP_RUN_ID_RE}, be at most 128 chars, and carry no dot-segments; nothing journaled`);
+      }
+      if (isSecretStateKey(depRunId)) {
+        return refuse(`dependency-wait "${name}" trap ${trapId} run dependency "${depRunId}" is secret-named — name a run, never a credential; nothing journaled`);
+      }
+      if (depRunId === runId) {
+        return refuse(`dependency-wait "${name}" trap ${trapId} depends on its own run "${runId}" — a run cannot wait on itself (it would never reach the named state while waiting); nothing journaled`);
+      }
+      const state = d.state === undefined ? "done" : d.state;
+      if (!RUN_STATES.includes(state)) {
+        return refuse(`dependency-wait "${name}" trap ${trapId} run dependency "${depRunId}" carries state ${JSON.stringify(d.state)?.slice(0, 40)} — state must be one of ${RUN_STATES.join(", ")}; nothing journaled`);
+      }
+      const key = `run:${depRunId}`;
+      if (seen.has(key)) {
+        return refuse(`dependency-wait "${name}" trap ${trapId} names run dependency "${depRunId}" twice — name each dependency once; nothing journaled`);
+      }
+      seen.add(key);
+      deps.push({ kind: "run", id: depRunId, desired: state, state, version: null });
+    } else if (d.kind === "artifact") {
+      const extra = unknownField(d, ["kind", "artifact", "version"]);
+      if (extra) {
+        return refuse(isSecretStateKey(extra)
+          ? `dependency-wait "${name}" trap ${trapId} artifact dependency carries secret-named field "${extra}" — secrets never cross a dependency-wait trap (they would journal); nothing journaled`
+          : `dependency-wait "${name}" trap ${trapId} artifact dependency carries unknown field "${extra}" — allowed fields are kind, artifact, version; nothing journaled`);
+      }
+      const artifact = d.artifact;
+      if (typeof artifact !== "string" || artifact.length > MAX_ARTIFACT_NAME_CHARS ||
+          !ARTIFACT_NAME_RE.test(artifact)) {
+        return refuse(`dependency-wait "${name}" trap ${trapId} artifact dependency ${JSON.stringify(artifact)?.slice(0, 40)} is invalid — an artifact name must match ${ARTIFACT_NAME_RE} and be at most ${MAX_ARTIFACT_NAME_CHARS} chars; nothing journaled`);
+      }
+      if (artifact.split(/[./]/).some((seg: string) => isSecretStateKey(seg))) {
+        return refuse(`dependency-wait "${name}" trap ${trapId} artifact dependency "${artifact}" is secret-named — name an artifact, never a credential; nothing journaled`);
+      }
+      const version = d.version === undefined ? 1 : d.version;
+      if (!Number.isInteger(version) || version < 1 || version > 1_000_000) {
+        return refuse(`dependency-wait "${name}" trap ${trapId} artifact dependency "${artifact}" carries version ${JSON.stringify(d.version)?.slice(0, 40)} — version must be an integer from 1 to 1000000 (the minimum satisfying version); nothing journaled`);
+      }
+      const key = `artifact:${artifact}`;
+      if (seen.has(key)) {
+        return refuse(`dependency-wait "${name}" trap ${trapId} names artifact dependency "${artifact}" twice — name each dependency once; nothing journaled`);
+      }
+      seen.add(key);
+      deps.push({ kind: "artifact", id: artifact, desired: `version>=${version}`, state: null, version });
+    } else {
+      return refuse(`dependency-wait "${name}" trap ${trapId} carries dependency kind ${JSON.stringify(d.kind)?.slice(0, 40)} — kind must be "run" or "artifact"; nothing journaled`);
+    }
+  }
+  const journal = host.journal(runId);
+  const terminal = journal.find((e) =>
+    (e.event === "dependency-wait-satisfied" || e.event === "dependency-wait-failed" ||
+     e.event === "dependency-wait-timeout") && e.trapId === trapId);
+  if (terminal) {
+    try {
+      const stored = readTrapResult(host, "dependency-wait", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`dependency-wait "${name}" trap ${trapId} for run ${runId} journaled ${terminal.event} but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const snapshot = (): { states: any[] } | { error: string } => {
+    const states: any[] = [];
+    for (const dep of deps) {
+      if (dep.kind === "run") {
+        let state: string | null;
+        try {
+          state = host.dependencyRunState(dep.id);
+        } catch (e) {
+          return { error: `dependency-wait "${name}" trap ${trapId} cannot read run "${dep.id}" state (${e instanceof Error ? e.message : String(e)}) — nothing journaled` };
+        }
+        const cur = state ?? "missing";
+        states.push({
+          kind: dep.kind, id: dep.id, desired: dep.desired, state: cur,
+          satisfied: cur === dep.state,
+          failed: TERMINAL_RUN_STATES.has(cur) && cur !== dep.state,
+          version: null, hash: null,
+        });
+      } else {
+        let rec;
+        try {
+          rec = readArtifact(host.stateDir, dep.id, host.namespace);
+        } catch (e) {
+          return { error: `dependency-wait "${name}" trap ${trapId} artifact "${dep.id}" is unreadable (${e instanceof Error ? e.message : String(e)}) — refusing to guess its state; nothing journaled` };
+        }
+        const latest = rec ? rec.versions[rec.versions.length - 1] : null;
+        states.push({
+          kind: dep.kind, id: dep.id, desired: dep.desired,
+          state: latest ? "present" : "missing",
+          satisfied: latest !== null && latest.version >= (dep.version ?? 1),
+          failed: false,
+          version: latest ? latest.version : null,
+          hash: latest ? latest.hash : null,
+        });
+      }
+    }
+    return { states };
+  };
+  const started = journal.find((e) => e.event === "dependency-wait-started" && e.trapId === trapId);
+  let deadlineMs: number;
+  const startMs = Date.now();
+  if (started) {
+    if (started.name !== name || started.timeoutMs !== timeoutMs ||
+        started.pollMs !== pollMs ||
+        canonicalJson(started.dependencies ?? null) !== canonicalJson(deps)) {
+      return refuse(`dependency-wait "${name}" trap ${trapId} spec drifts from the journaled dependency-wait-started spec — the dependencies and bound are fixed once started; nothing journaled`);
+    }
+    deadlineMs = Number.isFinite(started.deadlineMs) ? started.deadlineMs : startMs;
+  } else {
+    const first = snapshot();
+    if ("error" in first) return refuse(first.error);
+    deadlineMs = startMs + timeoutMs;
+    host.journalEvent(runId, {
+      event: "dependency-wait-started", runId, trapId, name,
+      dependencies: deps, timeoutMs, pollMs, deadlineMs,
+    });
+  }
+  let polls = 0;
+  for (;;) {
+    const cur = snapshot();
+    if ("error" in cur) return refuse(cur.error);
+    polls++;
+    const satisfied = cur.states.every((s) => s.satisfied);
+    const failed = cur.states.some((s) => s.failed);
+    const now = Date.now();
+    if (satisfied || failed || now >= deadlineMs) {
+      const reason = satisfied ? "satisfied" : failed ? "failed" : "timeout";
+      const value = {
+        name, satisfied, failed: !satisfied && failed,
+        timedOut: !satisfied && !failed, reason,
+        dependencies: cur.states, timeoutMs, pollMs, polls,
+        waitedMs: Math.max(0, now - (deadlineMs - timeoutMs)),
+      };
+      writeTrapResult(host, "dependency-wait", runId, trapId, value);
+      host.journalEvent(runId, {
+        event: `dependency-wait-${reason}`,
         runId, trapId, ...value,
       });
       return { value };

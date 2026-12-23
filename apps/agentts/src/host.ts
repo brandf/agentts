@@ -95,6 +95,7 @@ import {
   resolveConsensusVoteTrap,
   resolveReflectionTrap,
   resolveFileWatchTrap,
+  resolveDependencyWaitTrap,
   resolveObserveTrap,
   resolveDelegateTrap,
   resolveCheckpointTrap,
@@ -7895,6 +7896,80 @@ export class Host {
     return out;
   }
 
+  /** Queryable dependency waits (PM 2026-12-23e slice 6):
+   * journaled starts + satisfied/failed/timeout
+   * terminals for a run, optionally filtered by name. */
+  listDependencyWait(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`dependency-wait refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`dependency-wait refused: no run ${runId} — nothing to list`);
+    }
+    const out: any[] = [];
+    for (const e of events) {
+      if (name !== undefined && e.name !== name) continue;
+      if (e.event === "dependency-wait-started") {
+        out.push({
+          status: "started", name: e.name, runId,
+          dependencies: e.dependencies ?? [],
+          timeoutMs: e.timeoutMs, pollMs: e.pollMs,
+        });
+      } else if (e.event === "dependency-wait-satisfied" ||
+                 e.event === "dependency-wait-failed" ||
+                 e.event === "dependency-wait-timeout") {
+        out.push({
+          status: e.reason, name: e.name, runId,
+          satisfied: e.satisfied, failed: e.failed,
+          timedOut: e.timedOut, reason: e.reason,
+          dependencies: e.dependencies ?? [],
+          timeoutMs: e.timeoutMs, pollMs: e.pollMs,
+          polls: e.polls, waitedMs: e.waitedMs,
+        });
+      }
+    }
+    return out;
+  }
+
+  /** State of another run for dependency-wait (PM
+   * 2026-12-23e slice 6): the latest queue entry's
+   * status when the run is in this namespace, settled
+   * by a terminal journal lifecycle when the queue
+   * lags (driver killed after the lifecycle event,
+   * before the queue flip). Null when no such run is
+   * visible here — unknown and another namespace's
+   * run alike, existence never confirmed across the
+   * boundary. Journal-only settled runs (sync child /
+   * collected) read done/failed/cancelled from their
+   * journal; a journal with no terminal and no queue
+   * entry is a run still in flight elsewhere: running. */
+  dependencyRunState(runId: string): string | null {
+    const entry = this.latestQueueEntry(this.readQueue(), runId);
+    if (entry && !this.inNamespace(entry)) return null;
+    if (!entry && this.runNamespaceIfKnown(runId, []) !== this.namespace &&
+        this.runNamespaceIfKnown(runId, []) !== null) return null;
+    this.refreshJournal(runId);
+    const events = this.journal(runId);
+    let status = entry?.status as string | undefined;
+    if (!status || !["done", "failed", "cancelled"].includes(status)) {
+      // Terminal lifecycle of the CURRENT segment only: a
+      // cancelled runId may be re-submitted, and its fresh
+      // lifecycle "started" opens a new segment — the old
+      // segment's terminal must not settle the new run.
+      let terminal: string | undefined;
+      for (const e of events) {
+        if (e.event === "lifecycle" && e.lifecycle === "started") terminal = undefined;
+        else if (e.event === "lifecycle" && e.lifecycle === "completed") terminal = "done";
+        else if (e.event === "lifecycle" && e.lifecycle === "failed") terminal = "failed";
+        else if (e.event === "run-cancelled") terminal = "cancelled";
+      }
+      if (terminal) status = terminal;
+    }
+    if (status) return status;
+    return events.length ? "running" : null;
+  }
+
   /** Queue a gate answer for a run (consumed by its next gate trap).
    * Host-owned, keyed by run: the direct adapter holds every gate,
    * so the answer cannot live in the adapter. Persisted to disk
@@ -10548,6 +10623,7 @@ export class Host {
       journalEvent: (runId, event) => this.journalEvent(runId, event),
       takeGateAnswer: (runId) => this.takeGateAnswer(runId),
       runChild: (parentRunId, trapId, arg) => this.resolveRunTrap(parentRunId, trapId, arg),
+      dependencyRunState: (runId) => this.dependencyRunState(runId),
     };
   }
 
@@ -10936,6 +11012,13 @@ export class Host {
         // change/hash, timeout named, no busy-spin
         // (src/agent-traps.ts).
         return resolveFileWatchTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "dependencyWait": {
+        // Dependency-wait trap (PM 2026-12-23e slice 6):
+        // host-owned bounded wait on named run/artifact
+        // states, satisfied/failed/timeout named
+        // (src/agent-traps.ts).
+        return resolveDependencyWaitTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

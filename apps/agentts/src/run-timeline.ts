@@ -1051,6 +1051,26 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind === "dependency-wait-started" ||
+            kind === "dependency-wait-satisfied" ||
+            kind === "dependency-wait-failed" ||
+            kind === "dependency-wait-timeout") {
+          const deps = Array.isArray(ev.dependencies)
+            ? ev.dependencies.map((d: any) =>
+                `${clean(str(d?.kind) ?? "?", 20)} "${clean(str(d?.id) ?? "?", 80)}"` +
+                (d?.desired ? ` (${clean(str(d.desired) ?? "", 40)})` : "") +
+                (d?.state ? ` is ${clean(str(d.state) ?? "", 20)}` : "")).join(", ")
+            : "?";
+          const line = kind === "dependency-wait-started"
+            ? `dependency wait "${clean(str(ev.name) ?? "?", 60)}" waiting on ${deps} (bound ${num(ev.timeoutMs) ?? "?"}ms)`
+            : kind === "dependency-wait-satisfied"
+              ? `dependency wait "${clean(str(ev.name) ?? "?", 60)}" satisfied: ${deps} after ${num(ev.waitedMs) ?? "?"}ms (${num(ev.polls) ?? "?"} polls)`
+              : kind === "dependency-wait-failed"
+                ? `dependency wait "${clean(str(ev.name) ?? "?", 60)}" failed: ${deps} after ${num(ev.waitedMs) ?? "?"}ms (failed)`
+                : `dependency wait "${clean(str(ev.name) ?? "?", 60)}" timed out after ${num(ev.timeoutMs) ?? "?"}ms waiting on ${deps} (timeout)`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

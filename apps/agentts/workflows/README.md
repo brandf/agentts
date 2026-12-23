@@ -5875,6 +5875,53 @@ hostile + direct refusals, SIGKILL mid-wait
 cross-shift deadline resume exactly-once, mock leg;
 CLI cross-process with real exec).
 
+### 1.92 dependency-wait trap (PM sequence 2026-12-23e slice 6)
+
+**What.** `dependencyWait({ name?, dependencies,
+timeoutMs, pollMs? })` waits on named run/artifact
+states, host-owned and journaled, until EVERY
+dependency is satisfied: `{kind:"run", runId,
+state?}` (state default "done"; queued/running/held/
+done/failed/cancelled) when that run — in this
+namespace; another namespace's run reads as missing,
+never confirmed — reaches the named state, and
+`{kind:"artifact", artifact, version?}` when the
+named artifact exists at version >= `version`
+(default 1). A missing run/artifact is waited on (it
+may be submitted/published later). A run reaching a
+terminal state other than the named one can never
+satisfy, so the wait returns named failed
+(`failed: true`, reason "failed") at once. The wait
+is bounded by `timeoutMs` (0 = one check): expiry
+returns named (`timedOut: true`, reason "timeout",
+journaled `dependency-wait-timeout`), never a hang.
+Polling sleeps `pollMs` between checks — no
+busy-spin, and `polls` is journaled. Start journals
+`dependency-wait-started` with the dependencies and
+the deadline, so a SIGKILL mid-wait resumes the same
+bound on replay: dependencies satisfied while the
+driver was dead are seen and the terminal event
+journals exactly once. Every wait is queryable with
+`agentts dependency-wait list <runId> [--name NAME]
+[--json]` and renders in the timeline in plain
+words. Empty/oversized/duplicate dependencies,
+self-dependency, bad kind/runId/state/artifact/
+version, timeout/poll out of range, secret-named
+name/field/dependency, unknown fields, spec drift
+on replay, corrupt artifact, and direct-trap
+garbage refuse named `DependencyWaitRefusal`. Caps:
+32 dependencies, timeoutMs 0–60000, pollMs
+10–5000, version 1–1000000. Host-owned: the mock
+adapter records identically.
+
+**State.** Tested (`tests/test-dependency-wait.ts`,
+section `dependency-wait`: cross-run producer done +
+artifact v2 satisfied, terminal-wrong run failed
+named, timeout named with bounded polls, hostile +
+direct refusals, SIGKILL mid-wait cross-shift
+deadline resume exactly-once, mock leg; CLI
+cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
