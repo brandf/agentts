@@ -118,6 +118,7 @@ import {
   resolveOutboxTrap,
   resolveFeatureFlagTrap,
   resolveSchemaMigrationTrap,
+  resolveQuotaTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -8582,6 +8583,30 @@ export class Host {
       }));
   }
 
+
+  /** Queryable quota (PM 2026-12-23i slice 1):
+   * journaled quota-defined, quota-consumed, quota-refunded, quota-status records, optionally filtered by name. */
+  listQuota(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`quota refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`quota refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["quota-defined", "quota-consumed", "quota-refunded", "quota-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        quotaStatus: e.status ?? null,
+        limit: e.limit ?? null,
+        used: e.used ?? null,
+        remaining: e.remaining ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -11790,6 +11815,11 @@ export class Host {
         // Schema-migration trap (PM 2026-12-23h slice 7):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveSchemaMigrationTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "quota": {
+        // Quota trap (PM 2026-12-23i slice 1):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveQuotaTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

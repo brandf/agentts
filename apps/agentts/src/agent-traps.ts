@@ -7790,3 +7790,112 @@ export function resolveSchemaMigrationTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- quota
+/** One quota trap (2026-12-23i slice 1)
+ * — see agentts.ts quota(). Journal-derived per
+ * name per run (quota-defined, quota-consumed, quota-refunded, quota-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveQuotaTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "QuotaRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`quota trap ${trapId} for run ${runId} carries a non-object spec — quota is {name?, op, limit?, amount?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "limit", "amount"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `quota trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a quota trap (they would journal); nothing journaled`
+      : `quota trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`quota trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`quota trap ${trapId} name "${name}" is secret-named — name the quota, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["define", "consume", "refund", "status"].includes(op)) {
+    return refuse(`quota "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["define", "consume", "refund", "status"]; nothing journaled`);
+  }
+
+  if (op === "status" && (arg.limit !== undefined || arg.amount !== undefined)) {
+    return refuse(`quota "${name}" trap ${trapId} status carries limit/amount — status takes none; nothing journaled`);
+  }
+  if (op === "define") {
+    if (!Number.isInteger(arg.limit) || arg.limit < 0 || arg.limit > 1000000000) {
+      return refuse(`quota "${name}" trap ${trapId} carries limit ${JSON.stringify(arg.limit)?.slice(0, 40)} — limit must be an integer 0..1000000000; nothing journaled`);
+    }
+    if (arg.amount !== undefined) {
+      return refuse(`quota "${name}" trap ${trapId} define carries amount — define takes limit only; nothing journaled`);
+    }
+  }
+  if ((op === "consume" || op === "refund")) {
+    if (arg.limit !== undefined) {
+      return refuse(`quota "${name}" trap ${trapId} ${op} carries limit — ${op} takes amount only; nothing journaled`);
+    }
+    const amount = arg.amount === undefined ? 1 : arg.amount;
+    if (!Number.isInteger(amount) || amount <= 0 || amount > 1000000000) {
+      return refuse(`quota "${name}" trap ${trapId} carries amount ${JSON.stringify(arg.amount)?.slice(0, 40)} — amount must be a positive integer; nothing journaled`);
+    }
+  }
+  const journal = host.journal(runId);
+  const events = ["quota-defined", "quota-consumed", "quota-refunded", "quota-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "quota", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`quota "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  let limit: number | null = null;
+  let used = 0;
+  let consumes = 0;
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "quota-defined") limit = e.limit;
+    else if (e.event === "quota-consumed") { used += e.amount; consumes++; }
+    else if (e.event === "quota-refunded") used -= e.amount;
+  }
+  let value: any;
+  let event: string;
+  if (op === "define") {
+    if (limit !== null && limit !== arg.limit) {
+      return refuse(`quota "${name}" trap ${trapId} define limit ${arg.limit} drifts from journaled limit ${limit} — nothing journaled`);
+    }
+    value = { name, op, status: "defined", limit: arg.limit, used,
+      remaining: arg.limit - used, amount: 0, consumes };
+    event = "quota-defined";
+  } else if (op === "status") {
+    value = { name, op, status: limit === null ? "undefined" : "status",
+      limit, used, remaining: limit === null ? null : limit - used,
+      amount: 0, consumes };
+    event = "quota-status";
+  } else {
+    const amount = arg.amount === undefined ? 1 : arg.amount;
+    if (limit === null) {
+      return refuse(`quota "${name}" trap ${trapId} ${op} on an undefined quota — define it first; nothing journaled`);
+    }
+    if (op === "consume" && used + amount > limit) {
+      return refuse(`quota "${name}" trap ${trapId} consume ${amount} is over-quota — used ${used} of limit ${limit}, remaining ${limit - used}; nothing journaled`);
+    }
+    if (op === "refund" && amount > used) {
+      return refuse(`quota "${name}" trap ${trapId} refund ${amount} is over-refund — only ${used} used; nothing journaled`);
+    }
+    used = op === "consume" ? used + amount : used - amount;
+    if (op === "consume") consumes++;
+    value = { name, op, status: op === "consume" ? "consumed" : "refunded",
+      limit, used, remaining: limit - used, amount, consumes };
+    event = op === "consume" ? "quota-consumed" : "quota-refunded";
+  }
+  writeTrapResult(host, "quota", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

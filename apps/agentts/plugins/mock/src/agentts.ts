@@ -174,6 +174,7 @@ const TRAP_FRAME_NAMES = new Set([
   "outbox",
   "featureFlag",
   "schemaMigration",
+  "quota",
   "observe",
   "delegate",
   "checkpoint",
@@ -382,7 +383,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -4406,6 +4407,59 @@ export function schemaMigration(
     );
   }
   return trapAndRefreshBoundLocals("schemaMigration", withTrapSite(toJsonValue(spec, "schemaMigration arg"), captureTrapSite())) as SchemaMigrationResult;
+}
+
+
+// ------------------------------------------------------- quota
+/**
+ * Quota trap (PM sequence 2026-12-23i
+ * slice 1): durable named quota,
+ * host-owned and journaled. `quota({ name?, op,
+ * limit?, amount? })` with op "define" | "consume"
+ * | "refund" | "status": define fixes the limit
+ * (redefine with a different limit refuses named
+ * as drift), consume draws amount (default 1) and
+ * refuses named over-quota, refund returns amount
+ * and refuses named over-refund; consuming an
+ * undefined quota refuses named. Journaled
+ * (`quota-defined` / `quota-consumed` /
+ * `quota-refunded` / `quota-status`), exact across
+ * SIGKILL replay, which returns the stored result
+ * exactly once per call. Result: `{name, op,
+ * status, limit, used, remaining, amount,
+ * consumes}`. Queryable outside the run: `agentts
+ * quota list <runId> [--name NAME] [--json]`. Bad
+ * op/limit/amount, fields on the wrong op,
+ * secret-named name/field, unknown fields, and
+ * direct-trap garbage refuse named
+ * `QuotaRefusal`, nothing journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface QuotaSpec {
+  name?: string;
+  op: "define" | "consume" | "refund" | "status";
+  limit?: number;
+  amount?: number;
+}
+export interface QuotaResult {
+  name: string;
+  op: "define" | "consume" | "refund" | "status";
+  status: "defined" | "consumed" | "refunded" | "status" | "undefined";
+  limit: number | null;
+  used: number;
+  remaining: number | null;
+  amount: number;
+  consumes: number;
+}
+export function quota(
+  spec: QuotaSpec,
+): QuotaResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `quota spec ${JSON.stringify(spec)} is invalid — write quota({ op: "consume", amount: 1 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("quota", withTrapSite(toJsonValue(spec, "quota arg"), captureTrapSite())) as QuotaResult;
 }
 
 // --------------------------------------------------------------------- job

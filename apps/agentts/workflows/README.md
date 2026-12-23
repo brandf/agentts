@@ -6631,6 +6631,34 @@ missing/backward named, hostile + direct refusals,
 SIGKILL cross-shift exactly-once, mock leg; CLI
 cross-process).
 
+
+### 1.115 quota trap (PM sequence 2026-12-23i slice 1)
+
+**What.** `quota({ name?, op, limit?, amount? })`
+is a durable named quota per name per run,
+host-owned and journaled (`quota-defined` /
+`quota-consumed` / `quota-refunded` /
+`quota-status`; a SIGKILL replay returns the
+stored result exactly once). Define fixes the
+limit (a different limit refuses named as drift),
+consume draws `amount` (default 1) and refuses
+named over-quota, refund returns `amount` and
+refuses named over-refund, and consuming an
+undefined quota refuses named. Result: `{name, op,
+status, limit, used, remaining, amount, consumes}`.
+Queryable with `agentts quota list <runId>
+[--name NAME] [--json]`; timeline plain words. Bad
+op/limit/amount, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `QuotaRefusal`.
+Host-owned: the mock adapter quotas identically.
+
+**State.** Tested (`tests/test-quota.ts`, section
+`quota`: define/consume/refund exact, over-quota
+named, hostile + direct refusals, SIGKILL
+cross-shift exactly-once, mock leg; CLI
+cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

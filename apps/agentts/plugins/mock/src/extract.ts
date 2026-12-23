@@ -132,6 +132,7 @@ export const WRAPPER_NAMES = new Set([
   "outbox",
   "featureFlag",
   "schemaMigration",
+  "quota",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -190,6 +191,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   outbox: ["OutboxSpec", "OutboxResult"],
   featureFlag: ["FeatureFlagSpec", "FeatureFlagResult"],
   schemaMigration: ["SchemaMigrationSpec", "SchemaMigrationResult"],
+  quota: ["QuotaSpec", "QuotaResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
