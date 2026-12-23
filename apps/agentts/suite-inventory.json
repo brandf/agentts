@@ -925,6 +925,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "sampling",
+   "file": "tests/test-sampling.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "sampling trap suite (PM 2026-12-23f slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

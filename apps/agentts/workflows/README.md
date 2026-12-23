@@ -6076,6 +6076,35 @@ ack/nack redelivery + dead-letter bounded, hostile
 + direct refusals, SIGKILL cross-shift
 exactly-once, mock leg; CLI cross-process).
 
+### 1.97 sampling trap (PM sequence 2026-12-23f slice 4)
+
+**What.** `sampling({ name?, seed, items, count })`
+draws `count` items without replacement from
+`items`, deterministic and journaled: the named
+algorithm `sha256-mulberry32-fisher-yates-v1` seeds
+a mulberry32 PRNG from `sha256(seed + canonical
+items)` and Fisher-Yates shuffles, so the same
+seed + items + count always yields the same sample
+— across calls, names, adapters, and SIGKILL replay
+(stored result returned, sample journaled exactly
+once per call). `seed` is 1..128 chars, `items`
+1..256 distinct artifact-shaped names, `count`
+0..items.length. Result: `{name, seed, items,
+count, sample, algorithm, sampleHash}`. Queryable
+with `agentts sampling list <runId> [--name NAME]
+[--json]`; timeline plain words.
+Duplicate/empty/oversized items, count out of
+range, bad seed, secret-named name/field/item,
+unknown fields, and direct-trap garbage refuse
+named `SamplingRefusal`, nothing journaled.
+Host-owned: the mock adapter samples identically.
+
+**State.** Tested (`tests/test-sampling.ts`,
+section `sampling`: exact sample pinned,
+determinism across calls/names, hostile + direct
+refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

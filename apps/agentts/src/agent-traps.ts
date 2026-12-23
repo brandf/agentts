@@ -10,7 +10,8 @@
 // lineage,
 // lease,
 // barrier,
-// priority-queue. Each is a durable
+// priority-queue,
+// sampling. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -5251,5 +5252,103 @@ export function resolvePriorityQueueTrap(
   }
   writeTrapResult(host, "priority-queue", runId, trapId, value);
   host.journalEvent(runId, { event, runId, trapId, ...value, ...extra });
+  return { value };
+}
+
+// -------------------------------------------------------------- sampling
+export const MAX_SAMPLING_ITEMS = 256;
+export const SAMPLING_ALGORITHM = "sha256-mulberry32-fisher-yates-v1";
+/** Deterministic sample: mulberry32 seeded from the
+ * first 4 bytes of sha256(seed + canonical items),
+ * Fisher-Yates shuffle of a copy, first `count`. */
+export function deterministicSample(seed: string, items: string[], count: number): string[] {
+  const digest = crypto.createHash("sha256")
+    .update(`${seed}\n${canonicalJson(items)}`).digest();
+  let state = digest.readUInt32LE(0);
+  const rand = (): number => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const pool = [...items];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, count);
+}
+/** One sampling trap (2026-12-23f slice 4) — see
+ * agentts.ts sampling(). Journal-derived per name
+ * per run: sampling-sampled carries seed/items/
+ * count/sample/algorithm/sampleHash; the algorithm
+ * is a pure function of seed+items+count, so the
+ * same inputs sample identically across replay and
+ * the stored result returns exactly once per call. */
+export function resolveSamplingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SamplingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`sampling trap ${trapId} for run ${runId} carries a non-object spec — sampling is {name?, seed, items, count}; nothing journaled`);
+  }
+  const allowed = ["name", "seed", "items", "count"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `sampling trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a sampling trap (they would journal); nothing journaled`
+      : `sampling trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`sampling trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`sampling trap ${trapId} name "${name}" is secret-named — name the sample, never a credential; nothing journaled`);
+  }
+  const seed = arg.seed;
+  if (typeof seed !== "string" || seed.length < 1 || seed.length > 128 ||
+      /[\u0000-\u001f\u007f]/.test(seed)) {
+    return refuse(`sampling "${name}" trap ${trapId} seed must be a string of 1 to 128 chars without control characters; nothing journaled`);
+  }
+  const items = arg.items;
+  if (!Array.isArray(items) || items.length < 1 || items.length > MAX_SAMPLING_ITEMS) {
+    return refuse(`sampling "${name}" trap ${trapId} items must be an array of 1 to ${MAX_SAMPLING_ITEMS} item names; nothing journaled`);
+  }
+  for (const item of items) {
+    if (typeof item !== "string" || item.length > MAX_ARTIFACT_NAME_CHARS ||
+        !ARTIFACT_NAME_RE.test(item)) {
+      return refuse(`sampling "${name}" trap ${trapId} item ${JSON.stringify(item)?.slice(0, 40)} is invalid — an item must match ${ARTIFACT_NAME_RE} and be at most ${MAX_ARTIFACT_NAME_CHARS} chars; nothing journaled`);
+    }
+    if (item.split(/[./]/).some((seg: string) => isSecretStateKey(seg))) {
+      return refuse(`sampling "${name}" trap ${trapId} item "${item}" is secret-named — name the item, never a credential; nothing journaled`);
+    }
+  }
+  if (new Set(items).size !== items.length) {
+    return refuse(`sampling "${name}" trap ${trapId} items ${JSON.stringify(items).slice(0, 120)} repeats an item — items are distinct, sampling is without replacement; nothing journaled`);
+  }
+  const count = arg.count;
+  if (!Number.isInteger(count) || count < 0 || count > items.length) {
+    return refuse(`sampling "${name}" trap ${trapId} carries count ${JSON.stringify(arg.count)?.slice(0, 40)} — count must be an integer from 0 to ${items.length} (the item count); nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  if (journal.some((e) => e.event === "sampling-sampled" && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "sampling", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`sampling "${name}" trap ${trapId} for run ${runId} journaled sampling-sampled but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const sample = deterministicSample(seed, items, count);
+  const value = {
+    name, seed, items, count, sample,
+    algorithm: SAMPLING_ALGORITHM,
+    sampleHash: sha256Hex(canonicalJson(sample)),
+  };
+  writeTrapResult(host, "sampling", runId, trapId, value);
+  host.journalEvent(runId, { event: "sampling-sampled", runId, trapId, ...value });
   return { value };
 }

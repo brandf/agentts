@@ -1127,6 +1127,16 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind === "sampling-sampled") {
+          const sample = Array.isArray(ev.sample)
+            ? ev.sample.map((a: any) => clean(str(a) ?? "?", 60)).join(", ")
+            : "?";
+          const line =
+            `sampling "${clean(str(ev.name) ?? "?", 60)}" seed=${clean(str(ev.seed) ?? "?", 60)} ` +
+            `drew ${num(ev.count) ?? "?"}: [${sample}]`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

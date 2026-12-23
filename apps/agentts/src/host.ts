@@ -100,6 +100,7 @@ import {
   resolveLeaseTrap,
   resolveBarrierTrap,
   resolvePriorityQueueTrap,
+  resolveSamplingTrap,
   lineageAncestors,
   lineageDescendants,
   resolveObserveTrap,
@@ -8078,6 +8079,30 @@ export class Host {
       }));
   }
 
+  /** Queryable sampling (PM 2026-12-23f slice 4):
+   * journaled sampling-sampled records, optionally filtered by name. */
+  listSampling(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`sampling refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`sampling refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["sampling-sampled"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        seed: e.seed ?? null,
+        items: e.items ?? null,
+        count: e.count ?? null,
+        sample: e.sample ?? null,
+        algorithm: e.algorithm ?? null,
+        sampleHash: e.sampleHash ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -11187,6 +11212,11 @@ export class Host {
         // PriorityQueue trap (PM 2026-12-23f slice 3):
         // host-owned, journaled (src/agent-traps.ts).
         return resolvePriorityQueueTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "sampling": {
+        // Sampling trap (PM 2026-12-23f slice 4):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveSamplingTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

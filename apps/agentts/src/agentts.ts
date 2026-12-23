@@ -156,6 +156,7 @@ const TRAP_FRAME_NAMES = new Set([
   "lease",
   "barrier",
   "priorityQueue",
+  "sampling",
   "observe",
   "delegate",
   "checkpoint",
@@ -364,7 +365,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -3343,6 +3344,56 @@ export function priorityQueue(spec: PriorityQueueSpec): PriorityQueueResult {
     );
   }
   return trapAndRefreshBoundLocals("priorityQueue", withTrapSite(toJsonValue(spec, "priorityQueue arg"), captureTrapSite())) as PriorityQueueResult;
+}
+
+// ---------------------------------------------------------------- sampling
+/**
+ * Sampling trap (PM sequence 2026-12-23f slice 4):
+ * deterministic seeded sampling, host-owned and
+ * journaled. `sampling({ name?, seed, items,
+ * count })` draws `count` items without replacement
+ * from `items` using the named algorithm
+ * "sha256-mulberry32-fisher-yates-v1": the PRNG is
+ * seeded from sha256(seed + canonical items), so
+ * the same seed + items + count always yields the
+ * same sample — across calls, names, adapters, and
+ * SIGKILL replay (the stored result returns, the
+ * sample journaled exactly once per call). `seed`
+ * is a string of 1..128 chars, `items` 1..256
+ * distinct artifact-shaped names, `count` an
+ * integer 0..items.length. Result: `{name, seed,
+ * items, count, sample, algorithm, sampleHash}`
+ * where sampleHash is sha256 of the canonical
+ * sample. Queryable outside the run: `agentts
+ * sampling list <runId> [--name NAME] [--json]`.
+ * Duplicate/empty/oversized items, count out of
+ * range, bad seed, secret-named name/field/item,
+ * unknown fields, and direct-trap garbage refuse
+ * named `SamplingRefusal`, nothing journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface SamplingSpec {
+  name?: string;
+  seed: string;
+  items: string[];
+  count: number;
+}
+export interface SamplingResult {
+  name: string;
+  seed: string;
+  items: string[];
+  count: number;
+  sample: string[];
+  algorithm: string;
+  sampleHash: string;
+}
+export function sampling(spec: SamplingSpec): SamplingResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `sampling spec ${JSON.stringify(spec)} is invalid — write sampling({ seed, items, count })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("sampling", withTrapSite(toJsonValue(spec, "sampling arg"), captureTrapSite())) as SamplingResult;
 }
 
 // --------------------------------------------------------------------- job
