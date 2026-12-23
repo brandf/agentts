@@ -240,6 +240,79 @@ export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout";
 
 /**
+ * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
+ * bounds on one dispatched trap attempt, declared in the spec of
+ * a job/exec/decide trap. All optional; at least one when present.
+ *
+ *  - `scheduleToStartMs`: queued -> dispatch-start bound. The
+ *    trap sat queued (suspended awaiting dispatch, or re-queued
+ *    by a heartbeat-park resume) longer than this before an
+ *    attempt started: settles as a catchable TrapTimeout
+ *    throw at the call site whose message names the kind
+ *    (the journal/query carry it structured); the work
+ *    never starts.
+ *  - `startToCloseMs`: dispatch-start -> settle bound. An
+ *    attempt that runs longer settles as a catchable TrapTimeout
+ *    throw naming start-to-close; the late answer is discarded.
+ *    Process-spawning adapters kill the child at the bound.
+ *  - `heartbeatMs`: max gap between heartbeat signals while the
+ *    attempt runs. Signals are the trap's progress events
+ *    (`stream: true` output lines / `agentts-progress:` worker
+ *    lines); dispatch start and settle bound the first/last gap,
+ *    so a trap that emits nothing heartbeats only by settling
+ *    inside the bound. A miss does not fail the run: it PARKS
+ *    held at the trap, named (parked inbox kind
+ *    "heartbeat-timeout"), answer discarded, until
+ *    `agentts inbox resume <runId>` re-queues it and the next
+ *    drive re-dispatches the trap as a fresh attempt.
+ *
+ * Bounds must be finite positive ms (at most 366d); an unknown
+ * option, an empty object, or a bad bound throws synchronously
+ * here (TrapTimeoutRefusal) and the host refuses the same shapes
+ * named for a direct trap() call — nothing dispatched either way.
+ */
+export interface TrapTimeouts {
+  scheduleToStartMs?: number;
+  startToCloseMs?: number;
+  heartbeatMs?: number;
+}
+
+/** The named timeout taxonomy a TrapTimeout throw carries. */
+export type TrapTimeoutKind = "schedule-to-start" | "start-to-close" | "heartbeat";
+
+/** Synchronous spec check shared by job/exec/decide (the host
+ * re-checks at dispatch for direct trap() calls — same rules,
+ * same refusal name; see src/trap-timeouts.ts). */
+function checkTrapTimeouts(type: string, timeouts: TrapTimeouts | undefined): void {
+  if (timeouts === undefined) return;
+  const refuse = (detail: string): never => {
+    throw new Error(
+      `TrapTimeoutRefusal: ${type} ${detail} — timeouts must be { scheduleToStartMs?, startToCloseMs?, heartbeatMs? } ` +
+        `with finite positive ms bounds (at most ${366 * 24 * 60 * 60 * 1000}ms / 366d); nothing dispatched`,
+    );
+  };
+  if (!timeouts || typeof timeouts !== "object" || Array.isArray(timeouts)) {
+    refuse(`carries timeouts ${JSON.stringify(timeouts) ?? String(timeouts)}, which is not an object`);
+  }
+  const keys = Object.keys(timeouts);
+  for (const k of keys) {
+    if (k !== "scheduleToStartMs" && k !== "startToCloseMs" && k !== "heartbeatMs") {
+      refuse(`carries unknown timeout option "${k}" (known: scheduleToStartMs, startToCloseMs, heartbeatMs)`);
+    }
+  }
+  if (keys.length === 0) {
+    refuse(`carries an empty timeouts {} — declare at least one bound or omit timeouts`);
+  }
+  for (const k of ["scheduleToStartMs", "startToCloseMs", "heartbeatMs"] as const) {
+    const v = timeouts[k];
+    if (v === undefined) continue;
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || v > 366 * 24 * 60 * 60 * 1000) {
+      refuse(`carries timeouts.${k} ${JSON.stringify(v) ?? String(v)}, which is not a finite positive ms bound`);
+    }
+  }
+}
+
+/**
  * Any clean JSON value — the type of "arbitrary data that may cross a
  * trap boundary". Recursive by design: an object maps string keys to
  * JsonValues, an array holds JsonValues. The runtime boundary check
@@ -1260,9 +1333,17 @@ export interface JobSpec<Input> {
    * terminal result is unchanged. Absent/false = today's
    * batch behavior, nothing streamed. */
   stream?: boolean;
+  /** Per-trap timeouts (see TrapTimeouts): schedule-to-start /
+   * start-to-close settle as a catchable TrapTimeout throw
+   * naming the kind; a heartbeat miss (no progress signal
+   * inside heartbeatMs — pair with stream: true so the worker
+   * can signal) parks the run held named for an inbox resume
+   * instead of failing it. Absent = no bounds. */
+  timeouts?: TrapTimeouts;
 }
 
 export function job<Input, Output>(spec: JobSpec<Input>): Output {
+  checkTrapTimeouts("job", spec.timeouts);
   if (spec.stream !== undefined && typeof spec.stream !== "boolean") {
     throw new Error(
       `job stream must be a boolean when present, got ${JSON.stringify(spec.stream) ?? String(spec.stream)} — streaming is opt-in with stream: true, never coerced`,
@@ -1305,6 +1386,14 @@ export interface ExecSpec {
    * a cache hit emits no progress (nothing ran; the hit is
    * named on the journal as before). */
   stream?: boolean;
+  /** Per-trap timeouts (see TrapTimeouts): schedule-to-start /
+   * start-to-close settle as a catchable TrapTimeout throw
+   * naming the kind (a start-to-close kill stops the command);
+   * a heartbeat miss (no progress signal inside heartbeatMs —
+   * pair with stream: true so output lines signal) parks the
+   * run held named for an inbox resume instead of failing it.
+   * Absent = no bounds. */
+  timeouts?: TrapTimeouts;
   /** Secrets + environments (slice 18): name a target defined
    * with `agentts env add <name> [--protected] [--secret
    * INJECTED=HOST_VAR ...]`. A protected environment is a
@@ -1336,6 +1425,7 @@ export interface ExecResult {
 }
 
 export function exec(spec: ExecSpec): ExecResult {
+  checkTrapTimeouts("exec", spec.timeouts);
   if (spec.stream !== undefined && typeof spec.stream !== "boolean") {
     throw new Error(
       `exec stream must be a boolean when present, got ${JSON.stringify(spec.stream) ?? String(spec.stream)} — streaming is opt-in with stream: true, never coerced`,
@@ -1465,9 +1555,15 @@ export interface DecideSpec {
   options?: string[];
   /** Declared expected tokens (see JobSpec.tokensEst). */
   tokensEst?: number;
+  /** Per-trap timeouts (see TrapTimeouts). A decide attempt
+   * emits no progress signals, so heartbeatMs bounds its
+   * whole runtime (settle is the only signal). Absent = no
+   * bounds. */
+  timeouts?: TrapTimeouts;
 }
 
 export function decide<Output>(spec: DecideSpec): Output {
+  checkTrapTimeouts("decide", spec.timeouts);
   return trap("decide", withTrapSite(toJsonValue(spec, "decide arg"), captureTrapSite())) as Output;
 }
 

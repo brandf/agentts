@@ -102,6 +102,7 @@ export function summarizeRun(input: RunSummaryInput): RunSummary {
   const queueStatus = str(q?.status);
   const budgetHold = isEv(q?.budgetHold) ? q.budgetHold : null;
   const costPark = isEv(q?.costPark) ? q.costPark : null;
+  const heartbeatPark = isEv(q?.heartbeatPark) ? q.heartbeatPark : null;
 
   // Outcome: queue entry is the settled record when present (it is
   // what result() reads); the journal segment is the fallback for
@@ -194,6 +195,11 @@ export function summarizeRun(input: RunSummaryInput): RunSummary {
     failedLine = "nothing failed — the next step's dispatch was refused because it would cross the run's token/time cap, and the run parked there.";
     whyLine = clip(str(costPark.detail) ?? "the cost park record carries no detail.");
     nextLine = `raise the cap with: agentts budget ${runId} --max-tokens N --max-wall-ms N --state-dir ${stateDir} — then drive the queue with: agentts queue run --state-dir ${stateDir}`;
+  } else if (status === "held" && heartbeatPark) {
+    headline = `Run ${runId} is paused mid-run: a step went quiet too long (heartbeat timeout).`;
+    failedLine = "nothing failed — the step produced no progress signal inside its heartbeat bound, so the run parked held at that step and the attempt's answer was discarded.";
+    whyLine = clip(str(heartbeatPark.detail) ?? "the heartbeat park record carries no detail.");
+    nextLine = `resume it for a fresh attempt with: agentts inbox resume ${runId} --state-dir ${stateDir} — then drive the queue with: agentts queue run --state-dir ${stateDir}`;
   } else if (status === "held" && budgetHold) {
     headline = `Run ${runId} is paused before starting, waiting on a budget decision.`;
     failedLine = "nothing failed — the run was held because its expected cost did not fit the budget check.";

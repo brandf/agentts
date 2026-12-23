@@ -51,6 +51,7 @@ export const AUTOMATION_EVENTS = [
   "gate-held",
   "gate-answered",
   "cost-budget-parked",
+  "heartbeat-timeout-parked",
   "timer-fired",
   "run-cancelled",
   "deadline-forecast",
@@ -68,6 +69,7 @@ export const AUTOMATION_EVENT_ALIASES: Record<string, AutomationEvent> = {
   held: "gate-held",
   answered: "gate-answered",
   parked: "cost-budget-parked",
+  heartbeat: "heartbeat-timeout-parked",
   cancelled: "run-cancelled",
   deadline: "deadline-forecast",
 };

@@ -491,7 +491,7 @@ function usage(): never {
   agentts namespace remove <name> [--state-dir DIR] (refused named while the namespace still holds runs/rules/schedules/assets/environments/artifacts)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique)
   agentts inbox [--json] [--state-dir DIR] (parked-decision inbox: held runs waiting on a decision, oldest first with age + context + resume verb; exit 2 while parked, 0 empty)
-  agentts inbox resume <runId> [answer-json] [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (resume one parked decision via its validated path; then queue run)
+  agentts inbox resume <runId> [answer-json] [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (resume one parked decision via its validated path — gate/signal answer, cost-cap raise, token-budget release, heartbeat-timeout park re-queued for a fresh attempt; then queue run)
   agentts inbox cancel <runId> [--reason R] [--launched-by SESSION | --owner SESSION] [--state-dir DIR] (cancel a parked run only)
   agentts state <runId> [--state-dir DIR] (show the run's published state document + editability + edit history as JSON; exit 2 while held/editable)
   agentts state edit <runId> '<patch-json>' [--by NAME] [--state-dir DIR] (state-edit at gate: edit a HELD run's state before resume — value sets a key, null deletes; diff journaled, run stays held exit 2, resumed getRunState() observes it; non-held/malformed/secret-named/no-op refused named, nothing journaled; workflows publish with setRunState/getRunState)
@@ -1023,6 +1023,11 @@ function printResult(host: Host, runId: string): number {
     // run must not be pointed at deliver-gate.
     if (res.error && res.error.startsWith("COST BUDGET PARKED")) {
       console.log(res.error);
+      return 2;
+    }
+    if (res.error && res.error.startsWith("heartbeat timeout")) {
+      console.log(`HEARTBEAT PARKED ${runId} — ${res.error}`);
+      console.log(`  held for a resume decision: agentts inbox resume ${runId} --state-dir ${host.stateDir}, then agentts queue run --state-dir ${host.stateDir}`);
       return 2;
     }
     if (res.error) {

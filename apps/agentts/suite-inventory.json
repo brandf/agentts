@@ -1336,6 +1336,15 @@
    "label": "vendor dquickts absence gate suite (next-slices 2026-12-23 slice 2)",
    "area": "suite",
    "alwaysRun": false
+  },
+  {
+   "slug": "trap-timeouts",
+   "file": "tests/test-trap-timeouts.ts",
+   "tier": 1,
+   "estSeconds": 60,
+   "label": "agent heartbeat + timeout taxonomy suite (next-slices 2026-12-23 slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
   }
  ]
 }

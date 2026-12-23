@@ -640,6 +640,44 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
       case "queue-started":
         att.entries.push({ kind: "line", text: "the queue driver picked this run up" });
         break;
+      case "trap-timeout": {
+        // Timeout taxonomy in plain words: which bound, parked
+        // (heartbeat — held for a resume decision, not a
+        // failure) or settled (the step threw TrapTimeout).
+        const tkind = str(ev.kind);
+        const plain =
+          tkind === "schedule-to-start"
+            ? "schedule-to-start timeout — the step sat queued too long before it started, so it never ran"
+            : tkind === "start-to-close"
+              ? "start-to-close timeout — the step ran too long without finishing, so its late answer was discarded"
+              : tkind === "heartbeat"
+                ? "heartbeat timeout — the step went quiet too long without a progress signal"
+                : `timeout of recorded kind "${clean(tkind ?? "unrecorded", 40)}"`;
+        const bound = num(ev.boundMs);
+        const observed = num(ev.observedMs);
+        const numbers =
+          bound !== undefined && observed !== undefined
+            ? ` (bound ${plainDuration(bound)}, observed ${plainDuration(observed)})`
+            : "";
+        const line = ev.action === "parked"
+          ? `${plain}${numbers} — the run parked held here, not failed; resume it from the parked inbox for a fresh attempt`
+          : `${plain}${numbers} — the step settled with that named timeout`;
+        if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+        break;
+      }
+      case "trap-timeout-resumed": {
+        const line = "the heartbeat park was resumed from the inbox — the step re-dispatches as a fresh attempt";
+        if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+        break;
+      }
+      case "trap-timeout-refused": {
+        failures++;
+        const detail = str(ev.detail);
+        const line = `a step's timeout bounds were refused as invalid${detail ? ` — ${clean(detail, 200)}` : ""}; nothing was dispatched`;
+        lastFailure = line;
+        if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+        break;
+      }
       case "trap-progress":
       case "trap-progress-dropped":
         // Streaming progress can be voluminous; the step line

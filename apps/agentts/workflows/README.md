@@ -4400,6 +4400,97 @@ cross-shift, valid run after refusal on the same resume
 base; `test-tmp-hygiene.ts` leg B now uses a gate-passing
 unbuildable tree for its scratch-keep pin).
 
+### 1.59 agent heartbeat + timeout taxonomy (next-slices 2026-12-23 slice 3)
+
+**What it does.** A `job` / `exec` / `decide` trap may declare
+named per-trap timeout bounds in its spec. The three kinds are
+never conflated: **schedule-to-start** bounds queued ->
+dispatch, **start-to-close** bounds dispatch -> settle, and
+**heartbeat** bounds the gap between progress signals while
+the attempt runs. Schedule/start misses settle as a catchable
+`TrapTimeout` throw naming the kind; a heartbeat miss parks
+the run held named for a resume decision instead of failing
+it. (Distinct from run deadlines §1.52, which forecast a whole
+run, and from worker-lease renewal, which is pool plumbing.)
+
+```ts
+import { exec } from "../src/agentts";
+
+const r = exec({
+  cmd: "sh", args: ["-c", "./long-job.sh"],
+  stream: true,               // output lines are heartbeat signals
+  timeouts: {
+    scheduleToStartMs: 60_000,   // queued -> dispatch start
+    startToCloseMs: 600_000,     // dispatch start -> settle
+    heartbeatMs: 30_000,         // max silence between signals
+  },
+});
+```
+
+**Contract.**
+
+- **Schedule-to-start settles, work never starts.** Queued is
+  the trap's suspension (or the heartbeat-park resume that
+  re-queued it for a fresh attempt). Past the bound at
+  dispatch time the attempt settles with a catchable
+  `TrapTimeout` throw whose message names the kind, bound and
+  observed ms (journal/query carry them structured) — no
+  `trap-dispatch`, no adapter call, no side effect. A crash/gate re-dispatch is the same attempt
+  continuing and is not re-judged.
+- **Start-to-close settles, late answer discarded.** Process
+  adapters (direct/muse exec, direct job, stream runner) kill
+  the child at the bound; the host also measures every attempt
+  and converts an over-bound answer, so no adapter can
+  silently overrun it. The throw names start-to-close.
+- **Heartbeat miss parks held, resumable.** Signals are the
+  trap's progress events (`stream: true` lines,
+  `agentts-progress:` worker lines, `TrapContext.progress`);
+  dispatch start and settle bound the first/last gap, so a
+  trap that emits nothing heartbeats only by settling inside
+  the bound — pair `heartbeatMs` with `stream: true` for
+  long work. The stream runner kills a silent child at the
+  bound; the host judges the signal gaps for every attempt.
+  On a miss the attempt's answer is discarded and the run
+  parks **held, not failed**: queue-entry `heartbeatPark`,
+  journal `trap-timeout` (kind `heartbeat`, action `parked`),
+  parked-inbox kind `heartbeat-timeout`, `heartbeat-timeout-
+  parked` automation event, and plain words in query / status
+  / timeline / result. `agentts inbox resume <runId>`
+  re-queues it; the next drive re-dispatches the trap as a
+  fresh attempt (new schedule queueing, new heartbeat
+  window). A synchronous child's park holds its parent the
+  same way (resume on the parent). The park is durable
+  queue+journal state: a driver SIGKILL while parked loses
+  nothing. Whichever deadline lapsed first — heartbeat or
+  start-to-close — names the outcome.
+- **Hostile bounds refuse named, nothing dispatched.** A
+  non-object, unknown option, empty `{}`, or a bound that is
+  0 / negative / non-finite / non-number / over 366d refuses
+  `TrapTimeoutRefusal` (synchronously in the typed wrapper,
+  catchable at dispatch for a direct `trap()` call, journaled
+  `trap-timeout-refused`). `timeouts` on a non-work trap
+  (gate/sleep/cron/run/artifact/saga/fanout/lifecycle) refuses
+  the same way. Declared bounds journal on `trap-dispatch` /
+  `trap-dispatched`; every firing journals `trap-timeout`
+  with kind, action (`settled` | `parked`), bound and
+  observed ms, and `agentts query` aggregates them as
+  `trapTimeouts`.
+- **Limits, named.** Pool (muse) jobs emit no trap-progress
+  signals today, so a heartbeat bound on one is judged from
+  dispatch/settle alone — the worker lease machinery is
+  separate. A combinator branch cannot park for inbox resume
+  (a branch heartbeat miss fails the join named, like a
+  branch gate). Bounds apply to fresh dispatches; recorded
+  answers replayed from history are not re-judged.
+
+**State.** Tested (`tests/test-trap-timeouts.ts`, section
+`trap-timeouts`: heartbeat miss parks named + inbox resume
+completes exactly once, heartbeat-in-time does not park,
+start-to-close and schedule-to-start settle named catchable,
+hostile bounds refused nothing dispatched, synchronous-child
+park holds parent, driver SIGKILL while parked cross-shift,
+mock leg; CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

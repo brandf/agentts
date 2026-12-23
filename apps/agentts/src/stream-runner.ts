@@ -53,6 +53,7 @@ function appendEvent(ev: Record<string, unknown>): void {
 }
 
 function emitProgress(stream: "stdout" | "stderr" | "progress", text: string, data?: unknown): void {
+  noteSignal();
   if (emitted >= MAX_PROGRESS_EVENTS_PER_TRAP) {
     dropped++;
     return;
@@ -137,23 +138,59 @@ const child = spawn(spec.cmd, spec.args, {
   ...(spec.env ? { env: spec.env } : {}),
   cwd: spec.cwd,
   shell: false,
+  // Own process group: a bound kill must take the whole tree
+  // (sh's sleep grandchild otherwise orphans, holds the pipes,
+  // and delays close until it exits — past the bound).
+  detached: true,
   stdio: ["ignore", "pipe", "pipe"],
 });
 
 let killTimer: ReturnType<typeof setTimeout> | null = null;
+function killChild(): void {
+  const group = (sig: NodeJS.Signals): void => {
+    try {
+      if (child.pid) process.kill(-child.pid, sig);
+      else child.kill(sig);
+    } catch {
+      try { child.kill(sig); } catch { /* already gone */ }
+    }
+  };
+  group("SIGTERM");
+  setTimeout(() => group("SIGKILL"), 1000).unref();
+}
 if (spec.timeoutMs && spec.timeoutMs > 0) {
   killTimer = setTimeout(() => {
     timedOut = true;
-    child.kill("SIGTERM");
-    setTimeout(() => {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        /* already gone */
-      }
-    }, 1000).unref();
+    killChild();
   }, spec.timeoutMs);
 }
+
+// Heartbeat bound (trap-timeouts slice): silence is the
+// signal that never came. The clock starts at spawn and
+// resets on every emitted progress line; a lapse kills the
+// child and names heartbeatMissed in the result — the host
+// parks the run held, it does not deliver a partial capture
+// as if the trap had settled. Dropped (over-cap) lines still
+// count as signals: the trap is talking, the journal cap is
+// a separate bound.
+let heartbeatMissed: { gapMs: number; lastSignalAt: string | null } | null = null;
+let lastSignalMs = Date.now();
+let lastSignalAt: string | null = null;
+let heartbeatTimer: ReturnType<typeof setTimeout> | null = null;
+function armHeartbeat(): void {
+  if (!spec.heartbeatMs || spec.heartbeatMs <= 0 || heartbeatMissed) return;
+  if (heartbeatTimer) clearTimeout(heartbeatTimer);
+  heartbeatTimer = setTimeout(() => {
+    heartbeatMissed = { gapMs: Date.now() - lastSignalMs, lastSignalAt };
+    killChild();
+  }, spec.heartbeatMs);
+}
+function noteSignal(): void {
+  lastSignalMs = Date.now();
+  lastSignalAt = new Date(lastSignalMs).toISOString();
+  armHeartbeat();
+}
+armHeartbeat();
 
 const stdoutDecoder = new StringDecoder("utf8");
 const stderrDecoder = new StringDecoder("utf8");
@@ -179,7 +216,7 @@ child.stdout.on("data", (chunk: Buffer) => {
   stdoutBytes += chunk.length;
   if (stdoutBytes > spec.maxBufferBytes && !overflow) {
     overflow = `stdout exceeded ${spec.maxBufferBytes} bytes (capture bound)`;
-    child.kill("SIGKILL");
+    killChild();
     return;
   }
   stdoutChunks.push(chunk);
@@ -189,7 +226,7 @@ child.stderr.on("data", (chunk: Buffer) => {
   stderrBytes += chunk.length;
   if (stderrBytes > spec.maxBufferBytes && !overflow) {
     overflow = `stderr exceeded ${spec.maxBufferBytes} bytes (capture bound)`;
-    child.kill("SIGKILL");
+    killChild();
     return;
   }
   if (spec.mode === "exec") {
@@ -209,6 +246,7 @@ child.on("error", (e) => {
 });
 child.on("close", (status) => {
   if (killTimer) clearTimeout(killTimer);
+  if (heartbeatTimer) clearTimeout(heartbeatTimer);
   stdoutFeed.push(stdoutDecoder.end());
   stderrFeed.push(stderrDecoder.end());
   stdoutFeed.end();
@@ -240,6 +278,7 @@ child.on("close", (status) => {
     ...(spawnError ? { error: spawnError } : {}),
     ...(overflow ? { error: overflow } : {}),
     ...(timedOut ? { timedOut: true, error: `timed out after ${spec.timeoutMs}ms` } : {}),
+    ...(heartbeatMissed ? { heartbeatMissed } : {}),
     progressCount: emitted,
     dropped,
   };

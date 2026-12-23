@@ -226,6 +226,12 @@ export interface StreamRunSpec {
   ordinal: number;
   type: string;
   timeoutMs?: number;
+  /** Heartbeat bound (trap-timeouts slice): kill the child
+   * when no progress line has arrived for this long (from
+   * spawn, then from each emitted line). The result names
+   * heartbeatMissed + the observed gap; the host parks the
+   * run held instead of delivering the partial capture. */
+  heartbeatMs?: number;
   /** Slice 18: exact child env (host-computed: declared
    * secret host vars stripped, injected secrets present).
    * The runner spawns the command with it; absent = inherit
@@ -242,6 +248,11 @@ export interface StreamRunResult {
   /** Spawn failure / timeout / capture overflow, named. */
   error?: string;
   timedOut?: boolean;
+  /** Heartbeat bound lapsed with no progress line: the
+   * child was killed for silence, not for running long.
+   * gapMs is the observed silence; lastSignalAt the last
+   * progress line's instant, or null when none arrived. */
+  heartbeatMissed?: { gapMs: number; lastSignalAt: string | null };
   progressCount: number;
   dropped: number;
 }

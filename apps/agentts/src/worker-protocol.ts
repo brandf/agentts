@@ -376,6 +376,7 @@ export type SystemEventType =
   | "run-reassigned"
   | "timer-fired"
   | "cost-budget-parked"
+  | "heartbeat-timeout-parked"
   | "run-cancelled"
   | "deadline-forecast";
 export const SYSTEM_EVENT_TYPES: SystemEventType[] = [
@@ -391,6 +392,7 @@ export const SYSTEM_EVENT_TYPES: SystemEventType[] = [
   "run-reassigned",
   "timer-fired",
   "cost-budget-parked",
+  "heartbeat-timeout-parked",
   "run-cancelled",
   "deadline-forecast",
 ];

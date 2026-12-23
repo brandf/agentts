@@ -175,6 +175,24 @@ export class DirectAdapter implements Adapter {
     };
   }
 
+  /** TrapTimeout throw for a start-to-close kill this adapter
+   * performed (trap-timeouts slice): the host journals the
+   * taxonomy event and delivers it catchable at the call site.
+   * observedMs is the bound (the kill fired at it). */
+  private startToCloseThrow(ctx: TrapContext, type: string): TrapAnswer {
+    const boundMs = ctx.timeouts!.startToCloseMs!;
+    return {
+      throw: {
+        name: "TrapTimeout",
+        kind: "start-to-close",
+        boundMs,
+        observedMs: boundMs,
+        trapId: ctx.trapId,
+        message: `${type} trap ${ctx.trapId} for run ${ctx.runId} ran ${boundMs}ms without settling, over its ${boundMs}ms start-to-close bound — the child was killed and the late answer discarded`,
+      },
+    };
+  }
+
   private runJob(spec: string, input: unknown, ctx: TrapContext, stream = false): TrapAnswer {
     const script = this.workers[spec];
     if (!script) {
@@ -211,14 +229,23 @@ export class DirectAdapter implements Adapter {
           trapId: ctx.trapId,
           ordinal: ctx.ordinal,
           type: "job",
-          timeoutMs: this.workerTimeoutMs,
+          timeoutMs: Math.min(this.workerTimeoutMs, ctx.timeouts?.startToCloseMs ?? Number.POSITIVE_INFINITY),
+          ...(ctx.timeouts?.heartbeatMs ? { heartbeatMs: ctx.timeouts.heartbeatMs } : {}),
           maxBufferBytes: SPAWN_STDOUT_MAX_BYTES,
           ...(ctx.env ? { env: ctx.env } : {}),
         });
       } finally {
         cleanup();
       }
+      if (streamed.heartbeatMissed) {
+        // Silence kill: partial stdout is not an answer. The
+        // host parks the run held named (heartbeat taxonomy).
+        return { value: {}, heartbeatMissed: streamed.heartbeatMissed };
+      }
       if (streamed.timedOut) {
+        if (ctx.timeouts?.startToCloseMs !== undefined && ctx.timeouts.startToCloseMs <= this.workerTimeoutMs) {
+          return this.startToCloseThrow(ctx, "job");
+        }
         throw new Error(
           `direct adapter: worker for "${spec}" timed out after ${this.workerTimeoutMs}ms (streaming trap ${ctx.trapId})`,
         );
@@ -245,12 +272,16 @@ export class DirectAdapter implements Adapter {
       r = spawnSync(
         "/opt/hatch-image/bin/bun",
         [script, arg],
-        { ...(ctx.env ? { env: ctx.env } : {}), encoding: "utf8", timeout: this.workerTimeoutMs, cwd: this.cwd },
+        { ...(ctx.env ? { env: ctx.env } : {}), encoding: "utf8", timeout: Math.min(this.workerTimeoutMs, ctx.timeouts?.startToCloseMs ?? Number.POSITIVE_INFINITY), cwd: this.cwd },
       );
     } finally {
       cleanup();
     }
     if (r.error) {
+      if ((r.error as NodeJS.ErrnoException).code === "ETIMEDOUT" &&
+          ctx.timeouts?.startToCloseMs !== undefined && ctx.timeouts.startToCloseMs <= this.workerTimeoutMs) {
+        return this.startToCloseThrow(ctx, "job");
+      }
       throw new Error(`direct adapter: worker for "${spec}" failed to spawn: ${String(r.error)}`);
     }
     if (r.status !== 0) {
@@ -306,9 +337,20 @@ export class DirectAdapter implements Adapter {
             trapId: ctx.trapId,
             ordinal: ctx.ordinal,
             type: "exec",
+            ...(ctx.timeouts?.startToCloseMs ? { timeoutMs: ctx.timeouts.startToCloseMs } : {}),
+            ...(ctx.timeouts?.heartbeatMs ? { heartbeatMs: ctx.timeouts.heartbeatMs } : {}),
             maxBufferBytes: SPAWN_STDOUT_MAX_BYTES,
             ...(ctx.env ? { env: ctx.env } : {}),
           });
+          if (streamed.heartbeatMissed) {
+            return {
+              value: { stdout: streamed.stdout, stderr: streamed.stderr, exitCode: streamed.exitCode },
+              heartbeatMissed: streamed.heartbeatMissed,
+            };
+          }
+          if (streamed.timedOut && ctx.timeouts?.startToCloseMs !== undefined) {
+            return this.startToCloseThrow(ctx, "exec");
+          }
           if (streamed.error && !streamed.stdout && !streamed.stderr) {
             return { value: { stdout: "", stderr: streamed.error, exitCode: 1 } };
           }
@@ -320,8 +362,11 @@ export class DirectAdapter implements Adapter {
             },
           };
         }
-        const r = spawnSync(cmd, args, { ...(ctx.env ? { env: ctx.env } : {}), encoding: "utf8", cwd, shell: false, maxBuffer: SPAWN_STDOUT_MAX_BYTES });
+        const r = spawnSync(cmd, args, { ...(ctx.env ? { env: ctx.env } : {}), encoding: "utf8", cwd, shell: false, maxBuffer: SPAWN_STDOUT_MAX_BYTES, ...(ctx.timeouts?.startToCloseMs ? { timeout: ctx.timeouts.startToCloseMs } : {}) });
         if (r.error) {
+          if ((r.error as NodeJS.ErrnoException).code === "ETIMEDOUT" && ctx.timeouts?.startToCloseMs !== undefined) {
+            return this.startToCloseThrow(ctx, "exec");
+          }
           return { value: { stdout: "", stderr: String(r.error), exitCode: 1 } };
         }
         return {

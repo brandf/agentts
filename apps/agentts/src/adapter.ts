@@ -23,6 +23,8 @@
 // same MockAdapter class, kept as the fallback when no adapter is
 // configured at all.
 
+import type { TrapTimeouts } from "./trap-timeouts";
+
 export const HOLD = Symbol("adapter-hold");
 
 /** What an adapter returns for one trap: resume with a value, or
@@ -53,8 +55,8 @@ export const HOLD = Symbol("adapter-hold");
  * it on disk. Host-set only, never adapter-set. Like canned it
  * never crosses into the engine. */
 export type TrapAnswer =
-  | { value: unknown; worker?: string; tokens?: number; auto?: boolean; canned?: boolean; cacheHit?: boolean; cacheKey?: string }
-  | { throw: unknown; worker?: string; tokens?: number; auto?: boolean; canned?: boolean; cacheHit?: boolean; cacheKey?: string };
+  | { value: unknown; worker?: string; tokens?: number; auto?: boolean; canned?: boolean; cacheHit?: boolean; cacheKey?: string; heartbeatMissed?: { gapMs: number; lastSignalAt: string | null } }
+  | { throw: unknown; worker?: string; tokens?: number; auto?: boolean; canned?: boolean; cacheHit?: boolean; cacheKey?: string; heartbeatMissed?: { gapMs: number; lastSignalAt: string | null } };
 
 /** What the host passes to the adapter for one trap. */
 export interface TrapContext {
@@ -94,6 +96,16 @@ export interface TrapContext {
    * protected-environment gate exists to protect. Absent only
    * for contexts built outside the host. */
   env?: Record<string, string>;
+  /** Per-trap timeouts (trap-timeouts slice): the validated
+   * bounds declared in the trap spec, when any. An adapter
+   * that spawns a process enforces startToCloseMs as its
+   * spawn bound and heartbeatMs as the max progress-signal
+   * gap (via the stream runner); the host measures every
+   * attempt regardless, so an adapter that ignores this
+   * still cannot silently overrun a bound — its late answer
+   * settles as a named TrapTimeout / heartbeat park. Absent
+   * = no bounds declared. */
+  timeouts?: TrapTimeouts;
 }
 
 export interface Adapter {

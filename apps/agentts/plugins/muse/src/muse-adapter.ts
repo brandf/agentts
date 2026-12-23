@@ -574,9 +574,20 @@ export class MuseAdapter implements Adapter {
             trapId: ctx.trapId,
             ordinal: ctx.ordinal,
             type: "exec",
+            ...(ctx.timeouts?.startToCloseMs ? { timeoutMs: ctx.timeouts.startToCloseMs } : {}),
+            ...(ctx.timeouts?.heartbeatMs ? { heartbeatMs: ctx.timeouts.heartbeatMs } : {}),
             maxBufferBytes: SPAWN_STDOUT_MAX_BYTES,
             ...(ctx.env ? { env: ctx.env } : {}),
           });
+          if (streamed.heartbeatMissed) {
+            return {
+              value: { stdout: streamed.stdout, stderr: streamed.stderr, exitCode: streamed.exitCode },
+              heartbeatMissed: streamed.heartbeatMissed,
+            };
+          }
+          if (streamed.timedOut && ctx.timeouts?.startToCloseMs !== undefined) {
+            return { throw: { name: "TrapTimeout", kind: "start-to-close", boundMs: ctx.timeouts.startToCloseMs, observedMs: ctx.timeouts.startToCloseMs, trapId: ctx.trapId, message: `exec trap ${ctx.trapId} for run ${ctx.runId} ran ${ctx.timeouts.startToCloseMs}ms without settling, over its ${ctx.timeouts.startToCloseMs}ms start-to-close bound — the child was killed and the late answer discarded` } };
+          }
           if (streamed.error && !streamed.stdout && !streamed.stderr) {
             return { value: { stdout: "", stderr: streamed.error, exitCode: 1 } };
           }
@@ -588,8 +599,11 @@ export class MuseAdapter implements Adapter {
             },
           };
         }
-        const r = spawnSync(cmd, args, { ...(ctx.env ? { env: ctx.env } : {}), encoding: "utf8", cwd, shell: false, maxBuffer: SPAWN_STDOUT_MAX_BYTES });
+        const r = spawnSync(cmd, args, { ...(ctx.env ? { env: ctx.env } : {}), encoding: "utf8", cwd, shell: false, maxBuffer: SPAWN_STDOUT_MAX_BYTES, ...(ctx.timeouts?.startToCloseMs ? { timeout: ctx.timeouts.startToCloseMs } : {}) });
         if (r.error) {
+          if ((r.error as NodeJS.ErrnoException).code === "ETIMEDOUT" && ctx.timeouts?.startToCloseMs !== undefined) {
+            return { throw: { name: "TrapTimeout", kind: "start-to-close", boundMs: ctx.timeouts.startToCloseMs, observedMs: ctx.timeouts.startToCloseMs, trapId: ctx.trapId, message: `exec trap ${ctx.trapId} for run ${ctx.runId} ran ${ctx.timeouts.startToCloseMs}ms without settling, over its ${ctx.timeouts.startToCloseMs}ms start-to-close bound — the child was killed and the late answer discarded` } };
+          }
           return { value: { stdout: "", stderr: String(r.error), exitCode: 1 } };
         }
         return {

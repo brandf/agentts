@@ -719,6 +719,7 @@
       "apps/agentts/src/stream-runner.ts",
       "apps/agentts/src/task-backend.ts",
       "apps/agentts/src/token-budgets.ts",
+      "apps/agentts/src/trap-timeouts.ts",
       "apps/agentts/src/validate.ts",
       "apps/agentts/src/wait-hub.ts",
       "apps/agentts/src/watchdog.ts",
@@ -991,6 +992,10 @@
     "trap-cache": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-trap-cache.ts"
+    ],
+    "trap-timeouts": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-trap-timeouts.ts"
     ],
     "two-phase": [
       "apps/agentts/bench/tier1-section-baselines.json",
@@ -3359,6 +3364,17 @@
       "unresolved const path: d = trap-cache",
       "unresolved const path: file = cost-actuals.jsonl",
       "unresolved read arg: path.join(sd, \"trap-cache\", entries[0])"
+    ],
+    "trap-timeouts": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved const path: p = queue.json"
     ],
     "two-phase": [
       "dynamic read arg: abs",

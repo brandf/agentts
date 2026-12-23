@@ -270,6 +270,16 @@ import {
   type ProgressRead,
 } from "./progress";
 export type { ProgressEvent, ProgressRead } from "./progress";
+import {
+  heartbeatGap,
+  trapTimeoutPlain,
+  trapTimeoutThrow,
+  validateTrapTimeouts,
+  type HeartbeatPark,
+  type TrapTimeoutKind,
+  type TrapTimeouts,
+} from "./trap-timeouts";
+export type { HeartbeatPark, TrapTimeoutKind, TrapTimeouts } from "./trap-timeouts";
 
 /** The host refuses to start a workflow when the TypeScript compiler
  * is unavailable (or the pinned version is not the one loaded): the
@@ -502,6 +512,16 @@ export interface QueueEntry {
    * refused. Carries the usage the agent decides on; cleared when
    * a raised cap lets the pending trap dispatch. */
   costPark?: CostPark;
+  /** Heartbeat park record (trap-timeouts slice): present
+   * while the run is parked held at a trap whose attempt
+   * missed its heartbeat bound (no progress signal inside
+   * heartbeatMs). Not a failure: `agentts inbox resume`
+   * clears it and re-queues the run for a fresh attempt.
+   * Cleared on resume/terminal. A synchronous child's park
+   * has no queue entry of its own — the journal trap-timeout
+   * parked event is its record and the parent entry is the
+   * held one (see heartbeatParkFor). */
+  heartbeatPark?: HeartbeatPark;
   /** Token-budget hold (BRA-169): present when the entry was
    * enqueued held because the dispatch budget check held it (or
    * could not verify its cost). The numbers the lead decides on;
@@ -1012,6 +1032,24 @@ export interface RunQuery {
   usage: RunCostUsage;
   /** Present while parked held by the cost cap, else null. */
   costPark: CostPark | null;
+  /** Present while parked held by a heartbeat miss (own
+   * trap, or a synchronous child's), else null. */
+  heartbeatPark: HeartbeatPark | null;
+  /** Trap timeout taxonomy events this run journaled
+   * (trap-timeout), oldest first: kind is
+   * schedule-to-start | start-to-close | heartbeat, action
+   * settled (catchable TrapTimeout throw delivered) or
+   * parked (heartbeat miss held for inbox resume). Empty
+   * when no bound ever fired. */
+  trapTimeouts: {
+    trapId: string;
+    type: string;
+    kind: TrapTimeoutKind;
+    action: "settled" | "parked";
+    boundMs: number;
+    observedMs: number;
+    detail: string;
+  }[];
   /** Concurrency group (slice 8), or null when ungrouped. */
   concurrencyGroup: string | null;
   /** True when this run's enqueue cancelled older group runs. */
@@ -1266,10 +1304,11 @@ export interface ParkedDecision {
   namespace: string;
   /** Why it is parked: an unnamed human gate, a named signal gate,
    * a cost-budget park (slice 4), a token-budget hold (BRA-169),
-   * a child run's gate holding this parent (BRA-105), or a held
+   * a heartbeat-miss park (trap-timeouts slice), a child
+   * run's gate holding this parent (BRA-105), or a held
    * entry with no recognized decision record ("held" — listed,
    * never hidden, but resume refuses named). */
-  kind: "gate" | "signal" | "cost-budget" | "token-budget" | "held-child" | "held";
+  kind: "gate" | "signal" | "cost-budget" | "token-budget" | "heartbeat-timeout" | "held-child" | "held";
   status: "held";
   workflow: string;
   taskId: string | null;
@@ -2464,6 +2503,12 @@ export class Host {
    * the queue entry's costPark + the cost-budget-parked journal
    * event, so a fresh process sees the park without this set. */
   private pendingCostPark = new Map<string, CostPark>();
+  /** In-process twin of the heartbeat park (trap-timeouts
+   * slice): driveToCompletion stops and runQueue marks held
+   * on it. The durable record is the queue entry's
+   * heartbeatPark + the trap-timeout parked journal event
+   * (journal-only for a synchronous child / branch). */
+  private pendingHeartbeatPark = new Map<string, HeartbeatPark>();
   /** Validated inputs, per run (set by prepareRun/submit; the driver
    * embeds them). Also persisted in the queue entry, so a later
    * process can start the run from the queue alone. */
@@ -4059,6 +4104,7 @@ export class Host {
         // query/inbox never present it as awaiting a decision.
         delete e.costPark;
         delete e.budgetHold;
+        delete e.heartbeatPark;
       }
       if (superseded.length) entry.supersededRunIds = superseded.map((s) => s.entry.runId);
     }
@@ -6919,7 +6965,7 @@ export class Host {
             });
             rc = this.driveToCompletion(entry.runId);
           }
-          if (this.pendingGate.has(entry.runId) || this.pendingCostPark.has(entry.runId) || this.hasHeldChildRun(entry.runId)) {
+          if (this.pendingGate.has(entry.runId) || this.pendingCostPark.has(entry.runId) || this.pendingHeartbeatPark.has(entry.runId) || this.hasHeldChildRun(entry.runId)) {
             entry.status = "held";
           } else if (rc === 0) {
             entry.status = "done";
@@ -6979,8 +7025,14 @@ export class Host {
           // name, with the park detail — it needs a budget
           // decision, not a gate answer.
           const park = this.pendingCostPark.get(entry.runId);
+          const hbPark = this.pendingHeartbeatPark.get(entry.runId) ?? this.heartbeatParkFor(entry.runId);
           if (park) {
             this.notifyEvent("cost-budget-parked", { runId: entry.runId, trapId: park.trapId, detail: { detail: park.detail, usage: park.usage, budget: park.budget } });
+          } else if (hbPark) {
+            // Heartbeat park wakes the tick agent under its
+            // own name — it needs a resume decision, not a
+            // gate answer.
+            this.notifyEvent("heartbeat-timeout-parked", { runId: entry.runId, trapId: hbPark.trapId, detail: { detail: hbPark.detail, heartbeatMs: hbPark.heartbeatMs, gapMs: hbPark.gapMs } });
           } else {
             this.notifyEvent("gate-held", { runId: entry.runId });
           }
@@ -8683,6 +8735,9 @@ export class Host {
       if (queued.status === "held" && queued.costPark) {
         return { runId, status: "held", error: queued.costPark.detail };
       }
+      if (queued.status === "held" && queued.heartbeatPark) {
+        return { runId, status: "held", error: queued.heartbeatPark.detail };
+      }
       if (queued.status === "held" && queued.budgetHold) {
         return { runId, status: "held", error: queued.budgetHold.detail };
       }
@@ -9338,6 +9393,7 @@ export class Host {
     ordinal: number,
     type: string,
     env?: Record<string, string>,
+    timeouts?: TrapTimeouts | null,
   ): TrapContext {
     return {
       runId,
@@ -9345,6 +9401,7 @@ export class Host {
       trapId,
       ordinal,
       ...(env ? { env } : {}),
+      ...(timeouts ? { timeouts } : {}),
       journalPath: this.journalPath(runId),
       progress: (stream, line, data) => {
         if (stream !== "stdout" && stream !== "stderr" && stream !== "progress") {
@@ -9473,6 +9530,95 @@ export class Host {
     return { read, status, terminal: ["done", "failed", "cancelled"].includes(status) };
   }
 
+  /** Journal one trap-timeout taxonomy event (trap-timeouts
+   * slice): kind + action + bound/observed + plain detail.
+   * Settled = the catchable TrapTimeout throw was delivered;
+   * parked = heartbeat miss held for inbox resume. */
+  private journalTrapTimeout(
+    runId: string,
+    trapId: string,
+    type: string,
+    ordinal: number,
+    kind: TrapTimeoutKind,
+    action: "settled" | "parked",
+    boundMs: number,
+    observedMs: number,
+    detail: string,
+  ): void {
+    this.journalEvent(runId, {
+      event: "trap-timeout",
+      runId,
+      trapId,
+      type,
+      ordinal,
+      kind,
+      action,
+      boundMs,
+      observedMs: Math.round(observedMs),
+      detail,
+    });
+  }
+
+  /** The standing heartbeat park for a run, or null: the
+   * queue entry's record when present, else journal-derived
+   * (a synchronous child / branch has no queue entry — its
+   * latest trap-timeout parked event with no later
+   * trap-timeout-resumed / trap result for that trap is the
+   * park). Cross-shift: a fresh process derives the same. */
+  private heartbeatParkFor(runId: string): HeartbeatPark | null {
+    const entry = this.latestQueueEntry(this.readQueue(), runId);
+    if (entry?.heartbeatPark && entry.status === "held") return entry.heartbeatPark;
+    const pending = this.pendingHeartbeatPark.get(runId);
+    if (pending) return pending;
+    let park: HeartbeatPark | null = null;
+    for (const e of this.journal(runId)) {
+      if (e.event === "trap-timeout" && e.kind === "heartbeat" && e.action === "parked") {
+        park = {
+          trapId: e.trapId,
+          type: e.type,
+          ordinal: e.ordinal ?? 0,
+          heartbeatMs: e.boundMs,
+          gapMs: e.observedMs,
+          lastSignalAt: typeof e.lastSignalAt === "string" ? e.lastSignalAt : null,
+          parkedAt: typeof e.wallTs === "string" ? e.wallTs : new Date(0).toISOString(),
+          detail: typeof e.detail === "string" ? e.detail : "heartbeat timeout — parked held",
+        };
+      } else if (
+        park &&
+        ((e.event === "trap-timeout-resumed" && e.trapId === park.trapId) ||
+          ((e.event === "trap-result" || e.event === "trap-error") && e.trapId === park.trapId))
+      ) {
+        park = null;
+      }
+    }
+    return park;
+  }
+
+  /** Park a run held on a heartbeat miss: journal the
+   * taxonomy event, write the durable queue record when the
+   * run has an entry, and arm the in-process stop. The
+   * attempt's answer is discarded by the caller — the trap
+   * stays suspended at its snapshot, resumable. */
+  private parkHeartbeat(runId: string, park: HeartbeatPark): void {
+    this.journalEvent(runId, {
+      event: "trap-timeout",
+      runId,
+      trapId: park.trapId,
+      type: park.type,
+      ordinal: park.ordinal,
+      kind: "heartbeat",
+      action: "parked",
+      boundMs: park.heartbeatMs,
+      observedMs: Math.round(park.gapMs),
+      lastSignalAt: park.lastSignalAt,
+      detail: park.detail,
+    });
+    this.pendingHeartbeatPark.set(runId, park);
+    this.updateQueueEntry(runId, (e) => {
+      e.heartbeatPark = park;
+    });
+  }
+
   private resolveAnswer(
     type: string,
     arg: any,
@@ -9481,6 +9627,18 @@ export class Host {
     ordinal: number,
     site?: SiteEntry,
   ): TrapAnswer | typeof HOLD {
+    // Per-trap timeouts (trap-timeouts slice): hostile bounds
+    // refuse named before anything dispatches — a direct
+    // trap() call bypasses the agentts.ts wrapper check, so
+    // the host checks again at the choke point. The refusal
+    // is a catchable throw; driveStepOnce normally catches
+    // it earlier (before the trap-dispatch journal event),
+    // this is the backstop for any other dispatch path.
+    const timeoutCheck = validateTrapTimeouts(type, arg, trapId, runId);
+    if (!timeoutCheck.ok) {
+      return { throw: { name: "TrapTimeoutRefusal", message: timeoutCheck.message } };
+    }
+    const timeouts = timeoutCheck.timeouts;
     // Streaming trap output (slice 15): `stream` is opt-in on
     // exec/job only. A non-boolean stream, or stream: true on
     // a trap type with no output to stream, refuses named
@@ -9708,7 +9866,7 @@ export class Host {
           }
           return HOLD;
         }
-        return this.adapter.answer(type, arg, this.trapContext(runId, trapId, ordinal, type));
+        return this.adapter.answer(type, arg, this.trapContext(runId, trapId, ordinal, type, undefined, timeouts));
       }
       default: {
         // BRA-211 + BRA-50: resolve a targeted job trap before the
@@ -9733,7 +9891,7 @@ export class Host {
           const answer = this.adapter.answer(
             type,
             jobArg,
-            this.trapContext(runId, trapId, ordinal, type, envResolution.env),
+            this.trapContext(runId, trapId, ordinal, type, envResolution.env, timeouts),
           );
           // Mask injected values out of the answer before it
           // is journaled or resumed into the workflow (an
@@ -11517,6 +11675,7 @@ export class Host {
           e.cancelReason = reason;
           delete e.costPark;
           delete e.budgetHold;
+          delete e.heartbeatPark;
           delete e.cancelRequested;
         } else {
           // request-cancel
@@ -11531,6 +11690,7 @@ export class Host {
             e.cancelReason = reason;
             delete e.costPark;
             delete e.budgetHold;
+            delete e.heartbeatPark;
           } else {
             action = "cancel-requested";
             e.cancelRequested = {
@@ -11711,7 +11871,7 @@ export class Host {
           // traps dispatch normally until done/held.
           rc = this.driveToCompletion(runId);
         }
-        if (this.pendingGate.has(runId) || this.pendingCostPark.has(runId) || this.hasHeldChildRun(runId)) {
+        if (this.pendingGate.has(runId) || this.pendingCostPark.has(runId) || this.pendingHeartbeatPark.has(runId) || this.hasHeldChildRun(runId)) {
           finalStatus = "held";
         } else if (rc === 0) {
           finalStatus = "done";
@@ -11736,6 +11896,7 @@ export class Host {
       if (finalStatus === "done" || finalStatus === "cancelled") {
         delete e.costPark;
         delete e.budgetHold;
+        delete e.heartbeatPark;
       }
     });
     if (finalStatus === "done") {
@@ -12218,7 +12379,7 @@ export class Host {
     // below that rebuilds the answer. BRA-119: `auto` rides the
     // same path — a repaired auto-answer is still an auto-answer,
     // and the journal must not lose the marking to a repair.
-    const provenance: { worker?: string; tokens?: number; auto?: boolean; canned?: boolean; cacheHit?: boolean; cacheKey?: string } = {
+    const provenance: { worker?: string; tokens?: number; auto?: boolean; canned?: boolean; cacheHit?: boolean; cacheKey?: string; heartbeatMissed?: { gapMs: number; lastSignalAt: string | null } } = {
       ...(typeof (answer as any).worker === "string" ? { worker: (answer as any).worker as string } : {}),
       ...(typeof (answer as any).tokens === "number" ? { tokens: (answer as any).tokens as number } : {}),
       ...(answer as any).auto === true ? { auto: true as const } : {},
@@ -12233,7 +12394,19 @@ export class Host {
       ...(typeof (answer as any).cacheKey === "string"
         ? { cacheKey: (answer as any).cacheKey as string }
         : {}),
+      // Trap timeouts: heartbeatMissed rides the same path —
+      // driveStepOnce parks on it, so validation/repair must
+      // not drop the silence record.
+      ...((answer as any).heartbeatMissed &&
+      typeof (answer as any).heartbeatMissed.gapMs === "number"
+        ? { heartbeatMissed: (answer as any).heartbeatMissed }
+        : {}),
     };
+    // Trap timeouts: a heartbeat-missed attempt's partial
+    // answer is discarded by driveStepOnce (the run parks) —
+    // validating/repairing it would journal noise about a
+    // shape nobody will ever receive.
+    if (provenance.heartbeatMissed) return answer;
     if ("throw" in answer) {
       // A throw payload crosses the same resume path as a value: it
       // must be JSON-clean too (JSON.stringify would silently mangle
@@ -12897,7 +13070,14 @@ export class Host {
     const cprefix = prefixFor(child);
     this.startBranch(child, snap, i, env, forkId, parentRunId);
     const rc = this.driveToCompletion(child);
-    if (rc !== 0) throw new Error(`branch ${child} exited ${rc}`);
+    if (rc !== 0) {
+      const hb = this.heartbeatParkFor(child);
+      throw new Error(
+        hb
+          ? `branch ${child} parked held on a heartbeat timeout at ${hb.trapId} (${hb.detail}) — branches cannot park for inbox resume; widen heartbeatMs or emit progress signals`
+          : `branch ${child} exited ${rc}`,
+      );
+    }
     const outcome = this.branchOutcome(path.join(this.workdir, cprefix + ".out"), i);
     if (outcome === null) throw new Error(`no outcome for ${child}`);
     const outcomePath = path.join(this.workdir, cprefix + ".outcome.json");
@@ -13209,6 +13389,67 @@ export class Host {
         }
         this.pendingCostPark.delete(runId);
       }
+      // Per-trap timeouts (trap-timeouts slice): validate +
+      // schedule-to-start BEFORE the trap-dispatch record —
+      // a refused bound or a queueing that already overran
+      // its bound settles named with the work never started
+      // (no trap-dispatch, no adapter call, no side effect).
+      // The settle still journals trap-dispatched below (the
+      // G3 recorded answer), so a crash before resume
+      // re-delivers the same named throw, never re-decides.
+      const timeoutCheck = validateTrapTimeouts(trapEv.type, trapEv.arg, trapEv.trapId, runId);
+      const timeouts: TrapTimeouts | null = timeoutCheck.ok ? timeoutCheck.timeouts : null;
+      let presetAns: TrapAnswer | null = null;
+      if (!timeoutCheck.ok) {
+        this.journalEvent(runId, {
+          event: "trap-timeout-refused",
+          runId,
+          trapId: trapEv.trapId,
+          type: trapEv.type,
+          ordinal: trapEv.ordinal ?? 0,
+          detail: timeoutCheck.message,
+        });
+        presetAns = { throw: { name: "TrapTimeoutRefusal", message: timeoutCheck.message } };
+      } else if (timeouts?.scheduleToStartMs !== undefined) {
+        // Queued = trap suspension, or the heartbeat-park
+        // resume that re-queued this trap for a fresh attempt
+        // (a resumed event after the last dispatch). A plain
+        // re-dispatch (crash recovery, gate answer) is the
+        // same attempt continuing — its start was already
+        // judged, so no schedule check re-fires.
+        const events = this.journal(runId);
+        let lastDispatchIdx = -1;
+        let queuedAtMs: number | null = null;
+        for (let i = 0; i < events.length; i++) {
+          const e = events[i];
+          if (e.trapId !== trapEv.trapId) continue;
+          if (e.event === "trap-dispatch") lastDispatchIdx = i;
+          if (e.event === "trap-timeout-resumed" && i > lastDispatchIdx) {
+            queuedAtMs = typeof e.wallTs === "string" ? Date.parse(e.wallTs) : null;
+          }
+        }
+        if (queuedAtMs === null && lastDispatchIdx === -1) {
+          queuedAtMs = typeof trapEv.wallTs === "string" ? Date.parse(trapEv.wallTs) : null;
+        }
+        if (queuedAtMs !== null && Number.isFinite(queuedAtMs)) {
+          const queuedMs = Date.now() - queuedAtMs;
+          if (queuedMs > timeouts.scheduleToStartMs) {
+            const thrown = trapTimeoutThrow(
+              "schedule-to-start", timeouts.scheduleToStartMs, queuedMs,
+              trapEv.type, trapEv.trapId, runId,
+            );
+            this.journalTrapTimeout(
+              runId, trapEv.trapId, trapEv.type, trapEv.ordinal ?? 0,
+              "schedule-to-start", "settled", timeouts.scheduleToStartMs, queuedMs,
+              `${trapTimeoutPlain("schedule-to-start")}: ${thrown.message}`,
+            );
+            presetAns = { throw: thrown };
+          }
+        }
+      }
+      // A fresh attempt supersedes any earlier heartbeat park
+      // in this process; a new miss re-arms it below.
+      this.pendingHeartbeatPark.delete(runId);
       // G3: record the dispatch start. A crash after this point
       // leaves a trap-dispatch with no trap-dispatched — the
       // recovery check can tell a re-dispatch from a first dispatch
@@ -13218,14 +13459,17 @@ export class Host {
       const priorDispatch = this.journal(runId).some(
         (e) => e.event === "trap-dispatch" && e.trapId === trapEv.trapId,
       );
-      this.journalEvent(runId, {
-        event: "trap-dispatch",
-        runId,
-        trapId: trapEv.trapId,
-        type: trapEv.type,
-        ordinal: trapEv.ordinal ?? 0,
-        ...(priorDispatch ? { redispatched: true } : {}),
-      });
+      if (!presetAns) {
+        this.journalEvent(runId, {
+          event: "trap-dispatch",
+          runId,
+          trapId: trapEv.trapId,
+          type: trapEv.type,
+          ordinal: trapEv.ordinal ?? 0,
+          ...(priorDispatch ? { redispatched: true } : {}),
+          ...(timeouts ? { timeouts } : {}),
+        });
+      }
       // BRA-49: the in-engine decide path still goes through the
       // dispatch quota — a configured decision rate waits for its
       // slot (bounded: the window is 1s). Default unlimited: no wait.
@@ -13247,8 +13491,90 @@ export class Host {
       const fromHostGateQueue =
         trapEv.type === "gate" && this.readGateAnswers(runId).length > 0;
       const startedAt = Date.now();
-      const ans = this.dispatchTrap(runId, trapEv.trapId, trapEv.type, trapEv.arg, trapEv.ordinal ?? 0);
-      const wallMs = Date.now() - startedAt;
+      let ans = presetAns ??
+        this.dispatchTrap(runId, trapEv.trapId, trapEv.type, trapEv.arg, trapEv.ordinal ?? 0);
+      const settledAt = Date.now();
+      const wallMs = settledAt - startedAt;
+      if (ans !== HOLD && timeouts && !presetAns) {
+        // Start-to-close + heartbeat judgement (trap-timeouts
+        // slice). Adapters that spawn kill at the bounds
+        // live; this host measurement is the backstop no
+        // adapter can overrun silently, and the only judge
+        // for in-process answers. Whichever deadline lapsed
+        // first names the outcome: heartbeat parks held
+        // (resumable), start-to-close settles named.
+        const missed = (ans as any).heartbeatMissed as
+          | { gapMs: number; lastSignalAt: string | null }
+          | undefined;
+        let hb: { gapMs: number; lastSignalAt: string | null; deadlineMs: number } | null = null;
+        if (missed) {
+          hb = { ...missed, deadlineMs: settledAt };
+        } else if (timeouts.heartbeatMs !== undefined) {
+          this.refreshJournal(runId);
+          const signals = this.journal(runId)
+            .filter((e) => e.event === "trap-progress" && e.trapId === trapEv.trapId)
+            .map((e) => (typeof e.wallTs === "string" ? Date.parse(e.wallTs) : NaN));
+          const { gapMs, gapStartMs } = heartbeatGap(startedAt, signals, settledAt);
+          if (gapMs > timeouts.heartbeatMs) {
+            hb = {
+              gapMs,
+              lastSignalAt: gapStartMs === null ? null : new Date(gapStartMs).toISOString(),
+              deadlineMs: (gapStartMs ?? startedAt) + timeouts.heartbeatMs,
+            };
+          }
+        }
+        const scBound = timeouts.startToCloseMs;
+        const alreadyTimeoutThrow =
+          "throw" in ans && (ans.throw as any)?.name === "TrapTimeout";
+        const scLapsed = scBound !== undefined && wallMs > scBound && !alreadyTimeoutThrow;
+        const scDeadlineMs = scBound !== undefined ? startedAt + scBound : Number.POSITIVE_INFINITY;
+        if (hb && (!scLapsed || hb.deadlineMs < scDeadlineMs)) {
+          const boundMs = timeouts.heartbeatMs ?? Math.round(hb.gapMs);
+          const detail =
+            `${trapTimeoutPlain("heartbeat")}: ${trapEv.type} trap ${trapEv.trapId} for run ${runId} ` +
+            `went ${Math.round(hb.gapMs)}ms without a heartbeat signal, over its ${boundMs}ms heartbeat bound — ` +
+            `parked held (not failed), attempt answer discarded; resume with: agentts inbox resume ${runId}`;
+          this.parkHeartbeat(runId, {
+            trapId: trapEv.trapId,
+            type: trapEv.type,
+            ordinal: trapEv.ordinal ?? 0,
+            heartbeatMs: boundMs,
+            gapMs: Math.round(hb.gapMs),
+            lastSignalAt: hb.lastSignalAt,
+            parkedAt: new Date(settledAt).toISOString(),
+            detail,
+          });
+          return 2;
+        }
+        if (scLapsed) {
+          const thrown = trapTimeoutThrow(
+            "start-to-close", scBound!, wallMs, trapEv.type, trapEv.trapId, runId,
+          );
+          this.journalTrapTimeout(
+            runId, trapEv.trapId, trapEv.type, trapEv.ordinal ?? 0,
+            "start-to-close", "settled", scBound!, wallMs,
+            `${trapTimeoutPlain("start-to-close")}: ${thrown.message}`,
+          );
+          ans = {
+            throw: thrown,
+            ...(typeof (ans as any).worker === "string" ? { worker: (ans as any).worker } : {}),
+            ...(typeof (ans as any).tokens === "number" ? { tokens: (ans as any).tokens } : {}),
+          };
+        } else if (alreadyTimeoutThrow) {
+          // Adapter killed at the bound live and named it;
+          // journal the taxonomy event host-side (once).
+          const t = (ans as any).throw;
+          if (t.kind === "start-to-close" || t.kind === "schedule-to-start") {
+            this.journalTrapTimeout(
+              runId, trapEv.trapId, trapEv.type, trapEv.ordinal ?? 0,
+              t.kind, "settled",
+              typeof t.boundMs === "number" ? t.boundMs : (scBound ?? wallMs),
+              typeof t.observedMs === "number" ? t.observedMs : wallMs,
+              `${trapTimeoutPlain(t.kind)}: ${typeof t.message === "string" ? t.message : "timeout"}`,
+            );
+          }
+        }
+      }
       appendTrapActual(path.join(this.stateDir, "cost-actuals.jsonl"), {
         site: siteKeyFor(trapEv.type, trapEv.arg),
         ms: wallMs,
@@ -13309,6 +13635,7 @@ export class Host {
         ...(cacheHitExec && typeof (ans as any).cacheKey === "string"
           ? { cacheKey: (ans as any).cacheKey as string }
           : {}),
+        ...(timeouts ? { timeouts } : {}),
       });
       // TEST HOOK (BRA-75): crash after dispatch, before resume —
       // simulates a host SIGKILL in the G3 window (dispatch done,
@@ -13434,7 +13761,7 @@ export class Host {
       // same holds for a run trap whose CHILD is held (BRA-105): the
       // re-dispatch would drive the same held child forever, so the
       // loop stops when the run is held directly or transitively.
-      if (this.pendingGate.has(runId) || this.pendingCostPark.has(runId) || this.hasHeldChildRun(runId)) return 2;
+      if (this.pendingGate.has(runId) || this.pendingCostPark.has(runId) || this.pendingHeartbeatPark.has(runId) || this.hasHeldChildRun(runId)) return 2;
       if (opts.allowUnresolved && rc === 3) {
         const fork = this.lastFork(runId);
         if (fork && !fork.childRuns.length) return 3;
@@ -13590,6 +13917,8 @@ export class Host {
         if (
           this.pendingGate.has(child) ||
           this.isGateSuspended(child) ||
+          this.pendingHeartbeatPark.has(child) ||
+          this.heartbeatParkFor(child) !== null ||
           this.hasHeldChildRun(child)
         ) {
           return true;
@@ -13942,6 +14271,18 @@ export class Host {
       costBudget: queueEntry?.costBudget ?? null,
       usage: this.runCostUsage(runId),
       costPark: queueEntry?.costPark ?? null,
+      heartbeatPark: this.heartbeatParkFor(runId),
+      trapTimeouts: events
+        .filter((e) => e.event === "trap-timeout")
+        .map((e) => ({
+          trapId: e.trapId,
+          type: e.type,
+          kind: e.kind,
+          action: e.action,
+          boundMs: e.boundMs,
+          observedMs: e.observedMs,
+          detail: typeof e.detail === "string" ? e.detail : "",
+        })),
       concurrencyGroup: queueEntry?.concurrencyGroup ?? null,
       pool: queueEntry?.pool ?? null,
       poolWait: queueEntry?.poolWait ?? null,
@@ -14086,6 +14427,21 @@ export class Host {
     return trapAt;
   }
 
+  /** A synchronous descendant's heartbeat park holding this
+   * run, or null (the child has no queue entry; its journal
+   * park record is the record, this run is the held one). */
+  private childHeartbeatPark(runId: string): { childRunId: string; park: HeartbeatPark } | null {
+    for (const e of this.journal(runId)) {
+      if (e.event === "run-child" && typeof e.childRunId === "string") {
+        const park = this.heartbeatParkFor(e.childRunId);
+        if (park) return { childRunId: e.childRunId, park };
+        const deeper = this.childHeartbeatPark(e.childRunId);
+        if (deeper) return deeper;
+      }
+    }
+    return null;
+  }
+
   /** Classify one held queue entry into its inbox item. */
   private parkedDecisionFor(entry: QueueEntry, nowMs: number): ParkedDecision {
     const base = {
@@ -14130,6 +14486,16 @@ export class Host {
     if (entry.budgetHold) {
       return finish("token-budget", entry.budgetHold.heldAt, entry.budgetHold.detail,
         `agentts inbox resume ${entry.runId} ${sd}`);
+    }
+    const hbPark = this.heartbeatParkFor(entry.runId) ?? this.childHeartbeatPark(entry.runId)?.park ?? null;
+    if (hbPark) {
+      const child = this.childHeartbeatPark(entry.runId);
+      return finish("heartbeat-timeout", hbPark.parkedAt,
+        child && !entry.heartbeatPark
+          ? `held by child run ${child.childRunId}: ${hbPark.detail}`
+          : hbPark.detail,
+        `agentts inbox resume ${entry.runId} ${sd}`,
+        { trapId: hbPark.trapId, ...(child && !entry.heartbeatPark ? { childRunId: child.childRunId } : {}) });
     }
     const pending = this.pendingSignal(entry.runId);
     if (pending) {
@@ -14262,7 +14628,7 @@ export class Host {
         `inbox resume refused: run ${runId} is parked as ${kind}, not cost-budget — --max-tokens/--max-wall-ms do not apply; nothing changed`,
       );
     }
-    if (answer !== undefined && (kind === "cost-budget" || kind === "token-budget")) {
+    if (answer !== undefined && (kind === "cost-budget" || kind === "token-budget" || kind === "heartbeat-timeout")) {
       throw new HostRefusalError(
         `inbox resume refused: run ${runId} is parked as ${kind} and takes no answer — ${item!.resumeHint}; nothing changed`,
       );
@@ -14284,6 +14650,35 @@ export class Host {
       case "token-budget": {
         this.releaseBudgetHold(runId);
         return { runId, kind, status: "queued", detail: `token-budget hold released, run ${runId} re-queued` };
+      }
+      case "heartbeat-timeout": {
+        // Clear the park (own entry and/or the child's
+        // journal record) and re-queue: the next drive
+        // re-dispatches the trap as a fresh attempt — a new
+        // schedule-to-start queueing from this resume, a new
+        // heartbeat window. The resumed event is what makes
+        // both true cross-process.
+        const child = this.childHeartbeatPark(runId);
+        const park = this.heartbeatParkFor(runId) ?? child?.park;
+        const parkRunId = this.heartbeatParkFor(runId) ? runId : child!.childRunId;
+        this.journalEvent(parkRunId, {
+          event: "trap-timeout-resumed",
+          runId: parkRunId,
+          trapId: park!.trapId,
+          type: park!.type,
+          ordinal: park!.ordinal,
+          kind: "heartbeat",
+          detail: `heartbeat park resumed by inbox — fresh attempt on next drive`,
+        });
+        this.pendingHeartbeatPark.delete(parkRunId);
+        this.updateQueueEntry(runId, (e) => {
+          delete e.heartbeatPark;
+          e.status = "queued";
+        });
+        return {
+          runId, kind, status: "queued",
+          detail: `heartbeat park resumed, run ${runId} re-queued for a fresh attempt at ${park!.trapId}`,
+        };
       }
       case "signal": {
         const pending = this.pendingSignal(runId)!;
