@@ -361,6 +361,9 @@ function usage(): never {
   agentts artifact get <name> [--version N] [--state-dir DIR] (read one artifact + provenance as JSON; missing/corrupt/pruned refused named)
   agentts artifact put <name> <value-json> [--state-dir DIR] (put untyped JSON by name; a workflow getArtifact<T> still enforces T)
   (saga compensation hooks: saga(name, (s) => { s.step({name, do, compensate}); s.onCompensate(name, fn); ... }) in a workflow — any throw rolls back every registered compensation in reverse order, then rethrows the original; a failing compensation never stops the rest and surfaces as SagaError; query <runId> lists saga transitions)
+  agentts env add <name> [--protected] [--secret INJECTED=HOST_VAR ...] [--state-dir DIR] (secrets + environments, slice 18: define a target; secrets map injected name -> host env var NAME, values never accepted/stored; exec({environment:"<name>",secrets:["INJECTED"]}) injects env-only into the exec child, masked in journal/result; a protected target holds at a host gate on first use per run until deliver-gate/inbox answers yes/no)
+  agentts env list [--json] [--state-dir DIR] (defined environments: protected flag + secret references, never values)
+  agentts env remove <name> [--state-dir DIR] (remove a target; unknown refused named)
   agentts inbox [--json] [--state-dir DIR] (parked-decision inbox: held runs waiting on a decision, oldest first with age + context + resume verb; exit 2 while parked, 0 empty)
   agentts inbox resume <runId> [answer-json] [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (resume one parked decision via its validated path; then queue run)
   agentts inbox cancel <runId> [--reason R] [--launched-by SESSION | --owner SESSION] [--state-dir DIR] (cancel a parked run only)
@@ -1107,6 +1110,93 @@ async function cmdArtifact(args: string[]): Promise<number> {
       return refuse(`value is not valid JSON: ${positional[1].slice(0, 120)}`);
     }
     console.log(JSON.stringify(host.putArtifact(positional[0], value), null, 2));
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
+/** Secrets + environments (slice 18): add/list/remove named
+ * targets over <stateDir>/environments.json. --secret takes
+ * INJECTED=HOST_VAR name pairs only — a literal value is not
+ * an env var name and refuses named, so no value is ever
+ * accepted or stored. Flag discipline matches artifact:
+ * duplicated flags, missing/garbage values, and unknown
+ * flags/subcommands refused named, nothing written. */
+async function cmdEnv(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`env refused: ${msg} — nothing written`);
+    return 1;
+  };
+  if (sub !== "add" && sub !== "list" && sub !== "remove") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use add|list|remove`);
+  }
+  const known = new Set(["--protected", "--secret", "--json", "--state-dir", "--adapter"]);
+  const seen = new Map<string, number>();
+  const positional: string[] = [];
+  const secretPairs: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --protected/--secret/--json/--state-dir`);
+      seen.set(a, (seen.get(a) ?? 0) + 1);
+      if (a !== "--secret" && seen.get(a)! > 1) return refuse(`${a} given ${seen.get(a)} times — give it once`);
+      if (a === "--secret" || a === "--state-dir" || a === "--adapter") {
+        if (rest[i + 1] === undefined || rest[i + 1].startsWith("--")) return refuse(`${a} needs a value`);
+        if (a === "--secret") secretPairs.push(rest[i + 1]);
+        i++;
+      }
+    } else {
+      positional.push(a);
+    }
+  }
+  if (sub === "list" && (seen.has("--protected") || secretPairs.length)) {
+    return refuse(`list takes no --protected/--secret`);
+  }
+  if (sub === "remove" && (seen.has("--protected") || secretPairs.length || seen.has("--json"))) {
+    return refuse(`remove takes only a name and --state-dir`);
+  }
+  const host = await makeHost(args);
+  try {
+    if (sub === "list") {
+      if (positional.length) return refuse(`list takes no name (got ${JSON.stringify(positional[0])})`);
+      const environments = host.listEnvironments();
+      if (seen.has("--json")) {
+        console.log(JSON.stringify({ environments }, null, 2));
+      } else if (!environments.length) {
+        console.log(`no environments in ${host.stateDir}`);
+      } else {
+        for (const e of environments) {
+          const refs = Object.entries(e.secrets).map(([k, v]) => `${k}=${v}`).join(" ");
+          console.log(`${e.name}${e.protected ? " protected" : ""}${refs ? ` secrets: ${refs}` : " secrets: none"}`);
+        }
+      }
+      return 0;
+    }
+    if (positional.length !== 1) return refuse(`${sub} needs exactly one environment name`);
+    if (sub === "remove") {
+      const removed = host.removeEnvironment(positional[0]);
+      console.log(JSON.stringify({ removed: removed.name }, null, 2));
+      return 0;
+    }
+    const secrets: Record<string, string> = {};
+    for (const pair of secretPairs) {
+      const eq = pair.indexOf("=");
+      if (eq <= 0 || eq !== pair.lastIndexOf("=")) {
+        return refuse(`--secret needs INJECTED=HOST_VAR (env var names only, never a value), got ${JSON.stringify(pair)}`);
+      }
+      const injected = pair.slice(0, eq);
+      if (injected in secrets) return refuse(`--secret ${injected} given twice — name each secret once`);
+      secrets[injected] = pair.slice(eq + 1);
+    }
+    const record = host.addEnvironment(positional[0], {
+      protected: seen.has("--protected"),
+      secrets,
+    });
+    console.log(JSON.stringify(record, null, 2));
     return 0;
   } catch (e) {
     console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
@@ -2466,6 +2556,8 @@ async function main(): Promise<number> {
         return await cmdSubscribe(args);
       case "artifact":
         return await cmdArtifact(args);
+      case "env":
+        return await cmdEnv(args);
       case "fork":
         return await cmdFork(args);
       case "replay":

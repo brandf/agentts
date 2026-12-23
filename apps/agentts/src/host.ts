@@ -146,6 +146,20 @@ import {
 export type { ArtifactRef } from "./artifacts";
 export { ArtifactRefusal } from "./artifacts";
 import {
+  EnvironmentRefusal,
+  MAX_ENVIRONMENTS,
+  MAX_SECRETS_PER_EXEC,
+  childEnv,
+  maskSecrets,
+  readEnvironments,
+  validateEnvironmentName,
+  validateSecretMap,
+  writeEnvironments,
+  type EnvironmentRecord,
+} from "./environments";
+export type { EnvironmentRecord } from "./environments";
+export { EnvironmentRefusal } from "./environments";
+import {
   MAX_PROGRESS_LINE_CHARS,
   readProgress,
   type ProgressEvent,
@@ -905,6 +919,17 @@ export interface RunQuery {
     saga: string;
     step: string | null;
     detail: string | null;
+    trapId: string;
+  }[];
+  /** Environment touches this run journaled (slice 18),
+   * journal-derived from environment-* events, oldest
+   * first — gate-held/approved/denied/use with secret NAMES
+   * only (values are never journaled). Empty when the run
+   * named no environment. */
+  environments: {
+    op: string;
+    environment: string;
+    secrets: string[];
     trapId: string;
   }[];
 }
@@ -1959,6 +1984,14 @@ export class Host {
   private repairHandlers = new Map<string, RepairHandler>();
   private defaultRepair: RepairHandler | undefined;
   private pendingGate = new Set<string>();
+  /** Secret values resolved for a run in THIS process (slice
+   * 18), for masking: journalEvent scrubs every string it
+   * writes against these, so a value an exec printed — or a
+   * later trap arg/result carrying it — never lands in the
+   * journal. In-memory only, never persisted; a fresh
+   * process re-resolves (and re-registers) at re-dispatch
+   * before anything for that trap is journaled. */
+  private runSecrets = new Map<string, Set<string>>();
   /** Runs parked by their cost cap in this drive (backlog slice
    * 4): the in-process twin of pendingGate — driveToCompletion
    * stops and runQueue marks held on it. The durable record is
@@ -5668,6 +5701,12 @@ export class Host {
    * the file append is the whole write — no load, no partial list
    * (see below). */
   journalEvent(runId: string, event: any): void {
+    // Slice 18 masking: no journal event for a run that has
+    // resolved secrets may carry a secret value, whatever
+    // surface produced it (exec stdout, a later trap arg, an
+    // error message). Masked to "***" before the write.
+    const secrets = this.runSecrets.get(runId);
+    if (secrets?.size) event = maskSecrets(event, secrets);
     const clean = toJsonValue(event, "journal event"); // throws JsonBoundaryError on a bad event
     if (clean !== null && typeof clean === "object" && !("wallTs" in (clean as Record<string, unknown>))) {
       (clean as Record<string, unknown>).wallTs = new Date().toISOString();
@@ -7703,11 +7742,18 @@ export class Host {
    * emitter for in-process adapters. The emitter validates and
    * caps exactly like the runner (line cap named truncated,
    * seq = next in the run's progress stream). */
-  private trapContext(runId: string, trapId: string, ordinal: number, type: string): TrapContext {
+  private trapContext(
+    runId: string,
+    trapId: string,
+    ordinal: number,
+    type: string,
+    env?: Record<string, string>,
+  ): TrapContext {
     return {
       runId,
       trapId,
       ordinal,
+      ...(env ? { env } : {}),
       journalPath: this.journalPath(runId),
       progress: (stream, line, data) => {
         if (stream !== "stdout" && stream !== "stderr" && stream !== "progress") {
@@ -7855,6 +7901,20 @@ export class Host {
       throw new Error(
         `${type} trap ${trapId} for run ${runId} asked stream: true — only exec and job traps stream output; nothing dispatched`,
       );
+    }
+    // Secrets + environments (slice 18): env-only injection
+    // into an exec child is the only secret path. A job trap
+    // (an agent worker), gate, decide, run, or host-owned
+    // trap naming an environment or secrets refuses named —
+    // a secret handed to an agent or journaled as a trap arg
+    // is a leak, not an injection.
+    if (type !== "exec" && (arg?.environment !== undefined || arg?.secrets !== undefined)) {
+      return {
+        throw: {
+          name: "EnvironmentRefusal",
+          message: `${type} trap ${trapId} for run ${runId} carries environment/secrets — secrets inject env-only into an exec child, never into a ${type} trap; nothing dispatched`,
+        },
+      };
     }
     switch (type) {
       case "sleep": {
@@ -8024,12 +8084,30 @@ export class Host {
         // `targetSession` so the enqueueing adapter can stamp it
         // on the Job record.
         const jobArg = type === "job" ? this.resolveJobTarget(runId, trapId, arg) : arg;
+        // Secrets + environments (slice 18): resolve the
+        // child env host-side for every adapter spawn (exec
+        // and job) — declared secret host variables stripped,
+        // this exec's secrets injected after the protected
+        // gate. A refusal/HOLD returns before the adapter
+        // sees the trap; the secret value rides TrapContext
+        // only, never the arg.
+        const envResolution = this.resolveTrapEnv(type, arg, runId, trapId);
+        if (envResolution === HOLD) return HOLD;
+        if (envResolution.kind === "refuse") return envResolution.answer;
         try {
-          return this.adapter.answer(
+          const answer = this.adapter.answer(
             type,
             jobArg,
-            this.trapContext(runId, trapId, ordinal, type),
+            this.trapContext(runId, trapId, ordinal, type, envResolution.env),
           );
+          // Mask injected values out of the answer before it
+          // is journaled or resumed into the workflow (an
+          // exec that prints its secret gets "***" back).
+          if (answer !== HOLD && envResolution.values.length) {
+            if ("value" in answer) answer.value = maskSecrets(answer.value, envResolution.values);
+            if ("throw" in answer) answer.throw = maskSecrets(answer.throw, envResolution.values);
+          }
+          return answer;
         } finally {
           // Slice 15: a streaming trap's runner appended
           // trap-progress events to the journal file while
@@ -8042,6 +8120,211 @@ export class Host {
         }
       }
     }
+  }
+
+  // ------------------------------------- secrets + environments
+  //
+  // Slice 18 (see src/environments.ts): named targets with
+  // secret references, env-only injection into exec children,
+  // host-enforced gate on protected targets.
+
+  /** List defined environments (names, protected flag, secret
+   * name -> host var name references — never values). */
+  listEnvironments(): EnvironmentRecord[] {
+    return Object.values(readEnvironments(this.stateDir).environments).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+  }
+
+  /** Define or replace one environment. Values are never
+   * accepted: `secrets` maps injected name -> host env var
+   * NAME. Refusals named, nothing written. */
+  addEnvironment(
+    name: string,
+    opts: { protected?: boolean; secrets?: Record<string, string> } = {},
+  ): EnvironmentRecord {
+    return this.withQueueLock(() => {
+      const validName = validateEnvironmentName(name);
+      if (opts.protected !== undefined && typeof opts.protected !== "boolean") {
+        throw new EnvironmentRefusal(
+          `environment "${validName}" refused: protected must be a boolean — nothing written`,
+        );
+      }
+      const secrets = validateSecretMap(opts.secrets ?? {});
+      const store = readEnvironments(this.stateDir);
+      const existing = store.environments[validName];
+      if (!existing && Object.keys(store.environments).length >= MAX_ENVIRONMENTS) {
+        throw new EnvironmentRefusal(
+          `environment "${validName}" refused: ${MAX_ENVIRONMENTS} environments already defined in ${this.stateDir} — remove one first; nothing written`,
+        );
+      }
+      const now = new Date().toISOString();
+      const record: EnvironmentRecord = {
+        name: validName,
+        protected: opts.protected === true,
+        secrets,
+        createdAt: existing?.createdAt || now,
+        updatedAt: now,
+      };
+      store.environments[validName] = record;
+      writeEnvironments(this.stateDir, store);
+      return record;
+    });
+  }
+
+  /** Remove one environment. Unknown name refused named. */
+  removeEnvironment(name: string): EnvironmentRecord {
+    return this.withQueueLock(() => {
+      const validName = validateEnvironmentName(name);
+      const store = readEnvironments(this.stateDir);
+      const existing = store.environments[validName];
+      if (!existing) {
+        throw new EnvironmentRefusal(
+          `environment "${validName}" refused: no such environment in ${this.stateDir} (defined: ${Object.keys(store.environments).join(", ") || "none"}) — nothing written`,
+        );
+      }
+      delete store.environments[validName];
+      writeEnvironments(this.stateDir, store);
+      return existing;
+    });
+  }
+
+  /** Has this run's protected-environment gate been approved
+   * (journal-derived, so approval survives kills/restarts)? */
+  private environmentApproved(runId: string, environment: string): boolean {
+    return this.journal(runId).some(
+      (e) => e.event === "environment-approved" && e.environment === environment,
+    );
+  }
+
+  /** Was THIS trap's protected-environment gate denied? The
+   * denial refuses this exec; a later exec naming the target
+   * gates again. */
+  private environmentDenied(runId: string, trapId: string): boolean {
+    return this.journal(runId).some(
+      (e) => e.event === "environment-denied" && e.trapId === trapId,
+    );
+  }
+
+  /** Resolve the child env for one adapter trap (exec/job/
+   * decide). Returns {env, values} to dispatch with, a
+   * catchable EnvironmentRefusal throw, or HOLD when a
+   * protected target's gate has not been answered. Secret
+   * values are read from the host env only after approval
+   * and registered for journal masking before dispatch. */
+  private resolveTrapEnv(
+    type: string,
+    arg: any,
+    runId: string,
+    trapId: string,
+  ):
+    | { kind: "env"; env: Record<string, string>; values: string[] }
+    | { kind: "refuse"; answer: TrapAnswer }
+    | typeof HOLD {
+    const refuse = (message: string): { kind: "refuse"; answer: TrapAnswer } => ({
+      kind: "refuse",
+      answer: { throw: { name: "EnvironmentRefusal", message } },
+    });
+    let store;
+    try {
+      store = readEnvironments(this.stateDir);
+    } catch (e) {
+      // Fail closed: with a corrupt store the host cannot
+      // know what to strip or gate, so no child spawns.
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    if (type !== "exec" || (arg?.environment === undefined && arg?.secrets === undefined)) {
+      return { kind: "env", env: childEnv(store, {}), values: [] };
+    }
+    // Hostile shape checks (direct trap() bypasses exec()).
+    const secretsArg = arg?.secrets;
+    if (
+      secretsArg !== undefined &&
+      (!Array.isArray(secretsArg) ||
+        secretsArg.length > MAX_SECRETS_PER_EXEC ||
+        secretsArg.some((s: any) => typeof s !== "string" || !/^[A-Z_][A-Z0-9_]*$/.test(s)))
+    ) {
+      return refuse(
+        `exec trap ${trapId} for run ${runId} carries secrets ${JSON.stringify(secretsArg) ?? String(secretsArg)} — secrets must be an array of at most ${MAX_SECRETS_PER_EXEC} env var names matching /^[A-Z_][A-Z0-9_]*$/ (names only, never values); nothing dispatched`,
+      );
+    }
+    const secretNames: string[] = secretsArg ?? [];
+    if (new Set(secretNames).size !== secretNames.length) {
+      return refuse(
+        `exec trap ${trapId} for run ${runId} lists a secret twice ([${secretNames.join(", ")}]) — name each secret once; nothing dispatched`,
+      );
+    }
+    if (secretNames.length && arg?.environment === undefined) {
+      return refuse(
+        `exec trap ${trapId} for run ${runId} asks secrets [${secretNames.join(", ")}] with no environment — secrets are declared per target (agentts env add <name> --secret ${secretNames[0]}=<HOST_VAR>); nothing dispatched`,
+      );
+    }
+    let environment: string;
+    try {
+      environment = validateEnvironmentName(arg?.environment);
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    if (arg?.cache === true) {
+      return refuse(
+        `exec trap ${trapId} for run ${runId} combines cache: true with environment "${environment}" — a cached result would bypass the gate and could serve/store secret-derived output; nothing dispatched`,
+      );
+    }
+    if (arg?.stream === true && secretNames.length) {
+      return refuse(
+        `exec trap ${trapId} for run ${runId} combines stream: true with secrets [${secretNames.join(", ")}] — streamed progress is journaled live and cannot be masked before it lands; nothing dispatched`,
+      );
+    }
+    const record = store.environments[environment];
+    if (!record) {
+      return refuse(
+        `exec trap ${trapId} for run ${runId} names environment "${environment}", which is not defined in ${this.stateDir} (defined: ${Object.keys(store.environments).join(", ") || "none"}) — define it with: agentts env add ${environment}${secretNames.length ? ` --secret ${secretNames[0]}=<HOST_VAR>` : ""}; nothing dispatched`,
+      );
+    }
+    for (const name of secretNames) {
+      if (!(name in record.secrets)) {
+        return refuse(
+          `exec trap ${trapId} for run ${runId} asks secret ${name} from environment "${environment}", which declares [${Object.keys(record.secrets).join(", ") || "none"}] — declare it with: agentts env add ${environment} --secret ${name}=<HOST_VAR>; nothing dispatched`,
+        );
+      }
+    }
+    if (record.protected && !this.environmentApproved(runId, environment)) {
+      if (this.environmentDenied(runId, trapId)) {
+        return refuse(
+          `exec trap ${trapId} for run ${runId} was denied at the protected environment "${environment}" gate — the command did not run and no secret was read; a later exec naming "${environment}" gates again`,
+        );
+      }
+      // Host-enforced gate: hold like a human gate. The
+      // value is not read until approval lands.
+      return HOLD;
+    }
+    const injected: Record<string, string> = {};
+    const values: string[] = [];
+    for (const name of secretNames) {
+      const hostVar = record.secrets[name];
+      const value = process.env[hostVar];
+      if (value === undefined || value === "") {
+        return refuse(
+          `exec trap ${trapId} for run ${runId} needs secret ${name} from environment "${environment}", whose host variable ${hostVar} is ${value === undefined ? "unset" : "empty"} in the driver process env — set ${hostVar} for the queue-run process; nothing dispatched`,
+        );
+      }
+      injected[name] = value;
+      values.push(value);
+    }
+    if (values.length) {
+      const registered = this.runSecrets.get(runId) ?? new Set<string>();
+      for (const v of values) registered.add(v);
+      this.runSecrets.set(runId, registered);
+    }
+    this.journalEvent(runId, {
+      event: "environment-use",
+      runId,
+      trapId,
+      environment,
+      protected: record.protected,
+      secrets: secretNames,
+    });
+    return { kind: "env", env: childEnv(store, injected), values };
   }
 
   /** One artifact trap (slice 16) — see the resolveAnswer
@@ -9185,6 +9468,10 @@ export class Host {
   ): { v: 1; type: "exec"; adapter: string; cmd: string; args: string[]; cwd: string | null } | null {
     if (type !== "exec" || arg === null || typeof arg !== "object" || Array.isArray(arg)) return null;
     if (arg.cache !== true) return null;
+    // Slice 18: an environment/secret exec never serves from
+    // or stores to the cache — resolveTrapEnv refuses the
+    // combination named; the cache must not answer first.
+    if (arg.environment !== undefined || arg.secrets !== undefined) return null;
     if (typeof arg.cmd !== "string" || arg.cmd === "") return null;
     if (arg.args !== undefined && (!Array.isArray(arg.args) || !arg.args.every((a: any) => typeof a === "string"))) return null;
     if (arg.cwd !== undefined && typeof arg.cwd !== "string") return null;
@@ -9352,6 +9639,29 @@ export class Host {
           // the timeline-visible copy).
           ...(typeof arg?.signal === "string" ? { signal: arg.signal } : {}),
         });
+      }
+      if (type === "exec" && typeof arg?.environment === "string") {
+        // Slice 18: a protected-environment exec held at the
+        // host gate. Journal gate-held (question/options/
+        // environment/secret NAMES) so pendingGateTrap,
+        // query, and the inbox derive the pending decision
+        // cross-process; deduped per trap so a re-drive
+        // without an answer does not stack held events.
+        this.pendingGate.add(runId);
+        const already = this.journal(runId).some(
+          (e) => e.event === "gate-held" && e.trapId === trapId && e.environment === arg.environment,
+        );
+        if (!already) {
+          this.journalEvent(runId, {
+            event: "gate-held",
+            runId,
+            trapId,
+            question: `Approve run ${runId} to use protected environment "${arg.environment}"${Array.isArray(arg.secrets) && arg.secrets.length ? ` with secrets [${arg.secrets.join(", ")}] injected env-only` : ""}?`,
+            options: ["yes", "no"],
+            environment: arg.environment,
+            secrets: Array.isArray(arg.secrets) ? arg.secrets : [],
+          });
+        }
       }
       // A non-gate HOLD is a run trap whose child is held (BRA-105):
       // the parent suspends WITHOUT a pending gate of its own — the
@@ -10622,15 +10932,51 @@ export class Host {
     }
     let lastTrap: any = null;
     let resolvedAfter = false;
+    let envGate: any = null;
     for (const e of this.journal(runId)) {
       if (e.event === "trap") {
         lastTrap = e;
         resolvedAfter = false;
+        envGate = null;
       } else if (e.event === "trap-result" || e.event === "trap-error") {
         resolvedAfter = true;
+      } else if (
+        e.event === "gate-held" &&
+        typeof e.environment === "string" &&
+        lastTrap !== null &&
+        e.trapId === lastTrap.trapId
+      ) {
+        // Slice 18: protected-environment hold on an exec
+        // trap. Approved/denied events after it settle the
+        // gate (the exec then dispatches or refuses), so
+        // only an unsettled hold is pending.
+        envGate = e;
+      } else if (
+        (e.event === "environment-approved" || e.event === "environment-denied") &&
+        envGate !== null &&
+        e.trapId === envGate.trapId
+      ) {
+        envGate = null;
       }
     }
-    return lastTrap !== null && lastTrap.type === "gate" && !resolvedAfter ? lastTrap : null;
+    if (lastTrap === null || resolvedAfter) return null;
+    if (lastTrap.type === "gate") return lastTrap;
+    if (lastTrap.type === "exec" && envGate !== null) {
+      // Enrich a copy with the gate's question/options/
+      // environment so deliverGate/query/inbox read one
+      // shape; the journal trap event itself is untouched.
+      return {
+        ...lastTrap,
+        arg: {
+          ...(lastTrap.arg ?? {}),
+          question: envGate.question ?? null,
+          options: envGate.options ?? ["yes", "no"],
+          environment: envGate.environment,
+          secrets: envGate.secrets ?? [],
+        },
+      };
+    }
+    return null;
   }
 
   /** The pending named signal for a run, or null when the run is
@@ -10709,14 +11055,43 @@ export class Host {
         `deliver-gate refused: run ${runId} is waiting for signal "${pending.name}" — answer it with: agentts signal ${runId} ${pending.name} '{"answer":"..."}' --state-dir ${this.stateDir}`,
       );
     }
+    // Slice 18: a protected-environment hold is answered
+    // yes/no only. The decision is journaled
+    // (environment-approved covers the run; environment-
+    // denied refuses that exec) and NO gate answer is
+    // queued — the pending trap is an exec, and a queued
+    // answer would leak into the next real gate.
+    const envTrap = this.pendingGateTrap(runId);
+    if (envTrap?.type === "exec" && typeof envTrap.arg?.environment === "string") {
+      const value =
+        typeof answer === "string"
+          ? answer
+          : answer !== null && typeof answer === "object" && !Array.isArray(answer)
+            ? (answer as any).answer
+            : undefined;
+      if (value !== "yes" && value !== "no") {
+        throw new HostRefusalError(
+          `deliver-gate refused: run ${runId} is held at the protected environment "${envTrap.arg.environment}" gate — answer exactly {"answer":"yes"} to approve or {"answer":"no"} to deny (got ${JSON.stringify(answer)}); nothing queued`,
+        );
+      }
+      this.journalEvent(runId, {
+        event: value === "yes" ? "environment-approved" : "environment-denied",
+        runId,
+        trapId: envTrap.trapId,
+        environment: envTrap.arg.environment,
+        secrets: envTrap.arg.secrets ?? [],
+      });
+      this.deliverGateAnswer(runId, answer, false);
+      return;
+    }
     this.deliverGateAnswer(runId, answer);
   }
 
   /** Queue a gate answer + re-queue the run (and any held parent).
    * The shared tail of deliverGate and signalRun; callers validate
    * first. Does NOT drive. */
-  private deliverGateAnswer(runId: string, answer: unknown): void {
-    this.queueGateAnswer(runId, answer);
+  private deliverGateAnswer(runId: string, answer: unknown, queueAnswer = true): void {
+    if (queueAnswer) this.queueGateAnswer(runId, answer);
     this.pendingGate.delete(runId);
     // BRA-82: a read-modify-write — hold the enqueue lock across
     // it so a concurrent submit cannot interleave and lose either
@@ -10959,6 +11334,23 @@ export class Host {
           saga: e.saga,
           step: e.step ?? null,
           detail: e.detail ?? null,
+          trapId: e.trapId,
+        })),
+      environments: events
+        .filter(
+          (e) =>
+            e.event === "environment-use" ||
+            e.event === "environment-approved" ||
+            e.event === "environment-denied" ||
+            (e.event === "gate-held" && typeof e.environment === "string"),
+        )
+        .map((e) => ({
+          op:
+            e.event === "gate-held"
+              ? "gate-held"
+              : e.event.slice("environment-".length),
+          environment: e.environment,
+          secrets: Array.isArray(e.secrets) ? e.secrets : [],
           trapId: e.trapId,
         })),
       artifacts: events

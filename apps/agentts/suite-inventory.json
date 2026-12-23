@@ -538,6 +538,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "environments",
+   "file": "tests/test-environments.ts",
+   "tier": 1,
+   "estSeconds": 180,
+   "label": "secrets + environments suite (backlog slice 18)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -213,6 +213,7 @@ export class DirectAdapter implements Adapter {
           type: "job",
           timeoutMs: this.workerTimeoutMs,
           maxBufferBytes: SPAWN_STDOUT_MAX_BYTES,
+          ...(ctx.env ? { env: ctx.env } : {}),
         });
       } finally {
         cleanup();
@@ -244,7 +245,7 @@ export class DirectAdapter implements Adapter {
       r = spawnSync(
         "/opt/hatch-image/bin/bun",
         [script, arg],
-        { encoding: "utf8", timeout: this.workerTimeoutMs, cwd: this.cwd },
+        { ...(ctx.env ? { env: ctx.env } : {}), encoding: "utf8", timeout: this.workerTimeoutMs, cwd: this.cwd },
       );
     } finally {
       cleanup();
@@ -306,6 +307,7 @@ export class DirectAdapter implements Adapter {
             ordinal: ctx.ordinal,
             type: "exec",
             maxBufferBytes: SPAWN_STDOUT_MAX_BYTES,
+            ...(ctx.env ? { env: ctx.env } : {}),
           });
           if (streamed.error && !streamed.stdout && !streamed.stderr) {
             return { value: { stdout: "", stderr: streamed.error, exitCode: 1 } };
@@ -318,7 +320,7 @@ export class DirectAdapter implements Adapter {
             },
           };
         }
-        const r = spawnSync(cmd, args, { encoding: "utf8", cwd, shell: false, maxBuffer: SPAWN_STDOUT_MAX_BYTES });
+        const r = spawnSync(cmd, args, { ...(ctx.env ? { env: ctx.env } : {}), encoding: "utf8", cwd, shell: false, maxBuffer: SPAWN_STDOUT_MAX_BYTES });
         if (r.error) {
           return { value: { stdout: "", stderr: String(r.error), exitCode: 1 } };
         }

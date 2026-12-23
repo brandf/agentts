@@ -562,6 +562,7 @@ export class MuseAdapter implements Adapter {
             ordinal: ctx.ordinal,
             type: "exec",
             maxBufferBytes: SPAWN_STDOUT_MAX_BYTES,
+            ...(ctx.env ? { env: ctx.env } : {}),
           });
           if (streamed.error && !streamed.stdout && !streamed.stderr) {
             return { value: { stdout: "", stderr: streamed.error, exitCode: 1 } };
@@ -574,7 +575,7 @@ export class MuseAdapter implements Adapter {
             },
           };
         }
-        const r = spawnSync(cmd, args, { encoding: "utf8", cwd, shell: false, maxBuffer: SPAWN_STDOUT_MAX_BYTES });
+        const r = spawnSync(cmd, args, { ...(ctx.env ? { env: ctx.env } : {}), encoding: "utf8", cwd, shell: false, maxBuffer: SPAWN_STDOUT_MAX_BYTES });
         if (r.error) {
           return { value: { stdout: "", stderr: String(r.error), exitCode: 1 } };
         }

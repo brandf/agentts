@@ -76,6 +76,18 @@ export interface TrapContext {
    * Best-effort reporting only — progress never changes the
    * trap's terminal answer. */
   progress?: (stream: "stdout" | "stderr" | "progress", line: string, data?: unknown) => void;
+  /** Secrets + environments (slice 18): the exact child
+   * process environment for this trap, computed host-side —
+   * the driver's env minus every declared secret host
+   * variable, plus this exec's injected secrets (env-only
+   * injection; values never journaled or crossed into the
+   * workflow). An adapter that spawns a child for the trap
+   * (exec command, direct job worker, stream runner) spawns
+   * with exactly this env, never bare process.env inheritance
+   * — inheritance would hand every plain exec the secret the
+   * protected-environment gate exists to protect. Absent only
+   * for contexts built outside the host. */
+  env?: Record<string, string>;
 }
 
 export interface Adapter {

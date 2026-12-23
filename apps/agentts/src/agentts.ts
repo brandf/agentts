@@ -852,6 +852,28 @@ export interface ExecSpec {
    * a cache hit emits no progress (nothing ran; the hit is
    * named on the journal as before). */
   stream?: boolean;
+  /** Secrets + environments (slice 18): name a target defined
+   * with `agentts env add <name> [--protected] [--secret
+   * INJECTED=HOST_VAR ...]`. A protected environment is a
+   * host-enforced gate: the first exec naming it in a run
+   * holds (no adapter auto-answers, `--gates auto` included)
+   * until deliver-gate / inbox resume answers yes/no; the
+   * approval is journaled and covers the run, a denial
+   * refuses that exec named. Absent = no target. */
+  environment?: string;
+  /** Secret env names to inject from `environment` into the
+   * exec child's process environment ONLY. The store holds
+   * references (injected name -> host env var name), never
+   * values; the host reads each value from its own env at
+   * dispatch (after gate approval, for protected targets)
+   * and it never crosses into the workflow, journal, queue,
+   * snapshot, or cache — occurrences in stdout/stderr are
+   * masked to "***" before recording/resume. Requires
+   * `environment`; refused with `cache: true` or
+   * `stream: true`, and on every non-exec trap. Declared
+   * host variables are stripped from every other child env,
+   * so a plain exec cannot read what the gate protects. */
+  secrets?: string[];
 }
 
 export interface ExecResult {
@@ -865,6 +887,23 @@ export function exec(spec: ExecSpec): ExecResult {
     throw new Error(
       `exec stream must be a boolean when present, got ${JSON.stringify(spec.stream) ?? String(spec.stream)} — streaming is opt-in with stream: true, never coerced`,
     );
+  }
+  if (spec.environment !== undefined && !/^[A-Za-z][A-Za-z0-9_-]*$/.test(spec.environment)) {
+    throw new Error(
+      `exec environment ${JSON.stringify(spec.environment)} is invalid — an environment name must match /^[A-Za-z][A-Za-z0-9_-]*$/ (e.g. "prod"); define it with: agentts env add <name>`,
+    );
+  }
+  if (spec.secrets !== undefined) {
+    if (!Array.isArray(spec.secrets) || spec.secrets.some((s) => typeof s !== "string" || !/^[A-Z_][A-Z0-9_]*$/.test(s))) {
+      throw new Error(
+        `exec secrets must be an array of env var names matching /^[A-Z_][A-Z0-9_]*$/, got ${JSON.stringify(spec.secrets)} — names only, never values`,
+      );
+    }
+    if (spec.secrets.length && spec.environment === undefined) {
+      throw new Error(
+        `exec secrets [${spec.secrets.join(", ")}] need an environment — secrets are declared per target: agentts env add <name> --secret ${spec.secrets[0]}=<HOST_VAR>, then exec({ environment: "<name>", secrets: [...] })`,
+      );
+    }
   }
   return trap("exec", withTrapSite(toJsonValue(spec, "exec arg"), captureTrapSite())) as ExecResult;
 }

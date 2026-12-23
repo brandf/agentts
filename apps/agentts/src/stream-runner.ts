@@ -134,6 +134,7 @@ let timedOut = false;
 let jobStderrKept = "";
 
 const child = spawn(spec.cmd, spec.args, {
+  ...(spec.env ? { env: spec.env } : {}),
   cwd: spec.cwd,
   shell: false,
   stdio: ["ignore", "pipe", "pipe"],

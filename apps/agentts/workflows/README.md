@@ -3580,6 +3580,61 @@ aggregation, compensateOnFailure partial step, nested,
 hostile refusals, SIGKILL mid-compensation cross-shift,
 mock markers, request-cancel gate rollback).
 
+### 1.46 secrets + environments (backlog slice 18)
+
+**What it does.** Named targets with env-only secret
+injection and host-enforced protection, GHA-environments
+style. Define a target once —
+`agentts env add prod --protected --secret API_KEY=PROD_API_KEY`
+— then a workflow names it on an exec trap:
+`exec({ cmd, environment: "prod", secrets: ["API_KEY"] })`.
+The store (`<stateDir>/environments.json`) holds secret
+REFERENCES (injected name -> host env var name), never
+values; a literal value where a host var name belongs is
+refused named.
+
+**Contract.**
+
+- Injection is env-only: the host reads each value from
+  its own process env at dispatch and merges it into the
+  exec child's environment (`TrapContext.env`) — nowhere
+  else. The value never crosses into the workflow, journal,
+  queue, snapshot, or trap cache; occurrences in
+  stdout/stderr (and any later journal event for the run)
+  are masked to `***` before recording/resume. A command
+  that transforms the value can still exfiltrate it — the
+  same limit GHA masking has.
+- Declared host variables are stripped from every other
+  exec/job child environment: children inherit the
+  driver's env by default, and without the strip any plain
+  exec could read what the gate protects.
+- A protected target is a host-enforced gate: the first
+  exec naming it in a run holds (no adapter auto-answers,
+  `--gates auto` and mock included) until deliver-gate /
+  inbox resume answers exactly yes/no. The value is not
+  read before approval. Approval is journaled
+  (`environment-approved`) and covers the run across
+  kills/restarts; denial refuses that exec named
+  `EnvironmentRefusal` and the next exec gates again.
+  `agentts query` lists touches under `environments`
+  (names only).
+- Fail-closed refusals, all named `EnvironmentRefusal`,
+  nothing dispatched: unknown environment, undeclared
+  secret, unset/empty host variable, secrets without an
+  environment, duplicates/garbage names, `cache: true` or
+  `stream: true` combined with secrets, environment/
+  secrets on any non-exec trap (a secret handed to an
+  agent job is a leak), and a corrupt store (plain execs
+  fail closed too — the host cannot know what to strip).
+
+**State.** Tested (`tests/test-environments.ts`, section
+`environments`: CLI add/list/remove + hostile flags,
+unprotected inject + masking + strip, protected gate
+hold/deny/approve/no-re-gate, hostile workflow refusals,
+mock gate hold, SIGKILL after secret exec cross-shift,
+corrupt-store fail-closed; secret absent from journal +
+state-dir grep in every section).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

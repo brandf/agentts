@@ -226,6 +226,11 @@ export interface StreamRunSpec {
   ordinal: number;
   type: string;
   timeoutMs?: number;
+  /** Slice 18: exact child env (host-computed: declared
+   * secret host vars stripped, injected secrets present).
+   * The runner spawns the command with it; absent = inherit
+   * (contexts built outside the host). */
+  env?: Record<string, string>;
   /** Terminal capture bound per stream (bytes). */
   maxBufferBytes: number;
 }
@@ -266,6 +271,7 @@ export function runStreaming(spec: StreamRunSpec): StreamRunResult {
   );
   try {
     const r = spawnSync("/opt/hatch-image/bin/bun", [runnerPath()], {
+      ...(spec.env ? { env: spec.env } : {}),
       encoding: "utf8",
       input: JSON.stringify({ ...spec, resultFile }),
       maxBuffer: 4 * 1024 * 1024,
