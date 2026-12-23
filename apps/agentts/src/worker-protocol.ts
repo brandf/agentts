@@ -341,7 +341,8 @@ export type SystemEventType =
   | "run-reassigned"
   | "timer-fired"
   | "cost-budget-parked"
-  | "run-cancelled";
+  | "run-cancelled"
+  | "deadline-forecast";
 export const SYSTEM_EVENT_TYPES: SystemEventType[] = [
   "run-submitted",
   "workflow-completed",
@@ -356,6 +357,7 @@ export const SYSTEM_EVENT_TYPES: SystemEventType[] = [
   "timer-fired",
   "cost-budget-parked",
   "run-cancelled",
+  "deadline-forecast",
 ];
 export interface SystemEvent {
   type: SystemEventType;

@@ -57,6 +57,10 @@ export interface WatchdogPending {
   undeliveredResults: string[];
   stuckRunning: string[];
   escalations: Array<{ kind: string; runId?: string; reason: string; at: string }>;
+  /** Standing deadline-forecast alerts (next-slices slice
+   * 3): live runs whose forecast alerted at-risk /
+   * forecast-miss / overdue. */
+  deadlineAlerts: Array<{ runId: string; level: string; deadline: string; eta: string | null }>;
 }
 
 export interface WatchdogReport {
@@ -77,7 +81,7 @@ function readJsonFile(p: string): unknown | null {
   }
 }
 
-function readQueue(stateDir: string): Array<{ runId: string; status: string; namespace?: string }> {
+function readQueue(stateDir: string): Array<{ runId: string; status: string; namespace?: string; deadlineAlert?: { level?: unknown; deadline?: unknown; eta?: unknown } }> {
   const q = readJsonFile(path.join(stateDir, "queue.json"));
   if (!Array.isArray(q)) return [];
   return q.filter(
@@ -148,6 +152,15 @@ export function checkWatchdog(
     .filter((e) => (e.status === "done" || e.status === "failed") && !delivered.has(e.runId))
     .map((e) => e.runId);
   const escalations = readEscalations(stateDir, namespace);
+  const deadlineAlerts = queue
+    .filter((e) => (e.status === "queued" || e.status === "running" || e.status === "held") &&
+      e.deadlineAlert && typeof e.deadlineAlert.level === "string")
+    .map((e) => ({
+      runId: e.runId,
+      level: String(e.deadlineAlert!.level),
+      deadline: typeof e.deadlineAlert!.deadline === "string" ? e.deadlineAlert!.deadline : "",
+      eta: typeof e.deadlineAlert!.eta === "string" ? e.deadlineAlert!.eta : null,
+    }));
 
   const pendingCount = queuedRuns.length + heldRuns.length + undeliveredResults.length + stuckRunning.length;
   // Defect 13: a dead tick agent is restarted whether or not there
@@ -167,6 +180,11 @@ export function checkWatchdog(
   parts.push(
     `pending: ${queuedRuns.length} queued, ${heldRuns.length} held, ${undeliveredResults.length} undelivered result(s), ${stuckRunning.length} stuck running, ${escalations.length} escalation(s)`,
   );
+  if (deadlineAlerts.length) {
+    parts.push(
+      `deadline alerts: ${deadlineAlerts.map((a) => `${a.runId} ${a.level} (deadline ${a.deadline}${a.eta ? `, ETA ${a.eta}` : ""})`).join(", ")}`,
+    );
+  }
   parts.push(
     needsRestart
       ? `RESTART NEEDED: tick agent is dead${pendingCount > 0 ? " and there is pending work" : " (no pending work — restart anyway so the queue has a driver when work arrives)"} — spawn a new tick agent (see plugins/muse/TICK-AGENT.md)`
@@ -175,7 +193,7 @@ export function checkWatchdog(
   return {
     stateDir,
     tick: { alive, lastTickAt, ageMs, staleMinutes },
-    pending: { queuedRuns, heldRuns, undeliveredResults, stuckRunning, escalations },
+    pending: { queuedRuns, heldRuns, undeliveredResults, stuckRunning, escalations, deadlineAlerts },
     pendingCount,
     needsRestart,
     summary: parts.join(" — "),

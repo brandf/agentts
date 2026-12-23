@@ -592,6 +592,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "deadlines",
+   "file": "tests/test-deadlines.ts",
+   "tier": 1,
+   "estSeconds": 180,
+   "label": "deadline-forecast alerts suite (next-slices slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -176,6 +176,8 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-pools.ts": ["core-plugin"],
   "apps/agentts/src/webhooks.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-webhooks.ts": ["core-plugin"],
+  "apps/agentts/src/deadlines.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-deadlines.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/chat-workflow.ts": ["core-plugin"],

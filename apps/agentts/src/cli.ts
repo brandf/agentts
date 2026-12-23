@@ -140,6 +140,21 @@
  *           [--payload-file FILE] [--event-id ID]
  *           [--signature HEX] [--state-dir DIR]
  *   agentts webhook remove|enable|disable <name> [--state-dir DIR]
+ *   agentts run <workflow> --deadline <ISO>|--deadline-in 30m
+ *           [--warn-before 5m] [...]
+ *   agentts deadline <runId> [--deadline <ISO>|--deadline-in 30m]
+ *           [--warn-before 5m] [--clear] [--state-dir DIR]
+ *   agentts forecast [<runId>] [--json] [--state-dir DIR]
+ *   agentts forecast check [--json] [--state-dir DIR]
+ *           (deadline-forecast alerts: ETA from profiler
+ *           rates — median duration + trap rate of the
+ *           workflow's completed runs, unknown named when
+ *           there is no history; at-risk / forecast-miss /
+ *           overdue alerts fire once per escalation pre-miss
+ *           via journal + deadline-forecast event (automation
+ *           rules can chain on it) + entry record; checks run
+ *           before queue drives and on forecast check, exit 2
+ *           while any live run is at risk)
  *   agentts budget <runId> [--max-tokens N] [--max-wall-ms N]
  *           [--state-dir DIR]
  *           (show a run's cost cap + journal-derived usage as
@@ -210,7 +225,7 @@
  *           process that emits it — no polling. Events:
  *           run-submitted, workflow-completed (alias done),
  *           workflow-failed, gate-held, gate-answered,
- *           cost-budget-parked, timer-fired, run-cancelled.
+ *           cost-budget-parked, timer-fired, run-cancelled, deadline-forecast.
  *           Input strings may carry {{runId}} {{event}}
  *           {{workflow}} {{status}}. Triggered runs get a
  *           deterministic runId (duplicate event delivery starts
@@ -373,7 +388,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { Host, HostRefusalError, AutomationRefusal, AssetRefusal, NamespaceRefusal, PoolRefusal, ScheduleRefusal, WebhookRefusal, defaultAdapterName, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateIdempotencyKey, type Asset, type AssetOutcome, type Schedule, type ScheduleOutcome, type AutomationRule, type Pool, type RepairReport, type Webhook } from "./host";
+import { Host, HostRefusalError, AutomationRefusal, AssetRefusal, NamespaceRefusal, PoolRefusal, ScheduleRefusal, WebhookRefusal, DeadlineRefusal, defaultAdapterName, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateIdempotencyKey, type Asset, type AssetOutcome, type Schedule, type ScheduleOutcome, type AutomationRule, type Pool, type Forecast, type RepairReport, type Webhook } from "./host";
 import { MockAdapter } from "../plugins/mock/src/mock-adapter";
 import { DirectAdapter } from "../plugins/direct/src/direct-adapter";
 import {
@@ -407,6 +422,7 @@ import { checkWatchdog, DEFAULT_WATCHDOG_STALE_MINUTES } from "./watchdog";
 import { namespaceExists, readNamespaces, validateNamespaceName } from "./namespaces";
 import { parsePoolWindow, validatePoolName } from "./pools";
 import { parseWebhookRequire } from "./webhooks";
+import { parseDeadlineDuration, validateRunDeadline, type RunDeadline } from "./deadlines";
 import { summarizeRun, type RunSummaryInput } from "./run-summary";
 import { renderRunTimeline } from "./run-timeline";
 import {
@@ -472,6 +488,10 @@ function usage(): never {
   agentts webhook list [--json] [--state-dir DIR]
   agentts webhook deliver <name> '<payload-json>' [--payload-file FILE] [--event-id ID] [--signature HEX] [--state-dir DIR] (deliver one external event; then queue run)
   agentts webhook remove|enable|disable <name> [--state-dir DIR]
+  agentts run <workflow> --deadline <ISO>|--deadline-in 30m [--warn-before 5m] [...] (deadline-forecast: ETA from profiler rates, at-risk/forecast-miss alert fires pre-miss)
+  agentts deadline <runId> [--deadline <ISO>|--deadline-in 30m] [--warn-before 5m] [--clear] [--state-dir DIR] (show/set/clear a live run's deadline)
+  agentts forecast [<runId>] [--json] [--state-dir DIR] (ETA vs deadline from profiler rates; unknown named with no history)
+  agentts forecast check [--json] [--state-dir DIR] (fire due deadline alerts; exit 2 while any live run is at risk)
   agentts budget <runId> [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (show/set/raise a run's cost cap + usage as JSON; parked run re-queues only when it fits, else exit 2 still parked)
   agentts deliver-result <runId> [--state-dir DIR]
   agentts deliveries [--state-dir DIR] [--json]
@@ -782,6 +802,43 @@ async function cmdRun(args: string[]): Promise<number> {
     console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
     return 1;
   }
+  // Deadline (next-slices slice 3): --deadline ISO |
+  // --deadline-in DUR [--warn-before DUR]. Flag discipline
+  // matches the pool: dup/missing refused named pre-submit.
+  let deadline: RunDeadline | undefined;
+  {
+    const spec: Record<string, string | undefined> = {};
+    for (const name of ["--deadline", "--deadline-in", "--warn-before"]) {
+      const count = args.filter((a) => a === name).length;
+      if (count > 1) {
+        console.error(`deadline refused: ${name} given ${count} times — give it once; nothing submitted`);
+        return 1;
+      }
+      const value = flag(args, name);
+      if (count === 1 && (value === undefined || value.startsWith("--"))) {
+        console.error(`deadline refused: ${name} needs a value — nothing submitted`);
+        return 1;
+      }
+      spec[name] = value;
+    }
+    if (spec["--deadline"] !== undefined || spec["--deadline-in"] !== undefined ||
+      spec["--warn-before"] !== undefined) {
+      try {
+        deadline = validateRunDeadline({
+          at: spec["--deadline"],
+          inMs: spec["--deadline-in"] !== undefined
+            ? parseDeadlineDuration("--deadline-in", spec["--deadline-in"])
+            : undefined,
+          warnBeforeMs: spec["--warn-before"] !== undefined
+            ? parseDeadlineDuration("--warn-before", spec["--warn-before"])
+            : undefined,
+        });
+      } catch (e) {
+        console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+        return 1;
+      }
+    }
+  }
   // Search attributes (slice 19): --search-attr key=value
   // (string) / key:=<json> (typed), repeatable. A missing
   // value, a duplicate key, or a garbage pair is refused
@@ -849,7 +906,7 @@ async function cmdRun(args: string[]): Promise<number> {
     // existing run's id instead of conflicting with a fresh
     // CLI-generated one. An explicit --run-id that differs
     // from the keyed run is a named conflict in enqueue.
-    const { runId: submitted, supersededRunIds, idempotentDuplicate, status: submittedStatus, pool: submittedPool } = host.submit(workflow, { runId: idempotencyKey && !explicitRunId ? undefined : runId, input, taskId, launchedBy, owner, keep: keep ? true : undefined, ...(Object.keys(costBudget).length ? { costBudget } : {}), ...(concurrencyGroup ? { concurrencyGroup } : {}), ...(cancelInProgress ? { cancelInProgress: true } : {}), ...(idempotencyKey ? { idempotencyKey } : {}), ...(searchAttributes ? { searchAttributes } : {}), ...(pool ? { pool } : {}) });
+    const { runId: submitted, supersededRunIds, idempotentDuplicate, status: submittedStatus, pool: submittedPool } = host.submit(workflow, { runId: idempotencyKey && !explicitRunId ? undefined : runId, input, taskId, launchedBy, owner, keep: keep ? true : undefined, ...(Object.keys(costBudget).length ? { costBudget } : {}), ...(concurrencyGroup ? { concurrencyGroup } : {}), ...(cancelInProgress ? { cancelInProgress: true } : {}), ...(idempotencyKey ? { idempotencyKey } : {}), ...(searchAttributes ? { searchAttributes } : {}), ...(pool ? { pool } : {}), ...(deadline ? { deadline } : {}) });
     // Slice 9: a duplicate is named, never silent — the caller
     // learns it got the existing run, and in what status.
     const duplicateLine = idempotentDuplicate
@@ -867,6 +924,7 @@ async function cmdRun(args: string[]): Promise<number> {
       if (idempotencyKey && !idempotentDuplicate) console.log(`idempotency key: ${idempotencyKey}`);
       if (searchAttributes) console.log(`search attributes: ${JSON.stringify(searchAttributes)}`);
       if (submittedPool) console.log(`pool: ${submittedPool}`);
+      if (deadline) console.log(`deadline: ${deadline.at} (warn ${deadline.warnBeforeMs}ms before)`);
       // Slice 8: superseded runs are named, never silent.
       for (const old of supersededRunIds) {
         console.log(`superseded: ${old} cancelled (concurrency group ${JSON.stringify(concurrencyGroup)}, cancel-in-progress)`);
@@ -875,6 +933,7 @@ async function cmdRun(args: string[]): Promise<number> {
     }
     if (duplicateLine) console.log(duplicateLine);
     if (submittedPool) console.log(`pool: ${submittedPool}`);
+    if (deadline) console.log(`deadline: ${deadline.at} (warn ${deadline.warnBeforeMs}ms before)`);
     if (concurrencyGroup) console.log(`concurrency group: ${concurrencyGroup}${cancelInProgress ? " (cancel-in-progress)" : ""}`);
     for (const old of supersededRunIds) {
       console.log(`superseded: ${old} cancelled (concurrency group ${JSON.stringify(concurrencyGroup)}, cancel-in-progress)`);
@@ -906,7 +965,7 @@ async function cmdRun(args: string[]): Promise<number> {
     }
     return printResult(host, submitted);
   } catch (e) {
-    if (e instanceof HostRefusalError || e instanceof PoolRefusal) {
+    if (e instanceof HostRefusalError || e instanceof PoolRefusal || e instanceof DeadlineRefusal) {
       console.error(`REFUSED: ${e.message}`);
       return 1;
     }
@@ -2784,6 +2843,122 @@ async function cmdWebhook(args: string[]): Promise<number> {
   }
 }
 
+
+/** Deadline-forecast alerts (next-slices slice 3): ETA vs
+ * deadline from profiler rates, alerted pre-miss. Flag
+ * discipline matches the other slices. */
+function deadlineFlag(args: string[], name: string): string | undefined {
+  const count = args.filter((a) => a === name).length;
+  if (count > 1) {
+    throw new DeadlineRefusal(
+      `deadline refused: ${name} given ${count} times — give it once; nothing written`,
+    );
+  }
+  const value = flag(args, name);
+  if (count === 1 && (value === undefined || value.startsWith("--"))) {
+    throw new DeadlineRefusal(`deadline refused: ${name} needs a value — nothing written`);
+  }
+  return value;
+}
+
+function printForecast(f: Forecast): void {
+  console.log(
+    `${f.level} ${f.runId} (${f.status}): deadline ${f.deadline}, ` +
+      `${f.eta ? `ETA ${f.eta}` : "ETA unknown"}` +
+      `${f.slackMs !== null ? `, slack ${Math.round(f.slackMs / 1000)}s` : ""}` +
+      ` — ${f.basis}` +
+      `${f.alert ? ` [alerted ${f.alert.level} at ${f.alert.alertedAt}]` : ""}`,
+  );
+}
+
+async function cmdDeadline(args: string[]): Promise<number> {
+  const runId = args[0];
+  if (!runId || runId.startsWith("--")) {
+    console.error(`deadline refused: deadline needs a runId — nothing written`);
+    return 1;
+  }
+  const rest = args.slice(1);
+  try {
+    const host = await makeHost(rest);
+    if (has(rest, "--clear")) {
+      host.setRunDeadline(runId, null);
+      console.log(`deadline cleared for run ${runId}`);
+      return 0;
+    }
+    const at = deadlineFlag(rest, "--deadline");
+    const inRaw = deadlineFlag(rest, "--deadline-in");
+    const warnRaw = deadlineFlag(rest, "--warn-before");
+    if (at === undefined && inRaw === undefined && warnRaw === undefined) {
+      const f = host.forecastRun(runId);
+      printForecast(f);
+      return 0;
+    }
+    const deadline = validateRunDeadline({
+      at,
+      inMs: inRaw !== undefined ? parseDeadlineDuration("--deadline-in", inRaw) : undefined,
+      warnBeforeMs: warnRaw !== undefined
+        ? parseDeadlineDuration("--warn-before", warnRaw)
+        : undefined,
+    });
+    host.setRunDeadline(runId, deadline);
+    console.log(
+      `deadline set for run ${runId}: ${deadline.at} (warn ${deadline.warnBeforeMs}ms before)`,
+    );
+    printForecast(host.forecastRun(runId));
+    return 0;
+  } catch (e) {
+    if (e instanceof DeadlineRefusal || e instanceof HostRefusalError) {
+      console.error(`REFUSED: ${e.message}`);
+      return 1;
+    }
+    throw e;
+  }
+}
+
+async function cmdForecast(args: string[]): Promise<number> {
+  try {
+    const host = await makeHost(args);
+    if (args[0] === "check") {
+      const outcomes = host.checkDeadlines();
+      if (has(args, "--json")) {
+        console.log(JSON.stringify(outcomes, null, 2));
+      } else if (!outcomes.length) {
+        console.log(`no live deadline-carrying runs in ${host.stateDir}`);
+      } else {
+        for (const o of outcomes) {
+          printForecast(o.forecast);
+          if (o.alerted) {
+            console.log(`  ALERT ${o.forecast.level}: run ${o.forecast.runId} — agent notified (deadline-forecast event)`);
+          }
+        }
+      }
+      const atRisk = outcomes.some(
+        (o) => o.forecast.level === "at-risk" || o.forecast.level === "forecast-miss" ||
+          o.forecast.level === "overdue",
+      );
+      return atRisk ? 2 : 0;
+    }
+    const runId = args[0] && !args[0].startsWith("--") ? args[0] : undefined;
+    const forecasts = runId ? [host.forecastRun(runId)] : host.listForecasts();
+    if (has(args, "--json")) {
+      console.log(JSON.stringify(runId ? forecasts[0] : forecasts, null, 2));
+      return 0;
+    }
+    if (!forecasts.length) {
+      console.log(`no deadline-carrying runs in ${host.stateDir}`);
+      return 0;
+    }
+    for (const f of forecasts) printForecast(f);
+    return 0;
+  } catch (e) {
+    if (e instanceof DeadlineRefusal || e instanceof HostRefusalError) {
+      console.error(`REFUSED: ${e.message}`);
+      return 1;
+    }
+    throw e;
+  }
+}
+
 /** Event-bus automations (backlog slice 11): persisted rules
  * that start a workflow when a run lifecycle event fires — the
  * done event starts the next agent action, no polling. The CLI
@@ -3288,6 +3463,10 @@ async function main(): Promise<number> {
         return await cmdPool(args);
       case "webhook":
         return await cmdWebhook(args);
+      case "deadline":
+        return await cmdDeadline(args);
+      case "forecast":
+        return await cmdForecast(args);
       case "asset":
         return await cmdAsset(args);
       case "schedule":
@@ -3333,7 +3512,7 @@ async function main(): Promise<number> {
         usage();
     }
   } catch (e) {
-    if (e instanceof HostRefusalError || e instanceof NamespaceRefusal || e instanceof PoolRefusal || e instanceof WebhookRefusal) {
+    if (e instanceof HostRefusalError || e instanceof NamespaceRefusal || e instanceof PoolRefusal || e instanceof WebhookRefusal || e instanceof DeadlineRefusal) {
       console.error(`REFUSED: ${e.message}`);
       return 1;
     }

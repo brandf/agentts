@@ -3953,6 +3953,52 @@ secret absent from the state dir, hostile payloads +
 creation flags + corrupt store, namespace scoping,
 SIGKILL cross-shift, mock leg).
 
+
+### 1.52 deadline-forecast alerts (next-slices slice 3)
+
+**What it does.** A run carries a deadline; the host
+forecasts its finish from profiler rates and alerts
+*before* the miss, while the agent can still act.
+
+```sh
+agentts run wf.ts --deadline-in 30m --warn-before 5m --state-dir ./.agentts-state
+agentts deadline <runId> --at 2026-12-23T09:00:00Z --state-dir ./.agentts-state
+agentts forecast [<runId>] [--json] --state-dir ./.agentts-state
+agentts forecast check --state-dir ./.agentts-state   # exit 2 while at risk
+```
+
+**Contract.**
+
+- **ETA from profiler rates.** Median total wall time of
+  the workflow's completed runs (journal span) and the
+  run's observed trap rate against the median trap count;
+  ETA is the later candidate. No completed history = ETA
+  unknown, named — never invented; a deadline inside the
+  warn window with an unknown ETA still alerts at-risk.
+- **Levels + once-per-escalation alerts.** on-track /
+  at-risk / forecast-miss (ETA past the deadline, deadline
+  still ahead — the pre-miss alert) / overdue / unknown /
+  settled (beat or missed, named). An alert fires once per
+  level escalation per deadline: `deadline-alert` journal
+  event, `deadlineAlert` on the entry (query/forecast/
+  watchdog surface it), named stderr, and a
+  `deadline-forecast` event-bus event automation rules can
+  chain on — the agent is notified through the same bus as
+  gate-held.
+- **No daemon.** Checks run before queue drives and on
+  `forecast check`; a run crossing into forecast-miss
+  mid-drive alerts at the next check/drive. Deadline +
+  alert state ride the queue entry, history rides the
+  journals — cross-shift by construction. Garbage,
+  terminal-run, and cross-namespace deadline sets refuse
+  named.
+
+**State.** Tested (`tests/test-deadlines.ts`, section
+`deadlines`: seeded profiler history forecasts a miss
+pre-miss with automation notification, at-risk/on-track/
+settled, unknown-ETA honesty, hostile flags, drive-time
+check, SIGKILL cross-shift, mock leg).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

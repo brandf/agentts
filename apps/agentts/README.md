@@ -93,6 +93,8 @@ bun src/cli.ts pool add <name> --limit N [--rate N --per 1h] [--workflow PATH] -
 bun src/cli.ts pool list --state-dir ./.agentts-state
 bun src/cli.ts webhook add <name> --run <workflow> [--event-type T] [--require id:string] [--secret-env HOST_VAR] --state-dir ./.agentts-state
 bun src/cli.ts webhook deliver <name> '<payload-json>' --state-dir ./.agentts-state
+bun src/cli.ts run <workflow> --deadline-in 30m --warn-before 5m --state-dir ./.agentts-state
+bun src/cli.ts forecast check --state-dir ./.agentts-state
 bun src/cli.ts queue list --state-dir ./.agentts-state
 bun src/cli.ts queue run --state-dir ./.agentts-state
 bun src/cli.ts queue repair [--force] --state-dir ./.agentts-state

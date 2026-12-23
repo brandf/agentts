@@ -53,6 +53,7 @@ export const AUTOMATION_EVENTS = [
   "cost-budget-parked",
   "timer-fired",
   "run-cancelled",
+  "deadline-forecast",
 ] as const;
 export type AutomationEvent = (typeof AUTOMATION_EVENTS)[number];
 
@@ -68,6 +69,7 @@ export const AUTOMATION_EVENT_ALIASES: Record<string, AutomationEvent> = {
   answered: "gate-answered",
   parked: "cost-budget-parked",
   cancelled: "run-cancelled",
+  deadline: "deadline-forecast",
 };
 
 /** Max automation chain depth: a triggered run carries depth

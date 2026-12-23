@@ -225,6 +225,19 @@ import {
 export type { Webhook, WebhookProvenance } from "./webhooks";
 export { WebhookRefusal } from "./webhooks";
 import {
+  DeadlineRefusal,
+  computeForecast,
+  forecastDetail,
+  forecastLevelRank,
+  validateRunDeadline,
+  type DeadlineAlert,
+  type Forecast,
+  type RunDeadline,
+} from "./deadlines";
+export type { DeadlineAlert, Forecast, RunDeadline } from "./deadlines";
+export { DeadlineRefusal } from "./deadlines";
+import { loadJournalTree, profileTree } from "./profiler";
+import {
   MAX_PROGRESS_LINE_CHARS,
   readProgress,
   type ProgressEvent,
@@ -651,6 +664,14 @@ export interface QueueEntry {
    * finds it and starts nothing; the same event id with a
    * different payload conflicts named. */
   webhook?: WebhookProvenance;
+  /** Deadline (next-slices slice 3): set at submit
+   * (--deadline/--deadline-in) or later (agentts deadline).
+   * The forecast check alerts before the miss from profiler
+   * rates; see deadlines.ts. Absent = no deadline. */
+  deadline?: RunDeadline;
+  /** Last deadline alert fired (level escalation record —
+   * an alert fires once per level per deadline). */
+  deadlineAlert?: DeadlineAlert;
 }
 
 /** Continue-as-new provenance on a queue entry (slice 19). */
@@ -975,6 +996,13 @@ export interface RunQuery {
   /** Webhook provenance when an external event started this
    * run, else null. */
   webhook: WebhookProvenance | null;
+  /** The run's deadline, or null. */
+  deadline: RunDeadline | null;
+  /** Last deadline-forecast alert fired, or null. */
+  deadlineAlert: DeadlineAlert | null;
+  /** Current forecast vs the deadline, or null when the
+   * run carries no deadline. */
+  forecast: Forecast | null;
   /** Who superseded this run (slice 8), else null. */
   supersededBy: { runId: string; group: string } | null;
   /** Older runs this run superseded (slice 8), oldest first. */
@@ -3463,7 +3491,7 @@ export class Host {
    * is a named conflict refusal. The check is first inside the
    * queue lock, so concurrent duplicates still create one run
    * and a retry cancels nothing. */
-  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; child?: ChildProvenance; schedule?: ScheduleProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean; searchAttributes?: SearchAttributes; continuedFrom?: ContinuedFromProvenance; namespace?: string; pool?: string; webhook?: WebhookProvenance } = {}): QueueEntry {
+  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; child?: ChildProvenance; schedule?: ScheduleProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean; searchAttributes?: SearchAttributes; continuedFrom?: ContinuedFromProvenance; namespace?: string; pool?: string; webhook?: WebhookProvenance; deadline?: RunDeadline } = {}): QueueEntry {
     // Run-level cost budget (backlog slice 4): validate the cap
     // before anything is written — a garbage cap refused named at
     // submit, never silently dropped (a dropped cap is an
@@ -3538,6 +3566,7 @@ export class Host {
         continuedFrom: opts.continuedFrom ?? null,
         pool: opts.pool ?? null,
         webhook: opts.webhook ?? null,
+        deadline: opts.deadline ?? null,
         // Slice 20: keys are scoped per namespace, so the
         // fingerprint names it too (a same-key submit in
         // another namespace never even reaches this compare —
@@ -3702,6 +3731,7 @@ export class Host {
       ...(opts.child ? { child: opts.child } : {}),
       ...(opts.schedule ? { schedule: opts.schedule } : {}),
       ...(opts.webhook ? { webhook: opts.webhook } : {}),
+      ...(opts.deadline ? { deadline: opts.deadline } : {}),
       ...(searchAttributes ? { searchAttributes } : {}),
       ...(opts.continuedFrom ? { continuedFrom: opts.continuedFrom } : {}),
       ...(pool ? { pool } : {}),
@@ -5010,6 +5040,217 @@ export class Host {
     }
   }
 
+
+  // ------------------------------------------- deadlines (next-slices slice 3)
+  /** Set/replace/clear a live run's deadline. Unknown,
+   * cross-namespace, and terminal runs refuse named (a
+   * deadline on a settled run forecasts nothing). Changing
+   * the deadline re-arms alerting (the alert record names
+   * the deadline it was for). */
+  setRunDeadline(runId: string, deadline: RunDeadline | null): QueueEntry {
+    if (deadline !== null) {
+      validateRunDeadline({ at: deadline.at, warnBeforeMs: deadline.warnBeforeMs });
+    }
+    return this.withQueueLock(() => {
+      const q = this.readQueue();
+      const entry = this.latestQueueEntry(q, runId);
+      if (!entry || !this.inNamespace(entry)) {
+        throw new DeadlineRefusal(`deadline refused: no run ${runId} in ${this.stateDir} — nothing written`);
+      }
+      if (entry.status === "done" || entry.status === "failed" || entry.status === "cancelled") {
+        throw new DeadlineRefusal(
+          `deadline refused: run ${runId} is already ${entry.status} — a deadline forecasts a live run; nothing written`,
+        );
+      }
+      if (deadline === null) {
+        delete entry.deadline;
+        delete entry.deadlineAlert;
+      } else {
+        entry.deadline = deadline;
+        if (entry.deadlineAlert && entry.deadlineAlert.deadline !== deadline.at) {
+          delete entry.deadlineAlert;
+        }
+      }
+      this.writeQueue(q);
+      this.journalEvent(runId, {
+        event: deadline === null ? "deadline-cleared" : "deadline-set",
+        runId,
+        ...(deadline ? { deadline: deadline.at, warnBeforeMs: deadline.warnBeforeMs } : {}),
+      });
+      return entry;
+    });
+  }
+
+  /** Profiler-rate history for one workflow: median inputs
+   * from its completed runs' journals (total wall time +
+   * trap count, the profiler's own measures). Corrupt or
+   * missing journals are skipped, never invented. Bounded
+   * to the 50 most recent completed runs. */
+  private deadlineHistory(entry: QueueEntry): { durationsMs: number[]; trapCounts: number[] } {
+    const latest = new Map<string, QueueEntry>();
+    for (const e of this.readQueue()) latest.set(e.runId, e);
+    const done = [...latest.values()]
+      .filter((e) => e.runId !== entry.runId && e.status === "done" &&
+        e.workflowPath === entry.workflowPath && this.inNamespace(e))
+      .sort((a, b) => (a.enqueuedAt < b.enqueuedAt ? 1 : -1))
+      .slice(0, 50);
+    const durationsMs: number[] = [];
+    const trapCounts: number[] = [];
+    for (const e of done) {
+      try {
+        const profile = profileTree(
+          loadJournalTree(path.join(this.stateDir, "journals"), e.runId),
+        );
+        if (profile.totalWallMs !== null && profile.totalWallMs > 0) {
+          durationsMs.push(profile.totalWallMs);
+        }
+        if (profile.totalTraps > 0) trapCounts.push(profile.totalTraps);
+      } catch {
+        /* a corrupt history journal contributes no rate */
+      }
+    }
+    return { durationsMs, trapCounts };
+  }
+
+  /** Forecast one entry vs its deadline (entry must carry
+   * one). Pure read: alerting is checkDeadlines' job. */
+  forecastForEntry(entry: QueueEntry): Forecast {
+    const events = this.journal(entry.runId);
+    const started = events.find(
+      (e) => e.event === "lifecycle" && e.lifecycle === "started" && typeof e.wallTs === "string",
+    );
+    const startMs = started ? Date.parse(started.wallTs) : Date.parse(entry.enqueuedAt);
+    const trapsResolved = events.filter(
+      (e) => e.event === "trap-result" || e.event === "trap-error",
+    ).length;
+    const terminal = entry.status === "done" || entry.status === "failed" || entry.status === "cancelled";
+    const lastWall = [...events].reverse().find((e) => typeof e.wallTs === "string");
+    const history = this.deadlineHistory(entry);
+    return computeForecast({
+      runId: entry.runId,
+      status: entry.status,
+      deadline: entry.deadline!,
+      alert: entry.deadlineAlert ?? null,
+      nowMs: Date.now(),
+      startMs: Number.isFinite(startMs) ? startMs : Date.now(),
+      trapsResolved,
+      historyDurationsMs: history.durationsMs,
+      historyTrapCounts: history.trapCounts,
+      settledMs: terminal && lastWall ? Date.parse(lastWall.wallTs) : null,
+    });
+  }
+
+  /** Forecast one run by id. No deadline / unknown /
+   * cross-namespace refuse named like query. */
+  forecastRun(runId: string): Forecast {
+    const entry = this.latestQueueEntry(this.readQueue(), runId);
+    if (!entry || !this.inNamespace(entry)) {
+      throw new DeadlineRefusal(`deadline refused: no run ${runId} in ${this.stateDir}`);
+    }
+    if (!entry.deadline) {
+      throw new DeadlineRefusal(
+        `deadline refused: run ${runId} carries no deadline — set one with agentts deadline ${runId} --deadline-in <duration>`,
+      );
+    }
+    return this.forecastForEntry(entry);
+  }
+
+  /** Every deadline-carrying run's forecast in this
+   * namespace, oldest deadline first. */
+  listForecasts(): Forecast[] {
+    const latest = new Map<string, QueueEntry>();
+    for (const e of this.readQueue()) latest.set(e.runId, e);
+    return [...latest.values()]
+      .filter((e) => e.deadline && this.inNamespace(e))
+      .sort((a, b) => (a.deadline!.at < b.deadline!.at ? -1 : 1))
+      .map((e) => this.forecastForEntry(e));
+  }
+
+  /** Fire due deadline alerts (next-slices slice 3): every
+   * live deadline-carrying run in this namespace is
+   * forecast; a level escalation (at-risk -> forecast-miss
+   * -> overdue) for the current deadline alerts once —
+   * journal deadline-alert, deadlineAlert on the entry,
+   * notifyEvent("deadline-forecast") so the agent (or an
+   * automation rule) is notified pre-miss. Returns every
+   * forecast with whether this check alerted. */
+  checkDeadlines(): { forecast: Forecast; alerted: boolean }[] {
+    const outcomes: { forecast: Forecast; alerted: boolean }[] = [];
+    const latest = new Map<string, QueueEntry>();
+    for (const e of this.readQueue()) latest.set(e.runId, e);
+    const live = [...latest.values()].filter(
+      (e) => e.deadline && this.inNamespace(e) &&
+        (e.status === "queued" || e.status === "running" || e.status === "held"),
+    );
+    // Restore wiped alert journal records for every
+    // deadline entry, terminal included (a run that settled
+    // in the drive that wiped its alert still gets its
+    // history back at the end-of-drive check).
+    for (const entry of [...latest.values()].filter(
+      (e) => e.deadline && e.deadlineAlert && this.inNamespace(e),
+    )) {
+      const standing = entry.deadlineAlert!;
+      if (standing.deadline === entry.deadline!.at &&
+        !this.journal(entry.runId).some(
+          (e) => e.event === "deadline-alert" && e.level === standing.level &&
+            e.deadline === standing.deadline,
+        )) {
+        this.journalEvent(entry.runId, {
+          event: "deadline-alert",
+          runId: entry.runId,
+          level: standing.level,
+          deadline: standing.deadline,
+          eta: standing.eta,
+          detail: standing.detail,
+          restored: true,
+        });
+      }
+    }
+    for (const entry of live) {
+      const forecast = this.forecastForEntry(entry);
+      const rank = forecastLevelRank(forecast.level);
+      const prev = entry.deadlineAlert;
+      const prevRank = prev && prev.deadline === entry.deadline!.at
+        ? forecastLevelRank(prev.level)
+        : 0;
+      let alerted = false;
+      if (rank > 0 && rank > prevRank) {
+        const alert: DeadlineAlert = {
+          level: forecast.level as DeadlineAlert["level"],
+          deadline: entry.deadline!.at,
+          eta: forecast.eta,
+          detail: forecastDetail(forecast),
+          alertedAt: new Date().toISOString(),
+        };
+        this.withQueueLock(() => {
+          const q = this.readQueue();
+          const fresh = this.latestQueueEntry(q, entry.runId);
+          if (fresh && fresh.deadline?.at === alert.deadline) {
+            fresh.deadlineAlert = alert;
+            this.writeQueue(q);
+          }
+        });
+        this.journalEvent(entry.runId, {
+          event: "deadline-alert",
+          runId: entry.runId,
+          level: alert.level,
+          deadline: alert.deadline,
+          eta: alert.eta,
+          detail: alert.detail,
+          basis: forecast.basis,
+        });
+        this.notifyEvent("deadline-forecast", {
+          runId: entry.runId,
+          detail: { level: alert.level, deadline: alert.deadline, eta: alert.eta, detail: alert.detail },
+        });
+        forecast.alert = alert;
+        alerted = true;
+      }
+      outcomes.push({ forecast, alerted });
+    }
+    return outcomes;
+  }
+
   // ------------------------------------------- assets (slice 12)
   /** List assets (fresh read — cross-shift). Corrupt store
    * refuses named (AssetRefusal), never an empty list. */
@@ -6214,6 +6455,25 @@ export class Host {
           `schedule check failed before drive: ${e instanceof Error ? e.message : String(e)} — driving the queue anyway`,
         );
       }
+      // Deadlines (next-slices slice 3): forecast every live
+      // deadline-carrying run before driving, so an at-risk /
+      // forecast-miss alert fires pre-miss in this process —
+      // named on stderr + journal + event bus, never breaking
+      // the drive. No daemon: a run crossing into forecast-
+      // miss mid-drive alerts at the next check/drive.
+      try {
+        for (const outcome of this.checkDeadlines()) {
+          if (outcome.alerted) {
+            console.error(
+              `deadline-forecast: run ${outcome.forecast.runId} ${outcome.forecast.level} — ${forecastDetail(outcome.forecast)}`,
+            );
+          }
+        }
+      } catch (e) {
+        console.error(
+          `deadline check failed before drive: ${e instanceof Error ? e.message : String(e)} — driving the queue anyway`,
+        );
+      }
       // Parent-close policies (slice 13): a parent that closed
       // in a process that died before applying its children's
       // policies gets them applied now, before driving — a
@@ -6467,6 +6727,24 @@ export class Host {
           this.applyParentClosePolicy(entry.runId, terminalStatus);
         }
       }
+      }
+      // Deadlines again after the drive: a run that crossed
+      // into forecast-miss while driving alerts now, and a
+      // pre-drive alert whose journal record the fresh start
+      // wiped is restored (checkDeadlines). Never breaks the
+      // drive's return.
+      try {
+        for (const outcome of this.checkDeadlines()) {
+          if (outcome.alerted) {
+            console.error(
+              `deadline-forecast: run ${outcome.forecast.runId} ${outcome.forecast.level} — ${forecastDetail(outcome.forecast)}`,
+            );
+          }
+        }
+      } catch (e) {
+        console.error(
+          `deadline check failed after drive: ${e instanceof Error ? e.message : String(e)}`,
+        );
       }
       // BRA-82: return the current queue, not this drive's
       // snapshot — a concurrent submit's entry is in it.
@@ -7958,6 +8236,9 @@ export class Host {
       /** Webhook provenance (next-slices slice 2): set only
        * by deliverWebhook, recorded on the queue entry. */
       webhook?: WebhookProvenance;
+      /** Deadline (next-slices slice 3): --deadline /
+       * --deadline-in. Validated before freeze. */
+      deadline?: RunDeadline;
     } = {},
   ): { runId: string; supersededRunIds: string[]; idempotentDuplicate: boolean; status: string; namespace: string; pool: string | null } {
     // Slice 8: validate the group before freezing anything — a
@@ -7975,6 +8256,11 @@ export class Host {
     // Pools: a garbage pool name refuses before freezing;
     // existence/binding resolve in enqueue under the lock.
     if (opts.pool !== undefined) validatePoolName(opts.pool);
+    // Deadlines: re-validate the normalized spec before
+    // freezing (a garbage deadline must never ride along).
+    if (opts.deadline !== undefined) {
+      validateRunDeadline({ at: opts.deadline.at, warnBeforeMs: opts.deadline.warnBeforeMs });
+    }
     // Slice 19: same for search attributes — refused named
     // before freezing anything.
     try {
@@ -8021,6 +8307,7 @@ export class Host {
       continuedFrom: opts.continuedFrom,
       pool: opts.pool,
       webhook: opts.webhook,
+      deadline: opts.deadline,
       // Slice 9: an auto-generated runId must not conflict with
       // the existing keyed run — only an explicitly requested
       // runId that differs from it is a conflict (see enqueue).
@@ -12774,6 +13061,9 @@ export class Host {
       poolWait: queueEntry?.poolWait ?? null,
       poolAdmittedAt: queueEntry?.poolAdmittedAt ?? null,
       webhook: queueEntry?.webhook ?? null,
+      deadline: queueEntry?.deadline ?? null,
+      deadlineAlert: queueEntry?.deadlineAlert ?? null,
+      forecast: queueEntry?.deadline ? this.forecastForEntry(queueEntry) : null,
       cancelInProgress: queueEntry?.cancelInProgress === true,
       supersededBy: queueEntry?.supersededBy ?? null,
       supersededRunIds: queueEntry?.supersededRunIds ?? [],
