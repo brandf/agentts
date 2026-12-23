@@ -894,6 +894,19 @@ export interface RunQuery {
     typeName: string | null;
     trapId: string;
   }[];
+  /** Saga transitions this run journaled (slice 17),
+   * journal-derived from saga-* events, oldest first —
+   * begin/step/hook, then on failure compensate /
+   * compensated / compensation-failed in reverse
+   * registration order, ending done or failed. Empty when
+   * the run ran no saga. */
+  sagas: {
+    op: string;
+    saga: string;
+    step: string | null;
+    detail: string | null;
+    trapId: string;
+  }[];
 }
 
 /** One schedule check outcome (slice 14): what happened to
@@ -7969,6 +7982,16 @@ export class Host {
         // ArtifactRefusal. Nothing is written on a refusal.
         return this.resolveArtifactTrap(runId, trapId, arg, site);
       }
+      case "saga": {
+        // Saga compensation hooks (slice 17): host-owned
+        // marker trap like artifact — the adapter never sees
+        // it, so every adapter (mock included) journals the
+        // same saga-* transitions. The compensation bodies
+        // themselves are workflow code; their traps dispatch
+        // normally. A malformed marker refuses named
+        // SagaRefusal, nothing journaled as a transition.
+        return this.resolveSagaTrap(runId, trapId, arg);
+      }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
         // direct adapter holds every gate, so without this the run
@@ -8142,6 +8165,71 @@ export class Host {
       if (e instanceof ArtifactRefusal) return refuse("ArtifactRefusal", e.message);
       throw e;
     }
+  }
+
+  /** One saga marker trap (slice 17) — see the resolveAnswer
+   * case. Validates the marker shape exactly (a direct
+   * trap("saga", ...) bypassing saga() gets the same named
+   * refusals), journals saga-<op>, returns the marker ack. */
+  private resolveSagaTrap(runId: string, trapId: string, arg: any): TrapAnswer {
+    const refuse = (message: string): TrapAnswer => ({
+      throw: { name: "SagaRefusal", message },
+    });
+    const ops = [
+      "begin", "step", "hook", "compensate",
+      "compensated", "compensation-failed", "done", "failed",
+    ];
+    const op = arg?.op;
+    if (typeof op !== "string" || !ops.includes(op)) {
+      return refuse(
+        `saga trap ${trapId} for run ${runId} carries op ${JSON.stringify(op) ?? String(op)} — op must be one of ${ops.join("|")} (use saga() from the agentts module); no transition journaled`,
+      );
+    }
+    const nameRe = /^[A-Za-z][A-Za-z0-9_-]*$/;
+    if (typeof arg?.saga !== "string" || arg.saga.length > 128 || !nameRe.test(arg.saga)) {
+      return refuse(
+        `saga trap ${trapId} for run ${runId} carries saga name ${JSON.stringify(arg?.saga) ?? String(arg?.saga)} — a saga name must match ${nameRe} and be at most 128 chars; no transition journaled`,
+      );
+    }
+    const needsStep = ["step", "hook", "compensate", "compensated", "compensation-failed"].includes(op);
+    if (needsStep && (typeof arg?.step !== "string" || arg.step.length > 128 || !nameRe.test(arg.step))) {
+      return refuse(
+        `saga "${arg.saga}" ${op} trap ${trapId} carries step ${JSON.stringify(arg?.step) ?? String(arg?.step)} — ${op} needs a step/hook name matching ${nameRe}; no transition journaled`,
+      );
+    }
+    if (!needsStep && arg?.step !== undefined) {
+      return refuse(
+        `saga "${arg.saga}" ${op} trap ${trapId} carries step ${JSON.stringify(arg.step)} — ${op} names no step; no transition journaled`,
+      );
+    }
+    if (arg?.detail !== undefined && (typeof arg.detail !== "string" || arg.detail.length > 500)) {
+      return refuse(
+        `saga "${arg.saga}" ${op} trap ${trapId} carries a detail that is not a string of at most 500 chars; no transition journaled`,
+      );
+    }
+    for (const k of Object.keys(arg ?? {})) {
+      if (!["op", "saga", "step", "detail"].includes(k)) {
+        return refuse(
+          `saga "${arg.saga}" ${op} trap ${trapId} carries unknown field "${k}" — allowed fields are op, saga, step, detail; no transition journaled`,
+        );
+      }
+    }
+    this.journalEvent(runId, {
+      event: `saga-${op}`,
+      runId,
+      trapId,
+      saga: arg.saga,
+      ...(needsStep ? { step: arg.step } : {}),
+      ...(arg.detail !== undefined ? { detail: arg.detail } : {}),
+    });
+    return {
+      value: {
+        ok: true,
+        op,
+        saga: arg.saga,
+        ...(needsStep ? { step: arg.step } : {}),
+      },
+    };
   }
 
   /** CLI artifact verbs (slice 16): list every artifact's
@@ -10864,6 +10952,15 @@ export class Host {
       schedule: queueEntry?.schedule ?? null,
       pendingTimer: this.pendingTimer(runId),
       progress: this.progressSummary(runId),
+      sagas: events
+        .filter((e) => typeof e.event === "string" && e.event.startsWith("saga-"))
+        .map((e) => ({
+          op: e.event.slice("saga-".length),
+          saga: e.saga,
+          step: e.step ?? null,
+          detail: e.detail ?? null,
+          trapId: e.trapId,
+        })),
       artifacts: events
         .filter((e) => e.event === "artifact-put" || e.event === "artifact-get")
         .map((e) => ({

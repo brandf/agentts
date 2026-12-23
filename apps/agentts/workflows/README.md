@@ -3533,6 +3533,53 @@ flags, corrupt store, SIGKILL cross-shift + restart with
 exactly one version, mock round-trip, retention/oversize
 units).
 
+### 1.45 saga compensation hooks (backlog slice 17)
+
+**What it does.** `saga(name, (s) => { ... })` wraps a
+multi-step agent action with rollback: each
+`s.step({ name, do, compensate })` registers its
+compensation hook as it succeeds, `s.onCompensate(name,
+fn)` registers a bare hook, and any throw inside the body
+— a step failure, a trap failure, a delivered
+`CancellationError` at a gate — runs every registered
+compensation in exact reverse registration order, then
+rethrows the original error unchanged. Agent rollback on
+failure, proven by the counter-file order in the suite.
+
+**Contract.**
+
+- Success runs no compensation and returns the body's
+  value. A step that throws is not compensated (it never
+  registered) unless it set `compensateOnFailure: true`,
+  which registers before running for partial effects —
+  that hook receives `undefined` and must be idempotent.
+- A compensation that throws never stops the remaining
+  rollback: all are attempted, then `SagaError` names the
+  original failure and every compensation failure
+  (`failures: [{name, errorName, errorMessage}]`) — neither
+  masks the other. All compensations succeeding rethrows
+  the original error as-is.
+- Nested sagas roll back inner-first, then outer. Names
+  match `/^[A-Za-z][A-Za-z0-9_-]*$/`, step/hook names are
+  unique per saga, at most 64 compensations; malformed
+  registrations refuse named `SagaRefusal` before the step
+  runs, and registering after the saga closes refuses too.
+- Durability is the trap journal's: step/compensation
+  traps replay on restart, so a driver killed
+  mid-compensation resumes the rollback — completed
+  compensations are not re-executed, the in-flight one is
+  at-least-once (hooks must be idempotent). Host-owned
+  marker traps journal `saga-*` transitions
+  (begin/step/hook/compensate/compensated/
+  compensation-failed/done/failed) on every adapter, mock
+  included; `agentts query` lists them under `sagas`.
+
+**State.** Tested (`tests/test-saga.ts`, section `saga`:
+success no-undo, exact reverse order, compensation-failure
+aggregation, compensateOnFailure partial step, nested,
+hostile refusals, SIGKILL mid-compensation cross-shift,
+mock markers, request-cancel gate rollback).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

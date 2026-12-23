@@ -1420,6 +1420,17 @@ export function extractWorkflow(
       // key is the usual one-key-one-contract extraction conflict.
       // A decisionCascade that is NOT imported from the agentts
       // module (a local helper sharing the name) synthesizes nothing.
+      // Slice 17: a saga(...) call synthesizes the host-owned
+      // marker site (key "saga", SagaMarkerSpec ->
+      // SagaMarkerResult from the module) for the same reason:
+      // the marker trap() calls inside saga() never extract on
+      // their own. The step/compensation bodies are author code
+      // in the workflow, so their traps extract at their own
+      // call sites as usual. A saga that is NOT imported from
+      // the agentts module synthesizes nothing.
+      if (name !== null && resolved === "saga" && importedWrappers.has(name)) {
+        pushSite(ctx, node, "saga", "saga", "SagaMarkerSpec", "SagaMarkerResult", modulePath, modulePath);
+      }
       if (name !== null && resolved === "decisionCascade" && importedWrappers.has(name)) {
         pushSite(ctx, node, "exec", "exec", "ExecSpec", "ExecResult", modulePath, modulePath);
         pushSite(ctx, node, "decide", "decide", "DecideSpec", "DecideTierResult", modulePath, modulePath);

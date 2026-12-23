@@ -529,6 +529,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "saga",
+   "file": "tests/test-saga.ts",
+   "tier": 1,
+   "estSeconds": 180,
+   "label": "saga compensation hooks suite (backlog slice 17)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

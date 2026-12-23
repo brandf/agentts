@@ -360,6 +360,7 @@ function usage(): never {
   agentts artifact list [--json] [--state-dir DIR] (typed outputs by name: every artifact's latest version/hash/producer type; corrupt files named)
   agentts artifact get <name> [--version N] [--state-dir DIR] (read one artifact + provenance as JSON; missing/corrupt/pruned refused named)
   agentts artifact put <name> <value-json> [--state-dir DIR] (put untyped JSON by name; a workflow getArtifact<T> still enforces T)
+  (saga compensation hooks: saga(name, (s) => { s.step({name, do, compensate}); s.onCompensate(name, fn); ... }) in a workflow — any throw rolls back every registered compensation in reverse order, then rethrows the original; a failing compensation never stops the rest and surfaces as SagaError; query <runId> lists saga transitions)
   agentts inbox [--json] [--state-dir DIR] (parked-decision inbox: held runs waiting on a decision, oldest first with age + context + resume verb; exit 2 while parked, 0 empty)
   agentts inbox resume <runId> [answer-json] [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (resume one parked decision via its validated path; then queue run)
   agentts inbox cancel <runId> [--reason R] [--launched-by SESSION | --owner SESSION] [--state-dir DIR] (cancel a parked run only)

@@ -160,6 +160,8 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/src/artifacts.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-artifacts.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-artifacts-mismatch.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-saga.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-saga-parent.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/chat-workflow.ts": ["core-plugin"],

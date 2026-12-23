@@ -126,6 +126,7 @@ const TRAP_FRAME_NAMES = new Set([
   "decisionCascade",
   "putArtifact",
   "getArtifact",
+  "saga",
   "captureTrapSite",
   "toJsonValue",
 ]);
@@ -223,7 +224,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga";
 
 /**
  * Any clean JSON value — the type of "arbitrary data that may cross a
@@ -1182,6 +1183,366 @@ export function getArtifact<T>(spec: ArtifactGetSpec): T {
       captureTrapSite(),
     ),
   ) as T;
+}
+
+// ---------------------------------------------------------------- saga
+/**
+ * Saga compensation hooks — agent rollback on failure
+ * (backlog slice 17).
+ *
+ *   const total = saga("checkout", (s) => {
+ *     const hold = s.step({
+ *       name: "reserve",
+ *       do: () => exec({ cmd: "reserve", args: [id] }),
+ *       compensate: () => exec({ cmd: "release", args: [id] }),
+ *     });
+ *     s.onCompensate("notify", () => exec({ cmd: "notify-undo", args: [] }));
+ *     const charge = s.step({ name: "charge", do: ..., compensate: ... });
+ *     return charge.stdout;
+ *   });
+ *
+ * Steps run in order; each step's compensation hook is
+ * registered when the step SUCCEEDS (or before it runs with
+ * compensateOnFailure: true, for a step whose partial
+ * effects must be undone even when it throws — that hook
+ * receives undefined and must be idempotent). onCompensate
+ * registers a bare rollback hook at any point. If anything
+ * inside the saga body throws — a step, a trap, a
+ * CancellationError delivered at a suspended trap — every
+ * registered compensation runs in REVERSE registration
+ * order, then the original error rethrows unchanged. A
+ * compensation that itself throws never stops the rest:
+ * all compensations are attempted, and the saga then
+ * throws SagaError naming the original failure and every
+ * compensation failure (never masking either). On success
+ * no compensation runs and the body's value returns.
+ *
+ * Durability is the trap journal's: step and compensation
+ * bodies are ordinary workflow code whose traps journal
+ * like any other, so a driver killed mid-saga or
+ * mid-compensation replays completed step/compensation
+ * traps on restart (not re-executed) and resumes the
+ * rollback where it stopped — reverse compensation
+ * survives a restart, it does not restart from the top.
+ * Compensation hooks must still be idempotent: a trap
+ * re-dispatched after a crash between its effect and its
+ * journal record is at-least-once, as exec/job already are.
+ *
+ * Every transition also fires a host-owned marker trap
+ * (begin / step / hook / compensate / compensated /
+ * compensation-failed / done / failed): the host journals
+ * saga-* events and `agentts query` lists them, so the
+ * rollback is provenance in the run record, not a side
+ * channel — and it works on every adapter, mock included.
+ * A saga(...) call synthesizes the marker site at
+ * extraction (see extract.ts), like decisionCascade.
+ * Names (saga and step/hook) match
+ * /^[A-Za-z][A-Za-z0-9_-]*$/, at most 128 chars; step/hook
+ * names are unique within one saga; at most 64
+ * compensations per saga. A malformed registration refuses
+ * named SagaRefusal BEFORE the step runs — a rollback that
+ * cannot be named cannot be audited, so it never starts.
+ */
+export type SagaMarkerOp =
+  | "begin"
+  | "step"
+  | "hook"
+  | "compensate"
+  | "compensated"
+  | "compensation-failed"
+  | "done"
+  | "failed";
+
+/** The host-owned saga marker trap's arg (see saga()). */
+export interface SagaMarkerSpec {
+  op: SagaMarkerOp;
+  saga: string;
+  step?: string;
+  detail?: string;
+}
+
+/** What the host returns for a saga marker trap. */
+export interface SagaMarkerResult {
+  ok: boolean;
+  op: SagaMarkerOp;
+  saga: string;
+  step?: string;
+}
+
+/** One compensation that threw during rollback. */
+export interface SagaCompensationFailure {
+  name: string;
+  errorName: string;
+  errorMessage: string;
+}
+
+/**
+ * Thrown when rollback itself had failures: the original
+ * error (name + message) and every compensation failure
+ * are carried, so neither failure masks the other. When
+ * every compensation succeeds the ORIGINAL error rethrows
+ * unchanged instead — SagaError means the rollback is
+ * incomplete and needs a human/agent to finish it.
+ */
+export class SagaError extends Error {
+  readonly saga: string;
+  readonly originalName: string;
+  readonly originalMessage: string;
+  readonly failures: SagaCompensationFailure[];
+  constructor(
+    sagaName: string,
+    original: unknown,
+    failures: SagaCompensationFailure[],
+  ) {
+    const o = sagaErrorRecord(original);
+    super(
+      `saga "${sagaName}" failed (${o.name}: ${o.message}) and ${failures.length} compensation(s) also failed: ` +
+        failures.map((f) => `${f.name} (${f.errorName}: ${f.errorMessage})`).join("; ") +
+        ` — rollback is incomplete; the named compensations still need to run`,
+    );
+    this.name = "SagaError";
+    this.saga = sagaName;
+    this.originalName = o.name;
+    this.originalMessage = o.message;
+    this.failures = failures;
+  }
+}
+
+export interface SagaStepSpec<T> {
+  name: string;
+  do: () => T;
+  /** Undo this step; receives the step's result. Registered
+   * only after `do` succeeds (see compensateOnFailure). */
+  compensate?: (result: T) => void;
+  compensateOnFailure?: false;
+}
+
+export interface SagaStepSpecOnFailure<T> {
+  name: string;
+  do: () => T;
+  /** Undo this step even if `do` throws; receives the
+   * result, or undefined when `do` failed. Must be
+   * idempotent — the step may have partially applied. */
+  compensate: (result: T | undefined) => void;
+  compensateOnFailure: true;
+}
+
+/** The registration surface handed to a saga body. */
+export interface SagaContext {
+  readonly name: string;
+  step<T>(spec: SagaStepSpec<T>): T;
+  step<T>(spec: SagaStepSpecOnFailure<T>): T;
+  /** Register a bare rollback hook (no step): runs in
+   * reverse registration order with the step compensations
+   * if the saga body later throws. */
+  onCompensate(name: string, compensate: () => void): void;
+}
+
+const SAGA_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
+const MAX_SAGA_COMPENSATIONS = 64;
+
+function sagaErrorRecord(e: unknown): { name: string; message: string } {
+  if (e !== null && typeof e === "object") {
+    const rec = e as { name?: unknown; message?: unknown };
+    return {
+      name: typeof rec.name === "string" && rec.name ? rec.name : "Error",
+      message: typeof rec.message === "string" ? rec.message : String(e),
+    };
+  }
+  return { name: "Error", message: String(e) };
+}
+
+function checkSagaName(name: unknown, what: string): string {
+  if (typeof name !== "string" || name.length > 128 || !SAGA_NAME_RE.test(name)) {
+    const err = new Error(
+      `${what} name ${JSON.stringify(name) ?? String(name)} is invalid — a saga/step name must match ${SAGA_NAME_RE} and be at most 128 chars (e.g. "checkout", "reserve-stock") — nothing dispatched`,
+    );
+    err.name = "SagaRefusal";
+    throw err;
+  }
+  return name;
+}
+
+function sagaRefusal(message: string): Error {
+  const err = new Error(message);
+  err.name = "SagaRefusal";
+  return err;
+}
+
+function sagaMarker(spec: SagaMarkerSpec): void {
+  trap(
+    "saga",
+    withTrapSite(toJsonValue(spec, "saga marker arg"), captureTrapSite()),
+  );
+}
+
+export function saga<T>(name: string, body: (s: SagaContext) => T): T {
+  const sagaName = checkSagaName(name, "saga");
+  if (typeof body !== "function") {
+    throw sagaRefusal(
+      `saga "${sagaName}" body must be a function (got ${body === null ? "null" : typeof body}) — nothing dispatched`,
+    );
+  }
+  const compensations: { name: string; run: () => void }[] = [];
+  const registered = new Set<string>();
+  let closed = false;
+
+  const register = (stepName: string, run: () => void): void => {
+    if (closed) {
+      throw sagaRefusal(
+        `saga "${sagaName}" is already closed — compensation "${stepName}" registered too late (register inside the saga body, before it returns or throws); nothing registered`,
+      );
+    }
+    if (registered.has(stepName)) {
+      throw sagaRefusal(
+        `saga "${sagaName}" already has a step/hook named "${stepName}" — step names are unique within a saga so the rollback record is unambiguous; nothing registered, the step did not run`,
+      );
+    }
+    if (compensations.length >= MAX_SAGA_COMPENSATIONS) {
+      throw sagaRefusal(
+        `saga "${sagaName}" already has ${MAX_SAGA_COMPENSATIONS} compensations (the cap) — "${stepName}" refused; split the saga; nothing registered, the step did not run`,
+      );
+    }
+    registered.add(stepName);
+    compensations.push({ name: stepName, run });
+  };
+
+  const ctx: SagaContext = {
+    name: sagaName,
+    step<T>(spec: SagaStepSpec<T> | SagaStepSpecOnFailure<T>): T {
+      const stepName = checkSagaName(spec?.name, `saga "${sagaName}" step`);
+      if (typeof spec.do !== "function") {
+        throw sagaRefusal(
+          `saga "${sagaName}" step "${stepName}" do must be a function (got ${spec.do === null ? "null" : typeof spec.do}) — the step did not run`,
+        );
+      }
+      if (spec.compensate !== undefined && typeof spec.compensate !== "function") {
+        throw sagaRefusal(
+          `saga "${sagaName}" step "${stepName}" compensate must be a function (got ${typeof spec.compensate}) — the step did not run`,
+        );
+      }
+      if (
+        spec.compensateOnFailure !== undefined &&
+        spec.compensateOnFailure !== true &&
+        spec.compensateOnFailure !== false
+      ) {
+        throw sagaRefusal(
+          `saga "${sagaName}" step "${stepName}" compensateOnFailure must be a boolean (got ${JSON.stringify(spec.compensateOnFailure) ?? String(spec.compensateOnFailure)}) — never coerced; the step did not run`,
+        );
+      }
+      if (spec.compensateOnFailure === true && !spec.compensate) {
+        throw sagaRefusal(
+          `saga "${sagaName}" step "${stepName}" sets compensateOnFailure without a compensate hook — there is nothing to run on failure; the step did not run`,
+        );
+      }
+      // A duplicate/over-cap name refuses BEFORE the step
+      // runs, even when the compensation would only register
+      // after success: running a step whose rollback cannot
+      // be registered is the failure this prevents.
+      if (closed || registered.has(stepName) || compensations.length >= MAX_SAGA_COMPENSATIONS) {
+        register(stepName, () => {}); // throws the named refusal
+      }
+      let result: T | undefined;
+      if (spec.compensateOnFailure === true) {
+        const compensate = spec.compensate;
+        register(stepName, () => compensate(result));
+      }
+      result = spec.do();
+      if (spec.compensateOnFailure !== true && spec.compensate) {
+        const compensate = spec.compensate as (r: T) => void;
+        const done = result;
+        register(stepName, () => compensate(done));
+      } else if (spec.compensateOnFailure !== true && !spec.compensate) {
+        // No hook: still claim the name so a later duplicate
+        // refuses and the step marker is unambiguous.
+        registered.add(stepName);
+      }
+      sagaMarker({ op: "step", saga: sagaName, step: stepName });
+      return result;
+    },
+    onCompensate(hookName: string, compensate: () => void): void {
+      const checked = checkSagaName(hookName, `saga "${sagaName}" hook`);
+      if (typeof compensate !== "function") {
+        throw sagaRefusal(
+          `saga "${sagaName}" hook "${checked}" compensate must be a function (got ${compensate === null ? "null" : typeof compensate}) — nothing registered`,
+        );
+      }
+      register(checked, compensate);
+      sagaMarker({ op: "hook", saga: sagaName, step: checked });
+    },
+  };
+
+  sagaMarker({ op: "begin", saga: sagaName });
+  let result: T;
+  try {
+    result = body(ctx);
+    sagaMarker({ op: "done", saga: sagaName });
+  } catch (original) {
+    closed = true;
+    const failures: SagaCompensationFailure[] = [];
+    // Reverse registration order; every compensation is
+    // attempted even when an earlier (later-registered) one
+    // throws. Marker failures during rollback are recorded
+    // but never stop the rollback itself.
+    for (let i = compensations.length - 1; i >= 0; i--) {
+      const comp = compensations[i];
+      try {
+        sagaMarker({ op: "compensate", saga: sagaName, step: comp.name });
+      } catch (e) {
+        const rec = sagaErrorRecord(e);
+        failures.push({
+          name: comp.name,
+          errorName: rec.name,
+          errorMessage: `compensate marker failed: ${rec.message}`,
+        });
+      }
+      try {
+        comp.run();
+        try {
+          sagaMarker({ op: "compensated", saga: sagaName, step: comp.name });
+        } catch (e) {
+          const rec = sagaErrorRecord(e);
+          failures.push({
+            name: comp.name,
+            errorName: rec.name,
+            errorMessage: `compensated marker failed: ${rec.message}`,
+          });
+        }
+      } catch (e) {
+        const rec = sagaErrorRecord(e);
+        failures.push({ name: comp.name, errorName: rec.name, errorMessage: rec.message });
+        try {
+          sagaMarker({
+            op: "compensation-failed",
+            saga: sagaName,
+            step: comp.name,
+            detail: `${rec.name}: ${rec.message}`.slice(0, 500),
+          });
+        } catch {
+          /* the failure is already recorded; a marker
+             failure here must not stop the remaining rollback */
+        }
+      }
+    }
+    const o = sagaErrorRecord(original);
+    try {
+      sagaMarker({
+        op: "failed",
+        saga: sagaName,
+        detail:
+          `${o.name}: ${o.message}`.slice(0, 400) +
+          (failures.length
+            ? `; compensation failures: ${failures.map((f) => f.name).join(", ")}`
+            : `; compensated ${compensations.length} step(s) in reverse order`),
+      });
+    } catch {
+      /* preserve the original/SagaError below */
+    }
+    if (failures.length) throw new SagaError(sagaName, original, failures);
+    throw original;
+  }
+  closed = true;
+  return result;
 }
 
 // ------------------------------------------------------- decision cascade (BRA-47)
