@@ -127,6 +127,11 @@ const TRAP_FRAME_NAMES = new Set([
   "putArtifact",
   "getArtifact",
   "saga",
+  "patched",
+  "getVersion",
+  "deprecatePatch",
+  "continueAsNew",
+  "upsertSearchAttributes",
   "captureTrapSite",
   "toJsonValue",
 ]);
@@ -224,7 +229,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle";
 
 /**
  * Any clean JSON value — the type of "arbitrary data that may cross a
@@ -1582,6 +1587,317 @@ export function saga<T>(name: string, body: (s: SagaContext) => T): T {
   }
   closed = true;
   return result;
+}
+
+// ------------------------------------------------------- run lifecycle
+/**
+ * Versioning patch + continue-as-new + search attributes
+ * (backlog slice 19) — how a long agent run evolves and
+ * stays queryable.
+ *
+ *   if (patched("v2-scoring")) { ...new branch... }
+ *   else { ...old branch... }
+ *
+ *   const v = getVersion("scoring", DEFAULT_VERSION, 2);
+ *
+ *   upsertSearchAttributes({ team: "platform", attempt: 2 });
+ *
+ *   return continueAsNew<NextInput>({ input: nextState });
+ *
+ * Patch semantics in THIS engine: a submitted run executes
+ * its frozen workflow copy, so editing the file never
+ * changes an in-flight run — the old branch matters when a
+ * run's LINEAGE replays under new code. The first
+ * patched/getVersion decision in a run is recorded as a
+ * journal version-marker and every later call (restart,
+ * fork seed, replay) returns the recorded version. A fresh
+ * run takes the new branch (maxSupported). A fork or replay
+ * whose source history has no marker for the change id is
+ * pre-patch history and takes the old branch
+ * (DEFAULT_VERSION = -1; patched() is false) — replaying a
+ * recorded run against patched code reproduces the recorded
+ * trap sequence instead of silently switching branches.
+ * A continue-as-new successor is a new run and takes the
+ * new branch: CAN is the migration path off old code.
+ * Once no pre-patch lineage remains, replace the branch
+ * with deprecatePatch(changeId) and the new code
+ * unconditionally; deprecating while a recorded old-branch
+ * marker is in this run's history refuses named.
+ * getVersion bounds are integers with
+ * -1 <= minSupported <= maxSupported; a recorded version
+ * outside the bounds (support dropped) refuses named
+ * VersionRefusal — the branch is never guessed. Change ids
+ * match /^[A-Za-z][A-Za-z0-9_-]*$/, at most 128 chars.
+ *
+ * Search attributes are typed key-values on the run
+ * (string | finite number | boolean | string[]), set at
+ * submit with --search-attr key=value / key:=<json>,
+ * upserted here (null deletes a key), inherited by a
+ * continue-as-new successor, and found with
+ * `agentts search --attr team=platform`. At most 32 keys,
+ * 8KiB serialized — an index, not a payload. A malformed
+ * key/value refuses named SearchAttributeRefusal and
+ * writes nothing.
+ *
+ * continueAsNew ends this run's history and starts a
+ * successor run with fresh history: same workflow file
+ * re-frozen as it stands NOW (code edits since submit are
+ * picked up — that is the point), or `workflow` (a string
+ * literal path, resolved against this workflow's
+ * directory) for a successor workflow. The successor
+ * inherits adapter, owner/launcher, priority, keep, cost
+ * cap, concurrency group (without cancel-in-progress),
+ * and search attributes merged with spec.searchAttributes
+ * (null deletes). Its runId is deterministic
+ * (<runId>-can-<generation>), so a crash/re-dispatch
+ * reuses the one successor, never starts a second; it
+ * drives in the same queue run's follow-up pass. Return
+ * the result immediately: any later trap in this run
+ * (saga markers excepted) refuses named
+ * ContinueAsNewRefusal, because this run has already
+ * continued. A successor input the entry contract refuses,
+ * a missing workflow, or a lineage past 100 generations
+ * refuses named ContinueAsNewRefusal with no successor
+ * enqueued — catchable, so the run can finish another way.
+ * Supply the input type argument explicitly, as a
+ * concrete named type, like run<Input, Output>.
+ *
+ * All five helpers fire one host-owned "lifecycle" trap
+ * (synthesized at extraction like saga), so every adapter,
+ * mock included, decides/journals identically and
+ * `agentts query` lists version markers, search
+ * attributes, and the continue-as-new link.
+ */
+
+/** The pre-patch default version getVersion returns for
+ * pre-patch lineage. */
+export const DEFAULT_VERSION = -1;
+
+/** One search attribute value. */
+export type SearchAttributeValue = string | number | boolean | string[];
+
+/** A run's search attributes, by key. */
+export interface SearchAttributes {
+  [key: string]: SearchAttributeValue;
+}
+
+/** An upsert: a value sets the key, null deletes it. */
+export interface SearchAttributeUpsert {
+  [key: string]: SearchAttributeValue | null;
+}
+
+export interface ContinueAsNewSpec<Input> {
+  /** The successor run's entry input, typed as Input. */
+  input: Input;
+  /** Successor workflow path (string literal, resolved
+   * against this workflow's directory). Absent = this
+   * workflow, re-frozen as it stands now. */
+  workflow?: string;
+  /** Attribute overrides merged over the inherited
+   * attributes (null deletes a key). */
+  searchAttributes?: SearchAttributeUpsert;
+}
+
+/** What continueAsNew returns: the successor's identity.
+ * Return it immediately — this run has continued. */
+export interface ContinueAsNewResult {
+  continuedAsNew: true;
+  successorRunId: string;
+  /** Successor generation (1 for the first continuation). */
+  generation: number;
+  workflow: string;
+}
+
+/** The host-owned lifecycle trap's arg (see above). */
+export interface LifecycleSpec {
+  op:
+    | "patched"
+    | "getVersion"
+    | "deprecatePatch"
+    | "continueAsNew"
+    | "upsertSearchAttributes";
+  changeId?: string;
+  minSupported?: number;
+  maxSupported?: number;
+  input?: JsonValue;
+  workflow?: string;
+  searchAttributes?: SearchAttributeUpsert;
+}
+
+/** What the host returns for a lifecycle trap. */
+export interface LifecycleResult {
+  op: string;
+  changeId?: string;
+  version?: number;
+  patched?: boolean;
+  deprecated?: boolean;
+  successorRunId?: string;
+  generation?: number;
+  workflow?: string;
+  searchAttributes?: SearchAttributes;
+}
+
+const CHANGE_ID_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
+const SEARCH_ATTRIBUTE_KEY_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
+
+function lifecycleRefusal(name: string, message: string): Error {
+  const err = new Error(message);
+  err.name = name;
+  return err;
+}
+
+function checkChangeId(changeId: unknown, verb: string): string {
+  if (typeof changeId !== "string" || changeId.length > 128 || !CHANGE_ID_RE.test(changeId)) {
+    throw lifecycleRefusal(
+      "VersionRefusal",
+      `${verb} change id ${JSON.stringify(changeId) ?? String(changeId)} is invalid — a change id must match ${CHANGE_ID_RE} and be at most 128 chars (e.g. "v2-scoring"); no branch taken`,
+    );
+  }
+  return changeId;
+}
+
+function checkSearchAttributeUpsert(
+  upsert: unknown,
+  verb: string,
+): SearchAttributeUpsert {
+  if (upsert === null || typeof upsert !== "object" || Array.isArray(upsert)) {
+    throw lifecycleRefusal(
+      "SearchAttributeRefusal",
+      `${verb} needs an object mapping key to value (null deletes), got ${JSON.stringify(upsert) ?? String(upsert)}; nothing written`,
+    );
+  }
+  const entries = Object.entries(upsert as Record<string, unknown>);
+  if (!entries.length) {
+    throw lifecycleRefusal(
+      "SearchAttributeRefusal",
+      `${verb}({}) names no key — set or delete at least one attribute; nothing written`,
+    );
+  }
+  for (const [key, value] of entries) {
+    if (key.length > 64 || !SEARCH_ATTRIBUTE_KEY_RE.test(key)) {
+      throw lifecycleRefusal(
+        "SearchAttributeRefusal",
+        `${verb} key ${JSON.stringify(key)} is invalid — a search attribute key must match ${SEARCH_ATTRIBUTE_KEY_RE} and be at most 64 chars; nothing written`,
+      );
+    }
+    const ok =
+      value === null ||
+      typeof value === "string" ||
+      typeof value === "boolean" ||
+      (typeof value === "number" && Number.isFinite(value)) ||
+      (Array.isArray(value) && value.every((v) => typeof v === "string"));
+    if (!ok) {
+      throw lifecycleRefusal(
+        "SearchAttributeRefusal",
+        `${verb} attribute "${key}" value ${JSON.stringify(value) ?? String(value)} is not a string, finite number, boolean, string list, or null (delete); nothing written`,
+      );
+    }
+  }
+  return upsert as SearchAttributeUpsert;
+}
+
+function lifecycleTrap(spec: LifecycleSpec): LifecycleResult {
+  return trap(
+    "lifecycle",
+    withTrapSite(toJsonValue(spec, "lifecycle arg"), captureTrapSite()),
+  ) as LifecycleResult;
+}
+
+/** True when this run takes the new branch for `changeId`
+ * (see the section header for old vs new lineage). */
+export function patched(changeId: string): boolean {
+  const id = checkChangeId(changeId, "patched");
+  return lifecycleTrap({ op: "patched", changeId: id }).patched === true;
+}
+
+/** The recorded version for `changeId`: maxSupported for a
+ * fresh run, DEFAULT_VERSION (-1) for pre-patch lineage,
+ * the marker's version thereafter. */
+export function getVersion(
+  changeId: string,
+  minSupported: number,
+  maxSupported: number,
+): number {
+  const id = checkChangeId(changeId, "getVersion");
+  if (
+    !Number.isInteger(minSupported) ||
+    !Number.isInteger(maxSupported) ||
+    minSupported < -1 ||
+    maxSupported < 0 ||
+    minSupported > maxSupported
+  ) {
+    throw lifecycleRefusal(
+      "VersionRefusal",
+      `getVersion("${id}", ${JSON.stringify(minSupported)}, ${JSON.stringify(maxSupported)}) bounds are invalid — need integers with -1 <= minSupported <= maxSupported and maxSupported >= 0; no branch taken`,
+    );
+  }
+  const result = lifecycleTrap({
+    op: "getVersion",
+    changeId: id,
+    minSupported,
+    maxSupported,
+  });
+  return result.version ?? DEFAULT_VERSION;
+}
+
+/** Mark `changeId` deprecated: the new code is now
+ * unconditional. Refuses named while this run's history
+ * carries a recorded old-branch marker. */
+export function deprecatePatch(changeId: string): void {
+  const id = checkChangeId(changeId, "deprecatePatch");
+  lifecycleTrap({ op: "deprecatePatch", changeId: id });
+}
+
+/** Set/delete this run's search attributes; returns the
+ * full attribute map after the upsert. */
+export function upsertSearchAttributes(
+  upsert: SearchAttributeUpsert,
+): SearchAttributes {
+  const checked = checkSearchAttributeUpsert(upsert, "upsertSearchAttributes");
+  return (
+    lifecycleTrap({ op: "upsertSearchAttributes", searchAttributes: checked })
+      .searchAttributes ?? {}
+  );
+}
+
+/** End this run and start its successor with fresh history
+ * (see the section header). Return the result immediately. */
+export function continueAsNew<Input>(
+  spec: ContinueAsNewSpec<Input>,
+): ContinueAsNewResult {
+  if (spec === null || typeof spec !== "object" || Array.isArray(spec)) {
+    throw lifecycleRefusal(
+      "ContinueAsNewRefusal",
+      `continueAsNew needs a spec object { input, workflow?, searchAttributes? }, got ${JSON.stringify(spec) ?? String(spec)}; no successor started`,
+    );
+  }
+  if (
+    spec.workflow !== undefined &&
+    (typeof spec.workflow !== "string" || !spec.workflow)
+  ) {
+    throw lifecycleRefusal(
+      "ContinueAsNewRefusal",
+      `continueAsNew workflow must be a non-empty string literal path (got ${JSON.stringify(spec.workflow)}); no successor started`,
+    );
+  }
+  const searchAttributes =
+    spec.searchAttributes !== undefined
+      ? checkSearchAttributeUpsert(spec.searchAttributes, "continueAsNew searchAttributes")
+      : undefined;
+  const result = lifecycleTrap({
+    op: "continueAsNew",
+    ...(spec.input !== undefined
+      ? { input: toJsonValue(spec.input, "continueAsNew input") as JsonValue }
+      : {}),
+    ...(spec.workflow !== undefined ? { workflow: spec.workflow } : {}),
+    ...(searchAttributes !== undefined ? { searchAttributes } : {}),
+  });
+  return {
+    continuedAsNew: true,
+    successorRunId: result.successorRunId ?? "",
+    generation: result.generation ?? 0,
+    workflow: result.workflow ?? "",
+  };
 }
 
 // ------------------------------------------------------- decision cascade (BRA-47)

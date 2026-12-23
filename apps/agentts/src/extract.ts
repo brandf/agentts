@@ -1431,6 +1431,26 @@ export function extractWorkflow(
       if (name !== null && resolved === "saga" && importedWrappers.has(name)) {
         pushSite(ctx, node, "saga", "saga", "SagaMarkerSpec", "SagaMarkerResult", modulePath, modulePath);
       }
+      // Slice 19: a patched / getVersion / deprecatePatch /
+      // continueAsNew / upsertSearchAttributes call
+      // synthesizes the host-owned lifecycle site (key
+      // "lifecycle", LifecycleSpec -> LifecycleResult from
+      // the module) for the same reason: the trap() call
+      // inside each helper never extracts on its own. One
+      // site serves all five ops; the host validates the op
+      // shape exactly at dispatch. A helper that is NOT
+      // imported from the agentts module synthesizes nothing.
+      if (
+        name !== null &&
+        importedWrappers.has(name) &&
+        (resolved === "patched" ||
+          resolved === "getVersion" ||
+          resolved === "deprecatePatch" ||
+          resolved === "continueAsNew" ||
+          resolved === "upsertSearchAttributes")
+      ) {
+        pushSite(ctx, node, "lifecycle", "lifecycle", "LifecycleSpec", "LifecycleResult", modulePath, modulePath);
+      }
       if (name !== null && resolved === "decisionCascade" && importedWrappers.has(name)) {
         pushSite(ctx, node, "exec", "exec", "ExecSpec", "ExecResult", modulePath, modulePath);
         pushSite(ctx, node, "decide", "decide", "DecideSpec", "DecideTierResult", modulePath, modulePath);

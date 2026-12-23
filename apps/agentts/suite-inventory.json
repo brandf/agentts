@@ -547,6 +547,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "versioning",
+   "file": "tests/test-versioning.ts",
+   "tier": 1,
+   "estSeconds": 180,
+   "label": "versioning patch + continue-as-new + search attributes suite (backlog slice 19)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -158,6 +158,22 @@ import {
   type EnvironmentRecord,
 } from "./environments";
 export type { EnvironmentRecord } from "./environments";
+import {
+  ContinueAsNewRefusal,
+  MAX_CONTINUE_GENERATIONS,
+  SearchAttributeRefusal,
+  VersionRefusal,
+  applySearchAttributeUpsert,
+  matchesSearchAttributes,
+  validateChangeId,
+  validateSearchAttributeUpsert,
+  validateSearchAttributes,
+  validateVersionBounds,
+  type SearchAttributes,
+  type SearchPredicate,
+} from "./run-lifecycle";
+export type { SearchAttributes, SearchAttributeValue, SearchPredicate } from "./run-lifecycle";
+export { ContinueAsNewRefusal, SearchAttributeRefusal, VersionRefusal } from "./run-lifecycle";
 export { EnvironmentRefusal } from "./environments";
 import {
   MAX_PROGRESS_LINE_CHARS,
@@ -531,6 +547,32 @@ export interface QueueEntry {
    * finds it and starts nothing twice. Absent for
    * hand-submitted runs. */
   schedule?: ScheduleProvenance;
+  /** Search attributes (backlog slice 19): typed key-values
+   * indexing this run for `agentts search` — set at submit
+   * (--search-attr), upserted in-workflow
+   * (upsertSearchAttributes, queue entry updated under the
+   * queue lock before the trap answer returns, journal
+   * search-attributes-updated is the audit copy), inherited
+   * by a continue-as-new successor and a fork. Absent = no
+   * attributes (legacy runs search by status only). */
+  searchAttributes?: SearchAttributes;
+  /** Continue-as-new provenance (slice 19): present when
+   * this run is the successor a parent run continued into
+   * via continueAsNew() — the parent, the trap that
+   * continued, and this run's generation (1 = first
+   * continuation). The deterministic successor runId
+   * (<parent>-can-<generation>) + this record are the
+   * exactly-once key: a parent re-dispatch after a crash
+   * finds it and starts no second successor. Absent for
+   * ordinary runs (generation 0). */
+  continuedFrom?: ContinuedFromProvenance;
+}
+
+/** Continue-as-new provenance on a queue entry (slice 19). */
+export interface ContinuedFromProvenance {
+  runId: string;
+  trapId: string;
+  generation: number;
 }
 
 /** Parent-close policy for a detached child workflow (slice 13,
@@ -932,6 +974,31 @@ export interface RunQuery {
     secrets: string[];
     trapId: string;
   }[];
+  /** Search attributes (slice 19): the run's current typed
+   * key-values — queue entry merged with journal upserts
+   * for a run with no queue entry (sync child). Empty when
+   * none were set. `agentts search --attr k=v` finds runs
+   * by these. */
+  searchAttributes: SearchAttributes;
+  /** Version markers (slice 19), journal-derived from
+   * version-marker events, oldest first — each patch
+   * decision this run recorded, with the branch taken
+   * ("new" fresh/CAN successor, "old" pre-patch lineage,
+   * "recorded" inherited marker, "deprecated"). Empty when
+   * the run took no patch decision. */
+  versions: {
+    changeId: string;
+    version: number;
+    branch: string;
+    deprecated: boolean;
+    trapId: string;
+  }[];
+  /** Continue-as-new link (slice 19): the successor this
+   * run continued into, journal-derived, else null. */
+  continuedAsNew: { successorRunId: string; generation: number } | null;
+  /** Continue-as-new provenance (slice 19) when this run
+   * is a successor, else null. */
+  continuedFrom: ContinuedFromProvenance | null;
 }
 
 /** One schedule check outcome (slice 14): what happened to
@@ -3091,7 +3158,7 @@ export class Host {
    * is a named conflict refusal. The check is first inside the
    * queue lock, so concurrent duplicates still create one run
    * and a retry cancels nothing. */
-  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; child?: ChildProvenance; schedule?: ScheduleProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean } = {}): QueueEntry {
+  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; child?: ChildProvenance; schedule?: ScheduleProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean; searchAttributes?: SearchAttributes; continuedFrom?: ContinuedFromProvenance } = {}): QueueEntry {
     // Run-level cost budget (backlog slice 4): validate the cap
     // before anything is written — a garbage cap refused named at
     // submit, never silently dropped (a dropped cap is an
@@ -3113,6 +3180,20 @@ export class Host {
     // engineVersion/trapPin are excluded too: retrying after an
     // upgrade returns the original run, never a conflict.
     const idempotencyKey = validateIdempotencyKey(opts.idempotencyKey);
+    // Search attributes (slice 19): same discipline — a
+    // garbage attribute map is refused named before
+    // anything is written, never silently dropped (a
+    // dropped attribute is a run search cannot find).
+    let searchAttributes: SearchAttributes | undefined;
+    try {
+      searchAttributes = validateSearchAttributes(opts.searchAttributes, "submit");
+    } catch (e) {
+      if (e instanceof SearchAttributeRefusal) throw new HostRefusalError(e.message);
+      throw e;
+    }
+    if (searchAttributes && !Object.keys(searchAttributes).length) {
+      searchAttributes = undefined;
+    }
     let idempotencyFingerprint: string | undefined;
     if (idempotencyKey !== undefined) {
       const material = {
@@ -3138,6 +3219,8 @@ export class Host {
         asset: opts.asset ?? null,
         child: opts.child ?? null,
         schedule: opts.schedule ?? null,
+        searchAttributes: searchAttributes ?? null,
+        continuedFrom: opts.continuedFrom ?? null,
       };
       try {
         // JSON-clean check first: stableStringify would recurse
@@ -3273,6 +3356,8 @@ export class Host {
       ...(opts.asset ? { asset: opts.asset } : {}),
       ...(opts.child ? { child: opts.child } : {}),
       ...(opts.schedule ? { schedule: opts.schedule } : {}),
+      ...(searchAttributes ? { searchAttributes } : {}),
+      ...(opts.continuedFrom ? { continuedFrom: opts.continuedFrom } : {}),
       ...(costBudget ? { costBudget } : {}),
       ...(budgetHold ? { budgetHold } : {}),
       ...(concurrencyGroup ? { concurrencyGroup } : {}),
@@ -5329,7 +5414,7 @@ export class Host {
       for (let pass = 0; pass <= MAX_AUTOMATION_DEPTH + MAX_CHILD_DEPTH + 1; pass++) {
       const q = this.readQueue();
       const order = q
-        .filter((e) => pass === 0 || ((e.automation !== undefined || e.child !== undefined) && !drivenThisDrive.has(e.runId)))
+        .filter((e) => pass === 0 || ((e.automation !== undefined || e.child !== undefined || e.continuedFrom !== undefined) && !drivenThisDrive.has(e.runId)))
         .map((e, i) => ({ e, i }))
         .sort((a, b) => {
           const pa = typeof a.e.priority === "number" ? a.e.priority : 3;
@@ -6991,6 +7076,14 @@ export class Host {
       /** Schedule provenance (slice 14): set only by the
        * schedule check path, recorded on the queue entry. */
       schedule?: ScheduleProvenance;
+      /** Search attributes (slice 19): --search-attr
+       * key=value / key:=<json>. Absent = none. Validated
+       * before freeze/enqueue. */
+      searchAttributes?: SearchAttributes;
+      /** Continue-as-new provenance (slice 19): set only by
+       * the continueAsNew trap path, recorded on the
+       * successor's queue entry. */
+      continuedFrom?: ContinuedFromProvenance;
     } = {},
   ): { runId: string; supersededRunIds: string[]; idempotentDuplicate: boolean; status: string } {
     // Slice 8: validate the group before freezing anything — a
@@ -6998,6 +7091,14 @@ export class Host {
     validateConcurrencyGroup(opts.concurrencyGroup, opts.cancelInProgress);
     // Slice 9: same for the idempotency key.
     validateIdempotencyKey(opts.idempotencyKey);
+    // Slice 19: same for search attributes — refused named
+    // before freezing anything.
+    try {
+      validateSearchAttributes(opts.searchAttributes, "submit");
+    } catch (e) {
+      if (e instanceof SearchAttributeRefusal) throw new HostRefusalError(e.message);
+      throw e;
+    }
     const runId = opts.runId ?? `run-${path.basename(workflowPath, ".ts")}-${Date.now()}`;
     // BRA-71 G9: freeze the workflow closure FIRST, then prepare
     // (extract + gate) and drive from the frozen copy — the run
@@ -7032,6 +7133,8 @@ export class Host {
       asset: opts.asset,
       child: opts.child,
       schedule: opts.schedule,
+      searchAttributes: opts.searchAttributes,
+      continuedFrom: opts.continuedFrom,
       // Slice 9: an auto-generated runId must not conflict with
       // the existing keyed run — only an explicitly requested
       // runId that differs from it is a conflict (see enqueue).
@@ -7916,7 +8019,36 @@ export class Host {
         },
       };
     }
+    // Continue-as-new (slice 19): once this run has
+    // continued, its history is closed — any later trap
+    // dispatch refuses named instead of doing work in a
+    // run whose successor already started. Saga markers
+    // are exempt (bookkeeping for a saga the CAN returned
+    // through), and the CAN trap itself is exempt by
+    // trapId (crash re-dispatch reuses the one successor).
+    // Recorded answers never reach resolveAnswer, so
+    // replayed pre-CAN history is unaffected.
+    if (type !== "saga") {
+      const continued = this.journal(runId).find(
+        (e) => e.event === "continued-as-new" && e.trapId !== trapId,
+      );
+      if (continued) {
+        return {
+          throw: {
+            name: "ContinueAsNewRefusal",
+            message: `${type} trap ${trapId} for run ${runId} dispatched after continueAsNew already started successor ${continued.successorRunId} (generation ${continued.generation}) — this run has continued; return the continueAsNew result immediately instead of trapping again; nothing dispatched`,
+          },
+        };
+      }
+    }
     switch (type) {
+      case "lifecycle": {
+        // Versioning patch + continue-as-new + search
+        // attributes (slice 19): host-owned like saga —
+        // the adapter never sees it, so every adapter
+        // (mock included) decides/journals identically.
+        return this.resolveLifecycleTrap(runId, trapId, arg);
+      }
       case "sleep": {
         // Durable timer (slice 14): a garbage duration refuses
         // named as a catchable throw at the call site — never
@@ -8513,6 +8645,380 @@ export class Host {
         ...(needsStep ? { step: arg.step } : {}),
       },
     };
+  }
+
+
+  // ------------------------------------- run lifecycle (slice 19)
+  //
+  // Versioning patch + continue-as-new + search attributes:
+  // one host-owned "lifecycle" trap, every adapter. The
+  // author contract is in agentts.ts; validation shapes are
+  // in run-lifecycle.ts. State: version-marker +
+  // search-attributes-updated + continued-as-new journal
+  // events, searchAttributes + continuedFrom on the queue
+  // entry. Nothing here is adapter-answered.
+
+  /** A run's current search attributes: the queue entry is
+   * authoritative when one exists (upsert updates it under
+   * the queue lock before journaling, so the journal is
+   * never ahead of it); a run with no queue entry (sync
+   * child) derives from its journal upsert events. */
+  searchAttributesFor(runId: string): SearchAttributes {
+    const entry = this.latestQueueEntry(this.readQueue(), runId);
+    if (entry) return { ...(entry.searchAttributes ?? {}) };
+    let attrs: SearchAttributes = {};
+    for (const e of this.journal(runId)) {
+      if (e.event === "search-attributes-updated" && e.attributes && typeof e.attributes === "object") {
+        attrs = { ...(e.attributes as SearchAttributes) };
+      }
+    }
+    return attrs;
+  }
+
+  /** One lifecycle trap (slice 19) — see the resolveAnswer
+   * case. A malformed op/arg refuses named (VersionRefusal /
+   * SearchAttributeRefusal / ContinueAsNewRefusal) as a
+   * catchable throw; nothing is journaled or enqueued on a
+   * refusal. */
+  private resolveLifecycleTrap(runId: string, trapId: string, arg: any): TrapAnswer {
+    const refuse = (name: string, message: string): TrapAnswer => ({
+      throw: { name, message },
+    });
+    const ops = ["patched", "getVersion", "deprecatePatch", "continueAsNew", "upsertSearchAttributes"];
+    const op = arg?.op;
+    if (typeof op !== "string" || !ops.includes(op)) {
+      return refuse(
+        "VersionRefusal",
+        `lifecycle trap ${trapId} for run ${runId} carries op ${JSON.stringify(op) ?? String(op)} — op must be one of ${ops.join("|")} (use patched/getVersion/deprecatePatch/continueAsNew/upsertSearchAttributes from the agentts module); nothing journaled or enqueued`,
+      );
+    }
+    const allowed: Record<string, string[]> = {
+      patched: ["op", "changeId"],
+      getVersion: ["op", "changeId", "minSupported", "maxSupported"],
+      deprecatePatch: ["op", "changeId"],
+      continueAsNew: ["op", "input", "workflow", "searchAttributes"],
+      upsertSearchAttributes: ["op", "searchAttributes"],
+    };
+    for (const k of Object.keys(arg ?? {})) {
+      if (!allowed[op].includes(k)) {
+        return refuse(
+          op === "continueAsNew"
+            ? "ContinueAsNewRefusal"
+            : op === "upsertSearchAttributes"
+              ? "SearchAttributeRefusal"
+              : "VersionRefusal",
+          `lifecycle ${op} trap ${trapId} for run ${runId} carries unknown field "${k}" — allowed fields are ${allowed[op].join(", ")}; nothing journaled or enqueued`,
+        );
+      }
+    }
+    try {
+      if (op === "upsertSearchAttributes") {
+        return { value: this.upsertSearchAttributesTrap(runId, trapId, arg.searchAttributes) };
+      }
+      if (op === "continueAsNew") {
+        return { value: this.startContinueAsNew(runId, trapId, arg) };
+      }
+      return { value: this.resolveVersionTrap(runId, trapId, op as "patched" | "getVersion" | "deprecatePatch", arg) };
+    } catch (e) {
+      if (
+        e instanceof VersionRefusal ||
+        e instanceof SearchAttributeRefusal ||
+        e instanceof ContinueAsNewRefusal
+      ) {
+        return refuse(e.name, e.message);
+      }
+      throw e;
+    }
+  }
+
+  /** The patch decision (slice 19). Recorded marker wins;
+   * fork/replay lineage inherits the source marker, or
+   * takes the old branch when the source history predates
+   * the patch; a fresh run (incl. a continue-as-new
+   * successor) takes the new branch. The decision is
+   * journaled once as a version-marker. */
+  private resolveVersionTrap(
+    runId: string,
+    trapId: string,
+    op: "patched" | "getVersion" | "deprecatePatch",
+    arg: any,
+  ): Record<string, unknown> {
+    const what = `lifecycle ${op} trap ${trapId} for run ${runId}`;
+    const changeId = validateChangeId(arg?.changeId, what);
+    const bounds =
+      op === "getVersion"
+        ? validateVersionBounds(changeId, arg?.minSupported, arg?.maxSupported, what)
+        : { minSupported: -1, maxSupported: 1 };
+    const recorded = this.journal(runId).find(
+      (e) => e.event === "version-marker" && e.changeId === changeId,
+    );
+    if (recorded && typeof recorded.version === "number") {
+      const version = recorded.version;
+      if (op === "deprecatePatch") {
+        if (version < 0) {
+          throw new VersionRefusal(
+            `${what}: cannot deprecatePatch("${changeId}") — this run's history carries the recorded old-branch marker (version ${version}); old lineage is still live, keep the patched() branch until it settles; no branch taken`,
+          );
+        }
+        if (recorded.deprecated !== true) {
+          this.journalEvent(runId, {
+            event: "version-marker",
+            runId,
+            trapId,
+            changeId,
+            version,
+            branch: "deprecated",
+            deprecated: true,
+          });
+        }
+        return { op, changeId, version, patched: true, deprecated: true };
+      }
+      if (version < bounds.minSupported || version > bounds.maxSupported) {
+        throw new VersionRefusal(
+          `${what}: recorded version ${version} for "${changeId}" is outside the supported bounds [${bounds.minSupported}, ${bounds.maxSupported}] — support for this run's branch was dropped; restore the bound or continue-as-new onto current code; no branch taken`,
+        );
+      }
+      return { op, changeId, version, patched: version >= 0 };
+    }
+    // No marker in this run: lineage decides old vs new.
+    const entry = this.latestQueueEntry(this.readQueue(), runId);
+    const sourceRunId = entry?.forkedFrom?.runId ?? entry?.replayOf?.runId;
+    let version: number;
+    let branch: string;
+    if (sourceRunId) {
+      const sourceMarker = this.journal(sourceRunId).find(
+        (e) => e.event === "version-marker" && e.changeId === changeId,
+      );
+      if (sourceMarker && typeof sourceMarker.version === "number") {
+        version = sourceMarker.version;
+        branch = "recorded";
+        if (op === "deprecatePatch" && version < 0) {
+          throw new VersionRefusal(
+            `${what}: cannot deprecatePatch("${changeId}") — source run ${sourceRunId} carries the recorded old-branch marker (version ${version}); old lineage is still live; no branch taken`,
+          );
+        }
+        if (op !== "deprecatePatch" && (version < bounds.minSupported || version > bounds.maxSupported)) {
+          throw new VersionRefusal(
+            `${what}: recorded version ${version} for "${changeId}" in source run ${sourceRunId} is outside the supported bounds [${bounds.minSupported}, ${bounds.maxSupported}]; no branch taken`,
+          );
+        }
+      } else if (op === "deprecatePatch") {
+        // Author asserts pre-patch lineage is done: the new
+        // code is unconditional from here.
+        version = 1;
+        branch = "deprecated";
+      } else {
+        // Pre-patch history: the source never recorded this
+        // decision, so replaying it under patched code
+        // takes the old branch and reproduces its sequence.
+        version = -1;
+        branch = "old";
+        if (version < bounds.minSupported) {
+          throw new VersionRefusal(
+            `${what}: "${changeId}" lineage from ${sourceRunId} predates the patch (version -1) but minSupported is ${bounds.minSupported} — old-branch support was dropped while old lineage is still live; no branch taken`,
+          );
+        }
+      }
+    } else {
+      version = bounds.maxSupported;
+      branch = op === "deprecatePatch" ? "deprecated" : "new";
+    }
+    this.journalEvent(runId, {
+      event: "version-marker",
+      runId,
+      trapId,
+      changeId,
+      version,
+      branch,
+      ...(op === "deprecatePatch" ? { deprecated: true } : {}),
+      ...(sourceRunId ? { sourceRunId } : {}),
+    });
+    return {
+      op,
+      changeId,
+      version,
+      patched: version >= 0,
+      ...(op === "deprecatePatch" ? { deprecated: true } : {}),
+    };
+  }
+
+  /** In-workflow search attribute upsert (slice 19): queue
+   * entry updated under the queue lock first (search sees
+   * it cross-process at once), journal audit event second,
+   * full map returned. A refusal writes neither. */
+  private upsertSearchAttributesTrap(
+    runId: string,
+    trapId: string,
+    rawUpsert: unknown,
+  ): Record<string, unknown> {
+    const what = `lifecycle upsertSearchAttributes trap ${trapId} for run ${runId}`;
+    const upsert = validateSearchAttributeUpsert(rawUpsert, what);
+    const next = applySearchAttributeUpsert(this.searchAttributesFor(runId), upsert, what);
+    const entry = this.latestQueueEntry(this.readQueue(), runId);
+    if (entry) {
+      this.updateQueueEntry(runId, (e) => {
+        if (Object.keys(next).length) e.searchAttributes = next;
+        else delete e.searchAttributes;
+      });
+    }
+    this.journalEvent(runId, {
+      event: "search-attributes-updated",
+      runId,
+      trapId,
+      attributes: next,
+      set: Object.keys(upsert.set),
+      deleted: upsert.deleteKeys,
+    });
+    return { op: "upsertSearchAttributes", searchAttributes: next };
+  }
+
+  /** Continue-as-new (slice 19): enqueue the successor
+   * exactly once under its deterministic runId, journal
+   * the link, return the handle. Every failure before the
+   * enqueue refuses named ContinueAsNewRefusal with no
+   * successor started, so the author can catch and finish
+   * another way. */
+  private startContinueAsNew(
+    runId: string,
+    trapId: string,
+    arg: any,
+  ): Record<string, unknown> {
+    const what = `lifecycle continueAsNew trap ${trapId} for run ${runId}`;
+    const parent = this.latestQueueEntry(this.readQueue(), runId);
+    const generation = (parent?.continuedFrom?.generation ?? 0) + 1;
+    if (generation > MAX_CONTINUE_GENERATIONS) {
+      throw new ContinueAsNewRefusal(
+        `${what}: continue-as-new generation cap ${MAX_CONTINUE_GENERATIONS} reached — this lineage has continued ${generation - 1} times; finish the run instead of continuing forever; no successor started`,
+      );
+    }
+    const successorRunId = `${runId}-can-${generation}`;
+    const existing = this.latestQueueEntry(this.readQueue(), successorRunId);
+    if (existing) {
+      const prov = existing.continuedFrom;
+      if (!prov || prov.runId !== runId || prov.trapId !== trapId) {
+        throw new ContinueAsNewRefusal(
+          `${what}: successor runId ${successorRunId} already exists and is not this run's continuation (status ${existing.status}) — refusing to adopt it; no successor started`,
+        );
+      }
+      // Crash/re-dispatch: the one successor already
+      // exists; journal the link if the crash took it.
+      if (!this.journal(runId).some((e) => e.event === "continued-as-new" && e.trapId === trapId)) {
+        this.journalEvent(runId, {
+          event: "continued-as-new",
+          runId,
+          trapId,
+          successorRunId,
+          generation,
+          workflow: existing.workflowPath,
+        });
+      }
+      return { op: "continueAsNew", successorRunId, generation, workflow: existing.workflowPath };
+    }
+    const parentWorkflowPath =
+      parent?.workflowPath ??
+      this.workflowPaths.get(runId) ??
+      this.registry.get(runId)?.workflowPath;
+    if (!parentWorkflowPath) {
+      throw new ContinueAsNewRefusal(
+        `${what}: no workflow path recorded for this run — a continue-as-new parent must be a submitted run; no successor started`,
+      );
+    }
+    let successorWorkflowPath: string;
+    if (arg.workflow !== undefined) {
+      if (typeof arg.workflow !== "string" || !arg.workflow) {
+        throw new ContinueAsNewRefusal(
+          `${what}: workflow must be a non-empty string literal path (got ${JSON.stringify(arg.workflow) ?? String(arg.workflow)}); no successor started`,
+        );
+      }
+      successorWorkflowPath = path.resolve(path.dirname(parentWorkflowPath), arg.workflow);
+    } else {
+      // Same workflow, re-frozen as it stands now: edits
+      // since submit are picked up by the successor.
+      successorWorkflowPath = path.resolve(parentWorkflowPath);
+    }
+    if (!fs.existsSync(successorWorkflowPath) || !fs.statSync(successorWorkflowPath).isFile()) {
+      throw new ContinueAsNewRefusal(
+        `${what}: successor workflow ${successorWorkflowPath} does not exist — the successor file must exist when continueAsNew runs; no successor started`,
+      );
+    }
+    let merged: SearchAttributes;
+    try {
+      const override =
+        arg.searchAttributes !== undefined
+          ? validateSearchAttributeUpsert(arg.searchAttributes, what)
+          : { set: {}, deleteKeys: [] };
+      merged = applySearchAttributeUpsert(this.searchAttributesFor(runId), override, what);
+    } catch (e) {
+      if (e instanceof SearchAttributeRefusal) {
+        throw new ContinueAsNewRefusal(e.message);
+      }
+      throw e;
+    }
+    const attribution = this.runAttribution(runId);
+    let submitted: { status: string };
+    try {
+      submitted = this.submit(successorWorkflowPath, {
+        runId: successorRunId,
+        input: arg.input,
+        adapter: parent?.adapter ?? this.adapter.name,
+        ...(attribution?.launchedBy ? { launchedBy: attribution.launchedBy } : {}),
+        ...(attribution?.owner ? { owner: attribution.owner } : {}),
+        ...(parent?.keep ? { keep: true } : {}),
+        ...(typeof parent?.priority === "number" ? { priority: parent.priority } : {}),
+        ...(parent?.costBudget ? { costBudget: parent.costBudget } : {}),
+        // Group inherited WITHOUT cancel-in-progress: the
+        // successor must never supersede its own parent.
+        ...(parent?.concurrencyGroup ? { concurrencyGroup: parent.concurrencyGroup } : {}),
+        ...(Object.keys(merged).length ? { searchAttributes: merged } : {}),
+        continuedFrom: { runId, trapId, generation },
+      });
+    } catch (e) {
+      throw new ContinueAsNewRefusal(
+        `${what}: successor ${successorRunId} (${successorWorkflowPath}) could not start: ${e instanceof Error ? e.message : String(e)} — no successor enqueued`,
+      );
+    }
+    void submitted;
+    this.journalEvent(runId, {
+      event: "continued-as-new",
+      runId,
+      trapId,
+      successorRunId,
+      generation,
+      workflow: successorWorkflowPath,
+    });
+    return { op: "continueAsNew", successorRunId, generation, workflow: successorWorkflowPath };
+  }
+
+  /** Search runs by attribute predicates (slice 19) —
+   * `agentts search --attr k=v [--status S]`. Queue-derived
+   * (latest entry per runId, enqueue order), drives and
+   * writes nothing. Predicates AND together; a keyword-list
+   * attribute matches on containment. */
+  searchRuns(
+    predicates: SearchPredicate[],
+    opts: { status?: string; limit?: number } = {},
+  ): Array<{
+    runId: string;
+    status: string;
+    workflow: string;
+    searchAttributes: SearchAttributes;
+    enqueuedAt: string;
+    continuedFrom: ContinuedFromProvenance | null;
+  }> {
+    const latestByRun = new Map<string, QueueEntry>();
+    for (const e of this.readQueue()) latestByRun.set(e.runId, e);
+    const out = [...latestByRun.values()]
+      .filter((e) => opts.status === undefined || e.status === opts.status)
+      .filter((e) => matchesSearchAttributes(e.searchAttributes, predicates))
+      .map((e) => ({
+        runId: e.runId,
+        status: e.status,
+        workflow: e.workflowPath,
+        searchAttributes: { ...(e.searchAttributes ?? {}) },
+        enqueuedAt: e.enqueuedAt,
+        continuedFrom: e.continuedFrom ?? null,
+      }));
+    return opts.limit !== undefined ? out.slice(0, opts.limit) : out;
   }
 
   /** CLI artifact verbs (slice 16): list every artifact's
@@ -11363,6 +11869,23 @@ export class Host {
           typeName: e.typeName ?? null,
           trapId: e.trapId,
         })),
+      searchAttributes: this.searchAttributesFor(runId),
+      versions: events
+        .filter((e) => e.event === "version-marker")
+        .map((e) => ({
+          changeId: e.changeId,
+          version: e.version,
+          branch: e.branch ?? "recorded",
+          deprecated: e.deprecated === true,
+          trapId: e.trapId,
+        })),
+      continuedAsNew: (() => {
+        const e = events.find((x) => x.event === "continued-as-new");
+        return e
+          ? { successorRunId: e.successorRunId, generation: e.generation }
+          : null;
+      })(),
+      continuedFrom: queueEntry?.continuedFrom ?? null,
     };
   }
 
@@ -11798,6 +12321,13 @@ export class Host {
           // intent); seeded replay traps are excluded from its
           // usage, so it is charged only for fresh dispatches.
           ...(src.costBudget ? { costBudget: src.costBudget } : {}),
+          // Search attributes copy to the fork (slice 19):
+          // the branch is the same logical work, findable
+          // by the same predicates; upserts in the fork
+          // diverge from there. A replay deliberately does
+          // NOT copy them — it is an eval artifact, not the
+          // work itself.
+          ...(src.searchAttributes ? { searchAttributes: src.searchAttributes } : {}),
           forkedFrom: { runId: srcRunId, trapOrdinal },
         });
         this.notifyEvent("run-submitted", {
@@ -11884,6 +12414,29 @@ export class Host {
           : {}),
       });
     }
+    // Version markers (slice 19): a patch decision recorded
+    // before the boundary is seeded history — the fork
+    // returns the recorded version instead of re-deciding
+    // (and possibly switching branches mid-replay). A
+    // marker at/after the boundary is not seeded; the fork
+    // inherits it from the source journal at dispatch
+    // (resolveVersionTrap lineage), or takes the old branch
+    // when the source never recorded one.
+    const seededMarkers = events
+      .filter((e) => e.event === "version-marker")
+      .filter((e) => {
+        if (boundary === null) return true;
+        const m = typeof e.trapId === "string" ? e.trapId.match(/\/trap-(\d+)$/) : null;
+        return m !== null && Number(m[1]) < boundary;
+      })
+      .map((e) => ({
+        ...e,
+        runId: newRunId,
+        trapId:
+          typeof e.trapId === "string" && e.trapId.startsWith(srcRunId + "/")
+            ? newRunId + e.trapId.slice(srcRunId.length)
+            : e.trapId,
+      }));
     seeds.set(newRunId, [
       {
         event: "fork-seed",
@@ -11892,6 +12445,7 @@ export class Host {
         expect,
         wallTs: new Date().toISOString(),
       },
+      ...seededMarkers,
       ...seeded,
     ]);
     // Pre-boundary combinator forks: joined ones seed their branch

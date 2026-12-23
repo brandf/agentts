@@ -3635,6 +3635,86 @@ mock gate hold, SIGKILL after secret exec cross-shift,
 corrupt-store fail-closed; secret absent from journal +
 state-dir grep in every section).
 
+### 1.47 versioning patch + continue-as-new + search attributes (backlog slice 19)
+
+**What it does.** The three Temporal mechanisms a long
+agent run needs to evolve and stay queryable, via one
+host-owned `lifecycle` trap (every adapter, mock
+included) behind five `agentts.ts` helpers:
+
+```ts
+if (patched("v2-scoring")) { /* new branch */ }
+else { /* old branch */ }
+const v = getVersion("scoring", DEFAULT_VERSION, 2);
+upsertSearchAttributes({ team: "platform", attempt: 2 });
+return continueAsNew<NextInput>({ input: nextState });
+```
+
+**Contract.**
+
+- **Patch.** A submitted run executes its frozen copy, so
+  editing the file never changes an in-flight run — the
+  old branch matters when a run's lineage replays under
+  new code. The first `patched`/`getVersion` decision is
+  recorded as a journal `version-marker` and returned
+  verbatim thereafter (restart, fork seed, replay). A
+  fresh run takes the new branch (`maxSupported`); a fork
+  or replay whose source history has no marker for the
+  change id is pre-patch history and takes the old branch
+  (`DEFAULT_VERSION` = -1, `patched()` false), so
+  replaying a recorded run against patched code
+  reproduces its recorded trap sequence. A fork inherits
+  a source marker recorded after its boundary. A
+  continue-as-new successor is a new run and takes the
+  new branch — CAN is the migration path off old code.
+  `deprecatePatch(id)` makes the new code unconditional
+  once old lineage is gone; deprecating while a recorded
+  old marker is live refuses named. A recorded version
+  outside `[minSupported, maxSupported]` refuses named
+  `VersionRefusal` — the branch is never guessed.
+- **Search attributes.** Typed key-values
+  (`string | number | boolean | string[]`, at most 32
+  keys / 8KiB — an index, not a payload) set at submit
+  (`--search-attr team=platform`, `--search-attr
+  attempt:=2` for typed values), upserted in-workflow
+  (`null` deletes), inherited by CAN successors and
+  forks (not replays — eval artifacts), and found with
+  `agentts search --attr team=platform [--status done]`
+  (predicates AND, exact match, keyword lists match on
+  containment). `agentts query` shows the current map.
+  Malformed keys/values/flags refuse named
+  `SearchAttributeRefusal`, nothing written.
+- **Continue-as-new.** `continueAsNew({ input, workflow?,
+  searchAttributes? })` ends this run's history and
+  enqueues a successor with fresh history: the same
+  workflow file re-frozen as it stands now (edits since
+  submit are picked up), or the named successor workflow.
+  The successor inherits adapter, owner/launcher,
+  priority, keep, cost cap, concurrency group (without
+  cancel-in-progress), and search attributes merged with
+  the spec's overrides; its runId is deterministic
+  (`<runId>-can-<generation>`, generation capped at 100)
+  so a crash/re-dispatch reuses the one successor, and
+  it drives in the same queue run's follow-up pass.
+  Return the result immediately — any later trap in the
+  continued run (saga markers excepted) refuses named
+  `ContinueAsNewRefusal`. A successor input the entry
+  contract refuses, or a missing successor workflow,
+  refuses named with no successor enqueued, catchable so
+  the run can finish another way. `query` names the link
+  both ways (`continuedAsNew` / `continuedFrom`) and
+  lists version markers under `versions`.
+
+**State.** Tested (`tests/test-versioning.ts`, section
+`versioning`: fresh new branch + `getVersion` marker,
+legacy replay old branch + fork marker seed/inherit,
+deprecate fresh + old-lineage refusal, submit/upsert/
+search/query attributes, CAN chain gen0->gen1->gen2 in
+one queue run with inherited attributes, hostile
+ids/bounds/attrs/direct-trap/CLI refusals, trap-after-CAN
+and bad-successor-input refusals, SIGKILL after
+patched+upsert cross-shift, mock host-owned).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

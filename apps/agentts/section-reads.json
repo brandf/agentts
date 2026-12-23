@@ -696,6 +696,7 @@
       "apps/agentts/src/progress.ts",
       "apps/agentts/src/quotas.ts",
       "apps/agentts/src/run-ledger.ts",
+      "apps/agentts/src/run-lifecycle.ts",
       "apps/agentts/src/run-summary.ts",
       "apps/agentts/src/scheduler.ts",
       "apps/agentts/src/schedules.ts",
@@ -967,6 +968,10 @@
       "apps/agentts/section-reads.json",
       "apps/agentts/suite-inventory.json",
       "apps/agentts/tests/test-two-phase-tier1.ts"
+    ],
+    "versioning": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-versioning.ts"
     ],
     "vm-recovery": [
       "apps/agentts/run.sh",
@@ -3141,6 +3146,16 @@
       "unresolved read arg: path.join(REPO_ROOT, f)",
       "unresolved read arg: path.join(REPO_ROOT, key)",
       "unresolved read arg: path.join(WF_BASE, `sections-${i}.json`)"
+    ],
+    "versioning": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved const path: p = counter.txt"
     ],
     "vm-recovery": [
       "dynamic read arg: c",

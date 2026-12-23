@@ -82,6 +82,30 @@
  *           key with a different workflow/input/options, or a
  *           garbage key, refused named, nothing submitted; a
  *           fresh attempt needs a fresh key)
+ *   agentts run <workflow> --search-attr key=value
+ *           [--search-attr attempt:=2] [...]
+ *           (search attributes, slice 19: typed key-values
+ *           indexing the run — key=value is a string,
+ *           key:=<json> a typed number/boolean/list;
+ *           workflows upsertSearchAttributes({k:v}) / null
+ *           deletes; a continue-as-new successor inherits
+ *           them; garbage refused named, nothing submitted)
+ *   agentts search [--attr key=value] [--attr attempt:=2]
+ *           [--status queued|running|held|done|failed|cancelled]
+ *           [--limit N] [--json] [--state-dir DIR]
+ *           (find runs by search attributes: predicates AND
+ *           together, exact match, keyword lists match on
+ *           containment; no --attr lists every run; garbage
+ *           flags refused named, nothing searched)
+ *           (versioning + continue-as-new live in workflows:
+ *           patched(changeId)/getVersion(id,min,max) take
+ *           the new branch on a fresh run and the old
+ *           branch replaying/forking pre-patch history,
+ *           recorded as a journal version-marker;
+ *           return continueAsNew({input}) ends the run and
+ *           starts its successor with fresh history on
+ *           current code; query lists markers/attributes/
+ *           the continuation link)
  *   agentts budget <runId> [--max-tokens N] [--max-wall-ms N]
  *           [--state-dir DIR]
  *           (show a run's cost cap + journal-derived usage as
@@ -326,6 +350,13 @@ import {
 import { checkWorkflowFile, checkLayeringFiles, CheckerError, type CheckerDiagnostic } from "./checker";
 import { ExtractionError } from "./extract";
 import { decideLocal } from "./decision-model";
+import {
+  SearchAttributeRefusal,
+  parseSearchAttributeFlag,
+  validateSearchAttributes,
+  type SearchAttributes,
+  type SearchPredicate,
+} from "./run-lifecycle";
 import { loadActualsFile } from "./cost-model";
 import { admitTasks, type InFlightLink } from "./admittance";
 import { workerServerUrl } from "./worker-protocol";
@@ -374,6 +405,8 @@ function usage(): never {
   agentts run <workflow> --max-tokens N --max-wall-ms N [...] (run-level cost budget: per-run cap; crossing dispatch refused named, run parks held with usage)
   agentts run <workflow> --concurrency-group G [--cancel-in-progress] [...] (concurrency groups: with --cancel-in-progress the submit atomically cancels every older queued/running/held run in group G, named; without it the run queues behind them; cancel-in-progress without a group refused named)
   agentts run <workflow> --idempotency-key K [...] (idempotent submit: same key + same request returns the existing run named as a duplicate, nothing enqueued, in any status; same key + different request or a garbage key refused named)
+  agentts run <workflow> --search-attr key=value [--search-attr attempt:=2] [...] (search attributes, slice 19: typed key-values indexing the run — key=value string, key:=<json> typed; upsertSearchAttributes in-workflow, inherited by continue-as-new successors; garbage refused named)
+  agentts search [--attr key=value] [--attr attempt:=2] [--status S] [--limit N] [--json] [--state-dir DIR] (find runs by search attributes, predicates AND, exact match, lists contain; versioning patched()/getVersion() + continueAsNew({input}) in workflows — query lists markers/attributes/continuation)
   agentts automation add <name> --on <event> --run <workflow> [--input JSON|--input-file FILE] [--match-run-id ID] [--match-workflow PATH] [--adapter NAME] [--keep] [--state-dir DIR] (event-bus automations: a lifecycle event — run-submitted|workflow-completed (done)|workflow-failed|gate-held|gate-answered|cost-budget-parked|timer-fired|run-cancelled — starts the rule workflow synchronously, no polling; input {{runId}}/{{event}}/{{workflow}}/{{status}} substituted; deterministic triggered runId, chains depth-capped; refusals named, nothing written)
   agentts automation list [--json] [--state-dir DIR]
   agentts automation remove|enable|disable <name> [--state-dir DIR]
@@ -646,6 +679,43 @@ async function cmdRun(args: string[]): Promise<number> {
     console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
     return 1;
   }
+  // Search attributes (slice 19): --search-attr key=value
+  // (string) / key:=<json> (typed), repeatable. A missing
+  // value, a duplicate key, or a garbage pair is refused
+  // named before submit — never silently dropped or
+  // last-one-wins.
+  let searchAttributes: SearchAttributes | undefined;
+  {
+    const attrs: SearchAttributes = {};
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] !== "--search-attr") continue;
+      const raw = args[i + 1];
+      if (raw === undefined || raw.startsWith("--")) {
+        console.error(`search-attr refused: --search-attr needs a key=value or key:=<json> value — nothing submitted`);
+        return 1;
+      }
+      try {
+        const { key, value } = parseSearchAttributeFlag(raw, "search-attr");
+        if (key in attrs) {
+          console.error(`search-attr refused: key ${JSON.stringify(key)} given twice — name each attribute once; nothing submitted`);
+          return 1;
+        }
+        attrs[key] = value;
+      } catch (e) {
+        console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+        return 1;
+      }
+      i++;
+    }
+    if (Object.keys(attrs).length) {
+      try {
+        searchAttributes = validateSearchAttributes(attrs, "search-attr");
+      } catch (e) {
+        console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+        return 1;
+      }
+    }
+  }
   const host = await makeHost(args);
   const inputFile = flag(args, "--input-file");
   const inputInline = flag(args, "--input");
@@ -676,7 +746,7 @@ async function cmdRun(args: string[]): Promise<number> {
     // existing run's id instead of conflicting with a fresh
     // CLI-generated one. An explicit --run-id that differs
     // from the keyed run is a named conflict in enqueue.
-    const { runId: submitted, supersededRunIds, idempotentDuplicate, status: submittedStatus } = host.submit(workflow, { runId: idempotencyKey && !explicitRunId ? undefined : runId, input, taskId, launchedBy, owner, keep: keep ? true : undefined, ...(Object.keys(costBudget).length ? { costBudget } : {}), ...(concurrencyGroup ? { concurrencyGroup } : {}), ...(cancelInProgress ? { cancelInProgress: true } : {}), ...(idempotencyKey ? { idempotencyKey } : {}) });
+    const { runId: submitted, supersededRunIds, idempotentDuplicate, status: submittedStatus } = host.submit(workflow, { runId: idempotencyKey && !explicitRunId ? undefined : runId, input, taskId, launchedBy, owner, keep: keep ? true : undefined, ...(Object.keys(costBudget).length ? { costBudget } : {}), ...(concurrencyGroup ? { concurrencyGroup } : {}), ...(cancelInProgress ? { cancelInProgress: true } : {}), ...(idempotencyKey ? { idempotencyKey } : {}), ...(searchAttributes ? { searchAttributes } : {}) });
     // Slice 9: a duplicate is named, never silent — the caller
     // learns it got the existing run, and in what status.
     const duplicateLine = idempotentDuplicate
@@ -691,6 +761,7 @@ async function cmdRun(args: string[]): Promise<number> {
       if (Object.keys(costBudget).length) console.log(`cost budget: ${JSON.stringify(costBudget)}`);
       if (concurrencyGroup) console.log(`concurrency group: ${concurrencyGroup}${cancelInProgress ? " (cancel-in-progress)" : ""}`);
       if (idempotencyKey && !idempotentDuplicate) console.log(`idempotency key: ${idempotencyKey}`);
+      if (searchAttributes) console.log(`search attributes: ${JSON.stringify(searchAttributes)}`);
       // Slice 8: superseded runs are named, never silent.
       for (const old of supersededRunIds) {
         console.log(`superseded: ${old} cancelled (concurrency group ${JSON.stringify(concurrencyGroup)}, cancel-in-progress)`);
@@ -937,6 +1008,78 @@ async function cmdQuery(args: string[]): Promise<number> {
   const name = args[1] && !args[1].startsWith("--") ? args[1] : undefined;
   const host = await makeHost(args);
   console.log(JSON.stringify(host.queryRun(runId, name), null, 2));
+  return 0;
+}
+
+/** Search runs by attributes (slice 19): --attr predicates
+ * AND together; --status filters; --limit caps; --json for
+ * agents. Flag discipline matches the other slices:
+ * duplicated single-value flags, missing/garbage values,
+ * and unknown flags refused named, nothing searched. */
+async function cmdSearch(args: string[]): Promise<number> {
+  const refuse = (msg: string): number => {
+    console.error(`search refused: ${msg} — nothing searched`);
+    return 1;
+  };
+  const predicates: SearchPredicate[] = [];
+  let status: string | undefined;
+  let limit: number | undefined;
+  let json = false;
+  const statuses = ["queued", "running", "held", "done", "failed", "cancelled"];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--attr") {
+      const raw = args[i + 1];
+      if (raw === undefined || raw.startsWith("--")) {
+        return refuse(`--attr needs a key=value or key:=<json> value`);
+      }
+      try {
+        predicates.push(parseSearchAttributeFlag(raw, "search"));
+      } catch (e) {
+        if (e instanceof SearchAttributeRefusal) return refuse(e.message);
+        throw e;
+      }
+      i++;
+    } else if (a === "--status") {
+      if (status !== undefined) return refuse(`--status given twice — one status`);
+      const raw = args[i + 1];
+      if (raw === undefined || !statuses.includes(raw)) {
+        return refuse(`--status must be one of ${statuses.join("|")} (got ${JSON.stringify(raw ?? "")})`);
+      }
+      status = raw;
+      i++;
+    } else if (a === "--limit") {
+      if (limit !== undefined) return refuse(`--limit given twice — one limit`);
+      const raw = args[i + 1];
+      if (raw === undefined || !/^\d+$/.test(raw) || Number(raw) <= 0) {
+        return refuse(`--limit must be a positive integer (got ${JSON.stringify(raw ?? "")})`);
+      }
+      limit = Number(raw);
+      i++;
+    } else if (a === "--json") {
+      json = true;
+    } else if (a === "--state-dir" || a === "--adapter") {
+      if (args[i + 1] === undefined) return refuse(`${a} needs a value`);
+      i++;
+    } else {
+      return refuse(`unknown argument ${JSON.stringify(a)} — use --attr/--status/--limit/--json/--state-dir`);
+    }
+  }
+  const host = await makeHost(args);
+  const runs = host.searchRuns(predicates, { status, limit });
+  if (json) {
+    console.log(JSON.stringify({ runs }, null, 2));
+    return 0;
+  }
+  if (!runs.length) {
+    console.log(`no runs match in ${host.stateDir}`);
+    return 0;
+  }
+  for (const r of runs) {
+    console.log(
+      `${r.status} ${r.runId} ${JSON.stringify(r.searchAttributes)}${r.continuedFrom ? ` continued-from ${r.continuedFrom.runId} generation ${r.continuedFrom.generation}` : ""}`,
+    );
+  }
   return 0;
 }
 
@@ -2552,6 +2695,8 @@ async function main(): Promise<number> {
         return await cmdSignal(args);
       case "query":
         return await cmdQuery(args);
+      case "search":
+        return await cmdSearch(args);
       case "subscribe":
         return await cmdSubscribe(args);
       case "artifact":
