@@ -5631,6 +5631,34 @@ hostile + direct refusals, SIGKILL cross-shift
 exactly-once, mock leg; CLI cross-process with real
 exec).
 
+
+### 1.85 observation trap (PM sequence 2026-12-23d slice 6)
+
+**What.** `observe({ name, kind: "metric", value, unit?,
+attributes? })` records a structured metric and
+`observe({ name, kind: "event", message, value?,
+attributes? })` a structured event, as one host-owned
+trap. Each observation journals `observation-recorded`
+with its fields and returns `{observationId, name, kind,
+value, unit, message, attributes}`; observations render
+in the run timeline in plain words and query after the
+fact with `agentts observe list <runId> [--name NAME]
+[--json]`. A replayed observation journals nothing
+twice, so SIGKILL cross-shift is exactly-once. Metric
+without a finite value, event without a message, bad
+kind/name/unit, non-scalar or secret-named attributes,
+secret-named or unknown fields, and direct-trap garbage
+refuse named `ObservationRefusal`, nothing recorded.
+Caps: name 128 chars, message 1024, unit 32, 32
+attributes (key 64, string value 256). Host-owned: the
+mock adapter records identically.
+
+**State.** Tested (`tests/test-observation.ts`, section
+`observation`: metric/event round-trip + timeline + list
+query, hostile + direct refusals, SIGKILL cross-shift
+exactly-once, mock leg; CLI cross-process with real
+exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

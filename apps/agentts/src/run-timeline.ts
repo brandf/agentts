@@ -969,6 +969,17 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+
+        if (kind === "observation-recorded") {
+          const attrs = ev.attributes && typeof ev.attributes === "object"
+            ? Object.entries(ev.attributes).map(([k, v]) => `${clean(k, 40)}=${clean(String(v), 40)}`).join(", ")
+            : "";
+          const line = ev.kind === "metric"
+            ? `observation metric "${clean(str(ev.name) ?? "?", 60)}" = ${typeof ev.value === "number" ? ev.value : "?"}${str(ev.unit) ? ` ${clean(str(ev.unit)!, 20)}` : ""}${attrs ? ` (${attrs})` : ""}`
+            : `observation event "${clean(str(ev.name) ?? "?", 60)}" — ${clean(str(ev.message) ?? "?", 140)}${attrs ? ` (${attrs})` : ""}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

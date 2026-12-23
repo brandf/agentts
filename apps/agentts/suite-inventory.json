@@ -817,6 +817,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "observation",
+   "file": "tests/test-observation.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "observation trap suite (PM 2026-12-23d slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

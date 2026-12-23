@@ -145,6 +145,7 @@ const TRAP_FRAME_NAMES = new Set([
   "traceSpan",
   "feedback",
   "agentPlan",
+  "observe",
   "delegate",
   "checkpoint",
   "budgetAlert",
@@ -352,7 +353,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -2548,6 +2549,57 @@ export function delegate(spec: DelegateSpec): DelegateResult {
     );
   }
   return trapAndRefreshBoundLocals("delegate", withTrapSite(toJsonValue(spec, "delegate arg"), captureTrapSite())) as DelegateResult;
+}
+
+
+// -------------------------------------------------------------- observation
+/**
+ * Observation trap (PM sequence 2026-12-23d slice 6):
+ * record a structured observation (metric/event)
+ * queryable in the timeline, as one host-owned trap.
+ * `observe({ name, kind: "metric", value, unit?,
+ * attributes? })` records a metric; `observe({ name,
+ * kind: "event", message, value?, attributes? })`
+ * records an event. Each observation journals
+ * `observation-recorded` with its fields and returns
+ * `{observationId, name, kind, value, unit, message,
+ * attributes}`; observations render in the run timeline
+ * in plain words and query after the fact with
+ * `agentts observe list <runId> [--name NAME] [--json]`.
+ * A replayed observation journals nothing twice, so
+ * SIGKILL cross-shift is exactly-once. Metric without a
+ * finite value, event without a message, bad kind/name/
+ * unit, non-scalar or secret-named attributes,
+ * secret-named or unknown fields, and direct-trap
+ * garbage refuse named `ObservationRefusal`, nothing
+ * recorded. Caps: name 128 chars, message 1024, unit 32,
+ * 32 attributes (key 64, string value 256). Host-owned:
+ * mock included, identical checks.
+ */
+export interface ObserveSpec {
+  name: string;
+  kind: "metric" | "event";
+  value?: number;
+  unit?: string;
+  message?: string;
+  attributes?: Record<string, string | number | boolean>;
+}
+export interface ObserveResult {
+  observationId: string;
+  name: string;
+  kind: "metric" | "event";
+  value: number | null;
+  unit: string | null;
+  message: string | null;
+  attributes: Record<string, string | number | boolean>;
+}
+export function observe(spec: ObserveSpec): ObserveResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `observe spec ${JSON.stringify(spec)} is invalid — write observe({ name, kind: "metric", value }) or observe({ name, kind: "event", message })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("observe", withTrapSite(toJsonValue(spec, "observe arg"), captureTrapSite())) as ObserveResult;
 }
 
 // --------------------------------------------------------------------- job

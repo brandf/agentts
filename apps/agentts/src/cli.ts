@@ -533,6 +533,8 @@ function usage(): never {
   agentts role add <name> --cmd CMD [--arg A ...] [--namespace NAME] [--state-dir DIR] (delegation trap, PM 2026-12-23d slice 5: register what an agent role IS in this namespace — workflows delegate({role, task, context?, timeoutMs?}) run it host-side with {task, context?} JSON on stdin, stdout JSON {result} is the subtask result, begin/return journaled with hashes, timeout named DelegationTimeout; role list/remove manage the registry, corrupt registry fails closed)
   agentts role list [--json] [--namespace NAME] [--state-dir DIR]
   agentts role remove <name> [--namespace NAME] [--state-dir DIR]
+  agentts role remove <name> [--namespace NAME] [--state-dir DIR]
+  agentts observe list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (observation trap, PM 2026-12-23d slice 6: list a run's recorded metric/event observations from its journal — workflows observe({name, kind:"metric", value, unit?, attributes?}) / observe({name, kind:"event", message, attributes?}) record structured observations queryable here and in the timeline)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -2452,6 +2454,61 @@ async function cmdRole(args: string[]): Promise<number> {
     }
     const record = addRole(host.stateDir, ns, positional[0], flag(args, "--cmd")!, roleArgs);
     console.log(JSON.stringify({ ...record, namespace: ns }, null, 2));
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
+
+
+/** Observation list (PM 2026-12-23d slice 6): a run's
+ * recorded metric/event observations from its journal.
+ * Flag discipline matches feedback (unknown/duplicated
+ * flags refused named). */
+async function cmdObserve(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`observe refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const observations = host.listObservations(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, observations }, null, 2));
+    } else if (!observations.length) {
+      console.log(`no observations for run ${runId}`);
+    } else {
+      for (const o of observations) {
+        console.log(o.kind === "metric"
+          ? `${o.observationId} metric "${o.name}" = ${o.value}${o.unit ? ` ${o.unit}` : ""}`
+          : `${o.observationId} event "${o.name}" — ${o.message}`);
+      }
+    }
     return 0;
   } catch (e) {
     console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
@@ -4751,6 +4808,8 @@ async function main(): Promise<number> {
         return await cmdCheckpoint(args);
       case "role":
         return await cmdRole(args);
+      case "observe":
+        return await cmdObserve(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

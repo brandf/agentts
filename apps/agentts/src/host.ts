@@ -89,6 +89,7 @@ import {
   resolveTraceSpanTrap,
   resolveFeedbackTrap,
   resolveAgentPlanTrap,
+  resolveObserveTrap,
   resolveDelegateTrap,
   resolveCheckpointTrap,
   resolveBudgetAlertTrap,
@@ -10807,6 +10808,12 @@ export class Host {
         // named (src/agent-traps.ts).
         return resolveDelegateTrap(this.agentTrapHost(), runId, trapId, arg);
       }
+      case "observe": {
+        // Observation trap (PM 2026-12-23d slice 6): host-owned
+        // structured metric/event, queryable in timeline
+        // (src/agent-traps.ts).
+        return resolveObserveTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
         // direct adapter holds every gate, so without this the run
@@ -15632,6 +15639,27 @@ export class Host {
       }
     }
     return out;
+  }
+
+  /** Queryable observations (PM 2026-12-23d slice 6):
+   * recorded metric/event observations for a run, from
+   * its journal, optionally filtered by name. */
+  listObservations(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`observe refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`observe refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => e.event === "observation-recorded" &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        observationId: e.observationId, runId, name: e.name, kind: e.kind,
+        value: e.value ?? null, unit: e.unit ?? null,
+        message: e.message ?? null, attributes: e.attributes ?? {},
+      }));
   }
 
   /** Queue a gate answer + re-queue the run (and any held parent).

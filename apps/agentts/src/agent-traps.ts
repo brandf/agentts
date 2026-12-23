@@ -3462,3 +3462,109 @@ export function resolveDelegateTrap(
   });
   return { value };
 }
+
+
+// -------------------------------------------------------------- observation
+export const MAX_OBSERVATION_NAME_CHARS = 128;
+export const MAX_OBSERVATION_MESSAGE_CHARS = 1_024;
+export const MAX_OBSERVATION_ATTRIBUTES = 32;
+/** One observe trap (2026-12-23d slice 6) — see agentts.ts
+ * observe(). The journal is the record: observation-
+ * recorded carries every field, the timeline renders it,
+ * `agentts observe list` queries it, and a replayed trap
+ * returns the journaled observation, nothing twice. */
+export function resolveObserveTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ObservationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`observe trap ${trapId} for run ${runId} carries a non-object spec — observe is {name, kind: "metric"|"event", value?, unit?, message?, attributes?}; nothing recorded`);
+  }
+  const allowed = ["name", "kind", "value", "unit", "message", "attributes"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `observe trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross an observation trap (they would journal); nothing recorded`
+      : `observe trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing recorded`);
+  }
+  const name = arg.name;
+  if (typeof name !== "string" || name.length > MAX_OBSERVATION_NAME_CHARS ||
+      !TRACE_SPAN_ID_RE.test(name)) {
+    return refuse(`observe trap ${trapId} name must match ${TRACE_SPAN_ID_RE} and be at most ${MAX_OBSERVATION_NAME_CHARS} chars; nothing recorded`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`observe trap ${trapId} name "${name}" is secret-named — name the observation, never a credential; nothing recorded`);
+  }
+  if (arg.kind !== "metric" && arg.kind !== "event") {
+    return refuse(`observe "${name}" trap ${trapId} carries kind ${JSON.stringify(arg.kind)?.slice(0, 40)} — kind must be "metric" or "event"; nothing recorded`);
+  }
+  if (arg.kind === "metric" &&
+      (typeof arg.value !== "number" || !Number.isFinite(arg.value))) {
+    return refuse(`observe "${name}" trap ${trapId} metric value must be a finite number; nothing recorded`);
+  }
+  if (arg.value !== undefined &&
+      (typeof arg.value !== "number" || !Number.isFinite(arg.value))) {
+    return refuse(`observe "${name}" trap ${trapId} value must be a finite number when given; nothing recorded`);
+  }
+  if (arg.kind === "event" &&
+      (typeof arg.message !== "string" || !arg.message ||
+       arg.message.length > MAX_OBSERVATION_MESSAGE_CHARS)) {
+    return refuse(`observe "${name}" trap ${trapId} event message must be a non-empty string of at most ${MAX_OBSERVATION_MESSAGE_CHARS} chars; nothing recorded`);
+  }
+  if (arg.message !== undefined &&
+      (typeof arg.message !== "string" || arg.message.length > MAX_OBSERVATION_MESSAGE_CHARS)) {
+    return refuse(`observe "${name}" trap ${trapId} message must be a string of at most ${MAX_OBSERVATION_MESSAGE_CHARS} chars; nothing recorded`);
+  }
+  if (arg.unit !== undefined &&
+      (typeof arg.unit !== "string" || arg.unit.length > 32 || !TRACE_SPAN_ID_RE.test(arg.unit))) {
+    return refuse(`observe "${name}" trap ${trapId} unit must match ${TRACE_SPAN_ID_RE} and be at most 32 chars; nothing recorded`);
+  }
+  const attributes: Record<string, string | number | boolean> = {};
+  if (arg.attributes !== undefined) {
+    if (!arg.attributes || typeof arg.attributes !== "object" || Array.isArray(arg.attributes) ||
+        Object.keys(arg.attributes).length > MAX_OBSERVATION_ATTRIBUTES) {
+      return refuse(`observe "${name}" trap ${trapId} attributes must be a flat object of at most ${MAX_OBSERVATION_ATTRIBUTES} entries; nothing recorded`);
+    }
+    for (const [k, v] of Object.entries(arg.attributes)) {
+      if (isSecretStateKey(k)) {
+        return refuse(`observe "${name}" trap ${trapId} attribute "${k}" is secret-named — secrets never cross an observation trap (they would journal); nothing recorded`);
+      }
+      if (k.length > 64 || !TRACE_SPAN_ATTR_KEY_RE.test(k)) {
+        return refuse(`observe "${name}" trap ${trapId} attribute key "${k.slice(0, 40)}" is invalid — a key must match ${TRACE_SPAN_ATTR_KEY_RE} and be at most 64 chars; nothing recorded`);
+      }
+      if (typeof v === "string") {
+        if (v.length > 256) {
+          return refuse(`observe "${name}" trap ${trapId} attribute "${k}" string value exceeds 256 chars; nothing recorded`);
+        }
+      } else if (typeof v === "number") {
+        if (!Number.isFinite(v)) {
+          return refuse(`observe "${name}" trap ${trapId} attribute "${k}" number value must be finite; nothing recorded`);
+        }
+      } else if (typeof v !== "boolean") {
+        return refuse(`observe "${name}" trap ${trapId} attribute "${k}" value must be a string, number, or boolean; nothing recorded`);
+      }
+      attributes[k] = v as string | number | boolean;
+    }
+  }
+  const journal = host.journal(runId);
+  const replay = journal.find((e) => e.event === "observation-recorded" && e.trapId === trapId);
+  if (replay) {
+    return { value: {
+      observationId: replay.observationId, name: replay.name, kind: replay.kind,
+      value: replay.value ?? null, unit: replay.unit ?? null,
+      message: replay.message ?? null, attributes: replay.attributes ?? {},
+    } };
+  }
+  const observation = {
+    observationId: `obs-${sha256Hex(trapId).slice(0, 16)}`,
+    name, kind: arg.kind,
+    value: arg.value === undefined ? null : arg.value,
+    unit: arg.unit === undefined ? null : arg.unit,
+    message: arg.message === undefined ? null : arg.message,
+    attributes,
+  };
+  host.journalEvent(runId, {
+    event: "observation-recorded", runId, trapId, ...observation,
+  });
+  return { value: observation };
+}
