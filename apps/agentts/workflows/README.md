@@ -4628,6 +4628,77 @@ successor, driver SIGKILLed mid-successor cross-shift
 exactly one successor state intact old run closed once,
 mock state carry; legs A–H pin the slice-19 mechanisms).
 
+### 1.62 durability modes — per-run sync/async tradeoff (next-slices 2026-12-23 slice 6)
+
+**What it does.** The submitter names the run's durability
+tradeoff at submit: `agentts run <workflow> --durability
+sync|async`. The mode is recorded on the queue entry and
+named in plain words by `agentts query` (`durability.mode`
+/ `detail` / `bufferedEvents` / `recoveries`), `agentts
+status`, and `agentts timeline`. Absent = sync, and legacy
+queue entries carry no field (byte-identical).
+
+| | sync (default) | async |
+|---|---|---|
+| Journal writes | appended as events happen | batched in driver memory |
+| Flush points | fsync at every suspension + terminal lifecycle (BRA-99, unchanged) | batch bound (32 events / 256KiB), terminal lifecycle, cancel, graceful shutdown (`queue run` return, CLI exit, `Host.flushDurability()`) |
+| Snapshot blob | copies + manifest fsynced before rename | renames land, fsyncs deferred |
+| Clean driver exit | nothing lost | nothing lost — shutdown flushes |
+| Driver SIGKILL | no recorded step lost; restart resumes from the blob, recorded answers guard re-dispatch (exactly-once) | the unflushed tail (≤ batch bound) may be lost; recovery restarts from the input |
+| Host loss | bounded to since the last suspension | bounded to since the last flush |
+| Cross-process visibility | journal current | journal current only to the last flush; queue status always current |
+
+The queue entry itself is always written immediately in
+both modes (shared file — submit ack and status flips are
+never deferred); the mode governs journal + snapshot-blob
+durability. Sync is exactly the pre-slice behavior: no
+existing run's guarantees weaken, and no per-event fsync
+was added to the default (BRA-99 ruled that out on cost).
+
+**Async recovery, named.** When a fresh driver finds an
+async run whose snapshot/registry say it suspended but
+whose journal on disk lacks that suspension point, the
+unflushed tail died with the old driver. Recovery journals
+a `durability-recovery` event (write-through + fsync, with
+the recorded-trap count), names itself on stderr, status,
+timeline, and query (`recoveries`), discards the
+checkpoint, and restarts the run from its input with the
+flushed journal kept: recorded trap answers replay from it
+(BRA-75 — a recorded step never duplicates), unrecorded
+steps re-run (that duplicate is the named price of async).
+A torn final journal line (host loss mid-flush) is
+quarantined named as always (`corruption.log`, stderr) and
+recovery proceeds on the readable prefix — never a
+torn-record crash, never silent corruption. An async gate
+answer is journaled at delivery (`gate-answered`, flushed
+on the delivering process's clean exit), so recovery
+re-delivers the human's answer instead of re-asking. A cancel
+record can land ahead of the driver's still-buffered
+earlier events in the file; the queue status stays
+authoritative.
+
+**Inheritance + refusals.** Detached and synchronous
+children, forks, replays, and continue-as-new successors
+inherit the source mode. Automation/schedule/webhook/
+asset/from-chat triggered runs have no parent run and take
+the sync default. An unknown/garbage mode, a duplicated
+flag, a missing value, or `--durability` on any verb other
+than `run` refuses named with nothing enqueued/done; the
+mode is part of the idempotency fingerprint (same key +
+different mode conflicts named). A keyframe first written
+by an async run carries its deferred-fsync host-loss
+window if a later sync run shares it (content-addressed;
+a missing keyframe on resume refuses named as before).
+
+**State.** Tested (`tests/test-durability.ts`, section
+`durability`: recorded/named modes, hostile refusals +
+wrong verbs + idempotency conflict, observable flush
+boundary, async clean-exit exactly-once, sync SIGKILL
+exactly-once, async SIGKILL tail-loss recovery named with
+unrecorded re-run, recorded-tail kill with no duplicates,
+torn-tail quarantine, CAN/child/fork/replay inheritance,
+mock + cancel flush; CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

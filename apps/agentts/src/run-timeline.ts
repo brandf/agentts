@@ -578,6 +578,14 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
       case "timer-fired":
         att.entries.push({ kind: "line", text: "a durable timer fired and the run woke" });
         break;
+      case "durability-recovery": {
+        const recorded = num(ev.recordedTraps);
+        att.entries.push({
+          kind: "line",
+          text: `async durability recovery: the driver was killed before the buffered journal tail flushed, so the run restarted from its input${recorded !== undefined ? ` reusing ${recorded} recorded step answer${recorded === 1 ? "" : "s"}` : ""} and re-running unrecorded steps`,
+        });
+        break;
+      }
       case "sleep-deadline": {
         const wakeAt = str(ev.wakeAt) ?? str(ev.at) ?? str(ev.deadline);
         att.entries.push({ kind: "line", text: `went to sleep durably${wakeAt ? ` until ${clean(wakeAt, 60)}` : ""} — a restart wakes it from the recorded deadline` });
@@ -768,6 +776,13 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
   if (workflow) lines.push(`Workflow: ${clean(workflow, 200)}${enqueuedAt ? ` (submitted at ${clean(enqueuedAt, 60)})` : ""}`);
   else if (q) lines.push("Workflow: its path was not recorded on its queue entry.");
   else if (all.length) lines.push("Workflow: no queue entry survives, so its path is not recorded here.");
+  if (q) {
+    lines.push(
+      q.durability === "async"
+        ? "Durability: async — journal records batched in driver memory, flushed at the batch bound, at the end of the run, and on a clean driver exit; a driver kill may lose the unflushed tail (recovery restarts from the input, recorded answers reused)."
+        : "Durability: sync (default) — journal records written as they happen and flushed at every suspension and at the end of the run; a driver kill loses no recorded step.",
+    );
+  }
   const continuedFrom = isEv(q?.continuedFrom) ? q.continuedFrom : null;
   if (continuedFrom && str(continuedFrom.runId)) {
     const gen = num(continuedFrom.generation);

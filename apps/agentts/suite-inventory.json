@@ -1354,6 +1354,15 @@
    "label": "search attributes / visibility query suite (next-slices 2026-12-23 slice 4)",
    "area": "core-plugin",
    "alwaysRun": false
+  },
+  {
+   "slug": "durability",
+   "file": "tests/test-durability.ts",
+   "tier": 1,
+   "estSeconds": 60,
+   "label": "durability modes suite (next-slices 2026-12-23 slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
   }
  ]
 }

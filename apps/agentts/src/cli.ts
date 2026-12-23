@@ -423,7 +423,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { Host, HostRefusalError, AutomationRefusal, AssetRefusal, NamespaceRefusal, PoolRefusal, ScheduleRefusal, WebhookRefusal, DeadlineRefusal, StateEditRefusal, defaultAdapterName, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateIdempotencyKey, type Asset, type AssetOutcome, type Schedule, type ScheduleOutcome, type AutomationRule, type Pool, type Forecast, type RepairReport, type Webhook } from "./host";
+import { Host, HostRefusalError, AutomationRefusal, AssetRefusal, NamespaceRefusal, PoolRefusal, ScheduleRefusal, WebhookRefusal, DeadlineRefusal, StateEditRefusal, defaultAdapterName, durabilityDetail, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateDurabilityMode, validateIdempotencyKey, type Asset, type AssetOutcome, type DurabilityMode, type Schedule, type ScheduleOutcome, type AutomationRule, type Pool, type Forecast, type RepairReport, type Webhook } from "./host";
 import { MockAdapter } from "../plugins/mock/src/mock-adapter";
 import { DirectAdapter } from "../plugins/direct/src/direct-adapter";
 import {
@@ -537,6 +537,7 @@ function usage(): never {
   agentts webhook deliver <name> '<payload-json>' [--payload-file FILE] [--event-id ID] [--signature HEX] [--state-dir DIR] (deliver one external event; then queue run)
   agentts webhook remove|enable|disable <name> [--state-dir DIR]
   agentts run <workflow> --deadline <ISO>|--deadline-in 30m [--warn-before 5m] [...] (deadline-forecast: ETA from profiler rates, at-risk/forecast-miss alert fires pre-miss)
+  agentts run <workflow> --durability sync|async [...] (durability modes: sync is the default — journal written as it happens, flushed at every suspension/end, a driver kill loses no recorded step; async batches journal records in driver memory, flushed at the batch bound/end/clean driver exit — clean exit loses nothing, a driver kill may lose the unflushed tail and recovery restarts from the input reusing recorded answers, named in the journal; children/forks/replays/continue-as-new inherit the mode; unknown mode or the flag on any other verb refused named)
   agentts deadline <runId> [--deadline <ISO>|--deadline-in 30m] [--warn-before 5m] [--clear] [--state-dir DIR] (show/set/clear a live run's deadline)
   agentts forecast [<runId>] [--json] [--state-dir DIR] (ETA vs deadline from profiler rates; unknown named with no history)
   agentts forecast check [--json] [--state-dir DIR] (fire due deadline alerts; exit 2 while any live run is at risk)
@@ -628,6 +629,12 @@ function readJsonConfig(file: string, what: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
+/** Every Host this CLI process built (slice 6): main's
+ * finally flushes their async journal buffers, so a clean
+ * CLI exit — submit, cancel, state edit, gate answer, queue
+ * run — never strands a buffered record in a dead process. */
+const cliHosts = new Set<Host>();
+
 async function makeHost(args: string[]): Promise<Host> {
   // Production default (Brandon, Nov 16, 2026 — smoke-test finding 1):
   // runs submitted to the production state dir execute for real (the
@@ -701,7 +708,9 @@ async function makeHost(args: string[]): Promise<Host> {
   if (adapter instanceof MockAdapter) {
     adapter.setCanned("decide", (_type, arg) => ({ value: decideLocal(arg.question, arg.options) }));
   }
-  return new Host({ stateDir: stateDir(args), adapter, clock, workersConfig, namespace: namespaceArg(args) });
+  const host = new Host({ stateDir: stateDir(args), adapter, clock, workersConfig, namespace: namespaceArg(args) });
+  cliHosts.add(host);
+  return host;
 }
 
 /** BRA-112: materialize a stdin workflow source under the cwd so its
@@ -887,6 +896,27 @@ async function cmdRun(args: string[]): Promise<number> {
       }
     }
   }
+  // Durability mode (next-slices 2026-12-23 slice 6):
+  // --durability sync|async, named at submit. Same flag
+  // discipline as the pool: dup/missing/garbage refused
+  // named before submit, nothing enqueued.
+  const durabilityFlags = args.filter((a) => a === "--durability").length;
+  if (durabilityFlags > 1) {
+    console.error(`durability refused: --durability given ${durabilityFlags} times — give it once; nothing submitted`);
+    return 1;
+  }
+  const durabilityRaw = flag(args, "--durability");
+  if (durabilityFlags === 1 && (durabilityRaw === undefined || durabilityRaw.startsWith("--"))) {
+    console.error(`durability refused: --durability needs a mode value (sync or async) — nothing submitted`);
+    return 1;
+  }
+  let durability: DurabilityMode | undefined;
+  try {
+    durability = validateDurabilityMode(durabilityRaw);
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
   // Search attributes (slice 19): --search-attr key=value
   // (string) / key:=<json> (typed), repeatable. A missing
   // value, a duplicate key, or a garbage pair is refused
@@ -954,7 +984,7 @@ async function cmdRun(args: string[]): Promise<number> {
     // existing run's id instead of conflicting with a fresh
     // CLI-generated one. An explicit --run-id that differs
     // from the keyed run is a named conflict in enqueue.
-    const { runId: submitted, supersededRunIds, idempotentDuplicate, status: submittedStatus, pool: submittedPool } = host.submit(workflow, { runId: idempotencyKey && !explicitRunId ? undefined : runId, input, taskId, launchedBy, owner, keep: keep ? true : undefined, ...(Object.keys(costBudget).length ? { costBudget } : {}), ...(concurrencyGroup ? { concurrencyGroup } : {}), ...(cancelInProgress ? { cancelInProgress: true } : {}), ...(idempotencyKey ? { idempotencyKey } : {}), ...(searchAttributes ? { searchAttributes } : {}), ...(pool ? { pool } : {}), ...(deadline ? { deadline } : {}) });
+    const { runId: submitted, supersededRunIds, idempotentDuplicate, status: submittedStatus, pool: submittedPool } = host.submit(workflow, { runId: idempotencyKey && !explicitRunId ? undefined : runId, input, taskId, launchedBy, owner, keep: keep ? true : undefined, ...(Object.keys(costBudget).length ? { costBudget } : {}), ...(concurrencyGroup ? { concurrencyGroup } : {}), ...(cancelInProgress ? { cancelInProgress: true } : {}), ...(idempotencyKey ? { idempotencyKey } : {}), ...(searchAttributes ? { searchAttributes } : {}), ...(pool ? { pool } : {}), ...(deadline ? { deadline } : {}), ...(durability ? { durability } : {}) });
     // Slice 9: a duplicate is named, never silent — the caller
     // learns it got the existing run, and in what status.
     const duplicateLine = idempotentDuplicate
@@ -973,6 +1003,7 @@ async function cmdRun(args: string[]): Promise<number> {
       if (searchAttributes) console.log(`search attributes: ${JSON.stringify(searchAttributes)}`);
       if (submittedPool) console.log(`pool: ${submittedPool}`);
       if (deadline) console.log(`deadline: ${deadline.at} (warn ${deadline.warnBeforeMs}ms before)`);
+      if (durability) console.log(`durability: ${durabilityDetail(durability)}`);
       // Slice 8: superseded runs are named, never silent.
       for (const old of supersededRunIds) {
         console.log(`superseded: ${old} cancelled (concurrency group ${JSON.stringify(concurrencyGroup)}, cancel-in-progress)`);
@@ -982,6 +1013,7 @@ async function cmdRun(args: string[]): Promise<number> {
     if (duplicateLine) console.log(duplicateLine);
     if (submittedPool) console.log(`pool: ${submittedPool}`);
     if (deadline) console.log(`deadline: ${deadline.at} (warn ${deadline.warnBeforeMs}ms before)`);
+    if (durability) console.log(`durability: ${durabilityDetail(durability)}`);
     if (concurrencyGroup) console.log(`concurrency group: ${concurrencyGroup}${cancelInProgress ? " (cancel-in-progress)" : ""}`);
     for (const old of supersededRunIds) {
       console.log(`superseded: ${old} cancelled (concurrency group ${JSON.stringify(concurrencyGroup)}, cancel-in-progress)`);
@@ -3725,6 +3757,17 @@ async function cmdSchedule(args: string[]): Promise<number> {
 async function main(): Promise<number> {
   const [cmd, ...args] = process.argv.slice(2);
   try {
+    // Slice 6: --durability names a submit-time tradeoff; on
+    // any other verb it is refused named rather than silently
+    // ignored (a mode the operator believed they set on a
+    // fork/replay/status must never vanish). Forks, replays,
+    // children, and successors inherit the source mode.
+    if (cmd !== "run" && args.includes("--durability")) {
+      console.error(
+        `durability refused: --durability is a submit flag (agentts run <workflow> --durability sync|async) — it does not apply to "${cmd ?? ""}"; forks/replays/children/continue-as-new successors inherit the source run's mode; nothing done`,
+      );
+      return 1;
+    }
     switch (cmd) {
       case "run":
         return await cmdRun(args);
@@ -3811,6 +3854,7 @@ async function main(): Promise<number> {
         return 0;
       default:
         usage();
+        return 1;
     }
   } catch (e) {
     if (e instanceof HostRefusalError || e instanceof NamespaceRefusal || e instanceof PoolRefusal || e instanceof WebhookRefusal || e instanceof DeadlineRefusal || e instanceof StateEditRefusal) {
@@ -3827,6 +3871,10 @@ async function main(): Promise<number> {
     // agent never wakes to drive the run (BRA-110). All
     // process.exit(1) calls in this file happen before any Host
     // exists, so there is nothing to flush on those paths.
+    // Slice 6: same graceful-exit duty for async journal
+    // buffers — every Host this process built flushes before
+    // exit, so a clean CLI exit loses no buffered record.
+    for (const host of cliHosts) host.flushDurability();
     await flushNotifications();
   }
 }

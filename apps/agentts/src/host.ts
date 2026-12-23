@@ -746,6 +746,68 @@ export interface QueueEntry {
   /** Last deadline alert fired (level escalation record —
    * an alert fires once per level per deadline). */
   deadlineAlert?: DeadlineAlert;
+  /** Durability mode (next-slices 2026-12-23 slice 6): named
+   * at submit via `agentts run --durability sync|async`.
+   * Absent = sync, the default and the pre-slice behavior
+   * exactly (legacy queue files stay byte-identical): journal
+   * appends land immediately and are fsynced at suspension
+   * and terminal boundaries, so a driver SIGKILL loses no
+   * recorded trap answer. "async" batches journal appends in
+   * driver memory (flush at the batch bound, at terminal
+   * lifecycle, and on graceful driver shutdown) and defers
+   * the suspension fsyncs — it survives a clean exit with
+   * every record present, but a driver kill may lose the
+   * unflushed tail; recovery then restarts the run from its
+   * input, reusing flushed (recorded) trap answers and
+   * re-dispatching unrecorded traps, named by a
+   * durability-recovery journal event. Children (sync and
+   * detached), forks, replays, and continue-as-new
+   * successors inherit it; automation/schedule/webhook/
+   * asset/from-chat triggered runs have no parent run and
+   * take the sync default. The queue entry itself is always
+   * written immediately in both modes (shared file; submit
+   * ack and status flips are never deferred) — the mode
+   * governs journal + snapshot-blob durability. */
+  durability?: DurabilityMode;
+}
+
+/** Per-run durability mode (next-slices 2026-12-23 slice 6).
+ * See QueueEntry.durability for the contract. */
+export type DurabilityMode = "sync" | "async";
+
+/** Async journal batch bounds (slice 6): a buffered run's
+ * journal flushes (append + fsync) when either bound is
+ * reached, at terminal lifecycle, on cancel, and on graceful
+ * shutdown (runQueue return / CLI exit / flushDurability).
+ * The bound is the observable flush boundary: at most this
+ * many events (or bytes) can be lost to a driver kill. */
+export const ASYNC_JOURNAL_BATCH_EVENTS = 32;
+export const ASYNC_JOURNAL_BATCH_BYTES = 256 * 1024;
+
+/** Plain-words tradeoff for one durability mode (slice 6) —
+ * the single wording query/status/timeline/CLI share, so the
+ * surfaces never disagree about what the mode promises. */
+export function durabilityDetail(mode: DurabilityMode): string {
+  return mode === "async"
+    ? "async (journal records are batched in driver memory and flushed at the batch bound, at the end of the run, and on a clean driver exit — a clean exit loses nothing; a driver kill may lose the unflushed tail, and recovery restarts from the input reusing recorded trap answers and re-running unrecorded steps, named in the journal)"
+    : "sync (the default: journal records are written as they happen and flushed to disk at every suspension and at the end of the run — a driver kill loses no recorded step)";
+}
+
+/** Validate a durability-mode submit option (slice 6).
+ * Returns the mode as given, or undefined when absent (the
+ * sync default). An unknown/garbage value is refused named
+ * before anything is written — silently treating it as sync
+ * would give the submitter a durability tradeoff they did
+ * not name, and silently treating it as async would risk
+ * records they believed durable. */
+export function validateDurabilityMode(
+  mode: unknown,
+): DurabilityMode | undefined {
+  if (mode === undefined) return undefined;
+  if (mode === "sync" || mode === "async") return mode;
+  throw new HostRefusalError(
+    `durability refused: --durability must be "sync" or "async" (got ${JSON.stringify(mode) ?? String(mode)}) — nothing submitted`,
+  );
 }
 
 /** Continue-as-new provenance on a queue entry (slice 19). */
@@ -1215,6 +1277,20 @@ export interface RunQuery {
   /** Continue-as-new provenance (slice 19) when this run
    * is a successor, else null. */
   continuedFrom: ContinuedFromProvenance | null;
+  /** Durability mode (next-slices 2026-12-23 slice 6): the
+   * mode named at submit (sync default when none was), the
+   * plain-words tradeoff, and how many journal events THIS
+   * process still holds unflushed for the run tree (the
+   * observable async flush boundary; 0 in a fresh process
+   * and always 0 for sync). `recoveries` counts
+   * durability-recovery events in the journal — async
+   * tail-loss restarts, named. */
+  durability: {
+    mode: DurabilityMode;
+    detail: string;
+    bufferedEvents: number;
+    recoveries: number;
+  };
   /** Run state (next-slices slice 5): the workflow's
    * published working document, journal-derived from the
    * last state-set/state-edited event. Empty when the
@@ -2416,6 +2492,29 @@ export class Host {
    * journalEvent appends to its file only. Never cache a missing
    * file: a later journalEvent may create it. */
   private journals = new Map<string, any[]>();
+  /** Durability mode by ROOT runId (slice 6), memoized from
+   * the queue entry: the mode is fixed at enqueue and runIds
+   * are never reused for a different mode (enqueue re-stamps
+   * the memo), so one queue read per root per Host process
+   * is enough. Branches (`<root>/fork-0/branch-1`) and sync
+   * children (`<root>/trap-N/child`) resolve through their
+   * root — they inherit the root run's mode by construction.
+   * A root with no queue entry (stepwise startRun) is sync. */
+  private durabilityByRoot = new Map<string, DurabilityMode>();
+  /** Unflushed async journal lines by exact runId (slice 6):
+   * serialized JSONL lines held in driver memory until the
+   * batch bound / terminal / graceful shutdown flush. The
+   * in-memory journal list already carries these events, so
+   * this process reads its own writes; other processes see
+   * the journal only up to the last flush — that visibility
+   * lag is part of the named async tradeoff. */
+  private journalBuffers = new Map<string, { lines: string[]; bytes: number }>();
+  /** Runs whose journal startRunFrom must KEEP on a fresh
+   * start (slice 6 durability recovery, the fork-seed
+   * pattern): the flushed journal is the recorded-answer
+   * record the recovery restart replays. Consumed by
+   * startRunFrom. */
+  private keepJournalOnStart = new Set<string>();
   /** Root runId -> replay source runId (null = not a replay),
    * memoized for applyReplayStateEdits: provenance is fixed at
    * enqueue and runIds are never reused, so one queue read per
@@ -3840,7 +3939,7 @@ export class Host {
    * is a named conflict refusal. The check is first inside the
    * queue lock, so concurrent duplicates still create one run
    * and a retry cancels nothing. */
-  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; child?: ChildProvenance; schedule?: ScheduleProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean; searchAttributes?: SearchAttributes; continuedFrom?: ContinuedFromProvenance; carriedRunState?: RunState; namespace?: string; pool?: string; webhook?: WebhookProvenance; deadline?: RunDeadline } = {}): QueueEntry {
+  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; child?: ChildProvenance; schedule?: ScheduleProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean; searchAttributes?: SearchAttributes; continuedFrom?: ContinuedFromProvenance; carriedRunState?: RunState; namespace?: string; pool?: string; webhook?: WebhookProvenance; deadline?: RunDeadline; durability?: DurabilityMode } = {}): QueueEntry {
     // Run-level cost budget (backlog slice 4): validate the cap
     // before anything is written — a garbage cap refused named at
     // submit, never silently dropped (a dropped cap is an
@@ -3862,6 +3961,9 @@ export class Host {
     // engineVersion/trapPin are excluded too: retrying after an
     // upgrade returns the original run, never a conflict.
     const idempotencyKey = validateIdempotencyKey(opts.idempotencyKey);
+    // Durability mode (slice 6): same discipline — an
+    // unknown mode refused named before anything is written.
+    const durability = validateDurabilityMode(opts.durability);
     // Search attributes (slice 19): same discipline — a
     // garbage attribute map is refused named before
     // anything is written, never silently dropped (a
@@ -3917,6 +4019,10 @@ export class Host {
         pool: opts.pool ?? null,
         webhook: opts.webhook ?? null,
         deadline: opts.deadline ?? null,
+        // Slice 6: the durability tradeoff is part of the
+        // request — a same-key retry naming a different mode
+        // is a different request, never a silent duplicate.
+        durability: durability ?? null,
         // Slice 20: keys are scoped per namespace, so the
         // fingerprint names it too (a same-key submit in
         // another namespace never even reaches this compare —
@@ -4082,6 +4188,7 @@ export class Host {
       ...(opts.schedule ? { schedule: opts.schedule } : {}),
       ...(opts.webhook ? { webhook: opts.webhook } : {}),
       ...(opts.deadline ? { deadline: opts.deadline } : {}),
+      ...(durability ? { durability } : {}),
       ...(searchAttributes ? { searchAttributes } : {}),
       ...(opts.continuedFrom ? { continuedFrom: opts.continuedFrom } : {}),
       ...(opts.carriedRunState && Object.keys(opts.carriedRunState).length
@@ -4139,6 +4246,11 @@ export class Host {
     }
     q.push(entry);
     this.writeQueue(q);
+    // Slice 6: stamp the mode memo from the landed entry, so
+    // this process journals the new run (and any supersede
+    // victims, resolved from their own entries) under the
+    // right mode without a queue re-read.
+    this.durabilityByRoot.set(runId.split("/")[0], durability ?? "sync");
     // Journal each supersede after the queue write (the flag is
     // the contract; the journal is the named record), still
     // inside the lock so a concurrent submit cannot interleave.
@@ -6757,6 +6869,120 @@ export class Host {
     }
   }
 
+  /** Async tail-loss detection (slice 6): an async run whose
+   * snapshot/registry say it suspended (rc 1/2/3) but whose
+   * journal ON DISK lacks that suspension point — the driver
+   * was killed before the buffered tail flushed, so the blob
+   * is ahead of the journal and resuming from it would
+   * dispatch a trap the journal never recorded (and lose
+   * the recorded answers' provenance). Returns the recovery
+   * facts, or null when the journal covers the suspension
+   * (ordinary resume), the run is sync (its journal is never
+   * behind — a missing suspension point there is the
+   * existing loud-failure path, untouched), or this process
+   * still holds the buffered tail (nothing was lost).
+   * The journal is re-read from disk, never the cache: a
+   * cache loaded before the kill could hide flushed events
+   * and false-trigger a restart. A torn final line (host
+   * loss mid-flush) is quarantined named by the parse, as
+   * always — recovery proceeds on the readable prefix. */
+  private asyncTailLost(
+    entry: QueueEntry,
+  ): { pendingOrdinal: number | null; recordedTraps: number; journalEvents: number } | null {
+    if (entry.durability !== "async") return null;
+    const reg = this.registry.get(entry.runId);
+    if (!reg || (reg.rc !== 1 && reg.rc !== 2 && reg.rc !== 3)) return null;
+    const jf = this.journalPath(entry.runId);
+    const onDisk = fs.existsSync(jf) ? this.parseJournalLines(jf, entry.runId) : [];
+    // Events this process still holds buffered are not lost —
+    // count them (a same-process re-drive sees its whole
+    // journal). But a fresh driver's buffer holding only the
+    // queue-repaired event it just journaled must not mask
+    // the tail its predecessor lost, so the check is on the
+    // merged record, not on buffer non-emptiness.
+    const buffered = (this.journalBuffers.get(entry.runId)?.lines ?? []).flatMap((line) => {
+      try {
+        return [JSON.parse(line)];
+      } catch {
+        return [];
+      }
+    });
+    const events = [...onDisk, ...buffered];
+    if (!this.journals.has(entry.runId)) this.journals.set(entry.runId, onDisk);
+    if (
+      events.some(
+        (e) => e.event === "lifecycle" && (e.lifecycle === "completed" || e.lifecycle === "failed"),
+      )
+    ) {
+      return null;
+    }
+    const trapOrdinals = events
+      .filter((e) => e.event === "trap" && typeof e.ordinal === "number")
+      .map((e) => e.ordinal as number);
+    const maxTrapOrdinal = trapOrdinals.length ? Math.max(...trapOrdinals) : null;
+    const hasFork = events.some((e) => e.event === "fork");
+    const lost =
+      reg.rc === 2
+        ? reg.ordinal === null || maxTrapOrdinal === null || maxTrapOrdinal < reg.ordinal
+        : reg.rc === 3
+          ? !hasFork
+          : maxTrapOrdinal === null && !hasFork;
+    if (!lost) return null;
+    const recorded = new Set(
+      events
+        .filter(
+          (e) =>
+            (e.event === "trap-dispatched" || e.event === "trap-result" || e.event === "trap-error") &&
+            typeof e.trapId === "string",
+        )
+        .map((e) => e.trapId as string),
+    );
+    return {
+      pendingOrdinal: reg.ordinal,
+      recordedTraps: recorded.size,
+      journalEvents: events.length,
+    };
+  }
+
+  /** Durability recovery (slice 6): name the lost tail in
+   * the journal (write-through + fsync — the recovery record
+   * itself must never be buffered), then clear the
+   * registry/checkpoint so the caller restarts the run from
+   * its input with the flushed journal kept: recorded trap
+   * answers replay from it (BRA-75), unrecorded traps
+   * re-dispatch — the named async tradeoff, never silent
+   * corruption and never a torn-record crash. */
+  private beginDurabilityRecovery(
+    entry: QueueEntry,
+    lost: { pendingOrdinal: number | null; recordedTraps: number; journalEvents: number },
+  ): void {
+    this.flushDurability(entry.runId);
+    const event = {
+      event: "durability-recovery",
+      runId: entry.runId,
+      durability: "async",
+      pendingOrdinal: lost.pendingOrdinal,
+      recordedTraps: lost.recordedTraps,
+      journalEvents: lost.journalEvents,
+      reason:
+        "async durability: the driver was killed before the buffered journal tail flushed, so the snapshot is ahead of the journal on disk — restarting from the input; recorded trap answers are reused, unrecorded steps re-run",
+      wallTs: new Date().toISOString(),
+    };
+    fs.mkdirSync(path.join(this.stateDir, "journals"), { recursive: true });
+    fs.appendFileSync(this.journalPath(entry.runId), JSON.stringify(event) + "\n");
+    this.fsyncJournal(entry.runId);
+    const list = this.journals.get(entry.runId);
+    if (list !== undefined) list.push(event);
+    console.error(
+      `durability-recovery: run ${entry.runId} (async) lost its unflushed journal tail — restarting from input, ${lost.recordedTraps} recorded trap answer(s) reused, unrecorded steps re-run`,
+    );
+    this.registry.delete(entry.runId);
+    this.finished.delete(entry.runId);
+    this.saveRunEntry(entry.runId);
+    this.discardCheckpoint(entry.runId);
+    this.keepJournalOnStart.add(entry.runId);
+  }
+
   /** Drive every queued run to completion (or a held gate). This is
    * THE run path — submit → runQueue → result. Priority order
    * (BRA-49): highest priority first (1 urgent … 4 low, missing =
@@ -6950,7 +7176,26 @@ export class Host {
           this.adapter = await this.adapterForEntry(entry);
           let rc: number;
           const suspended = this.registry.get(entry.runId);
-          if (suspended && (suspended.rc === 2 || suspended.rc === 3)) {
+          // Slice 6: an async run whose unflushed tail died
+          // with its driver restarts from its input (recorded
+          // answers replayed, recovery named) instead of
+          // resuming a blob its journal cannot account for.
+          const tailLost = this.asyncTailLost(entry);
+          if (tailLost) {
+            this.beginDurabilityRecovery(entry, tailLost);
+            rc = await this.startRun(entry.workflowPath, entry.runId, entry.input);
+            const fz = this.frozenCopies.get(entry.runId);
+            const tp = this.trapPins.get(entry.runId);
+            this.journalEvent(entry.runId, {
+              event: "queue-started",
+              runId: entry.runId,
+              ...(fz ? { frozenHash: fz.hash } : {}),
+              ...(tp ? { trapPin: tp.files } : {}),
+              engineVersion: this.engineVersion(),
+              durabilityRecovery: true,
+            });
+            rc = this.driveToCompletion(entry.runId);
+          } else if (suspended && (suspended.rc === 2 || suspended.rc === 3)) {
             // Already started (held): resume it from its snapshot.
             // G10 (BRA-71): refuse loudly FIRST when the engine
             // changed under the run — a snapshot is same-engine-only.
@@ -7117,7 +7362,16 @@ export class Host {
       // (CLI queue run) prints exactly what it may see.
       return this.readQueue().filter((e) => this.inNamespace(e));
     } finally {
-      this.releaseDriverLock(lock);
+      // Slice 6: graceful driver shutdown flushes every
+      // async journal buffer before the lock releases — a
+      // clean queue-run exit loses no record, held runs
+      // included. (A SIGKILL skips this; that loss window
+      // is the named async tradeoff.)
+      try {
+        this.flushDurability();
+      } finally {
+        this.releaseDriverLock(lock);
+      }
     }
   }
 
@@ -7298,10 +7552,103 @@ export class Host {
     // fresh, so the event is never lost. Never create a partial
     // list here: a list holding only the new events would shadow
     // the on-disk history on the next journal() call.
+    const line = JSON.stringify(clean) + "\n";
+    if (this.durabilityModeFor(runId) === "async") {
+      // Slice 6 async: buffer the serialized line in driver
+      // memory; the flush boundary (batch bound / terminal /
+      // graceful shutdown) appends + fsyncs the batch. The
+      // in-memory list must mirror the buffered events, so
+      // load the journal first — a partial list holding only
+      // buffered events would shadow the on-disk history on
+      // the next journal() call (the BRA-98 hazard). A
+      // missing file loads as [] uncached; cache it here:
+      // this process is the run's writer, and the buffer +
+      // list together are its complete record until flush.
+      let list = this.journals.get(runId);
+      if (list === undefined) {
+        list = this.loadJournal(runId);
+        if (!this.journals.has(runId)) this.journals.set(runId, list);
+      }
+      list.push(clean);
+      let buf = this.journalBuffers.get(runId);
+      if (!buf) {
+        buf = { lines: [], bytes: 0 };
+        this.journalBuffers.set(runId, buf);
+      }
+      buf.lines.push(line);
+      buf.bytes += line.length;
+      if (
+        buf.lines.length >= ASYNC_JOURNAL_BATCH_EVENTS ||
+        buf.bytes >= ASYNC_JOURNAL_BATCH_BYTES
+      ) {
+        this.flushDurability(runId);
+      }
+      return;
+    }
     const list = this.journals.get(runId);
     if (list !== undefined) list.push(clean);
     fs.mkdirSync(path.join(this.stateDir, "journals"), { recursive: true });
-    fs.appendFileSync(this.journalPath(runId), JSON.stringify(clean) + "\n");
+    fs.appendFileSync(this.journalPath(runId), line);
+  }
+  /** The durability mode governing one run's journal (slice
+   * 6): the ROOT run's queue-entry mode (branches and sync
+   * children inherit it), sync when the entry names none or
+   * no entry exists. Memoized per root (see
+   * durabilityByRoot); enqueue re-stamps the memo. */
+  durabilityModeFor(runId: string): DurabilityMode {
+    const root = runId.split("/")[0];
+    const memo = this.durabilityByRoot.get(root);
+    if (memo !== undefined) return memo;
+    let mode: DurabilityMode = "sync";
+    try {
+      const entry = this.latestQueueEntry(this.readQueue(), root);
+      if (entry?.durability === "async" || entry?.durability === "sync") {
+        mode = entry.durability;
+      }
+    } catch {
+      // A corrupt queue must not break journaling itself —
+      // readQueue's own callers surface the corruption
+      // loudly; here the safe default is sync (write now).
+      mode = "sync";
+    }
+    this.durabilityByRoot.set(root, mode);
+    return mode;
+  }
+  /** Unflushed async journal events held by THIS process for
+   * one run tree (slice 6) — the observable flush boundary
+   * query reports. A fresh process holds none: its journal
+   * reads are exactly what reached disk. */
+  durabilityBufferedEvents(runId: string): number {
+    let n = 0;
+    for (const [id, buf] of this.journalBuffers) {
+      if (id === runId || id.startsWith(runId + "/")) n += buf.lines.length;
+    }
+    return n;
+  }
+  /** Flush buffered async journal lines to disk (append +
+   * fsync), one run tree or every buffered run (slice 6).
+   * The graceful-shutdown half of the async contract:
+   * runQueue calls it on return, the CLI calls it before
+   * process exit, and a library driver calls it before a
+   * clean stop — after it, a fresh process sees every
+   * record this process journaled. Sync runs hold no
+   * buffer, so this is a no-op for them. Returns the number
+   * of events flushed. A failed append throws loudly and
+   * keeps the buffer (a retry may duplicate lines already
+   * appended; recorded-answer lookup takes the latest per
+   * trapId, so duplicates never double-dispatch). */
+  flushDurability(runId?: string): number {
+    let flushed = 0;
+    for (const [id, buf] of [...this.journalBuffers]) {
+      if (runId !== undefined && id !== runId && !id.startsWith(runId + "/")) continue;
+      if (!buf.lines.length) continue;
+      fs.mkdirSync(path.join(this.stateDir, "journals"), { recursive: true });
+      fs.appendFileSync(this.journalPath(id), buf.lines.join(""));
+      flushed += buf.lines.length;
+      this.journalBuffers.delete(id);
+      this.fsyncJournal(id);
+    }
+    return flushed;
   }
   /** BRA-99: fsync the run's journal file so the journaled record
    * survives host-level loss, not just process death. Threat model
@@ -7836,7 +8183,7 @@ export class Host {
   /** tmp + fsync + rename + sha-verify both sides (the G4 pattern
    * storeBlob used for the single .snap copy, factored out so the
    * keyframe, delta and .snap copies share it). */
-  private atomicCopyVerified(src: string, dest: string): void {
+  private atomicCopyVerified(src: string, dest: string, opts: { fsync?: boolean } = {}): void {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const tmp = `${dest}.${process.pid}.tmp`;
     fs.copyFileSync(src, tmp);
@@ -7858,11 +8205,17 @@ export class Host {
     // src computation was redundant.
     const srcHash = shaFile(src);
     if (shaFile(tmp) !== srcHash) throw new Error(`blob store mismatch: ${src} -> ${dest}`);
-    const tmpFd = fs.openSync(tmp, "r");
-    try {
-      fs.fsyncSync(tmpFd);
-    } finally {
-      fs.closeSync(tmpFd);
+    // Slice 6: an async run defers this fsync (the rename
+    // still lands, so a process kill sees the copy; only
+    // host loss can lose it — the named tradeoff). Sync
+    // keeps the fsync-before-rename exactly as before.
+    if (opts.fsync !== false) {
+      const tmpFd = fs.openSync(tmp, "r");
+      try {
+        fs.fsyncSync(tmpFd);
+      } finally {
+        fs.closeSync(tmpFd);
+      }
     }
     fs.renameSync(tmp, dest);
     if (shaFile(dest) !== srcHash) throw new Error(`blob store mismatch: ${src} -> ${dest}`);
@@ -7871,16 +8224,18 @@ export class Host {
    * a crash before this rename leaves the previous checkpoint
    * intact. tmp + fsync + rename, then read back and verify the
    * committed record is the one written. */
-  private writeManifest(runId: string, manifest: CheckpointManifest): void {
+  private writeManifest(runId: string, manifest: CheckpointManifest, opts: { fsync?: boolean } = {}): void {
     const dest = this.checkpointPath(runId);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const tmp = `${dest}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(manifest));
-    const tmpFd = fs.openSync(tmp, "r");
-    try {
-      fs.fsyncSync(tmpFd);
-    } finally {
-      fs.closeSync(tmpFd);
+    if (opts.fsync !== false) {
+      const tmpFd = fs.openSync(tmp, "r");
+      try {
+        fs.fsyncSync(tmpFd);
+      } finally {
+        fs.closeSync(tmpFd);
+      }
     }
     fs.renameSync(tmp, dest);
     const back = JSON.parse(fs.readFileSync(dest, "utf8")) as CheckpointManifest;
@@ -7960,7 +8315,14 @@ export class Host {
     // leaves the previous checkpoint intact. Then prune
     // unreferenced keyframes. The live snap this copies is never
     // torn (the C host's save_snapshot is atomic since BRA-83).
-    this.fsyncJournal(runId);
+    // Slice 6: an async run defers every fsync in this commit
+    // (journal buffer not flushed, blob copies + manifest
+    // renamed without fsync) — the blob may then be ahead of
+    // the journal on disk, which is exactly the tail-loss
+    // shape durability recovery detects and names. Sync is
+    // unchanged.
+    const durable = this.durabilityModeFor(runId) !== "async";
+    if (durable) this.fsyncJournal(runId);
     const prevManifest = prev !== undefined ? prev : this.readManifest(runId);
     const d = this.decideSave(prevManifest);
     const snapSize = fs.statSync(snap).size;
@@ -7976,11 +8338,11 @@ export class Host {
       lastDelta = null;
       const kf = this.keyframePath(keyframeHash);
       if (!fs.existsSync(kf)) {
-        this.atomicCopyVerified(snap, kf);
+        this.atomicCopyVerified(snap, kf, { fsync: durable });
       } else if (shaFile(kf) !== snapHash) {
         throw new Error(`keyframe hash collision for ${runId}: ${kf} exists with different bytes`);
       }
-      this.atomicCopyVerified(snap, this.blobPath(runId));
+      this.atomicCopyVerified(snap, this.blobPath(runId), { fsync: durable });
     } else {
       // A delta is meaningless without its base: the keyframe must
       // be on disk (it is named by the previous manifest). Refuse
@@ -7996,10 +8358,10 @@ export class Host {
           `BRA-90: keyframe ${keyframeHash} missing for ${runId} — the delta cannot be stored without its base; the checkpoint is not committed`,
         );
       }
-      this.atomicCopyVerified(snap, this.deltaPath(runId));
+      this.atomicCopyVerified(snap, this.deltaPath(runId), { fsync: durable });
       const snapDest = this.blobPath(runId);
       if (!fs.existsSync(snapDest) || shaFile(snapDest) !== keyframeHash) {
-        this.atomicCopyVerified(kf, snapDest);
+        this.atomicCopyVerified(kf, snapDest, { fsync: durable });
       }
     }
     const manifest: CheckpointManifest = {
@@ -8014,7 +8376,7 @@ export class Host {
       lastDelta,
       trigger: d.trigger,
     };
-    this.writeManifest(runId, manifest);
+    this.writeManifest(runId, manifest, { fsync: durable });
     this.pruneKeyframes();
     // BRA-132: stamp the snapshot format identity from the
     // just-written slice blob's header, so the resume gate compares
@@ -8236,6 +8598,10 @@ export class Host {
           // whose completion is only in the page cache looks
           // unfinished to the next process). The lifecycle event was
           // journaled just above, so this fsync covers it.
+          // Slice 6: terminal lifecycle is an async flush
+          // boundary too — a completed/failed async run's whole
+          // journal lands (append + fsync) here, both modes.
+          this.flushDurability(runId);
           this.fsyncJournal(runId);
         }
       }
@@ -8280,7 +8646,11 @@ export class Host {
     // latest slice's append on a host loss while the journal kept it.
     // Cost is one fsync per slice (~11 ms on this VM, the BRA-99
     // figure) — paid at slice boundaries, never per event.
-    this.fsyncLog(logPath);
+    // Slice 6: an async run defers this fsync with the rest.
+    const sliceRunId = envExtra.AGENTTS_RUN_ID;
+    if (!sliceRunId || this.durabilityModeFor(sliceRunId) !== "async") {
+      this.fsyncLog(logPath);
+    }
     if (r.error) throw new Error(`host spawn failed: ${r.error}`);
     this.ingestLog(logPath);
     return r.status ?? 1;
@@ -8612,8 +8982,12 @@ export class Host {
       /** Deadline (next-slices slice 3): --deadline /
        * --deadline-in. Validated before freeze. */
       deadline?: RunDeadline;
+      /** Durability mode (next-slices 2026-12-23 slice 6):
+       * --durability sync|async. Absent = sync default.
+       * Validated before freeze. */
+      durability?: DurabilityMode;
     } = {},
-  ): { runId: string; supersededRunIds: string[]; idempotentDuplicate: boolean; status: string; namespace: string; pool: string | null } {
+  ): { runId: string; supersededRunIds: string[]; idempotentDuplicate: boolean; status: string; namespace: string; pool: string | null; durability: DurabilityMode } {
     // Slice 8: validate the group before freezing anything — a
     // refused group writes no files and cancels nothing.
     validateConcurrencyGroup(opts.concurrencyGroup, opts.cancelInProgress);
@@ -8626,6 +9000,8 @@ export class Host {
     }
     // Slice 9: same for the idempotency key.
     validateIdempotencyKey(opts.idempotencyKey);
+    // Slice 6: same for the durability mode.
+    validateDurabilityMode(opts.durability);
     // Pools: a garbage pool name refuses before freezing;
     // existence/binding resolve in enqueue under the lock.
     if (opts.pool !== undefined) validatePoolName(opts.pool);
@@ -8682,6 +9058,7 @@ export class Host {
       pool: opts.pool,
       webhook: opts.webhook,
       deadline: opts.deadline,
+      durability: opts.durability,
       // Slice 9: an auto-generated runId must not conflict with
       // the existing keyed run — only an explicitly requested
       // runId that differs from it is a conflict (see enqueue).
@@ -8713,6 +9090,7 @@ export class Host {
         status: enqueued.status,
         namespace: this.namespace,
         pool: enqueued.pool ?? null,
+        durability: enqueued.durability ?? "sync",
       };
     }
     // A submitted run is pending work — wake the tick agent so it
@@ -8725,6 +9103,7 @@ export class Host {
       status: enqueued.status,
       namespace: this.namespace,
       pool: enqueued.pool ?? null,
+      durability: enqueued.durability ?? "sync",
     };
   }
 
@@ -9160,7 +9539,19 @@ export class Host {
     // replays from the same seed (appended trap events from the
     // crashed attempt stay as forensics).
     const isFork = this.latestQueueEntry(this.readQueue(), runId)?.forkedFrom !== undefined;
-    if (!isFork && fs.existsSync(this.journalPath(runId))) fs.rmSync(this.journalPath(runId));
+    // Slice 6: a durability-recovery restart keeps the
+    // flushed journal for the same reason a fork keeps its
+    // seed — recorded trap answers replay from it.
+    const keepJournal = isFork || this.keepJournalOnStart.delete(runId);
+    if (!keepJournal && fs.existsSync(this.journalPath(runId))) fs.rmSync(this.journalPath(runId));
+    if (!keepJournal) {
+      // Buffered async lines belong to the wiped attempt —
+      // dropping them keeps a later flush from resurrecting
+      // the previous attempt's tail into the fresh journal.
+      for (const id of [...this.journalBuffers.keys()]) {
+        if (id === runId || id.startsWith(runId + "/")) this.journalBuffers.delete(id);
+      }
+    }
     // BRA-90: a re-run with the same runId starts a fresh chain —
     // drop any checkpoint the previous run left behind.
     this.discardCheckpoint(runId);
@@ -9884,6 +10275,21 @@ export class Host {
         // could never resume after deliverGate.
         const delivered = this.takeGateAnswer(runId);
         if (delivered.found) return { value: delivered.value };
+        // Slice 6: the queued answer was already consumed by
+        // a driver that died before its trap-dispatched
+        // record flushed (async tail loss) — the journaled
+        // gate-answered / signal-delivered record for this
+        // trap is the durable copy; re-deliver it rather
+        // than re-asking the human.
+        for (const e of [...this.journal(runId)].reverse()) {
+          if (e.trapId !== trapId) continue;
+          if (e.event === "gate-answered" && e.answer !== undefined) {
+            return { value: e.answer };
+          }
+          if (e.event === "signal-delivered" && typeof e.answer === "string") {
+            return { value: { answer: e.answer } };
+          }
+        }
         // Named signal gate: ALWAYS holds. No adapter auto-answers
         // it (--gates auto included) — only a validated
         // Host.signalRun delivery with the exact name resumes it,
@@ -11204,6 +11610,9 @@ export class Host {
         // successor must never supersede its own parent.
         ...(parent?.concurrencyGroup ? { concurrencyGroup: parent.concurrencyGroup } : {}),
         ...(Object.keys(merged).length ? { searchAttributes: merged } : {}),
+        // Slice 6: the successor inherits the durability
+        // tradeoff — it is the same logical run rolled over.
+        ...(parent?.durability ? { durability: parent.durability } : {}),
         continuedFrom: { runId, trapId, generation },
         ...(carriedStateKeys.length ? { carriedRunState } : {}),
       });
@@ -11685,6 +12094,10 @@ export class Host {
       adapter: parentEntry?.adapter ?? this.adapter.name,
       ...(attribution?.launchedBy ? { launchedBy: attribution.launchedBy } : {}),
       ...(attribution?.owner ? { owner: attribution.owner } : {}),
+      // Slice 6: a detached child inherits the parent's
+      // durability tradeoff (sync children inherit through
+      // the root journal mode).
+      ...(parentEntry?.durability ? { durability: parentEntry.durability } : {}),
       child: {
         parentRunId,
         parentTrapId: trapId,
@@ -14092,7 +14505,25 @@ export class Host {
    * The shared tail of deliverGate and signalRun; callers validate
    * first. Does NOT drive. */
   private deliverGateAnswer(runId: string, answer: unknown, queueAnswer = true): void {
-    if (queueAnswer) this.queueGateAnswer(runId, answer);
+    if (queueAnswer) {
+      this.queueGateAnswer(runId, answer);
+      // Slice 6: an async run's gate answer is acked to the
+      // operator here, so it is journaled (buffered in this
+      // process, flushed on its clean exit) before the drive
+      // consumes the queued copy — if the driver is then
+      // killed before the trap-dispatched record flushes,
+      // recovery re-delivers THIS answer instead of
+      // re-asking the human (gate dispatch fallback).
+      if (this.durabilityModeFor(runId) === "async") {
+        const pending = this.pendingGateTrap(runId);
+        this.journalEvent(runId, {
+          event: "gate-answered",
+          runId,
+          ...(pending?.trapId ? { trapId: pending.trapId } : {}),
+          answer,
+        });
+      }
+    }
     this.pendingGate.delete(runId);
     // BRA-82: a read-modify-write — hold the enqueue lock across
     // it so a concurrent submit cannot interleave and lose either
@@ -14467,6 +14898,12 @@ export class Host {
           : null;
       })(),
       continuedFrom: queueEntry?.continuedFrom ?? null,
+      durability: {
+        mode: queueEntry?.durability ?? this.durabilityModeFor(runId),
+        detail: durabilityDetail(queueEntry?.durability ?? this.durabilityModeFor(runId)),
+        bufferedEvents: this.durabilityBufferedEvents(runId),
+        recoveries: events.filter((e) => e.event === "durability-recovery").length,
+      },
       runState: this.runStateFor(runId),
       stateEdits: this.stateEditsFor(runId),
       store: events
@@ -14999,6 +15436,9 @@ export class Host {
           // NOT copy them — it is an eval artifact, not the
           // work itself.
           ...(src.searchAttributes ? { searchAttributes: src.searchAttributes } : {}),
+          // Slice 6: the fork inherits the source's
+          // durability tradeoff (same logical work branched).
+          ...(src.durability ? { durability: src.durability } : {}),
           forkedFrom: { runId: srcRunId, trapOrdinal },
         });
         this.notifyEvent("run-submitted", {
@@ -15785,6 +16225,11 @@ export class Host {
       // for the whole sequence, and a new workflow that spends
       // past the cap parks named like any run (slice 4).
       ...(src.costBudget ? { costBudget: src.costBudget } : {}),
+      // Slice 6: the replay inherits the source's durability
+      // tradeoff — unlike search attributes (the work's
+      // identity), the mode is an execution property of the
+      // recorded run being re-executed.
+      ...(src.durability ? { durability: src.durability } : {}),
       replayOf: { runId: srcRunId },
     });
     this.notifyEvent("run-submitted", {
@@ -16433,6 +16878,10 @@ export class Host {
     // Slice 13: the cancelled parent has closed — honor its
     // detached children's parent-close policies now.
     this.applyParentClosePolicy(runId, "cancelled");
+    // Slice 6: cancel is terminal — flush the async buffer
+    // so the cancel record (and everything this process
+    // journaled for the run) is on disk before the ack.
+    this.flushDurability(runId);
     return { runId, status: "cancelled", reason };
   }
 }

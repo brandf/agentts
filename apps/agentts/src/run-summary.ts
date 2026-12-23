@@ -167,6 +167,23 @@ export function summarizeRun(input: RunSummaryInput): RunSummary {
   } else if (seg.length) {
     ranParts.push(`it recorded ${seg.length} journal event${seg.length === 1 ? "" : "s"} and no work steps yet`);
   }
+  // Durability mode (next-slices 2026-12-23 slice 6): named
+  // plainly whenever a queue entry survives — absent field
+  // is the sync default, named as such, never invented for
+  // journal-only records.
+  if (q) {
+    ranParts.push(
+      q.durability === "async"
+        ? "its durability is async (journal records batched in driver memory, flushed at the batch bound, at the end of the run, and on a clean driver exit — a clean exit loses nothing, a driver kill may lose the unflushed tail and recovery restarts from the input reusing recorded answers)"
+        : "its durability is sync (the default: journal records written as they happen and flushed at every suspension and at the end of the run — a driver kill loses no recorded step)",
+    );
+  }
+  const recoveries = all.filter((e) => e.event === "durability-recovery").length;
+  if (recoveries > 0) {
+    ranParts.push(
+      `it recovered from ${recoveries} async journal tail loss${recoveries === 1 ? "" : "es"} (driver killed before the buffered tail flushed; restarted from the input, recorded answers reused, unrecorded steps re-ran — see the durability-recovery journal event)`,
+    );
+  }
   if (continuedFrom && str(continuedFrom.runId)) {
     const gen = typeof continuedFrom.generation === "number" ? continuedFrom.generation : undefined;
     ranParts.push(

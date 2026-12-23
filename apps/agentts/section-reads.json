@@ -570,6 +570,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-bra256.ts"
     ],
+    "durability": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-durability.ts"
+    ],
     "environments": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-environments.ts"
@@ -2600,6 +2604,22 @@
       "unresolved path segments: batch-resume/batch-state.json",
       "unresolved path segments: server.pid",
       "unresolved read arg: this.tickStatePath()"
+    ],
+    "durability": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: f",
+      "dynamic read arg: file",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: corruptionLog = corruption.log",
+      "unresolved const path: dir = journals",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved const path: p = queue.json",
+      "unresolved path segments: queue.json"
     ],
     "environments": [
       "dynamic read arg: c",

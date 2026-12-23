@@ -189,6 +189,8 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-memory-store.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-visibility-query.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-visibility-other.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-durability.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-durability-child.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-fanout.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-fanout-child.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-fanout-nonliteral.ts": ["core-plugin"],
