@@ -768,6 +768,26 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind.startsWith("model-call-")) {
+          const op = kind.slice("model-call-".length);
+          const providerName = str(ev.provider);
+          const modelName = str(ev.model);
+          const attempt = num(ev.attempt) ?? num(ev.attempts);
+          const failure = str(ev.failure);
+          const usage = ev.usage && typeof ev.usage === "object"
+            ? `usage ${num((ev.usage as any).inputTokens) ?? "?"} in / ${num((ev.usage as any).outputTokens) ?? "?"} out tokens`
+            : "usage unknown (provider reported none)";
+          const plain: Record<string, string> = {
+            attempt: failure ? `model attempt ${attempt ?? "?"} FAILED (${clean(failure, 160)})` : `model attempt ${attempt ?? "?"} succeeded (${usage})`,
+            done: ev.cacheHit === true ? `model result served from cache (provider did not run; ${usage})` : `model finished after ${attempt ?? "?"} attempt(s) (${usage})`,
+            failed: `model FAILED after ${attempt ?? "?"} attempt(s)${failure ? ` (${clean(failure, 160)})` : ""}`,
+            "cache-corrupt": "model cache entry was corrupt — treated as a miss",
+          };
+          const line = `${plain[op] ?? `recorded a model-call event "${clean(op, 40)}"`}${providerName ? ` — provider "${clean(providerName, 80)}"` : ""}${modelName ? ` model "${clean(modelName, 80)}"` : ""}`;
+          if (op === "failed") { failures++; lastFailure = line; }
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind.startsWith("handoff-")) {
           const op = kind.slice("handoff-".length);
           const to = str(ev.to);

@@ -1,7 +1,7 @@
 // agent-traps — host-owned agent trap types (PM sequence
 // 2026-12-23b): tool-call, multi-agent handoff, eval harness,
 // prompt/version pinning, structured-output validation,
-// context compaction, agent sandbox exec. Each is a durable
+// context compaction, agent sandbox exec, model-call. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -1107,6 +1107,275 @@ export function resolveSandboxTrap(
   return {
     value: {
       stdout, stderr, exitCode: r.status ?? -1, wallMs: wall, truncated: false,
+    },
+  };
+}
+
+// ------------------------------------------------------------ model-call
+// Operator-registered model providers, per namespace:
+// <stateDir>/providers/<namespace>.json
+// {v:1, providers:{name:{cmd,args,createdAt}}}
+export interface ProviderRecord {
+  name: string;
+  cmd: string;
+  args: string[];
+  createdAt: string;
+}
+function providersPath(stateDir: string, namespace: string): string {
+  return path.join(stateDir, "providers", `${namespace}.json`);
+}
+export function readProviders(stateDir: string, namespace: string): Record<string, ProviderRecord> {
+  const p = providersPath(stateDir, namespace);
+  if (!fs.existsSync(p)) return {};
+  let parsed: any;
+  try {
+    parsed = JSON.parse(fs.readFileSync(p, "utf8"));
+  } catch (e) {
+    throw new AgentTrapRefusal(
+      `provider registry ${p} is corrupt (${e instanceof Error ? e.message : String(e)}) — refusing to operate until it is repaired by hand; nothing run`,
+    );
+  }
+  if (!parsed || parsed.v !== 1 || typeof parsed.providers !== "object" || parsed.providers === null || Array.isArray(parsed.providers)) {
+    throw new AgentTrapRefusal(
+      `provider registry ${p} is malformed (expected {v:1, providers:{...}}) — refusing to operate until it is repaired by hand; nothing run`,
+    );
+  }
+  const out: Record<string, ProviderRecord> = {};
+  for (const [name, rec] of Object.entries<any>(parsed.providers)) {
+    if (!AGENT_NAME_RE.test(name) || !rec || typeof rec.cmd !== "string" || !rec.cmd ||
+        !Array.isArray(rec.args) || rec.args.some((a: unknown) => typeof a !== "string")) {
+      throw new AgentTrapRefusal(
+        `provider registry ${p} is malformed (provider "${name}" is not {cmd, args[]}) — refusing to operate until it is repaired by hand; nothing run`,
+      );
+    }
+    out[name] = { name, cmd: rec.cmd, args: rec.args, createdAt: typeof rec.createdAt === "string" ? rec.createdAt : "" };
+  }
+  return out;
+}
+function writeProviders(stateDir: string, namespace: string, providers: Record<string, ProviderRecord>): void {
+  fs.mkdirSync(path.dirname(providersPath(stateDir, namespace)), { recursive: true });
+  atomicWriteFile(providersPath(stateDir, namespace), JSON.stringify({ v: 1, providers }, null, 1) + "\n");
+}
+export function addProvider(stateDir: string, namespace: string, name: string, cmd: string, args: string[]): ProviderRecord {
+  if (!AGENT_NAME_RE.test(name) || name.length > 64) {
+    throw new AgentTrapRefusal(`provider refused: name ${JSON.stringify(name)} is invalid — a provider name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing written`);
+  }
+  if (!cmd || cmd.length > 512 || /[\u0000-\u001f\u007f]/.test(cmd)) {
+    throw new AgentTrapRefusal(`provider refused: --cmd must be a non-empty command of at most 512 chars without control characters; nothing written`);
+  }
+  if (args.length > 64 || args.some((a) => a.length > 1024 || /[\u0000]/.test(a))) {
+    throw new AgentTrapRefusal(`provider refused: at most 64 --arg values of at most 1024 chars each; nothing written`);
+  }
+  const providers = readProviders(stateDir, namespace);
+  if (providers[name]) {
+    throw new AgentTrapRefusal(`provider refused: provider "${name}" already exists in namespace "${namespace}" — remove it first: agentts provider remove ${name}; nothing written`);
+  }
+  if (Object.keys(providers).length >= 256) {
+    throw new AgentTrapRefusal(`provider refused: namespace "${namespace}" already holds 256 providers (the cap); nothing written`);
+  }
+  const rec: ProviderRecord = { name, cmd, args, createdAt: new Date().toISOString() };
+  providers[name] = rec;
+  writeProviders(stateDir, namespace, providers);
+  return rec;
+}
+export function removeProvider(stateDir: string, namespace: string, name: string): ProviderRecord {
+  const providers = readProviders(stateDir, namespace);
+  const rec = providers[name];
+  if (!rec) {
+    throw new AgentTrapRefusal(`provider refused: no provider ${JSON.stringify(name)} in namespace "${namespace}"; nothing written`);
+  }
+  delete providers[name];
+  writeProviders(stateDir, namespace, providers);
+  return rec;
+}
+
+const MODEL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._\/:+-]*$/;
+/** One modelCall trap (2026-12-23c slice 1) — see agentts.ts modelCall(). */
+export function resolveModelCallTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ModelCallRefusal", message } });
+  const allowed = ["provider", "model", "prompt", "system", "temperature", "maxTokens", "retry", "cache", "timeoutMs"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `modelCall trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a model-call trap (they would journal; the registered provider command owns its credentials); nothing run`
+      : `modelCall trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing run`);
+  }
+  const provider = arg?.provider;
+  if (typeof provider !== "string" || provider.length > 64 || !AGENT_NAME_RE.test(provider)) {
+    return refuse(`modelCall trap ${trapId} for run ${runId} carries provider ${JSON.stringify(provider) ?? String(provider)} — a provider name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing run`);
+  }
+  if (isSecretStateKey(provider)) {
+    return refuse(`modelCall trap ${trapId} provider "${provider}" is secret-named — name the provider, never a credential; nothing run`);
+  }
+  const model = arg.model;
+  if (typeof model !== "string" || !model || model.length > 128 || !MODEL_NAME_RE.test(model)) {
+    return refuse(`modelCall "${provider}" trap ${trapId} carries model ${JSON.stringify(model) ?? String(model)} — a model name must match ${MODEL_NAME_RE} and be at most 128 chars; nothing run`);
+  }
+  if (isSecretStateKey(model)) {
+    return refuse(`modelCall "${provider}" trap ${trapId} model "${model}" is secret-named — name the model, never a credential; nothing run`);
+  }
+  const prompt = arg.prompt;
+  if (typeof prompt !== "string" || !prompt) {
+    return refuse(`modelCall "${provider}" trap ${trapId} carries prompt ${JSON.stringify(prompt) ?? String(prompt)} — prompt must be a non-empty string; nothing run`);
+  }
+  if (arg.system !== undefined && (typeof arg.system !== "string" || !arg.system)) {
+    return refuse(`modelCall "${provider}" trap ${trapId} carries system ${JSON.stringify(arg.system)} — system must be a non-empty string when given; nothing run`);
+  }
+  if (arg.temperature !== undefined &&
+      (typeof arg.temperature !== "number" || !Number.isFinite(arg.temperature) || arg.temperature < 0 || arg.temperature > 2)) {
+    return refuse(`modelCall "${provider}" trap ${trapId} carries temperature ${JSON.stringify(arg.temperature)} — temperature must be a number in [0, 2]; nothing run`);
+  }
+  if (arg.maxTokens !== undefined &&
+      (!Number.isInteger(arg.maxTokens) || arg.maxTokens < 1 || arg.maxTokens > 1_000_000)) {
+    return refuse(`modelCall "${provider}" trap ${trapId} carries maxTokens ${JSON.stringify(arg.maxTokens)} — maxTokens must be an integer in [1, 1000000]; nothing run`);
+  }
+  const request: Record<string, unknown> = { model, prompt };
+  if (arg.system !== undefined) request.system = arg.system;
+  if (arg.temperature !== undefined) request.temperature = arg.temperature;
+  if (arg.maxTokens !== undefined) request.maxTokens = arg.maxTokens;
+  const requestJson = canonicalJson(request);
+  if (Buffer.byteLength(requestJson, "utf8") > MAX_AGENT_TRAP_JSON_BYTES) {
+    return refuse(`modelCall "${provider}" trap ${trapId} request is ${Buffer.byteLength(requestJson, "utf8")} bytes — the cap is ${MAX_AGENT_TRAP_JSON_BYTES}; nothing run`);
+  }
+  let maxAttempts = 1;
+  let backoffMs = 0;
+  if (arg.retry !== undefined) {
+    const r = arg.retry;
+    if (!r || typeof r !== "object" || Array.isArray(r) || unknownField(r, ["maxAttempts", "backoffMs"]) ||
+        !Number.isInteger(r.maxAttempts) || r.maxAttempts < 1 || r.maxAttempts > 5 ||
+        (r.backoffMs !== undefined && (!Number.isInteger(r.backoffMs) || r.backoffMs < 0 || r.backoffMs > 60_000))) {
+      return refuse(`modelCall "${provider}" trap ${trapId} carries retry ${JSON.stringify(r)} — retry is {maxAttempts: integer 1-5, backoffMs?: integer 0-60000}; nothing run`);
+    }
+    maxAttempts = r.maxAttempts;
+    backoffMs = r.backoffMs ?? 0;
+  }
+  if (arg.cache !== undefined && typeof arg.cache !== "boolean") {
+    return refuse(`modelCall "${provider}" trap ${trapId} carries cache ${JSON.stringify(arg.cache)} — cache must be a boolean; nothing run`);
+  }
+  const timeoutMs = arg.timeoutMs === undefined ? 120_000 : arg.timeoutMs;
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000) {
+    return refuse(`modelCall "${provider}" trap ${trapId} carries timeoutMs ${JSON.stringify(arg.timeoutMs)} — timeoutMs must be an integer in [1, 600000]; nothing run`);
+  }
+  let record: ProviderRecord | undefined;
+  try {
+    record = readProviders(host.stateDir, host.namespace)[provider];
+  } catch (e) {
+    return refuse(e instanceof Error ? e.message : String(e));
+  }
+  if (!record) {
+    return refuse(`modelCall trap ${trapId} for run ${runId} names provider "${provider}", which is not registered in namespace "${host.namespace}" — register it first: agentts provider add ${provider} --cmd CMD; nothing run`);
+  }
+  const requestHash = sha256Hex(requestJson);
+  const cacheKey = sha256Hex(canonicalJson({
+    namespace: host.namespace, provider, cmd: record.cmd, args: record.args, request,
+  }));
+  const cachePath = path.join(host.stateDir, "model-cache", host.namespace, `${cacheKey}.json`);
+  if (arg.cache === true && fs.existsSync(cachePath)) {
+    try {
+      const hit = JSON.parse(fs.readFileSync(cachePath, "utf8"));
+      if (hit && hit.provider === provider && hit.model === model && typeof hit.text === "string" &&
+          (hit.usage === null || (hit.usage && Number.isInteger(hit.usage.inputTokens) &&
+            Number.isInteger(hit.usage.outputTokens)))) {
+        host.journalEvent(runId, {
+          event: "model-call-done", runId, trapId, provider, model, attempts: 0,
+          cacheHit: true, cacheKey, requestHash, usage: hit.usage ?? null,
+        });
+        return {
+          value: { provider, model, text: hit.text, usage: hit.usage ?? null, attempts: 0, cacheHit: true },
+          cacheHit: true, cacheKey,
+        };
+      }
+      throw new Error("malformed cache entry");
+    } catch {
+      host.journalEvent(runId, {
+        event: "model-call-cache-corrupt", runId, trapId, provider, model, cacheKey,
+        detail: "cache entry unreadable/malformed — treated as a miss, provider runs",
+      });
+    }
+  }
+  let lastFailure = "";
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (attempt > 1 && backoffMs > 0) sleepSync(backoffMs);
+    const started = Date.now();
+    const r = spawnSync(record.cmd, record.args, {
+      input: requestJson, encoding: "utf8", timeout: timeoutMs,
+      maxBuffer: 4 * 1024 * 1024,
+      env: {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        AGENTTS_PROVIDER: provider, AGENTTS_MODEL: model,
+        AGENTTS_NAMESPACE: host.namespace,
+      },
+    });
+    const wallMs = Date.now() - started;
+    let text: string | undefined;
+    let usage: { inputTokens: number; outputTokens: number } | null = null;
+    let failure: string | null = null;
+    if (r.error) {
+      failure = (r.error as NodeJS.ErrnoException).code === "ETIMEDOUT"
+        ? `timed out after ${timeoutMs}ms`
+        : `spawn failed: ${r.error.message}`;
+    } else if (r.status !== 0) {
+      failure = `exit ${r.status}${r.signal ? ` signal ${r.signal}` : ""}${r.stderr ? `: ${String(r.stderr).slice(0, 300)}` : ""}`;
+    } else {
+      const stdout = String(r.stdout ?? "").trim();
+      let parsed: any;
+      try { parsed = JSON.parse(stdout); }
+      catch { failure = `stdout is not JSON: ${stdout.slice(0, 200)}`; }
+      if (failure === null) {
+        const extra = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+          ? unknownField(parsed, ["text", "usage"]) : null;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+            typeof parsed.text !== "string" || extra) {
+          failure = `stdout JSON is not {text, usage?}${extra ? ` (unknown field "${extra}")` : ""}: ${stdout.slice(0, 200)}`;
+        } else if (Buffer.byteLength(parsed.text, "utf8") > MAX_AGENT_TRAP_JSON_BYTES) {
+          failure = `text is ${Buffer.byteLength(parsed.text, "utf8")} bytes — the cap is ${MAX_AGENT_TRAP_JSON_BYTES}`;
+        } else if (parsed.usage !== undefined) {
+          const u = parsed.usage;
+          if (!u || typeof u !== "object" || Array.isArray(u) ||
+              unknownField(u, ["inputTokens", "outputTokens"]) ||
+              !Number.isInteger(u.inputTokens) || u.inputTokens < 0 ||
+              !Number.isInteger(u.outputTokens) || u.outputTokens < 0) {
+            failure = `usage is not {inputTokens, outputTokens} non-negative integers: ${JSON.stringify(u).slice(0, 200)}`;
+          } else {
+            usage = { inputTokens: u.inputTokens, outputTokens: u.outputTokens };
+            text = parsed.text;
+          }
+        } else {
+          text = parsed.text;
+        }
+      }
+    }
+    host.journalEvent(runId, {
+      event: "model-call-attempt", runId, trapId, provider, model, attempt, maxAttempts, wallMs,
+      requestHash,
+      ...(failure ? { failure } : { exitCode: 0, usage }),
+    });
+    if (failure === null) {
+      if (arg.cache === true) {
+        fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+        atomicWriteFile(cachePath, JSON.stringify({
+          provider, model, cacheKey, text, usage, cachedAt: new Date().toISOString(),
+        }) + "\n");
+      }
+      host.journalEvent(runId, {
+        event: "model-call-done", runId, trapId, provider, model, attempts: attempt,
+        cacheHit: false, requestHash, usage,
+        ...(arg.cache === true ? { cacheKey } : {}),
+      });
+      return { value: { provider, model, text, usage, attempts: attempt, cacheHit: false } };
+    }
+    lastFailure = failure;
+  }
+  host.journalEvent(runId, {
+    event: "model-call-failed", runId, trapId, provider, model,
+    attempts: maxAttempts, requestHash, failure: lastFailure,
+  });
+  return {
+    throw: {
+      name: "ModelCallFailed",
+      message: `modelCall "${provider}" model "${model}" trap ${trapId} for run ${runId} failed after ${maxAttempts} attempt(s): ${lastFailure}`,
     },
   };
 }

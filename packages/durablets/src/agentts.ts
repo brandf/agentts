@@ -138,6 +138,7 @@ const TRAP_FRAME_NAMES = new Set([
   "compactContext",
   "retrieveContext",
   "sandboxExec",
+  "modelCall",
   "patched",
   "getVersion",
   "deprecatePatch",
@@ -340,7 +341,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -1790,6 +1791,85 @@ export function sandboxExec(spec: SandboxSpec): SandboxResult {
     );
   }
   return trapAndRefreshBoundLocals("sandboxExec", withTrapSite(toJsonValue(spec, "sandboxExec arg"), captureTrapSite())) as SandboxResult;
+}
+
+// ---------------------------------------------------------------- modelCall
+/**
+ * Model-call trap (PM sequence 2026-12-23c slice 1): a durable
+ * LLM invocation as a host-owned trap. The workflow names a
+ * provider and a model and passes a prompt; it never names a
+ * command or a credential. An operator registers what a
+ * provider IS per namespace:
+ * `agentts provider add <name> --cmd CMD [--arg A ...]`. The
+ * host runs the registered command with JSON on stdin —
+ * `{model, prompt, system?, temperature?, maxTokens?}` (only
+ * the fields the call set) — and parses stdout as JSON
+ * `{text, usage?: {inputTokens, outputTokens}}`; anything
+ * else (non-zero exit, timeout, non-JSON, missing/non-string
+ * text, malformed usage, unknown output fields) is a failed
+ * attempt. Every attempt is journaled
+ * (`model-call-attempt`, then `model-call-done` /
+ * `model-call-failed`) with the provider-reported usage when
+ * present — usage absent is `usage: null`, named unknown,
+ * never fabricated zeros; the model-call events carry no
+ * prompt/system/text (a request hash instead). The result is the trap result, so a
+ * completed call is never re-executed on resume/restart.
+ * Retry policy is per call: `retry.maxAttempts` (1-5,
+ * default 1) with optional `backoffMs` — a provider call
+ * therefore runs at-least-once across retries/kills
+ * mid-attempt, exactly-once once its result is journaled.
+ * `cache: true` opts into the cross-run result cache
+ * (<stateDir>/model-cache/<namespace>/, keyed by provider +
+ * registered command + canonical request): a hit is named
+ * (`cacheHit: true` in the result and journal, with the
+ * cached usage) and the provider does not run. Only a
+ * successful result is cached. Unknown provider, corrupt
+ * registry, secret-named fields, oversize prompt/system,
+ * and malformed model/temperature/maxTokens/retry/timeout
+ * refuse named ModelCallRefusal before anything runs;
+ * exhausting attempts throws ModelCallFailed naming the
+ * provider, model, attempts, and last failure. Host-owned:
+ * every adapter (mock included) executes the real registered
+ * command — a mock run is not a simulated model. The provider
+ * child env is scrubbed to PATH + AGENTTS_PROVIDER /
+ * AGENTTS_MODEL / AGENTTS_NAMESPACE: the registered command
+ * owns its credentials (reads its own config); the host
+ * passes none.
+ */
+export interface ModelCallRetry {
+  maxAttempts: number;
+  backoffMs?: number;
+}
+export interface ModelCallSpec {
+  provider: string;
+  model: string;
+  prompt: string;
+  system?: string;
+  temperature?: number;
+  maxTokens?: number;
+  retry?: ModelCallRetry;
+  cache?: boolean;
+  timeoutMs?: number;
+}
+export interface ModelCallUsage {
+  inputTokens: number;
+  outputTokens: number;
+}
+export interface ModelCallResult {
+  provider: string;
+  model: string;
+  text: string;
+  usage: ModelCallUsage | null;
+  attempts: number;
+  cacheHit: boolean;
+}
+export function modelCall(spec: ModelCallSpec): ModelCallResult {
+  if (!spec || typeof spec.provider !== "string" || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(spec.provider)) {
+    throw new Error(
+      `modelCall provider ${JSON.stringify(spec?.provider)} is invalid — a provider name must match /^[A-Za-z][A-Za-z0-9_-]*$/ (register it with: agentts provider add <name> --cmd CMD)`,
+    );
+  }
+  return trapAndRefreshBoundLocals("modelCall", withTrapSite(toJsonValue(spec, "modelCall arg"), captureTrapSite())) as ModelCallResult;
 }
 
 // --------------------------------------------------------------------- job

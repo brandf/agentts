@@ -5192,6 +5192,57 @@ timeline, wall/output/memory cap trips named, escape +
 hostile refusals, SIGKILL cross-shift exactly once, mock
 leg; CLI cross-process with real exec).
 
+
+### 1.73 model-call trap (PM sequence 2026-12-23c slice 1)
+
+**What.** `modelCall({ provider, model, prompt, system?,
+temperature?, maxTokens?, retry?, cache?, timeoutMs? })` — a
+durable LLM invocation as a host-owned trap. The workflow
+names a provider and a model and passes a prompt; it never
+names a command or a credential. An operator registers what
+a provider is per namespace (`agentts provider add <name>
+--cmd CMD [--arg A ...]`, `provider list`, `provider remove`
+over `<stateDir>/providers/<namespace>.json`); the host runs
+the registered command with JSON on stdin — `{model, prompt,
+system?, temperature?, maxTokens?}`, only the fields the
+call set — and parses stdout as `{text, usage?:
+{inputTokens, outputTokens}}`. Non-zero exit, timeout,
+non-JSON stdout, missing/non-string text, malformed usage,
+or unknown output fields are a failed attempt. Every attempt
+journals `model-call-attempt`, then `model-call-done` /
+`model-call-failed`, with the provider-reported usage;
+absent usage is `usage: null`, named unknown, never
+fabricated zeros. The model-call events carry no
+prompt/system/text — a request hash instead. The result is the trap result, so a
+completed call never re-executes on resume/restart.
+`retry.maxAttempts` (1–5, optional `backoffMs`) re-runs a
+failed attempt — at-least-once across retries or a kill
+mid-attempt, exactly-once once journaled. `cache: true`
+opts into the cross-run result cache
+(`<stateDir>/model-cache/<namespace>/`, keyed by provider +
+registered command + canonical request); a hit is named
+(`cacheHit: true`, journal `cacheKey`, cached usage) and
+the provider does not run; only successes cache, a corrupt
+entry is a named miss. Unknown provider, corrupt registry
+(fail closed), secret-named fields, oversize request, and
+malformed model/temperature (0–2)/maxTokens (1–1000000)/
+retry/timeout refuse named `ModelCallRefusal` before
+anything runs; exhausting attempts throws `ModelCallFailed`
+naming provider, model, attempts, last failure. Host-owned:
+the mock adapter executes the real registered provider — a
+mock run is not a simulated model. The provider child env
+is scrubbed to PATH + `AGENTTS_PROVIDER`/`AGENTTS_MODEL`/
+`AGENTTS_NAMESPACE`; the registered command owns its
+credentials (reads its own config), the host passes none.
+
+**State.** Tested (`tests/test-model-call.ts`, section
+`model-call`: registry CLI + namespace scope + corrupt
+fail-closed, basic typed call + usage journal + timeline,
+no-usage null, retry to success +
+exhaust/garbage named, cache hit named provider not re-run,
+hostile + direct-trap refusals, SIGKILL cross-shift
+exactly-once, mock leg; CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

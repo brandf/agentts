@@ -463,7 +463,7 @@ import { httpAsync } from "./worker-http";
 import { serverConfigFromArgs, WorkerServer } from "./agentts-worker";
 import { checkWatchdog, DEFAULT_WATCHDOG_STALE_MINUTES } from "./watchdog";
 import { namespaceExists, readNamespaces, requireNamespaceAuth, validateNamespaceName } from "./namespaces";
-import { addTool, clearPinRegistry, listStoredContexts, readPinRegistry, readStoredContext, readTools, removeTool, setPinRegistry } from "./agent-traps";
+import { addProvider, addTool, clearPinRegistry, listStoredContexts, readPinRegistry, readProviders, readStoredContext, readTools, removeProvider, removeTool, setPinRegistry } from "./agent-traps";
 import { parsePoolWindow, validatePoolName } from "./pools";
 import { parseWebhookRequire } from "./webhooks";
 import { parseDeadlineDuration, validateRunDeadline, type RunDeadline } from "./deadlines";
@@ -517,6 +517,9 @@ function usage(): never {
   agentts pin clear [--namespace NAME] [--state-dir DIR]
   agentts context get <originalHash> [--json] [--namespace NAME] [--state-dir DIR] (context compaction, PM 2026-12-23b slice 6: retrieve the exact original messages a compactContext trap stored content-addressed; context list names stored originals)
   agentts context list [--json] [--namespace NAME] [--state-dir DIR]
+  agentts provider add <name> --cmd CMD [--arg A ...] [--namespace NAME] [--state-dir DIR] (model-call trap, PM 2026-12-23c slice 1: register what a model provider IS in this namespace — workflows modelCall({provider, model, prompt, system?, temperature?, maxTokens?, retry?, cache?, timeoutMs?}) run it host-side with {model, prompt, system?, temperature?, maxTokens?} JSON on stdin, stdout JSON {text, usage?{inputTokens, outputTokens}} is the result, attempts/usage/cache-hit journaled; provider list/remove manage the registry, corrupt registry fails closed)
+  agentts provider list [--json] [--namespace NAME] [--state-dir DIR]
+  agentts provider remove <name> [--namespace NAME] [--state-dir DIR]
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
   agentts inbox [--json] [--state-dir DIR] (parked-decision inbox: held runs waiting on a decision, oldest first with age + context + resume verb; exit 2 while parked, 0 empty)
   agentts inbox resume <runId> [answer-json] [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (resume one parked decision via its validated path — gate/signal answer, cost-cap raise, token-budget release, heartbeat-timeout park re-queued for a fresh attempt; then queue run)
@@ -2057,6 +2060,69 @@ async function cmdTool(args: string[]): Promise<number> {
       return 0;
     }
     const record = addTool(host.stateDir, ns, positional[0], flag(args, "--cmd")!, toolArgs);
+    console.log(JSON.stringify({ ...record, namespace: ns }, null, 2));
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
+
+/** Provider registry (PM 2026-12-23c slice 1): operator-
+ * registered model providers per namespace for the modelCall
+ * trap. add/list/remove; flag discipline matches tool
+ * (unknown/duplicated flags refused named, nothing written).
+ * --arg repeats by design. */
+async function cmdProvider(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`provider refused: ${msg} — nothing written`);
+    return 1;
+  };
+  if (sub !== "add" && sub !== "list" && sub !== "remove") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use add|list|remove`);
+  }
+  const known = new Set(["--cmd", "--arg", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Map<string, number>();
+  const positional: string[] = [];
+  const providerArgs: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --cmd/--arg/--json/--namespace/--state-dir`);
+      seen.set(a, (seen.get(a) ?? 0) + 1);
+      if (a !== "--arg" && a !== "--json" && seen.get(a)! > 1) return refuse(`${a} given ${seen.get(a)} times — give it once`);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        if (a === "--arg") providerArgs.push(rest[i + 1]);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (sub === "list" && (seen.has("--cmd") || seen.has("--arg"))) return refuse(`list takes no --cmd/--arg`);
+  if (sub === "remove" && (seen.has("--cmd") || seen.has("--arg") || seen.has("--json"))) return refuse(`remove takes only a name, --namespace, and --state-dir`);
+  if (sub === "add" && !seen.has("--cmd")) return refuse(`add needs --cmd CMD (the command the host runs; request JSON arrives on stdin, stdout JSON {text, usage?} is the result)`);
+  if (sub !== "add" && seen.has("--json") && sub !== "list") return refuse(`--json is list-only`);
+  try {
+    const host = await makeHost(args);
+    const ns = (host as any).namespace as string;
+    if (sub === "list") {
+      if (positional.length) return refuse(`list takes no name (got ${JSON.stringify(positional[0])})`);
+      const providers = Object.values(readProviders(host.stateDir, ns)).sort((a, b) => a.name.localeCompare(b.name));
+      if (seen.has("--json")) console.log(JSON.stringify({ namespace: ns, providers }, null, 2));
+      else if (!providers.length) console.log(`no providers registered in namespace "${ns}"`);
+      else for (const t of providers) console.log(`${t.name} — ${t.cmd}${t.args.length ? " " + t.args.join(" ") : ""} (registered ${t.createdAt})`);
+      return 0;
+    }
+    if (positional.length !== 1) return refuse(`${sub} needs exactly one provider name`);
+    if (sub === "remove") {
+      const removed = removeProvider(host.stateDir, ns, positional[0]);
+      console.log(JSON.stringify({ removed: removed.name, namespace: ns }, null, 2));
+      return 0;
+    }
+    const record = addProvider(host.stateDir, ns, positional[0], flag(args, "--cmd")!, providerArgs);
     console.log(JSON.stringify({ ...record, namespace: ns }, null, 2));
     return 0;
   } catch (e) {
@@ -4276,6 +4342,8 @@ async function main(): Promise<number> {
         return await cmdPin(args);
       case "context":
         return await cmdContext(args);
+      case "provider":
+        return await cmdProvider(args);
       case "fork":
         return await cmdFork(args);
       case "replay":
