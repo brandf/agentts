@@ -5,7 +5,7 @@
 // guardrail, grounded-answer, approval-escalation,
 // trace-span, feedback, agent-plan, retrieval, memory-recall,
 // budget-alert, checkpoint, delegation, observation,
-// retry-policy. Each is a durable
+// retry-policy, circuit-breaker. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -3697,5 +3697,162 @@ export function resolveRetryPolicyTrap(
     });
   }
   if (retry && delayMs > 0) sleepSync(delayMs);
+  return { value };
+}
+
+
+// ---------------------------------------------------------- circuit-breaker
+export const MAX_CIRCUIT_FAILURE_THRESHOLD = 100;
+export const MAX_CIRCUIT_COOLDOWN_MS = 3_600_000;
+/** One circuitBreaker trap (2026-12-23e slice 1) — see
+ * agentts.ts circuitBreaker(). State is journal-derived
+ * per key per run (circuit-call carries stateAfter /
+ * failures / openedAtMs / probeInFlight); transitions
+ * journal circuit-opened/-half-open/-closed, open calls
+ * journal circuit-refused and throw CircuitOpen; replay
+ * returns or re-throws the stored decision exactly once. */
+export function resolveCircuitBreakerTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "CircuitRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`circuitBreaker trap ${trapId} for run ${runId} carries a non-object spec — circuitBreaker is {key?, failureThreshold, cooldownMs, outcome, error?}; nothing journaled`);
+  }
+  const allowed = ["key", "failureThreshold", "cooldownMs", "outcome", "error"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `circuitBreaker trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a circuit-breaker trap (they would journal); nothing journaled`
+      : `circuitBreaker trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const key = arg.key === undefined ? "default" : arg.key;
+  if (typeof key !== "string" || key.length > 64 || !AGENT_NAME_RE.test(key)) {
+    return refuse(`circuitBreaker trap ${trapId} key must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(key)) {
+    return refuse(`circuitBreaker trap ${trapId} key "${key}" is secret-named — name the breaker key, never a credential; nothing journaled`);
+  }
+  const failureThreshold = arg.failureThreshold;
+  if (!Number.isInteger(failureThreshold) || failureThreshold < 1 ||
+      failureThreshold > MAX_CIRCUIT_FAILURE_THRESHOLD) {
+    return refuse(`circuitBreaker "${key}" trap ${trapId} carries failureThreshold ${JSON.stringify(arg.failureThreshold)?.slice(0, 40)} — failureThreshold must be an integer in [1, ${MAX_CIRCUIT_FAILURE_THRESHOLD}]; nothing journaled`);
+  }
+  const cooldownMs = arg.cooldownMs;
+  if (!Number.isInteger(cooldownMs) || cooldownMs < 0 ||
+      cooldownMs > MAX_CIRCUIT_COOLDOWN_MS) {
+    return refuse(`circuitBreaker "${key}" trap ${trapId} carries cooldownMs ${JSON.stringify(arg.cooldownMs)?.slice(0, 40)} — cooldownMs must be an integer in [0, ${MAX_CIRCUIT_COOLDOWN_MS}]; nothing journaled`);
+  }
+  if (arg.outcome !== "check" && arg.outcome !== "failed" && arg.outcome !== "succeeded") {
+    return refuse(`circuitBreaker "${key}" trap ${trapId} carries outcome ${JSON.stringify(arg.outcome)?.slice(0, 40)} — outcome must be "check", "failed", or "succeeded"; nothing journaled`);
+  }
+  if (arg.error !== undefined &&
+      (typeof arg.error !== "string" || arg.error.length > 512)) {
+    return refuse(`circuitBreaker "${key}" trap ${trapId} error must be a string of at most 512 chars; nothing journaled`);
+  }
+  if (arg.error !== undefined && arg.outcome !== "failed") {
+    return refuse(`circuitBreaker "${key}" trap ${trapId} carries error with outcome "${arg.outcome}" — error belongs to a failed outcome only; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  if (journal.some((e) => (e.event === "circuit-call" || e.event === "circuit-refused") &&
+      e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "circuit-breaker", runId, trapId);
+      if (stored) {
+        return stored.refused
+          ? { throw: { name: "CircuitOpen", message: stored.message } }
+          : { value: stored.value };
+      }
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`circuitBreaker "${key}" trap ${trapId} for run ${runId} journaled a circuit decision but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const declaredNow = { failureThreshold, cooldownMs };
+  let declared: any = null;
+  let state = "closed";
+  let failures = 0;
+  let openedAtMs: number | null = null;
+  let probeInFlight = false;
+  for (const e of journal) {
+    if (e.event !== "circuit-call" || e.key !== key) continue;
+    if (!declared && e.declared) declared = e.declared;
+    state = e.stateAfter ?? state;
+    failures = typeof e.failures === "number" ? e.failures : failures;
+    openedAtMs = typeof e.openedAtMs === "number" ? e.openedAtMs : null;
+    probeInFlight = e.probeInFlight === true;
+  }
+  if (declared && canonicalJson(declared) !== canonicalJson(declaredNow)) {
+    return refuse(`circuitBreaker "${key}" trap ${trapId} policy drifts from the declared policy ${canonicalJson(declared)} — threshold/cooldown are fixed per key per run; nothing journaled`);
+  }
+  const now = Date.now();
+  const stateBefore = state;
+  const transitions: any[] = [];
+  // Open + cooldown elapsed -> half-open for this call.
+  if (state === "open" && openedAtMs !== null && now >= openedAtMs + cooldownMs) {
+    state = "half-open";
+    probeInFlight = false;
+    transitions.push({ event: "circuit-half-open", runId, trapId, key, cooldownMs });
+  }
+  if (state === "open" || (state === "half-open" && probeInFlight && arg.outcome === "check")) {
+    const retryAfterMs = state === "open" && openedAtMs !== null
+      ? Math.max(0, openedAtMs + cooldownMs - now) : 0;
+    const reason = state === "open" ? "open" : "probe-in-flight";
+    const message = state === "open"
+      ? `circuitBreaker "${key}" is open — ${failures} consecutive failure(s) reached threshold ${failureThreshold}; refusing "${arg.outcome}" for ${retryAfterMs}ms more (cooldown ${cooldownMs}ms), then one half-open probe is admitted`
+      : `circuitBreaker "${key}" is half-open with a probe already in flight — refusing a second "check" until the probe reports succeeded/failed`;
+    writeTrapResult(host, "circuit-breaker", runId, trapId, { refused: true, message });
+    host.journalEvent(runId, {
+      event: "circuit-refused", runId, trapId, key, outcome: arg.outcome,
+      state, failures, failureThreshold, cooldownMs, retryAfterMs, reason,
+      declared: declaredNow,
+    });
+    return { throw: { name: "CircuitOpen", message } };
+  }
+  let reason: string;
+  let allowedCall = true;
+  if (state === "half-open") {
+    if (arg.outcome === "check") {
+      probeInFlight = true;
+      reason = "half-open-probe";
+    } else if (arg.outcome === "succeeded") {
+      state = "closed"; failures = 0; openedAtMs = null; probeInFlight = false;
+      reason = "probe-succeeded";
+      transitions.push({ event: "circuit-closed", runId, trapId, key, reason });
+    } else {
+      state = "open"; failures += 1; openedAtMs = now; probeInFlight = false;
+      allowedCall = false;
+      reason = "probe-failed";
+      transitions.push({ event: "circuit-opened", runId, trapId, key,
+        failures, failureThreshold, cooldownMs, openedAtMs, reason });
+    }
+  } else if (arg.outcome === "check") {
+    reason = "closed";
+  } else if (arg.outcome === "succeeded") {
+    failures = 0;
+    reason = "success-recorded";
+  } else {
+    failures += 1;
+    if (failures >= failureThreshold) {
+      state = "open"; openedAtMs = now; allowedCall = false;
+      reason = "opened";
+      transitions.push({ event: "circuit-opened", runId, trapId, key,
+        failures, failureThreshold, cooldownMs, openedAtMs, reason });
+    } else {
+      reason = "failure-recorded";
+    }
+  }
+  const value = {
+    key, state, allowed: allowedCall, failures, failureThreshold,
+    cooldownMs, retryAfterMs: state === "open" ? cooldownMs : 0, reason,
+  };
+  writeTrapResult(host, "circuit-breaker", runId, trapId, { refused: false, value });
+  host.journalEvent(runId, {
+    event: "circuit-call", runId, trapId, key, outcome: arg.outcome,
+    stateBefore, stateAfter: state, allowed: allowedCall, failures,
+    failureThreshold, cooldownMs, openedAtMs, probeInFlight, reason,
+    ...(arg.error !== undefined ? { error: arg.error } : {}),
+    declared: declaredNow,
+  });
+  for (const t of transitions) host.journalEvent(runId, t);
   return { value };
 }

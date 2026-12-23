@@ -992,6 +992,21 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind === "circuit-call" || kind === "circuit-opened" ||
+            kind === "circuit-half-open" || kind === "circuit-closed" ||
+            kind === "circuit-refused") {
+          const line = kind === "circuit-opened"
+            ? `circuit breaker "${clean(str(ev.key) ?? "?", 60)}" opened after ${num(ev.failures) ?? "?"} failure(s) (threshold ${num(ev.failureThreshold) ?? "?"}, cooldown ${num(ev.cooldownMs) ?? "?"}ms)`
+            : kind === "circuit-half-open"
+              ? `circuit breaker "${clean(str(ev.key) ?? "?", 60)}" half-open — cooldown elapsed, one probe admitted`
+              : kind === "circuit-closed"
+                ? `circuit breaker "${clean(str(ev.key) ?? "?", 60)}" closed — probe succeeded, failures reset`
+                : kind === "circuit-refused"
+                  ? `circuit breaker "${clean(str(ev.key) ?? "?", 60)}" refused "${clean(str(ev.outcome) ?? "?", 20)}" while ${clean(str(ev.state) ?? "open", 20)} (${clean(str(ev.reason) ?? "?", 30)}${num(ev.retryAfterMs) ? `, retry after ${num(ev.retryAfterMs)}ms` : ""})`
+                  : `circuit breaker "${clean(str(ev.key) ?? "?", 60)}" ${clean(str(ev.outcome) ?? "?", 20)} — ${clean(str(ev.stateBefore) ?? "?", 20)} -> ${clean(str(ev.stateAfter) ?? "?", 20)}, failures ${num(ev.failures) ?? "?"}/${num(ev.failureThreshold) ?? "?"} (${clean(str(ev.reason) ?? "?", 30)})${str(ev.error) ? ` (${clean(str(ev.error)!, 100)})` : ""}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

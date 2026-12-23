@@ -835,6 +835,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "circuit-breaker",
+   "file": "tests/test-circuit-breaker.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "circuit-breaker trap suite (PM 2026-12-23e slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -5697,6 +5697,42 @@ max-attempts + delay-budget exhaustion named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process with real exec).
 
+### 1.87 circuit-breaker trap (PM sequence 2026-12-23e slice 1)
+
+**What.** `circuitBreaker({ key?, failureThreshold,
+cooldownMs, outcome: "check" | "failed" | "succeeded",
+error? })` is a durable per-key breaker
+(closed/open/half-open). Closed: "check" is allowed,
+"succeeded" resets the consecutive-failure count,
+"failed" increments it and at `failureThreshold` the
+breaker opens (journaled `circuit-opened` with the
+cooldown). Open: every call before the cooldown elapses
+refuses named `CircuitOpen` (journaled
+`circuit-refused` with retryAfterMs); after it, the next
+call half-opens (journaled `circuit-half-open`) and
+admits one probe — a second "check" while the probe is
+in flight refuses named probe-in-flight. Probe
+"succeeded" closes (journaled `circuit-closed`, failures
+reset); probe "failed" re-opens for a fresh cooldown.
+Every accepted call journals `circuit-call`, queryable
+with `agentts circuit list <runId> [--key KEY] [--json]`,
+and renders in the timeline in plain words. The declared
+threshold/cooldown are fixed per key per run — drift,
+bad bounds/outcome, error on a non-failed outcome,
+secret-named or unknown fields, and direct-trap garbage
+refuse named `CircuitRefusal`, nothing journaled. A
+replayed call returns (or re-throws) its journaled
+decision, so SIGKILL cross-shift state is exact,
+exactly-once. Caps: failureThreshold 1–100, cooldownMs
+0–3600000, error 512 chars. Host-owned: the mock adapter
+records identically.
+
+**State.** Tested (`tests/test-circuit-breaker.ts`,
+section `circuit-breaker`: open at threshold + named
+refusal + half-open probe close/re-open, hostile +
+direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -90,6 +90,7 @@ import {
   resolveFeedbackTrap,
   resolveAgentPlanTrap,
   resolveRetryPolicyTrap,
+  resolveCircuitBreakerTrap,
   resolveObserveTrap,
   resolveDelegateTrap,
   resolveCheckpointTrap,
@@ -10821,6 +10822,12 @@ export class Host {
         // (src/agent-traps.ts).
         return resolveRetryPolicyTrap(this.agentTrapHost(), runId, trapId, arg);
       }
+      case "circuitBreaker": {
+        // Circuit-breaker trap (PM 2026-12-23e slice 1):
+        // host-owned per-key closed/open/half-open breaker,
+        // threshold + cooldown journaled (src/agent-traps.ts).
+        return resolveCircuitBreakerTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
         // direct adapter holds every gate, so without this the run
@@ -15692,6 +15699,42 @@ export class Host {
         out.push({
           status: "exhausted", name: e.name, runId,
           attempt: e.attempt, maxAttempts: e.maxAttempts, reason: e.reason,
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Queryable circuit-breaker decisions (PM 2026-12-23e
+   * slice 1): journaled calls + transitions + refusals
+   * for a run, optionally filtered by key. */
+  listCircuits(runId: string, key?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`circuit refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`circuit refused: no run ${runId} — nothing to list`);
+    }
+    const out: any[] = [];
+    for (const e of events) {
+      if (key !== undefined && e.key !== key) continue;
+      if (e.event === "circuit-call") {
+        out.push({
+          status: "call", key: e.key, runId, outcome: e.outcome,
+          stateBefore: e.stateBefore, stateAfter: e.stateAfter,
+          allowed: e.allowed, failures: e.failures,
+          failureThreshold: e.failureThreshold, cooldownMs: e.cooldownMs,
+          reason: e.reason, error: e.error ?? null,
+        });
+      } else if (e.event === "circuit-opened" || e.event === "circuit-half-open" ||
+          e.event === "circuit-closed" || e.event === "circuit-refused") {
+        out.push({
+          status: e.event.replace("circuit-", ""), key: e.key, runId,
+          failures: e.failures ?? null,
+          failureThreshold: e.failureThreshold ?? null,
+          cooldownMs: e.cooldownMs ?? null,
+          retryAfterMs: e.retryAfterMs ?? null, reason: e.reason ?? null,
         });
       }
     }

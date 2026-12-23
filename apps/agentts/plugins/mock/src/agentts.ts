@@ -146,6 +146,7 @@ const TRAP_FRAME_NAMES = new Set([
   "feedback",
   "agentPlan",
   "retryPolicy",
+  "circuitBreaker",
   "observe",
   "delegate",
   "checkpoint",
@@ -354,7 +355,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -2665,6 +2666,67 @@ export function retryPolicy(spec: RetryPolicySpec): RetryPolicyResult {
     );
   }
   return trapAndRefreshBoundLocals("retryPolicy", withTrapSite(toJsonValue(spec, "retryPolicy arg"), captureTrapSite())) as RetryPolicyResult;
+}
+
+// ---------------------------------------------------------- circuit-breaker
+/**
+ * Circuit-breaker trap (PM sequence 2026-12-23e slice 1):
+ * durable per-key breaker (closed/open/half-open) as one
+ * host-owned trap. The workflow consults/reports:
+ * `circuitBreaker({ key?, failureThreshold, cooldownMs,
+ * outcome: "check" | "failed" | "succeeded", error? })`
+ * returns `{key, state, allowed, failures,
+ * failureThreshold, cooldownMs, retryAfterMs, reason}`.
+ * Closed: "check" is allowed, "succeeded" resets the
+ * consecutive-failure count, "failed" increments it and
+ * at `failureThreshold` the breaker opens (journaled
+ * `circuit-opened` with the cooldown). Open: every call
+ * before the cooldown elapses refuses named
+ * `CircuitOpen` (journaled `circuit-refused` with
+ * retryAfterMs); after it, the next call half-opens
+ * (journaled `circuit-half-open`) and admits one probe —
+ * a second "check" while the probe is in flight refuses
+ * named probe-in-flight. Probe "succeeded" closes
+ * (journaled `circuit-closed`, failures reset); probe
+ * "failed" re-opens for a fresh cooldown. Every accepted
+ * call journals `circuit-call` (queryable:
+ * `agentts circuit list <runId> [--key KEY] [--json]`).
+ * The declared threshold/cooldown are fixed per key per
+ * run — drift, bad bounds/outcome, error on a non-failed
+ * outcome, secret-named or unknown fields, and
+ * direct-trap garbage refuse named `CircuitRefusal`,
+ * nothing journaled. A replayed call returns (or
+ * re-throws) its journaled decision, so SIGKILL
+ * cross-shift state is exact, exactly-once. Caps:
+ * failureThreshold 1-100, cooldownMs 0-3600000, error
+ * 512 chars. Host-owned: mock included, identical checks.
+ */
+export interface CircuitBreakerSpec {
+  key?: string;
+  failureThreshold: number;
+  cooldownMs: number;
+  outcome: "check" | "failed" | "succeeded";
+  error?: string;
+}
+export interface CircuitBreakerResult {
+  key: string;
+  state: "closed" | "open" | "half-open";
+  allowed: boolean;
+  failures: number;
+  failureThreshold: number;
+  cooldownMs: number;
+  retryAfterMs: number;
+  reason: "closed" | "failure-recorded" | "opened" |
+    "half-open-probe" | "probe-succeeded" | "probe-failed" |
+    "success-recorded";
+}
+export function circuitBreaker(spec: CircuitBreakerSpec): CircuitBreakerResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `circuitBreaker spec ${JSON.stringify(spec)} is invalid — write circuitBreaker({ failureThreshold, cooldownMs, outcome })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("circuitBreaker", withTrapSite(toJsonValue(spec, "circuitBreaker arg"), captureTrapSite())) as CircuitBreakerResult;
 }
 
 // --------------------------------------------------------------------- job
