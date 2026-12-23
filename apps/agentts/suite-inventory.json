@@ -502,6 +502,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "schedules",
+   "file": "tests/test-schedules.ts",
+   "tier": 1,
+   "estSeconds": 240,
+   "label": "durable timers + schedules suite (backlog slice 14)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

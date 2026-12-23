@@ -112,6 +112,18 @@ import {
   type Asset,
   type AssetProvenance,
 } from "./assets";
+import {
+  MAX_DUE_SLOTS_PER_CHECK,
+  MAX_SCHEDULES,
+  ScheduleRefusal,
+  readSchedules,
+  scheduleRunId,
+  substituteScheduleInput,
+  validateSchedule,
+  writeSchedules,
+  type Schedule,
+  type ScheduleProvenance,
+} from "./schedules";
 
 /** Re-exported for callers that report on corrupt state (the shape
  * lives in corruption.ts, shared with the WorkerServer — BRA-76). */
@@ -120,6 +132,8 @@ export type { AutomationEvent, AutomationProvenance, AutomationRule } from "./au
 export { AutomationRefusal } from "./automations";
 export type { Asset, AssetProvenance } from "./assets";
 export { AssetRefusal } from "./assets";
+export type { Schedule, ScheduleProvenance } from "./schedules";
+export { ScheduleRefusal } from "./schedules";
 
 /** The host refuses to start a workflow when the TypeScript compiler
  * is unavailable (or the pinned version is not the one loaded): the
@@ -476,6 +490,15 @@ export interface QueueEntry {
    * on delivery. Distinct from status "cancelled" (the hard
    * BRA-211 flag): a requested run is still live and queryable. */
   cancelRequested?: CancelRequest;
+  /** Schedule provenance (backlog slice 14): present when this
+   * run was started by a durable timer / recurring schedule
+   * firing (see schedules.ts) — the schedule, the instant it
+   * was scheduled for, the firing sequence, and whether the
+   * firing was late (missed). The deterministic runId + this
+   * record are the exactly-once key: a re-check after a crash
+   * finds it and starts nothing twice. Absent for
+   * hand-submitted runs. */
+  schedule?: ScheduleProvenance;
 }
 
 /** Parent-close policy for a detached child workflow (slice 13,
@@ -812,6 +835,37 @@ export interface RunQuery {
   /** Pending cooperative cancellation request (slice 13), else
    * null. */
   cancelRequested: CancelRequest | null;
+  /** Schedule provenance (slice 14) when a durable timer /
+   * recurring schedule started this run, else null. */
+  schedule: ScheduleProvenance | null;
+  /** The timer this run is currently suspended in (slice 14),
+   * journal-derived: a sleep/cron trap with a recorded
+   * deadline and no result yet — e.g. the driver was killed
+   * mid-sleep and the run awaits its wake on the next queue
+   * run. Null when no timer is pending. `overdue` is true
+   * when the deadline already passed: the next drive wakes
+   * it immediately, exactly once. */
+  pendingTimer: {
+    trapId: string;
+    type: "sleep" | "cron";
+    deadline: string;
+    overdue: boolean;
+  } | null;
+}
+
+/** One schedule check outcome (slice 14): what happened to
+ * one schedule (or one due slot), named in `detail` — a
+ * firing started, a slot already started, not yet due,
+ * disabled/completed, or failed with the reason and what
+ * retries. */
+export interface ScheduleOutcome {
+  schedule: string;
+  kind: "fired" | "skipped" | "not-due" | "disabled" | "completed" | "failed";
+  runId?: string;
+  status?: string;
+  scheduledFor?: string;
+  missed?: boolean;
+  detail: string;
 }
 
 /** One asset check/backfill outcome (slice 12): what happened
@@ -2948,7 +3002,7 @@ export class Host {
    * is a named conflict refusal. The check is first inside the
    * queue lock, so concurrent duplicates still create one run
    * and a retry cancels nothing. */
-  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; child?: ChildProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean } = {}): QueueEntry {
+  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; child?: ChildProvenance; schedule?: ScheduleProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean } = {}): QueueEntry {
     // Run-level cost budget (backlog slice 4): validate the cap
     // before anything is written — a garbage cap refused named at
     // submit, never silently dropped (a dropped cap is an
@@ -2994,6 +3048,7 @@ export class Host {
         automation: opts.automation ?? null,
         asset: opts.asset ?? null,
         child: opts.child ?? null,
+        schedule: opts.schedule ?? null,
       };
       try {
         // JSON-clean check first: stableStringify would recurse
@@ -3128,6 +3183,7 @@ export class Host {
       ...(opts.automation ? { automation: opts.automation } : {}),
       ...(opts.asset ? { asset: opts.asset } : {}),
       ...(opts.child ? { child: opts.child } : {}),
+      ...(opts.schedule ? { schedule: opts.schedule } : {}),
       ...(costBudget ? { costBudget } : {}),
       ...(budgetHold ? { budgetHold } : {}),
       ...(concurrencyGroup ? { concurrencyGroup } : {}),
@@ -4402,6 +4458,338 @@ export class Host {
     return outcomes;
   }
 
+  // ------------------------------------------- schedules (slice 14)
+  /** List schedules (fresh read — cross-shift). Corrupt store
+   * refuses named (ScheduleRefusal), never an empty list. */
+  listSchedules(): Schedule[] {
+    return readSchedules(this.stateDir);
+  }
+
+  /** Create a schedule: validate named (exactly one timing,
+   * workflow exists, deadline in the future), persist the
+   * deadline — creation itself starts nothing; the firing
+   * happens on a check at/after nextFireAt, in whatever
+   * process runs it, however long after this one exits.
+   * Duplicate name refused; store write under the queue lock
+   * so it cannot race a check's state advance. */
+  addSchedule(input: {
+    name: string;
+    workflowPath: string;
+    input?: unknown;
+    adapter?: string;
+    owner?: string;
+    keep?: boolean;
+    at?: string;
+    in?: string;
+    every?: string;
+  }): Schedule {
+    const now = new Date();
+    const fields = validateSchedule(input, now.getTime());
+    return this.withQueueLock(() => {
+      const schedules = readSchedules(this.stateDir);
+      if (schedules.some((s) => s.name === fields.name)) {
+        throw new ScheduleRefusal(
+          `schedule refused: schedule ${JSON.stringify(fields.name)} already exists — remove it first or pick another name; nothing written`,
+        );
+      }
+      if (schedules.length >= MAX_SCHEDULES) {
+        throw new ScheduleRefusal(
+          `schedule refused: ${schedules.length} schedules already exist (max ${MAX_SCHEDULES}) — remove one first; nothing written`,
+        );
+      }
+      const schedule: Schedule = {
+        ...fields,
+        enabled: true,
+        createdAt: now.toISOString(),
+        fireCount: 0,
+      };
+      schedules.push(schedule);
+      writeSchedules(this.stateDir, schedules);
+      return schedule;
+    });
+  }
+
+  /** Remove a schedule by name. Unknown name refused named.
+   * Triggered runs and their provenance stay — removal stops
+   * future firings, it does not rewrite history. */
+  removeSchedule(name: string): Schedule {
+    return this.withQueueLock(() => {
+      const schedules = readSchedules(this.stateDir);
+      const i = schedules.findIndex((s) => s.name === name);
+      if (i < 0) {
+        throw new ScheduleRefusal(
+          `schedule refused: no schedule ${JSON.stringify(name)} in ${this.stateDir} — nothing removed`,
+        );
+      }
+      const [removed] = schedules.splice(i, 1);
+      writeSchedules(this.stateDir, schedules);
+      return removed;
+    });
+  }
+
+  /** Enable/disable a schedule. A disabled schedule stays
+   * listed and never fires; slots that pass while disabled
+   * are NOT accounted — re-enabling then checking fires the
+   * accumulated due slots (missed, named). A completed
+   * one-shot timer refuses re-enable named: it fired its
+   * once, and resurrecting it would fire a second time
+   * under a name whose history says done. */
+  setScheduleEnabled(name: string, enabled: boolean): Schedule {
+    return this.withQueueLock(() => {
+      const schedules = readSchedules(this.stateDir);
+      const schedule = schedules.find((s) => s.name === name);
+      if (!schedule) {
+        throw new ScheduleRefusal(
+          `schedule refused: no schedule ${JSON.stringify(name)} in ${this.stateDir} — nothing changed`,
+        );
+      }
+      if (enabled && schedule.completedAt !== undefined) {
+        throw new ScheduleRefusal(
+          `schedule refused: schedule ${JSON.stringify(name)} is a completed one-shot timer (fired ${schedule.completedAt} as ${schedule.lastTriggeredRunId ?? "?"}) — it cannot fire again; remove it and add a new timer; nothing changed`,
+        );
+      }
+      schedule.enabled = enabled;
+      writeSchedules(this.stateDir, schedules);
+      return schedule;
+    });
+  }
+
+  /** Mutate one stored schedule under the queue lock (fresh
+   * read, so a concurrent check's advance is never
+   * clobbered). Returns false when it vanished mid-check. */
+  private mutateSchedule(name: string, fn: (schedule: Schedule) => void): boolean {
+    return this.withQueueLock(() => {
+      const schedules = readSchedules(this.stateDir);
+      const schedule = schedules.find((s) => s.name === name);
+      if (!schedule) return false;
+      fn(schedule);
+      writeSchedules(this.stateDir, schedules);
+      return true;
+    });
+  }
+
+  /** Start one schedule firing through the ordinary submit
+   * path, or find the deterministic run already started for
+   * this exact slot (exactly-once). A runId that exists
+   * WITHOUT this schedule's matching provenance is a
+   * collision: refused named, nothing started, state not
+   * advanced. On a fresh start the timer-fired lifecycle
+   * event fires (automations on timer-fired chain off it),
+   * carrying the triggered runId + slot. */
+  private startScheduleRun(
+    schedule: Schedule,
+    provenance: ScheduleProvenance,
+    firedAtIso: string,
+  ): { runId: string; status: string; started: boolean } {
+    const runId = scheduleRunId(provenance.schedule, provenance.seq, provenance.scheduledFor);
+    const matches = (e: QueueEntry | undefined): boolean => {
+      const p = e?.schedule;
+      return (
+        p !== undefined &&
+        p.schedule === provenance.schedule &&
+        p.seq === provenance.seq &&
+        p.scheduledFor === provenance.scheduledFor
+      );
+    };
+    const existing = this.latestQueueEntry(this.readQueue(), runId);
+    if (existing) {
+      if (matches(existing)) {
+        return { runId, status: existing.status, started: false };
+      }
+      throw new ScheduleRefusal(
+        `schedule ${JSON.stringify(schedule.name)}: triggered runId ${runId} already exists without this schedule's provenance (status ${existing.status}) — nothing started, state not advanced`,
+      );
+    }
+    const input =
+      schedule.input !== undefined
+        ? substituteScheduleInput(schedule.input, {
+            schedule: schedule.name,
+            kind: provenance.kind,
+            scheduledFor: provenance.scheduledFor,
+            firedAt: firedAtIso,
+            seq: String(provenance.seq),
+            missed: String(provenance.missed),
+          })
+        : undefined;
+    try {
+      const submitted = this.submit(schedule.workflowPath, {
+        runId,
+        input,
+        adapter: schedule.adapter,
+        launchedBy: `schedule:${schedule.name}`,
+        ...(schedule.owner ? { owner: schedule.owner } : {}),
+        keep: schedule.keep ? true : undefined,
+        schedule: provenance,
+      });
+      this.notifyEvent("timer-fired", {
+        runId: submitted.runId,
+        detail: {
+          type: "schedule",
+          schedule: schedule.name,
+          kind: provenance.kind,
+          scheduledFor: provenance.scheduledFor,
+          seq: provenance.seq,
+          missed: provenance.missed,
+        },
+      });
+      return { runId: submitted.runId, status: submitted.status, started: true };
+    } catch (e) {
+      // A concurrent check won the submit race: the run exists
+      // with this provenance — exactly-once, not a failure.
+      const winner = this.latestQueueEntry(this.readQueue(), runId);
+      if (winner && matches(winner)) {
+        return { runId, status: winner.status, started: false };
+      }
+      throw e;
+    }
+  }
+
+  /** Check schedules for due firings (slice 14). For each
+   * enabled, uncompleted schedule whose nextFireAt has
+   * arrived: fire that slot exactly once and advance —
+   * one-shot completes, recurring steps to the next
+   * epoch-aligned slot and keeps firing while slots are due
+   * (missed backlog oldest-first, capped per check,
+   * remainder named). A failure (collision, input the
+   * workflow refuses, deleted workflow) is named in the
+   * outcome + the schedule's lastError and advances NOTHING
+   * past the failed slot — the next check retries it. One
+   * schedule's failure never blocks another's. `name`
+   * restricts to one schedule (unknown name refused named).
+   * `nowMs` is injectable for tests of slot math. */
+  checkSchedules(name?: string, nowMs: number = Date.now()): ScheduleOutcome[] {
+    const schedules = readSchedules(this.stateDir);
+    const selected = name === undefined ? schedules : schedules.filter((s) => s.name === name);
+    if (name !== undefined && selected.length === 0) {
+      throw new ScheduleRefusal(
+        `schedule refused: no schedule ${JSON.stringify(name)} in ${this.stateDir} — nothing checked`,
+      );
+    }
+    const outcomes: ScheduleOutcome[] = [];
+    const nowIso = new Date(nowMs).toISOString();
+    for (const schedule of selected) {
+      if (schedule.completedAt !== undefined) {
+        outcomes.push({
+          schedule: schedule.name,
+          kind: "completed",
+          runId: schedule.lastTriggeredRunId,
+          scheduledFor: schedule.lastScheduledFor,
+          detail: `one-shot timer already fired ${schedule.completedAt} as ${schedule.lastTriggeredRunId ?? "?"} — complete, never fires again`,
+        });
+        continue;
+      }
+      if (!schedule.enabled) {
+        outcomes.push({
+          schedule: schedule.name,
+          kind: "disabled",
+          scheduledFor: schedule.nextFireAt,
+          detail: `schedule ${JSON.stringify(schedule.name)} is disabled — not checked, due slots not accounted (next ${schedule.nextFireAt})`,
+        });
+        continue;
+      }
+      let dueMs = Date.parse(schedule.nextFireAt);
+      if (dueMs > nowMs) {
+        this.mutateSchedule(schedule.name, (s) => {
+          s.lastCheckedAt = nowIso;
+          delete s.lastError;
+        });
+        outcomes.push({
+          schedule: schedule.name,
+          kind: "not-due",
+          scheduledFor: schedule.nextFireAt,
+          detail: `not due — next firing ${schedule.nextFireAt} (${dueMs - nowMs}ms from check)`,
+        });
+        continue;
+      }
+      let firedSlots = 0;
+      let failed = false;
+      while (dueMs <= nowMs && firedSlots < MAX_DUE_SLOTS_PER_CHECK) {
+        const scheduledFor = new Date(dueMs).toISOString();
+        const seq = schedule.fireCount + 1;
+        const missed =
+          schedule.kind === "every"
+            ? dueMs + schedule.everyMs! <= nowMs
+            : dueMs < nowMs;
+        const provenance: ScheduleProvenance = {
+          schedule: schedule.name,
+          kind: schedule.kind,
+          scheduledFor,
+          seq,
+          missed,
+        };
+        let r: { runId: string; status: string; started: boolean };
+        try {
+          r = this.startScheduleRun(schedule, provenance, nowIso);
+        } catch (e) {
+          const error = e instanceof Error ? e.message : String(e);
+          this.mutateSchedule(schedule.name, (s) => {
+            s.lastCheckedAt = nowIso;
+            s.lastError = error;
+          });
+          outcomes.push({
+            schedule: schedule.name,
+            kind: "failed",
+            scheduledFor,
+            missed,
+            detail: `firing scheduled for ${scheduledFor} failed: ${error} — nextFireAt not advanced, next check retries`,
+          });
+          failed = true;
+          break;
+        }
+        // Advance only now that the slot's run exists. The
+        // fresh-read guard (nextFireAt still this slot) keeps
+        // a concurrent check that already accounted for this
+        // exact slot from double-counting it.
+        const nextMs = schedule.kind === "every" ? dueMs + schedule.everyMs! : null;
+        this.mutateSchedule(schedule.name, (s) => {
+          s.lastCheckedAt = nowIso;
+          if (Date.parse(s.nextFireAt) !== dueMs || s.fireCount >= seq) return;
+          s.fireCount = seq;
+          s.lastFiredAt = nowIso;
+          s.lastScheduledFor = scheduledFor;
+          s.lastTriggeredRunId = r.runId;
+          delete s.lastError;
+          if (nextMs === null) {
+            s.completedAt = nowIso;
+            s.enabled = false;
+          } else {
+            s.nextFireAt = new Date(nextMs).toISOString();
+          }
+        });
+        outcomes.push({
+          schedule: schedule.name,
+          kind: r.started ? "fired" : "skipped",
+          runId: r.runId,
+          status: r.status,
+          scheduledFor,
+          missed,
+          detail: r.started
+            ? `${missed ? "missed slot" : "due"} ${scheduledFor} fired ${r.runId} (status ${r.status})${schedule.kind === "once" ? " — one-shot timer complete" : ""}`
+            : `slot ${scheduledFor} already started as ${r.runId} (status ${r.status}) — duplicate check, nothing started twice`,
+        });
+        schedule.fireCount = seq;
+        schedule.lastTriggeredRunId = r.runId;
+        firedSlots++;
+        if (nextMs === null) {
+          schedule.completedAt = nowIso;
+          break;
+        }
+        dueMs = nextMs;
+        schedule.nextFireAt = new Date(dueMs).toISOString();
+      }
+      if (!failed && schedule.kind === "every" && dueMs <= nowMs) {
+        const remaining = Math.floor((nowMs - dueMs) / schedule.everyMs!) + 1;
+        outcomes.push({
+          schedule: schedule.name,
+          kind: "skipped",
+          scheduledFor: new Date(dueMs).toISOString(),
+          detail: `${remaining} more due slot(s) remain past the ${MAX_DUE_SLOTS_PER_CHECK}-slot check cap — the next check continues firing them`,
+        });
+      }
+    }
+    return outcomes;
+  }
+
   // ------------------------------------------- driver lock + repair (BRA-72)
   /** The driver lock (BRA-62 G13): one driver per state dir. The lock
    * is a directory `<stateDir>/driver.lock/` — `mkdir` is the atomic
@@ -4791,6 +5179,27 @@ export class Host {
       } catch (e) {
         console.error(
           `asset check failed before drive: ${e instanceof Error ? e.message : String(e)} — driving the queue anyway`,
+        );
+      }
+      // Schedules (slice 14): a durable timer / recurring
+      // slot that came due while no process was running
+      // fires before the drive snapshot, so the triggered
+      // run drives in THIS queue run — the deadline survives
+      // kills and downtime with no polling daemon. A corrupt
+      // schedule store or a failed firing is named on stderr
+      // and never breaks the drive (nextFireAt did not
+      // advance; the next drive retries). Not-due/disabled/
+      // completed schedules stay silent here — `schedule
+      // check` is the verbose verb.
+      try {
+        for (const outcome of this.checkSchedules()) {
+          if (outcome.kind !== "not-due" && outcome.kind !== "disabled" && outcome.kind !== "completed") {
+            console.error(`schedule ${JSON.stringify(outcome.schedule)}: ${outcome.detail}`);
+          }
+        }
+      } catch (e) {
+        console.error(
+          `schedule check failed before drive: ${e instanceof Error ? e.message : String(e)} — driving the queue anyway`,
         );
       }
       // Parent-close policies (slice 13): a parent that closed
@@ -6484,6 +6893,9 @@ export class Host {
       /** Detached-child provenance (slice 13): set only by the
        * detached run() trap path, recorded on the queue entry. */
       child?: ChildProvenance;
+      /** Schedule provenance (slice 14): set only by the
+       * schedule check path, recorded on the queue entry. */
+      schedule?: ScheduleProvenance;
     } = {},
   ): { runId: string; supersededRunIds: string[]; idempotentDuplicate: boolean; status: string } {
     // Slice 8: validate the group before freezing anything — a
@@ -6524,6 +6936,7 @@ export class Host {
       automation: opts.automation,
       asset: opts.asset,
       child: opts.child,
+      schedule: opts.schedule,
       // Slice 9: an auto-generated runId must not conflict with
       // the existing keyed run — only an explicitly requested
       // runId that differs from it is a conflict (see enqueue).
@@ -7145,6 +7558,82 @@ export class Host {
     return pin;
   }
 
+  /** Fire one in-workflow timer's wake event exactly once
+   * (slice 14). The journal marker (`timer-fired`, keyed by
+   * trapId) is written BEFORE the notify: a driver killed
+   * after the wait but before the trap result is journaled
+   * re-dispatches the trap on restart, sees the marker, and
+   * does not fire a second time — the run wakes once, the
+   * automation on timer-fired starts once. The notify
+   * carries the trapId so two timers in one run are two
+   * distinct events (automation dedup keys on it), not one
+   * swallowed by the other. Returns true when this call
+   * fired it. */
+  private fireTimerOnce(
+    runId: string,
+    trapId: string,
+    detail: { type: "sleep" | "cron"; ms?: number; at?: string; deadline: string },
+  ): boolean {
+    if (this.journal(runId).some((e) => e.event === "timer-fired" && e.trapId === trapId)) {
+      return false;
+    }
+    this.journalEvent(runId, {
+      event: "timer-fired",
+      runId,
+      trapId,
+      type: detail.type,
+      ...(detail.ms !== undefined ? { ms: detail.ms } : {}),
+      ...(detail.at !== undefined ? { at: detail.at } : {}),
+      deadline: detail.deadline,
+    });
+    this.notifyEvent("timer-fired", { runId, trapId, detail });
+    return true;
+  }
+
+  /** The timer a run is suspended in (slice 14), from the
+   * journal alone — cross-shift, so a fresh process after a
+   * kill reports the pending wake and whether it is already
+   * overdue. A sleep/cron trap with no trap-result/error
+   * yet; the deadline is the recorded sleep-deadline when
+   * present, else trap wallTs + ms (sleep) or the arg's
+   * absolute target (cron). Latest such trap wins. */
+  pendingTimer(runId: string): RunQuery["pendingTimer"] {
+    const events = this.journal(runId);
+    const settled = new Set<string>();
+    for (const e of events) {
+      if ((e.event === "trap-result" || e.event === "trap-error") && typeof e.trapId === "string") {
+        settled.add(e.trapId);
+      }
+    }
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i];
+      if (e.event !== "trap" || (e.type !== "sleep" && e.type !== "cron")) continue;
+      if (typeof e.trapId !== "string" || settled.has(e.trapId)) continue;
+      let deadlineMs: number | null = null;
+      if (e.type === "cron") {
+        const t = typeof e.arg?.at === "string" ? Date.parse(e.arg.at) : NaN;
+        if (Number.isFinite(t)) deadlineMs = t;
+      } else {
+        const recorded = [...events].reverse().find(
+          (d) => d.event === "sleep-deadline" && d.trapId === e.trapId && typeof d.deadlineMs === "number",
+        );
+        if (recorded) deadlineMs = recorded.deadlineMs as number;
+        else if (typeof e.arg?.ms === "number" && typeof e.wallTs === "string") {
+          const wall = Date.parse(e.wallTs);
+          if (Number.isFinite(wall)) deadlineMs = wall + e.arg.ms;
+        }
+      }
+      if (deadlineMs === null) return null;
+      return {
+        trapId: e.trapId,
+        type: e.type,
+        deadline: new Date(deadlineMs).toISOString(),
+        overdue: deadlineMs <= Date.now(),
+      };
+    }
+    return null;
+  }
+
   // ------------------------------------------------------------ dispatch
   /**
    * Resolve one trap's answer. sleep / cron / clock are HOST-owned
@@ -7161,14 +7650,31 @@ export class Host {
   ): TrapAnswer | typeof HOLD {
     switch (type) {
       case "sleep": {
-        const ms = typeof arg?.ms === "number" ? arg.ms : 0;
+        // Durable timer (slice 14): a garbage duration refuses
+        // named as a catchable throw at the call site — never
+        // silently coerced to 0 (a sleep that does not sleep)
+        // or waited out (a negative/huge wait). The cap is
+        // the schedule horizon: past 366d is a typo, and the
+        // blocking real-mode wait makes it unusable anyway.
+        const ms = arg?.ms;
+        if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0 || ms > 366 * 24 * 60 * 60 * 1000) {
+          return {
+            throw: {
+              name: "TimerRefusal",
+              message: `sleep trap ${trapId}: ms must be a finite number between 0 and ${366 * 24 * 60 * 60 * 1000} (366d), got ${JSON.stringify(ms) ?? String(ms)} — timer not started`,
+            },
+          };
+        }
         if (this.clockMode === "real") {
           // Real time: actually wait, then advance the clock.
           // G3/G11 (BRA-75, BRA-74): wait only the REMAINING time. The
           // trap's suspension wallTs (journaled) is the sleep's
           // start, so a re-dispatched sleep resumes from where the
           // crashed attempt left off instead of re-waiting the full
-          // duration. A first dispatch waits the full ms.
+          // duration. A first dispatch waits the full ms. A
+          // deadline that passed while the driver was dead
+          // wakes immediately on restart — the timer is
+          // durable, the wait is not restarted.
           const target = this.sleepTargetMs(runId, trapId, ms);
           // G11 (BRA-74): record the deadline durably BEFORE the wait starts, so a restart
           // mid-sleep resumes from the recorded deadline even if the trap event's wallTs is ever
@@ -7187,12 +7693,16 @@ export class Host {
           const remaining = target - Date.now();
           if (remaining > 0) this.waitReal(remaining);
           this.advanceClockTo(target, runId, "sleep");
-          // The drive was blocked on this timer and has resumed —
-          // a wake event (informational in the current architecture:
-          // the tick agent is blocked inside this same drive, so it
-          // cannot act on it; the event exists for a future async
-          // drive and for the record).
-          if (ms > 0) this.notifyEvent("timer-fired", { runId, detail: { type: "sleep", ms } });
+          // The drive was blocked on this timer and has
+          // resumed — the wake event, exactly once across
+          // kills (fireTimerOnce journals the marker first).
+          if (ms > 0) {
+            this.fireTimerOnce(runId, trapId, {
+              type: "sleep",
+              ms,
+              deadline: new Date(target).toISOString(),
+            });
+          }
         } else {
           // Virtual time: the clock jumps by the duration instantly.
           // No real waiting, ever.
@@ -7201,32 +7711,44 @@ export class Host {
         return { value: { sleptMs: ms } };
       }
       case "cron": {
+        // Durable one-shot wake (slice 14): a garbage target
+        // refuses named as a catchable throw — never silently
+        // "scheduled" for a date that does not exist. A
+        // target already past (authored past, or passed
+        // while the driver was dead) wakes immediately,
+        // exactly once.
         const at = arg?.at;
         const t = typeof at === "string" ? Date.parse(at) : NaN;
-        if (!Number.isNaN(t)) {
-          if (this.clockMode === "real") {
-            const wait = t - Date.now();
-            if (wait > 0) {
-              this.waitReal(wait);
-              // See the sleep case: the drive was blocked on this
-              // timer and has resumed.
-              this.notifyEvent("timer-fired", { runId, detail: { type: "cron", at } });
-            }
-            // The run's clock is wall time in real mode.
-            const fromMs = this.clockMsFor(runId);
-            this.clocks.set(runId, Math.max(fromMs, t));
-            this.journalEvent(runId, {
-              event: "clock-advance",
-              runId,
-              from: new Date(fromMs).toISOString(),
-              to: new Date(Math.max(fromMs, t)).toISOString(),
-              reason: "cron",
-            });
-          } else {
-            // Virtual time: the clock jumps to the target datetime.
-            // A target already past fires immediately, clock unchanged.
-            this.advanceClockTo(t, runId, "cron");
-          }
+        if (!Number.isFinite(t)) {
+          return {
+            throw: {
+              name: "TimerRefusal",
+              message: `cron trap ${trapId}: at must be an ISO instant, got ${JSON.stringify(at) ?? String(at)} — timer not started`,
+            },
+          };
+        }
+        if (this.clockMode === "real") {
+          const wait = t - Date.now();
+          if (wait > 0) this.waitReal(wait);
+          // The run's clock is wall time in real mode.
+          const fromMs = this.clockMsFor(runId);
+          this.clocks.set(runId, Math.max(fromMs, t));
+          this.journalEvent(runId, {
+            event: "clock-advance",
+            runId,
+            from: new Date(fromMs).toISOString(),
+            to: new Date(Math.max(fromMs, t)).toISOString(),
+            reason: "cron",
+          });
+          this.fireTimerOnce(runId, trapId, {
+            type: "cron",
+            at,
+            deadline: new Date(t).toISOString(),
+          });
+        } else {
+          // Virtual time: the clock jumps to the target datetime.
+          // A target already past fires immediately, clock unchanged.
+          this.advanceClockTo(t, runId, "cron");
         }
         return { value: { scheduled: at } };
       }
@@ -9953,6 +10475,8 @@ export class Host {
       child: queueEntry?.child ?? null,
       children,
       cancelRequested: queueEntry?.cancelRequested ?? null,
+      schedule: queueEntry?.schedule ?? null,
+      pendingTimer: this.pendingTimer(runId),
     };
   }
 

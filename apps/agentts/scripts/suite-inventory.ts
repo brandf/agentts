@@ -152,6 +152,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/src/adapter.ts": ["core-plugin"],
   "apps/agentts/src/automations.ts": ["core-plugin"],
   "apps/agentts/src/assets.ts": ["core-plugin"],
+  "apps/agentts/src/schedules.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/chat-workflow.ts": ["core-plugin"],

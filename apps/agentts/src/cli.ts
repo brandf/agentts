@@ -171,6 +171,36 @@
  *           starts nothing twice; unaligned/over-cap ranges
  *           refused named before anything starts)
  *   agentts asset remove|enable|disable <name> [--state-dir DIR]
+  agentts schedule add <name> --run <workflow> (--at <ISO>|--in 30s|15m|1h|1d|--every 30s|15m|1h|1d) [--input JSON|--input-file FILE] [--adapter NAME] [--owner SESSION] [--keep] [--state-dir DIR] (durable timers + schedules: persisted deadline starts the workflow exactly once on the first check at/after it — schedule check or the check queue run does before driving — after kills/downtime, no daemon; one-shot completes, --every epoch-aligned slots missed-fire oldest-first named; input {{schedule}}/{{kind}}/{{scheduledFor}}/{{firedAt}}/{{seq}}/{{missed}} substituted; refusals named, nothing written)
+  agentts schedule list [--json] [--state-dir DIR]
+  agentts schedule check [<name>] [--json] [--state-dir DIR] (due slots fire once, missed named, not-due starts nothing; failures named exit 1; then queue run)
+  agentts schedule remove|enable|disable <name> [--state-dir DIR]
+ *   agentts schedule add <name> --run <workflow>
+ *           (--at <ISO> | --in 30s|15m|1h|1d | --every 30s|15m|1h|1d)
+ *           [--input JSON | --input-file FILE]
+ *           [--adapter NAME] [--owner SESSION] [--keep]
+ *           [--state-dir DIR]
+ *           (durable timers + schedules, slice 14: the deadline
+ *           persists in <state-dir>/schedules.json and starts
+ *           the workflow exactly once on the first check
+ *           at/after it — `schedule check` or the check queue
+ *           run performs before driving, so the triggered run
+ *           drives in the same pass — however long no process
+ *           was running; no polling daemon. --at/--in is a
+ *           one-shot timer (complete after firing, never
+ *           again); --every fires on epoch-aligned slots and
+ *           missed slots fire oldest-first, named missed.
+ *           Input strings may carry {{schedule}} {{kind}}
+ *           {{scheduledFor}} {{firedAt}} {{seq}} {{missed}}.
+ *           In-workflow sleep/cron timers are durable the same
+ *           way: a driver killed mid-sleep wakes on restart
+ *           from the recorded deadline, timer-fired once)
+ *   agentts schedule list [--json] [--state-dir DIR]
+ *   agentts schedule check [<name>] [--json] [--state-dir DIR]
+ *           (fire every due slot once, missed slots named,
+ *           not-due starts nothing; failures named, nextFireAt
+ *           not advanced past them, exit 1; then queue run)
+ *   agentts schedule remove|enable|disable <name> [--state-dir DIR]
   (child workflows: run({workflow,input,parentClosePolicy:"terminate"|"request-cancel"|"abandon"}) in a workflow starts a detached child as its own queued run returning a ChildHandle; at parent close terminate hard-cancels it named, request-cancel delivers a catchable CancellationError at its next drive for cleanup, abandon leaves it independent; query <runId> lists children + policy + parent-close action)
   agentts deliver-result <runId> [--state-dir DIR]
            (record a terminal run's delivery in the outbox — the
@@ -255,7 +285,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { Host, HostRefusalError, AutomationRefusal, AssetRefusal, defaultAdapterName, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateIdempotencyKey, type Asset, type AssetOutcome, type AutomationRule, type RepairReport } from "./host";
+import { Host, HostRefusalError, AutomationRefusal, AssetRefusal, ScheduleRefusal, defaultAdapterName, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateIdempotencyKey, type Asset, type AssetOutcome, type Schedule, type ScheduleOutcome, type AutomationRule, type RepairReport } from "./host";
 import { MockAdapter } from "../plugins/mock/src/mock-adapter";
 import { DirectAdapter } from "../plugins/direct/src/direct-adapter";
 import {
@@ -2055,6 +2085,162 @@ async function cmdAsset(args: string[]): Promise<number> {
   }
 }
 
+/** Durable timers + schedules (backlog slice 14): a persisted
+ * deadline starts a workflow exactly once when a check finds
+ * it due — cross-shift, after kills/downtime, no daemon.
+ * Flag discipline matches assets: duplicated flags and
+ * missing values that would swallow the next flag are
+ * refused named, nothing written. */
+function scheduleFlag(args: string[], name: string): string | undefined {
+  const count = args.filter((a) => a === name).length;
+  if (count > 1) {
+    throw new ScheduleRefusal(
+      `schedule refused: ${name} given ${count} times — give it once; nothing written`,
+    );
+  }
+  const value = flag(args, name);
+  if (count === 1 && (value === undefined || value.startsWith("--"))) {
+    throw new ScheduleRefusal(
+      `schedule refused: ${name} needs a value — nothing written`,
+    );
+  }
+  return value;
+}
+
+function printSchedule(schedule: Schedule): void {
+  console.log(
+    `${schedule.enabled ? "enabled" : "disabled"} ${schedule.name}: ${schedule.kind}` +
+      `${schedule.everyMs !== undefined ? ` every=${schedule.everyMs}ms` : ""} run ${schedule.workflowPath}` +
+      ` next=${schedule.nextFireAt}` +
+      `${schedule.adapter ? ` adapter=${schedule.adapter}` : ""}${schedule.owner ? ` owner=${schedule.owner}` : ""}${schedule.keep ? " keep" : ""}` +
+      ` fires=${schedule.fireCount}` +
+      `${schedule.lastTriggeredRunId ? ` last=${schedule.lastTriggeredRunId}` : ""}` +
+      `${schedule.completedAt ? ` completed=${schedule.completedAt}` : ""}` +
+      `${schedule.lastError ? ` lastError=${JSON.stringify(schedule.lastError)}` : ""}`,
+  );
+}
+
+function printScheduleOutcomes(outcomes: ScheduleOutcome[], json: boolean): number {
+  if (json) {
+    console.log(JSON.stringify(outcomes, null, 2));
+  } else {
+    for (const o of outcomes) {
+      console.log(`schedule ${JSON.stringify(o.schedule)}: ${o.detail}`);
+    }
+    if (!outcomes.length) console.log(`no schedules to check`);
+  }
+  return outcomes.some((o) => o.kind === "failed") ? 1 : 0;
+}
+
+async function cmdSchedule(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  try {
+    if (sub === "list") {
+      const host = await makeHost(rest);
+      const schedules = host.listSchedules();
+      if (has(rest, "--json")) {
+        console.log(JSON.stringify(schedules, null, 2));
+        return 0;
+      }
+      if (!schedules.length) {
+        console.log(`no schedules in ${host.stateDir}`);
+        return 0;
+      }
+      for (const schedule of schedules) printSchedule(schedule);
+      return 0;
+    }
+    if (sub === "add") {
+      const name = rest[0];
+      if (!name || name.startsWith("--")) {
+        console.error(`schedule refused: add needs a schedule name — nothing written`);
+        return 1;
+      }
+      const workflowPath = scheduleFlag(rest, "--run");
+      if (!workflowPath) {
+        console.error(
+          `schedule refused: add needs --run <workflow> and exactly one timing (--at <ISO> | --in <duration> | --every <duration>) — nothing written`,
+        );
+        return 1;
+      }
+      const inputInline = scheduleFlag(rest, "--input");
+      const inputFile = scheduleFlag(rest, "--input-file");
+      if (inputInline && inputFile) {
+        console.error(`schedule refused: --input and --input-file conflict: give exactly one input source — nothing written`);
+        return 1;
+      }
+      let input: unknown;
+      if (inputInline) {
+        try {
+          input = JSON.parse(inputInline);
+        } catch (e) {
+          console.error(`schedule refused: --input is not valid JSON: ${e instanceof Error ? e.message : String(e)} — nothing written`);
+          return 1;
+        }
+      }
+      if (inputFile) {
+        try {
+          input = JSON.parse(fs.readFileSync(inputFile, "utf8"));
+        } catch (e) {
+          console.error(`schedule refused: --input-file ${inputFile} is not readable JSON: ${e instanceof Error ? e.message : String(e)} — nothing written`);
+          return 1;
+        }
+      }
+      const host = await makeHost(rest);
+      const schedule = host.addSchedule({
+        name,
+        workflowPath,
+        input,
+        adapter: scheduleFlag(rest, "--adapter"),
+        owner: scheduleFlag(rest, "--owner"),
+        keep: has(rest, "--keep"),
+        at: scheduleFlag(rest, "--at"),
+        in: scheduleFlag(rest, "--in"),
+        every: scheduleFlag(rest, "--every"),
+      });
+      console.log(
+        `schedule ${JSON.stringify(schedule.name)}: ${schedule.kind}` +
+          `${schedule.everyMs !== undefined ? ` every ${schedule.everyMs}ms` : ""} run ${schedule.workflowPath}` +
+          ` — next firing ${schedule.nextFireAt}, durable in ${host.stateDir} (fires exactly once on the first check at/after it, however long this process is gone)`,
+      );
+      return 0;
+    }
+    if (sub === "check") {
+      const name = rest[0] && !rest[0].startsWith("--") ? rest[0] : undefined;
+      const host = await makeHost(rest);
+      return printScheduleOutcomes(host.checkSchedules(name), has(rest, "--json"));
+    }
+    if (sub === "remove" || sub === "enable" || sub === "disable") {
+      const name = rest[0];
+      if (!name || name.startsWith("--")) {
+        console.error(`schedule refused: ${sub} needs a schedule name — nothing changed`);
+        return 1;
+      }
+      const host = await makeHost(rest);
+      const schedule =
+        sub === "remove"
+          ? host.removeSchedule(name)
+          : host.setScheduleEnabled(name, sub === "enable");
+      console.log(
+        sub === "remove"
+          ? `schedule ${JSON.stringify(schedule.name)} removed (was ${schedule.kind} run ${schedule.workflowPath}, fires=${schedule.fireCount})`
+          : `schedule ${JSON.stringify(schedule.name)} ${sub === "enable" ? "enabled" : "disabled"} (${schedule.kind} run ${schedule.workflowPath}, next ${schedule.nextFireAt})`,
+      );
+      return 0;
+    }
+    console.error(
+      `schedule refused: unknown subcommand ${JSON.stringify(sub ?? "")} — use add|list|check|remove|enable|disable`,
+    );
+    return 1;
+  } catch (e) {
+    if (e instanceof ScheduleRefusal || e instanceof HostRefusalError) {
+      console.error(`REFUSED: ${e.message}`);
+      return 1;
+    }
+    throw e;
+  }
+}
+
 async function main(): Promise<number> {
   const [cmd, ...args] = process.argv.slice(2);
   try {
@@ -2081,6 +2267,8 @@ async function main(): Promise<number> {
         return await cmdAutomation(args);
       case "asset":
         return await cmdAsset(args);
+      case "schedule":
+        return await cmdSchedule(args);
       case "budget":
         return await cmdBudget(args);
       case "inbox":

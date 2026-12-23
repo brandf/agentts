@@ -3349,6 +3349,69 @@ policies, reconcile cross-shift, nested chain + depth cap,
 already-terminal, exactly-once, CLI cross-process with real
 exec).
 
+### 1.42 `schedule` — durable timers + schedules (backlog slice 14)
+
+**What it does.** A deadline is a durable object:
+`agentts schedule add <name> --run <workflow> (--at <ISO> |
+--in <duration> | --every <duration>)` persists the next
+firing instant in `<state-dir>/schedules.json` (creation
+starts nothing). When it comes due — however long no
+process was running, kills and downtime included — the
+first check starts the workflow exactly once:
+`agentts schedule check`, or the check `queue run`
+performs before driving, so the triggered run drives in
+the same pass. No polling daemon, no tick timeout.
+
+**Contract.**
+
+- `--at`/`--in` is a one-shot timer: it fires once, is
+  marked complete, and can never fire again (re-enabling a
+  completed timer refuses named). A past `--at` refuses at
+  creation — it would fire on the next check, almost
+  certainly a typo. `--every` fires on epoch-aligned slots
+  (hourly on the hour); slots that pass unchecked are
+  missed, never dropped: the next check fires them
+  oldest-first, one run per slot, `missed: true` in
+  provenance, capped per check with the remainder named.
+- The triggered runId is deterministic (schedule + firing
+  sequence + scheduled instant): a check that crashes
+  after submitting finds the existing run and starts
+  nothing twice; concurrent checks start one run.
+  Provenance (`schedule`, `kind`, `scheduledFor`, `seq`,
+  `missed`) rides the queue entry and `agentts query`;
+  `launchedBy: schedule:<name>`, owner from `--owner`, and
+  a `timer-fired` lifecycle event fires on each firing
+  (automations chain off it). Input strings substitute
+  `{{schedule}}` / `{{kind}}` / `{{scheduledFor}}` /
+  `{{firedAt}}` / `{{seq}}` / `{{missed}}`; an unknown
+  placeholder refuses at creation.
+- A failed firing (runId collision, input the workflow
+  refuses) is named in the check outcome and the
+  schedule's `lastError`, advances `nextFireAt` past
+  nothing, and retries on the next check; one schedule's
+  failure never blocks another's. A disabled schedule
+  accounts nothing — re-enabling fires the accumulated
+  due slots. A corrupt schedule store is named and never
+  breaks queue driving; list/add refuse without
+  overwriting it.
+- In-workflow timers are durable the same way: a driver
+  killed mid-`sleep`/`cron` (real clock) wakes on restart
+  from the recorded deadline — immediately when the
+  deadline passed while it was dead, never re-waiting the
+  full duration — and the `timer-fired` wake (journal
+  marker + event, keyed by trap) fires exactly once
+  across kills. `agentts query` shows the pending timer
+  and whether it is overdue. Garbage timer args (negative
+  or over-horizon sleep, non-ISO cron) refuse named as a
+  catchable `TimerRefusal` throw, never silently coerced.
+
+**State.** Tested (`tests/test-schedules.ts`, section
+`schedules`: one-shot cross-shift + same-pass drive,
+recurring missed slots, hostile creation, disable/enable,
+failure isolation, collision, corrupt store, concurrent
+checks, sleep + cron SIGKILL wake-once with automation,
+hostile timer args, CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

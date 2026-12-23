@@ -687,6 +687,7 @@
       "apps/agentts/src/run-ledger.ts",
       "apps/agentts/src/run-summary.ts",
       "apps/agentts/src/scheduler.ts",
+      "apps/agentts/src/schedules.ts",
       "apps/agentts/src/slot-resolution.ts",
       "apps/agentts/src/snapshot-convert.ts",
       "apps/agentts/src/task-backend.ts",
@@ -894,6 +895,10 @@
     "rubric": [
       "apps/agentts/tests/test-rubric-review.ts",
       "apps/agentts/workflows/rubrics/meta-rubric.md"
+    ],
+    "schedules": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-schedules.ts"
     ],
     "scheduling": [
       "apps/agentts/src/agentts-worker.ts",
@@ -2904,6 +2909,18 @@
       "unresolved read arg: path.join(REPO_ROOT, f)",
       "unresolved read arg: path.join(REPO_ROOT, key)",
       "unresolved read arg: this.tickStatePath()"
+    ],
+    "schedules": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved const path: p = counter.txt.log",
+      "unresolved const path: storePath = schedules.json",
+      "unresolved path segments: schedules.json"
     ],
     "scheduling": [
       "dynamic read arg: c",
