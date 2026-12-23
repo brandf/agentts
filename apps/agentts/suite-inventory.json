@@ -1051,6 +1051,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "fencing",
+   "file": "tests/test-fencing.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "fencing trap suite (PM 2026-12-23h slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

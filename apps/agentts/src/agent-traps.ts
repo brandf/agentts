@@ -7225,3 +7225,130 @@ export function resolveDebounceTrap(
   host.journalEvent(runId, { event: "debounce-status", runId, trapId, ...value });
   return { value };
 }
+
+
+// ---------------------------------------------------------------- fencing
+/** One fencing trap (2026-12-23h slice 4) — see
+ * agentts.ts fencing(). Journal-derived per name
+ * per run: fencing-acquired/-written/-released/
+ * -status carry holder/token/currentHolder, so the
+ * monotonic token is exact across SIGKILL. Acquire
+ * always issues counter+1 and supersedes; write/
+ * release with a lower token refuse named stale
+ * (current token+holder named), a higher token
+ * refuses named future, the current token from a
+ * non-holder refuses named; replay returns the
+ * stored result exactly once per call. */
+export function resolveFencingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "FencingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`fencing trap ${trapId} for run ${runId} carries a non-object spec — fencing is {name?, holder, op, token?, value?}; nothing journaled`);
+  }
+  const allowed = ["name", "holder", "op", "token", "value"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `fencing trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a fencing trap (they would journal); nothing journaled`
+      : `fencing trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`fencing trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`fencing trap ${trapId} name "${name}" is secret-named — name the resource, never a credential; nothing journaled`);
+  }
+  const holder = arg.holder;
+  if (typeof holder !== "string" || holder.length > 64 ||
+      !AGENT_NAME_RE.test(holder)) {
+    return refuse(`fencing "${name}" trap ${trapId} holder ${JSON.stringify(holder)?.slice(0, 40)} is invalid — a holder must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(holder)) {
+    return refuse(`fencing "${name}" trap ${trapId} holder "${holder}" is secret-named — name the holder, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (op !== "acquire" && op !== "write" && op !== "release" && op !== "status") {
+    return refuse(`fencing "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be "acquire", "write", "release", or "status"; nothing journaled`);
+  }
+  if (arg.token !== undefined &&
+      (!Number.isInteger(arg.token) || arg.token < 1)) {
+    return refuse(`fencing "${name}" trap ${trapId} carries token ${JSON.stringify(arg.token)?.slice(0, 40)} — token must be a positive integer; nothing journaled`);
+  }
+  if (arg.value !== undefined &&
+      (typeof arg.value !== "string" || arg.value.length > 256)) {
+    return refuse(`fencing "${name}" trap ${trapId} value must be a string of at most 256 chars; nothing journaled`);
+  }
+  if ((op === "write" || op === "release") && arg.token === undefined) {
+    return refuse(`fencing "${name}" trap ${trapId} ${op} by "${holder}" without a token — ${op} carries the token acquire issued; nothing journaled`);
+  }
+  if (op === "write" && arg.value === undefined) {
+    return refuse(`fencing "${name}" trap ${trapId} write by "${holder}" without a value — write carries value; nothing journaled`);
+  }
+  if (op !== "write" && arg.value !== undefined) {
+    return refuse(`fencing "${name}" trap ${trapId} op "${op}" carries a value — value belongs to write only; nothing journaled`);
+  }
+  if ((op === "acquire" || op === "status") && arg.token !== undefined) {
+    return refuse(`fencing "${name}" trap ${trapId} op "${op}" carries a token — token belongs to write/release only; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const events = ["fencing-acquired", "fencing-written", "fencing-released",
+    "fencing-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "fencing", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`fencing "${name}" trap ${trapId} for run ${runId} journaled a fencing transition but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  let counter = 0;
+  let currentHolder: string | null = null;
+  for (const e of journal) {
+    if (e.name !== name || !events.includes(e.event)) continue;
+    if (e.event === "fencing-acquired") {
+      counter = Math.max(counter, e.token);
+      currentHolder = e.holder;
+    } else if (e.event === "fencing-released") {
+      currentHolder = null;
+    }
+  }
+  let value: any;
+  let event: string;
+  if (op === "acquire") {
+    const token = counter + 1;
+    value = { name, holder, op, status: "acquired", token,
+      currentHolder: holder, value: null };
+    event = "fencing-acquired";
+  } else if (op === "status") {
+    value = { name, holder, op,
+      status: currentHolder === null ? "free" : "held",
+      token: counter === 0 ? null : counter, currentHolder, value: null };
+    event = "fencing-status";
+  } else {
+    if (arg.token < counter || (arg.token === counter &&
+        currentHolder === null)) {
+      return refuse(`fencing "${name}" trap ${trapId} ${op} by "${holder}" carries stale fencing token ${arg.token} — current token is ${counter} held by ${currentHolder === null ? "nobody (released)" : `"${currentHolder}"`}, stale holders never ${op}; nothing journaled`);
+    }
+    if (arg.token > counter) {
+      return refuse(`fencing "${name}" trap ${trapId} ${op} by "${holder}" carries future fencing token ${arg.token} — current token is ${counter}, that token was never issued; nothing journaled`);
+    }
+    if (holder !== currentHolder) {
+      return refuse(`fencing "${name}" trap ${trapId} ${op} by non-holder "${holder}" with token ${arg.token} — current holder is "${currentHolder}"; nothing journaled`);
+    }
+    if (op === "write") {
+      value = { name, holder, op, status: "written", token: arg.token,
+        currentHolder, value: arg.value };
+      event = "fencing-written";
+    } else {
+      value = { name, holder, op, status: "released", token: arg.token,
+        currentHolder: null, value: null };
+      event = "fencing-released";
+    }
+  }
+  writeTrapResult(host, "fencing", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

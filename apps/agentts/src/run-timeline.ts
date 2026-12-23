@@ -1278,6 +1278,15 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+
+        if (kind.startsWith("fencing-")) {
+          const line =
+            `fencing "${clean(str(ev.name) ?? "?", 60)}" ` +
+            `${kind.slice(8)} ${clean(str(ev.holder) ?? "?", 60)} ` +
+            `token=${num(ev.token) ?? "?"}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

@@ -170,6 +170,7 @@ const TRAP_FRAME_NAMES = new Set([
   "cache",
   "paginate",
   "debounce",
+  "fencing",
   "observe",
   "delegate",
   "checkpoint",
@@ -378,7 +379,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -4167,6 +4168,59 @@ export function debounce(spec: DebounceSpec): DebounceResult {
     );
   }
   return trapAndRefreshBoundLocals("debounce", withTrapSite(toJsonValue(spec, "debounce arg"), captureTrapSite())) as DebounceResult;
+}
+
+
+// ---------------------------------------------------------------- fencing
+/**
+ * Fencing trap (PM sequence 2026-12-23h slice 4):
+ * monotonic fencing tokens for a named resource,
+ * host-owned and journaled. `fencing({ name?,
+ * holder, op, token?, value? })` with op "acquire"
+ * | "write" | "release" | "status": acquire issues
+ * the next monotonic token and supersedes any prior
+ * holder; write and release must carry the current
+ * holder and token — a stale holder (lower token)
+ * refuses named with the current token and holder,
+ * a future token and a non-holder refuse named.
+ * Release frees the resource but the token counter
+ * never goes back. State is journal-derived
+ * (`fencing-acquired` / `fencing-written` /
+ * `fencing-released` / `fencing-status`), exact
+ * across SIGKILL replay, which returns the stored
+ * result exactly once per call. Result: `{name,
+ * holder, op, status, token, currentHolder,
+ * value}`. Queryable outside the run: `agentts
+ * fencing list <runId> [--name NAME] [--json]`. Bad
+ * holder/op/token/value, fields on the wrong op,
+ * secret-named name/holder/field, unknown fields,
+ * and direct-trap garbage refuse named
+ * `FencingRefusal`, nothing journaled. Host-owned:
+ * mock included, identical.
+ */
+export interface FencingSpec {
+  name?: string;
+  holder: string;
+  op: "acquire" | "write" | "release" | "status";
+  token?: number;
+  value?: string;
+}
+export interface FencingResult {
+  name: string;
+  holder: string;
+  op: "acquire" | "write" | "release" | "status";
+  status: "acquired" | "written" | "released" | "held" | "free";
+  token: number | null;
+  currentHolder: string | null;
+  value: string | null;
+}
+export function fencing(spec: FencingSpec): FencingResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `fencing spec ${JSON.stringify(spec)} is invalid — write fencing({ holder, op: "acquire" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("fencing", withTrapSite(toJsonValue(spec, "fencing arg"), captureTrapSite())) as FencingResult;
 }
 
 // --------------------------------------------------------------------- job

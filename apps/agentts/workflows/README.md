@@ -6505,6 +6505,36 @@ flush exact, hostile + direct refusals, SIGKILL
 cross-shift exactly-once, mock leg; CLI
 cross-process).
 
+
+### 1.111 fencing trap (PM sequence 2026-12-23h slice 4)
+
+**What.** `fencing({ name?, holder, op, token?,
+value? })` issues monotonic fencing tokens for a
+named resource per name per run, host-owned and
+journaled (`fencing-acquired` / `fencing-written`
+/ `fencing-released` / `fencing-status`; a SIGKILL
+replay returns the stored result exactly once).
+Acquire issues counter+1 and supersedes any prior
+holder; write/release must carry the current
+holder and token — a stale holder refuses named
+with the current token and holder, a future token
+and a non-holder refuse named. Release frees the
+resource; the counter never goes back. Result:
+`{name, holder, op, status, token, currentHolder,
+value}`. Queryable with `agentts fencing list
+<runId> [--name NAME] [--json]`; timeline plain
+words. Bad holder/op/token/value, fields on the
+wrong op, secret-named name/holder/field, unknown
+fields, and direct-trap garbage refuse named
+`FencingRefusal`. Host-owned: the mock adapter
+fences identically.
+
+**State.** Tested (`tests/test-fencing.ts`, section
+`fencing`: monotonic tokens exact, stale write
+named, hostile + direct refusals, SIGKILL
+cross-shift exactly-once, mock leg; CLI
+cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
