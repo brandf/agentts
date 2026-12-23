@@ -153,6 +153,7 @@ const TRAP_FRAME_NAMES = new Set([
   "fileWatch",
   "dependencyWait",
   "lineage",
+  "lease",
   "observe",
   "delegate",
   "checkpoint",
@@ -361,7 +362,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -3147,6 +3148,61 @@ export function lineage(spec: LineageSpec): LineageResult {
     );
   }
   return trapAndRefreshBoundLocals("lineage", withTrapSite(toJsonValue(spec, "lineage arg"), captureTrapSite())) as LineageResult;
+}
+
+// ------------------------------------------------------------------- lease
+/**
+ * Lease trap (PM sequence 2026-12-23f slice 1):
+ * durable named lease, host-owned and journaled.
+ * `lease({ name?, holder, action, ttlMs? })` with
+ * action "acquire" | "renew" | "release" | "status"
+ * on the named lease (default "default";
+ * journal-derived per name per run, so holder/expiry
+ * survive SIGKILL and a replay returns the stored
+ * result, the transition journaled exactly once).
+ * Acquire takes a free or EXPIRED lease (an expired
+ * lease is reclaimable, `reclaimedFrom` names the
+ * previous holder) for `ttlMs` (default 60000,
+ * 50..3600000); acquiring a lease another holder
+ * holds unexpired refuses named. Renew/release only
+ * by the current unexpired holder — a non-holder, an
+ * expired lease, or no lease refuses named. Status
+ * never journals a transition of its own beyond its
+ * result record and reports held/expired/free.
+ * Result: `{name, holder, action, status, ttlMs,
+ * acquiredAtMs, expiresAtMs, previousHolder,
+ * reclaimedFrom}` (times epoch ms; nulls when free).
+ * Queryable outside the run: `agentts lease list
+ * <runId> [--name NAME] [--json]`. Bad holder/action,
+ * ttlMs out of range, secret-named name/field/holder,
+ * unknown fields, and direct-trap garbage refuse
+ * named `LeaseRefusal`, nothing journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface LeaseSpec {
+  name?: string;
+  holder: string;
+  action: "acquire" | "renew" | "release" | "status";
+  ttlMs?: number;
+}
+export interface LeaseResult {
+  name: string;
+  holder: string | null;
+  action: "acquire" | "renew" | "release" | "status";
+  status: "held" | "released" | "expired" | "free";
+  ttlMs: number | null;
+  acquiredAtMs: number | null;
+  expiresAtMs: number | null;
+  previousHolder: string | null;
+  reclaimedFrom: string | null;
+}
+export function lease(spec: LeaseSpec): LeaseResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `lease spec ${JSON.stringify(spec)} is invalid — write lease({ holder, action })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("lease", withTrapSite(toJsonValue(spec, "lease arg"), captureTrapSite())) as LeaseResult;
 }
 
 // --------------------------------------------------------------------- job

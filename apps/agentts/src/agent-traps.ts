@@ -7,7 +7,8 @@
 // budget-alert, checkpoint, delegation, observation,
 // retry-policy, circuit-breaker, fallback-chain,
 // consensus-vote, reflection, file-watch, dependency-wait,
-// lineage. Each is a durable
+// lineage,
+// lease. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -4775,5 +4776,142 @@ export function resolveLineageTrap(
   host.journalEvent(runId, {
     event: "lineage-recorded", runId, trapId, ...value,
   });
+  return { value };
+}
+
+// ----------------------------------------------------------------- lease
+export const MAX_LEASE_TTL_MS = 3_600_000;
+export const MIN_LEASE_TTL_MS = 50;
+/** One lease trap (2026-12-23f slice 1) — see
+ * agentts.ts lease(). Journal-derived per name per
+ * run: lease-acquired/-renewed/-released carry
+ * holder + acquiredAtMs/expiresAtMs, so the current
+ * holder and expiry are exact across SIGKILL; an
+ * expired lease is reclaimable, a live conflict and
+ * renew/release by a non-holder refuse named;
+ * replay returns the stored result exactly once. */
+export function resolveLeaseTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "LeaseRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`lease trap ${trapId} for run ${runId} carries a non-object spec — lease is {name?, holder, action, ttlMs?}; nothing journaled`);
+  }
+  const allowed = ["name", "holder", "action", "ttlMs"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `lease trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a lease trap (they would journal); nothing journaled`
+      : `lease trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`lease trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`lease trap ${trapId} name "${name}" is secret-named — name the lease, never a credential; nothing journaled`);
+  }
+  const holder = arg.holder;
+  if (typeof holder !== "string" || holder.length > 64 || !AGENT_NAME_RE.test(holder)) {
+    return refuse(`lease "${name}" trap ${trapId} holder ${JSON.stringify(holder)?.slice(0, 40)} is invalid — a holder must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(holder)) {
+    return refuse(`lease "${name}" trap ${trapId} holder "${holder}" is secret-named — name the holder, never a credential; nothing journaled`);
+  }
+  const action = arg.action;
+  if (action !== "acquire" && action !== "renew" && action !== "release" && action !== "status") {
+    return refuse(`lease "${name}" trap ${trapId} carries action ${JSON.stringify(action)?.slice(0, 40)} — action must be "acquire", "renew", "release", or "status"; nothing journaled`);
+  }
+  const ttlMs = arg.ttlMs === undefined ? 60_000 : arg.ttlMs;
+  if (!Number.isInteger(ttlMs) || ttlMs < MIN_LEASE_TTL_MS || ttlMs > MAX_LEASE_TTL_MS) {
+    return refuse(`lease "${name}" trap ${trapId} carries ttlMs ${JSON.stringify(arg.ttlMs)?.slice(0, 40)} — ttlMs must be an integer from ${MIN_LEASE_TTL_MS} to ${MAX_LEASE_TTL_MS}; nothing journaled`);
+  }
+  if ((action === "release" || action === "status") && arg.ttlMs !== undefined) {
+    return refuse(`lease "${name}" trap ${trapId} action "${action}" carries ttlMs — ttlMs belongs to acquire/renew only; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const events = ["lease-acquired", "lease-renewed", "lease-released", "lease-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "lease", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`lease "${name}" trap ${trapId} for run ${runId} journaled a lease transition but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  let cur: { holder: string; acquiredAtMs: number; expiresAtMs: number; ttlMs: number } | null = null;
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "lease-acquired" || e.event === "lease-renewed") {
+      cur = { holder: e.holder, acquiredAtMs: e.acquiredAtMs, expiresAtMs: e.expiresAtMs, ttlMs: e.ttlMs };
+    } else if (e.event === "lease-released") {
+      cur = null;
+    }
+  }
+  const now = Date.now();
+  const live = cur !== null && cur.expiresAtMs > now;
+  const expired = cur !== null && !live;
+  let value: any;
+  let event: string;
+  if (action === "status") {
+    value = {
+      name, holder: cur?.holder ?? null, action,
+      status: cur === null ? "free" : live ? "held" : "expired",
+      ttlMs: cur?.ttlMs ?? null,
+      acquiredAtMs: cur?.acquiredAtMs ?? null,
+      expiresAtMs: cur?.expiresAtMs ?? null,
+      previousHolder: null, reclaimedFrom: null,
+    };
+    event = "lease-status";
+  } else if (action === "acquire") {
+    if (live && cur!.holder !== holder) {
+      return refuse(`lease "${name}" trap ${trapId} is held by "${cur!.holder}" until ${new Date(cur!.expiresAtMs).toISOString()} — holder conflict, "${holder}" cannot acquire a live lease; nothing journaled`);
+    }
+    if (live && cur!.holder === holder) {
+      return refuse(`lease "${name}" trap ${trapId} is already held by "${holder}" until ${new Date(cur!.expiresAtMs).toISOString()} — renew it instead of re-acquiring; nothing journaled`);
+    }
+    value = {
+      name, holder, action, status: "held", ttlMs,
+      acquiredAtMs: now, expiresAtMs: now + ttlMs,
+      previousHolder: cur?.holder ?? null,
+      reclaimedFrom: expired ? cur!.holder : null,
+    };
+    event = "lease-acquired";
+  } else if (action === "renew") {
+    if (cur === null) {
+      return refuse(`lease "${name}" trap ${trapId} renew by "${holder}" but the lease is free — acquire it first; nothing journaled`);
+    }
+    if (expired) {
+      return refuse(`lease "${name}" trap ${trapId} renew by "${holder}" but the lease held by "${cur.holder}" expired at ${new Date(cur.expiresAtMs).toISOString()} — an expired lease must be re-acquired, not renewed; nothing journaled`);
+    }
+    if (cur.holder !== holder) {
+      return refuse(`lease "${name}" trap ${trapId} renew by "${holder}" but the lease is held by "${cur.holder}" — only the holder renews; nothing journaled`);
+    }
+    value = {
+      name, holder, action, status: "held", ttlMs,
+      acquiredAtMs: cur.acquiredAtMs, expiresAtMs: now + ttlMs,
+      previousHolder: holder, reclaimedFrom: null,
+    };
+    event = "lease-renewed";
+  } else {
+    if (cur === null) {
+      return refuse(`lease "${name}" trap ${trapId} release by "${holder}" but the lease is free — nothing to release; nothing journaled`);
+    }
+    if (expired) {
+      return refuse(`lease "${name}" trap ${trapId} release by "${holder}" but the lease held by "${cur.holder}" expired at ${new Date(cur.expiresAtMs).toISOString()} — an expired lease is already reclaimable; nothing journaled`);
+    }
+    if (cur.holder !== holder) {
+      return refuse(`lease "${name}" trap ${trapId} release by "${holder}" but the lease is held by "${cur.holder}" — only the holder releases; nothing journaled`);
+    }
+    value = {
+      name, holder: null, action, status: "released", ttlMs: null,
+      acquiredAtMs: cur.acquiredAtMs, expiresAtMs: cur.expiresAtMs,
+      previousHolder: holder, reclaimedFrom: null,
+    };
+    event = "lease-released";
+  }
+  writeTrapResult(host, "lease", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value, requestedBy: holder });
   return { value };
 }

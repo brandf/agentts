@@ -544,6 +544,7 @@ function usage(): never {
   agentts file-watch list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (file-watch trap, PM 2026-12-23e slice 5: list a run's journaled file-watch starts/changes/timeouts — workflows fileWatch({name?, path, timeoutMs, pollMs?, expectedHash?, baselineHash?}) wait for a named file change/hash within a bound, timeout named, no busy-spin)
   agentts dependency-wait list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (dependency-wait trap, PM 2026-12-23e slice 6: list a run's journaled dependency-wait starts/satisfied/failed/timeouts — workflows dependencyWait({name?, dependencies, timeoutMs, pollMs?}) wait on named run/artifact states, satisfied/failed/timeout named)
   agentts lineage list <runId> [--name NAME] [--node NODE] [--json] [--namespace NAME] [--state-dir DIR] (lineage trap, PM 2026-12-23e slice 7: list a run's journaled lineage provenance edges, or with --node query that node's ancestors/descendants — workflows lineage({name?, inputs, output, query?}) record input->output provenance edges queryable, cycle refused named)
+  agentts lease list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (lease trap, PM 2026-12-23f slice 1: list a run's journaled lease acquires/renews/releases — workflows lease({name?, holder, action, ttlMs?}) durable named lease with expiry, holder conflict refused named, expired lease reclaimable)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -2979,6 +2980,54 @@ async function cmdLineage(args: string[]): Promise<number> {
   }
 }
 
+/** Lease list (PM 2026-12-23f slice 1): a run's
+ * journaled lease records. Flag discipline matches
+ * lineage. */
+async function cmdLease(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`lease refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listLease(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, lease: entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no lease for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`lease "${e.name}" ${e.status} holder=${e.holder ?? "none"} expires=${e.expiresAtMs ?? "none"}${e.reclaimedFrom ? ` reclaimed from "${e.reclaimedFrom}"` : ""}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -5288,6 +5337,8 @@ async function main(): Promise<number> {
         return await cmdDependencyWait(args);
       case "lineage":
         return await cmdLineage(args);
+      case "lease":
+        return await cmdLease(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

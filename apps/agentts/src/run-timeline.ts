@@ -1086,6 +1086,18 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind === "lease-acquired" || kind === "lease-renewed" ||
+            kind === "lease-released" || kind === "lease-status") {
+          const line =
+            `lease "${clean(str(ev.name) ?? "?", 60)}" ${kind.slice(6)} ` +
+            `holder=${clean(str(ev.holder) ?? "none", 60)}` +
+            (str(ev.reclaimedFrom)
+              ? ` reclaimed from "${clean(str(ev.reclaimedFrom)!, 60)}"` : "") +
+            (num(ev.expiresAtMs) !== undefined
+              ? ` expires ${new Date(num(ev.expiresAtMs)!).toISOString()}` : "");
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

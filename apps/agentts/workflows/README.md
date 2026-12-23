@@ -5967,6 +5967,39 @@ refusal, hostile + direct refusals, SIGKILL
 cross-shift exactly-once, mock leg; CLI
 cross-process).
 
+### 1.94 lease trap (PM sequence 2026-12-23f slice 1)
+
+**What.** `lease({ name?, holder, action, ttlMs? })`
+is a durable named lease, host-owned and journaled:
+action `"acquire"` | `"renew"` | `"release"` |
+`"status"` on the named lease (default `"default"`;
+journal-derived per name per run, so holder/expiry
+survive SIGKILL and a replay returns the stored
+result, the transition journaled exactly once).
+Acquire takes a free or expired lease for `ttlMs`
+(default 60000, 50..3600000) — an expired lease is
+reclaimable and `reclaimedFrom` names the previous
+holder; acquiring a lease another holder holds
+unexpired (or re-acquiring your own) refuses named.
+Renew/release only by the current unexpired holder.
+Status reports held/expired/free. Result:
+`{name, holder, action, status, ttlMs,
+acquiredAtMs, expiresAtMs, previousHolder,
+reclaimedFrom}`. Queryable outside the run with
+`agentts lease list <runId> [--name NAME] [--json]`
+and renders in the timeline in plain words. Bad
+holder/action, `ttlMs` out of range or on
+release/status, secret-named name/field/holder,
+unknown fields, and direct-trap garbage refuse named
+`LeaseRefusal`, nothing journaled. Host-owned: the
+mock adapter leases identically.
+
+**State.** Tested (`tests/test-lease.ts`, section
+`lease`: acquire/renew/release/status exact, expiry
+reclaim, conflict + non-holder hostile + direct
+refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

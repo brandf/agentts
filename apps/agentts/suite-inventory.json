@@ -898,6 +898,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "lease",
+   "file": "tests/test-lease.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "lease trap suite (PM 2026-12-23f slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
