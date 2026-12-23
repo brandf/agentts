@@ -12,7 +12,8 @@
 // barrier,
 // priority-queue,
 // sampling,
-// diff. Each is a durable
+// diff,
+// assertion. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -5479,5 +5480,141 @@ export function resolveDiffTrap(
   };
   writeTrapResult(host, "diff", runId, trapId, value);
   host.journalEvent(runId, { event: "diff-computed", runId, trapId, ...value });
+  return { value };
+}
+
+// ------------------------------------------------------------- assertion
+export function validateAssertionAnswer(value: unknown):
+  { decision: "override" | "fail"; by: string; reason: string } {
+  const v: any = value && typeof value === "object" ? value : {};
+  const decision = v.decision ?? v.answer;
+  if (decision !== "override" && decision !== "fail") {
+    throw new AgentTrapRefusal(
+      `assertion answer decision ${JSON.stringify(decision)?.slice(0, 40)} is invalid — decision must be "override" or "fail" (agentts assertion override|fail <runId>)`);
+  }
+  const by = v.by === undefined ? "operator" : v.by;
+  if (typeof by !== "string" || by.length > 64 || !AGENT_NAME_RE.test(by)) {
+    throw new AgentTrapRefusal(
+      `assertion answer by ${JSON.stringify(by)?.slice(0, 40)} is invalid — by must match ${AGENT_NAME_RE} and be at most 64 chars`);
+  }
+  const reason = v.reason === undefined ? "" : v.reason;
+  if (typeof reason !== "string" || reason.length > 512) {
+    throw new AgentTrapRefusal(
+      `assertion answer reason must be a string of at most 512 chars`);
+  }
+  return { decision, by, reason };
+}
+/** One assertion trap (2026-12-23f slice 6) — see
+ * agentts.ts assertion(). Pass journals
+ * assertion-passed and continues; failure journals
+ * assertion-parked and parks held like feedback; an
+ * operator override journals assertion-overridden
+ * and resumes, fail journals assertion-failed and
+ * throws AssertionFailure (replay throws the same,
+ * never re-parks). Stored results replay exactly
+ * once across SIGKILL. */
+export function resolveAssertionTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer | typeof HOLD {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "AssertionRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`assertion trap ${trapId} for run ${runId} carries a non-object spec — assertion is {name?, condition, message?, detail?}; nothing journaled`);
+  }
+  const allowed = ["name", "condition", "message", "detail"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `assertion trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross an assertion trap (they would journal); nothing journaled`
+      : `assertion trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`assertion trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`assertion trap ${trapId} name "${name}" is secret-named — name the invariant, never a credential; nothing journaled`);
+  }
+  if (typeof arg.condition !== "boolean") {
+    return refuse(`assertion "${name}" trap ${trapId} carries condition ${JSON.stringify(arg.condition)?.slice(0, 40)} — condition must be a boolean; nothing journaled`);
+  }
+  const message = arg.message === undefined
+    ? `assertion "${name}" failed` : arg.message;
+  if (typeof message !== "string" || message.length > 512) {
+    return refuse(`assertion "${name}" trap ${trapId} message must be a string of at most 512 chars; nothing journaled`);
+  }
+  if (arg.detail !== undefined &&
+      (typeof arg.detail !== "string" || arg.detail.length > 1024)) {
+    return refuse(`assertion "${name}" trap ${trapId} detail must be a string of at most 1024 chars; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const settled = journal.find((e) =>
+    (e.event === "assertion-passed" || e.event === "assertion-overridden" ||
+     e.event === "assertion-failed") && e.trapId === trapId);
+  if (settled?.event === "assertion-failed") {
+    return { throw: {
+      name: "AssertionFailure",
+      message: `assertion "${name}" failed and was settled fail by ${settled.by ?? "operator"}${settled.reason ? `: ${settled.reason}` : ""} — ${message}`,
+    } };
+  }
+  if (settled) {
+    try {
+      const stored = readTrapResult(host, "assertion", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`assertion "${name}" trap ${trapId} for run ${runId} journaled ${settled.event} but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  if (arg.condition) {
+    const value = {
+      name, condition: true, passed: true, status: "passed",
+      message, overridden: false, by: null, reason: null,
+    };
+    writeTrapResult(host, "assertion", runId, trapId, value);
+    host.journalEvent(runId, {
+      event: "assertion-passed", runId, trapId, ...value,
+      ...(arg.detail !== undefined ? { detail: arg.detail } : {}),
+    });
+    return { value };
+  }
+  const parked = journal.find((e) =>
+    e.event === "assertion-parked" && e.trapId === trapId);
+  if (!parked) {
+    host.journalEvent(runId, {
+      event: "assertion-parked", runId, trapId, name,
+      condition: false, message,
+      ...(arg.detail !== undefined ? { detail: arg.detail } : {}),
+      question: `Assertion "${name}" failed: ${message} — override to resume or fail to settle: agentts assertion override ${runId} [--by NAME] [--reason TEXT] | agentts assertion fail ${runId} [--by NAME] [--reason TEXT]`,
+      options: ["override", "fail"],
+    });
+    return HOLD;
+  }
+  const delivered = host.takeGateAnswer(runId);
+  if (!delivered.found) return HOLD;
+  let answer: { decision: "override" | "fail"; by: string; reason: string };
+  try {
+    answer = validateAssertionAnswer(delivered.value);
+  } catch (e) {
+    return refuse(`assertion "${name}" trap ${trapId} for run ${runId}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (answer.decision === "fail") {
+    host.journalEvent(runId, {
+      event: "assertion-failed", runId, trapId, name,
+      condition: false, message, by: answer.by, reason: answer.reason,
+    });
+    return { throw: {
+      name: "AssertionFailure",
+      message: `assertion "${name}" failed and was settled fail by ${answer.by}${answer.reason ? `: ${answer.reason}` : ""} — ${message}`,
+    } };
+  }
+  const value = {
+    name, condition: false, passed: false, status: "overridden",
+    message, overridden: true, by: answer.by, reason: answer.reason,
+  };
+  writeTrapResult(host, "assertion", runId, trapId, value);
+  host.journalEvent(runId, {
+    event: "assertion-overridden", runId, trapId, ...value,
+    ...(arg.detail !== undefined ? { detail: arg.detail } : {}),
+  });
   return { value };
 }

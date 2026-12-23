@@ -158,6 +158,7 @@ const TRAP_FRAME_NAMES = new Set([
   "priorityQueue",
   "sampling",
   "diff",
+  "assertion",
   "observe",
   "delegate",
   "checkpoint",
@@ -366,7 +367,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -3453,6 +3454,61 @@ export function diff(spec: DiffSpec): DiffResult {
     );
   }
   return trapAndRefreshBoundLocals("diff", withTrapSite(toJsonValue(spec, "diff arg"), captureTrapSite())) as DiffResult;
+}
+
+// --------------------------------------------------------------- assertion
+/**
+ * Assertion trap (PM sequence 2026-12-23f slice 6):
+ * invariant assertion, host-owned and journaled.
+ * `assertion({ name?, condition, message?,
+ * detail? })`: when `condition` is true the pass
+ * journals `assertion-passed` and the run
+ * continues; when false the failure PARKS the run
+ * held (`assertion-parked` journaled with the
+ * message) until an operator decides:
+ * `agentts assertion override <runId> [--by NAME]
+ * [--reason TEXT]` resumes it (result
+ * `status: "overridden"`, by/reason journaled
+ * `assertion-overridden`), or `agentts assertion
+ * fail <runId> [--by NAME] [--reason TEXT]` settles
+ * it — the trap throws named `AssertionFailure`
+ * (`assertion-failed` journaled; a replay throws the
+ * same failure, never re-parks). A pass/override
+ * replay after SIGKILL returns the stored result
+ * exactly once. Result: `{name, condition, passed,
+ * status, message, overridden, by, reason}`.
+ * Queryable outside the run: `agentts assertion
+ * list <runId> [--name NAME] [--json]`.
+ * Non-boolean condition, oversized message/detail,
+ * secret-named name/field, unknown fields, and
+ * direct-trap garbage refuse named
+ * `AssertionRefusal`, nothing journaled. Caps:
+ * message 512 chars, detail 1024. Host-owned: mock
+ * included, identical.
+ */
+export interface AssertionSpec {
+  name?: string;
+  condition: boolean;
+  message?: string;
+  detail?: string;
+}
+export interface AssertionResult {
+  name: string;
+  condition: boolean;
+  passed: boolean;
+  status: "passed" | "overridden";
+  message: string;
+  overridden: boolean;
+  by: string | null;
+  reason: string | null;
+}
+export function assertion(spec: AssertionSpec): AssertionResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `assertion spec ${JSON.stringify(spec)} is invalid — write assertion({ condition })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("assertion", withTrapSite(toJsonValue(spec, "assertion arg"), captureTrapSite())) as AssertionResult;
 }
 
 // --------------------------------------------------------------------- job

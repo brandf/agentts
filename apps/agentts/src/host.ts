@@ -102,6 +102,8 @@ import {
   resolvePriorityQueueTrap,
   resolveSamplingTrap,
   resolveDiffTrap,
+  resolveAssertionTrap,
+  validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
   resolveObserveTrap,
@@ -8128,6 +8130,63 @@ export class Host {
       }));
   }
 
+  /** Assertion decision (PM 2026-12-23f slice 6):
+   * validate an operator override/fail against the
+   * parked assertion trap and queue it — a wrong
+   * decision refuses named before anything queues,
+   * the run stays held. */
+  deliverAssertion(runId: string, input: { decision: unknown; by?: unknown; reason?: unknown }): { decision: string; by: string; reason: string } {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`assertion refused: no assertion pending for ${runId} — nothing queued`);
+    }
+    const pending = this.pendingGateTrap(runId);
+    if (!pending || pending.type !== "assertion") {
+      throw new HostRefusalError(
+        `assertion refused: run ${runId} is not parked at an assertion trap — nothing queued`,
+      );
+    }
+    let answer: { decision: "override" | "fail"; by: string; reason: string };
+    try {
+      answer = validateAssertionAnswer(input);
+    } catch (e) {
+      throw new HostRefusalError(
+        `assertion refused: ${e instanceof Error ? e.message : String(e)} — nothing queued, run ${runId} stays held`,
+      );
+    }
+    this.deliverGateAnswer(runId, { answer: answer.decision, ...answer });
+    return answer;
+  }
+
+  /** Queryable assertion (PM 2026-12-23f slice 6):
+   * journaled assertion-passed/-parked/-overridden/
+   * -failed records, optionally filtered by name;
+   * a parked record with no settlement is pending. */
+  listAssertion(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`assertion refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`assertion refused: no run ${runId} — nothing to list`);
+    }
+    const settledTraps = new Set(events
+      .filter((e) => e.event === "assertion-overridden" || e.event === "assertion-failed")
+      .map((e) => e.trapId));
+    return events
+      .filter((e) => ["assertion-passed", "assertion-parked",
+        "assertion-overridden", "assertion-failed"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event === "assertion-parked" && !settledTraps.has(e.trapId)
+          ? "pending" : e.event,
+        name: e.name, runId,
+        condition: e.condition ?? null,
+        message: e.message ?? null,
+        by: e.by ?? null,
+        reason: e.reason ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -11248,6 +11307,12 @@ export class Host {
         // host-owned, journaled (src/agent-traps.ts).
         return resolveDiffTrap(this.agentTrapHost(), runId, trapId, arg);
       }
+      case "assertion": {
+        // Assertion trap (PM 2026-12-23f slice 6):
+        // host-owned invariant, failure parks named
+        // (src/agent-traps.ts).
+        return resolveAssertionTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
         // direct adapter holds every gate, so without this the run
@@ -13951,7 +14016,7 @@ export class Host {
         ? { value: cachedValue, cacheHit: true, cacheKey: cacheKey! }
         : this.resolveAnswer(type, arg, runId, trapId, ordinal, site);
     if (answer === HOLD) {
-      if (type === "evalHarness" || type === "structuredOutput" || type === "groundedAnswer" || type === "approvalEscalation" || type === "feedback" || type === "budgetAlert") {
+      if (type === "evalHarness" || type === "structuredOutput" || type === "groundedAnswer" || type === "approvalEscalation" || type === "feedback" || type === "budgetAlert" || type === "assertion") {
         // Agent-trap park (eval below threshold / structured
         // output exhausted / grounded answer uncited): the
         // resolver journaled the park record (eval-parked /
@@ -15752,7 +15817,8 @@ export class Host {
       } else if (
         (e.event === "eval-parked" || e.event === "structured-parked" || e.event === "grounded-answer-parked" ||
           e.event === "approval-parked" || e.event === "approval-escalated" ||
-          e.event === "feedback-parked" || e.event === "budget-parked") &&
+          e.event === "feedback-parked" || e.event === "budget-parked" ||
+          e.event === "assertion-parked") &&
         lastTrap !== null &&
         e.trapId === lastTrap.trapId
       ) {
@@ -15768,7 +15834,8 @@ export class Host {
           e.event === "structured-accepted" || e.event === "structured-failed" ||
           e.event === "grounded-answer-overridden" || e.event === "grounded-answer-failed" ||
           e.event === "approval-approved" || e.event === "approval-rejected" ||
-          e.event === "approval-expired" || e.event === "feedback-recorded" || e.event === "budget-raised") &&
+          e.event === "approval-expired" || e.event === "feedback-recorded" || e.event === "budget-raised" ||
+          e.event === "assertion-overridden" || e.event === "assertion-failed") &&
         agentPark !== null &&
         e.trapId === agentPark.trapId
       ) {
@@ -15777,7 +15844,7 @@ export class Host {
     }
     if (lastTrap === null || resolvedAfter) return null;
     if (lastTrap.type === "gate") return lastTrap;
-    if ((lastTrap.type === "evalHarness" || lastTrap.type === "structuredOutput" || lastTrap.type === "groundedAnswer" || lastTrap.type === "approvalEscalation" || lastTrap.type === "feedback" || lastTrap.type === "budgetAlert") && agentPark !== null) {
+    if ((lastTrap.type === "evalHarness" || lastTrap.type === "structuredOutput" || lastTrap.type === "groundedAnswer" || lastTrap.type === "approvalEscalation" || lastTrap.type === "feedback" || lastTrap.type === "budgetAlert" || lastTrap.type === "assertion") && agentPark !== null) {
       return {
         ...lastTrap,
         arg: {

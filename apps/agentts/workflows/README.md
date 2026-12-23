@@ -6136,6 +6136,39 @@ nested/array/type-change, identical, oversized
 hostile + direct refusals, SIGKILL cross-shift
 exactly-once, mock leg; CLI cross-process).
 
+### 1.99 assertion trap (PM sequence 2026-12-23f slice 6)
+
+**What.** `assertion({ name?, condition, message?,
+detail? })` is an invariant assertion, host-owned
+and journaled. A true condition journals
+`assertion-passed` and the run continues. A false
+condition parks the run held (`assertion-parked`
+with the message) until an operator decides:
+`agentts assertion override <runId> [--by NAME]
+[--reason TEXT]` resumes it (`status:
+"overridden"`, by/reason journaled
+`assertion-overridden`), or `agentts assertion
+fail <runId> [--by NAME] [--reason TEXT]` settles
+it — the trap throws named `AssertionFailure`
+(`assertion-failed` journaled; replay throws the
+same failure, never re-parks). Pass/override
+replays after SIGKILL return the stored result
+exactly once. Result: `{name, condition, passed,
+status, message, overridden, by, reason}`.
+Queryable with `agentts assertion list <runId>
+[--name NAME] [--json]`; timeline plain words.
+Non-boolean condition, oversized message/detail,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named
+`AssertionRefusal`, nothing journaled. Host-owned:
+the mock adapter asserts identically.
+
+**State.** Tested (`tests/test-assertion.ts`,
+section `assertion`: pass continues, failure parks,
+override resumes, fail settles named, hostile +
+direct refusals, SIGKILL-while-parked cross-shift
+exactly-once, mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
