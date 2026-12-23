@@ -155,6 +155,7 @@ const TRAP_FRAME_NAMES = new Set([
   "lineage",
   "lease",
   "barrier",
+  "priorityQueue",
   "observe",
   "delegate",
   "checkpoint",
@@ -363,7 +364,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -3268,6 +3269,80 @@ export function barrier(spec: BarrierSpec): BarrierResult {
     );
   }
   return trapAndRefreshBoundLocals("barrier", withTrapSite(toJsonValue(spec, "barrier arg"), captureTrapSite())) as BarrierResult;
+}
+
+// ----------------------------------------------------------- priorityQueue
+/**
+ * Priority-queue trap (PM sequence 2026-12-23f
+ * slice 3): durable priority queue, host-owned and
+ * journaled. `priorityQueue({ name?, op, item?,
+ * priority?, payload?, deliveryId?,
+ * maxDeliveries? })` on the named queue (default
+ * "default"; journal-derived per name per run, so
+ * pending/inflight/dead state survives SIGKILL and
+ * a replay returns the stored result, each op
+ * journaled exactly once).
+ * - op "enqueue": `item` (artifact-name shape) at
+ *   integer `priority` (default 0, -1000..1000,
+ *   higher dequeues first) with JSON `payload`
+ *   (default null, at most 16KB, no secret-named
+ *   keys) and `maxDeliveries` (default 3, 1..10).
+ *   Enqueueing an item already pending/inflight
+ *   refuses named.
+ * - op "dequeue": the highest-priority pending
+ *   item, FIFO within a priority, becomes inflight
+ *   with `deliveryId` "<item>#<attempt>" and its
+ *   attempt count; an empty queue returns
+ *   `status: "empty"`, item null.
+ * - op "ack": settle the inflight `deliveryId`.
+ * - op "nack": return the inflight `deliveryId` to
+ *   pending for redelivery, unless its attempts
+ *   reached `maxDeliveries` — then it dead-letters
+ *   (`status: "dead"`, named in `dead`).
+ * - op "status": report without changing anything.
+ * Ack/nack of an unknown or non-inflight delivery
+ * refuses named. Result: `{name, op, status, item,
+ * priority, payload, deliveryId, attempts, pending,
+ * inflight, dead}` where pending lists item ids in
+ * dequeue order. Queryable outside the run:
+ * `agentts priority-queue list <runId> [--name
+ * NAME] [--json]`. Bad op/item/priority/
+ * maxDeliveries, oversized/secret payload,
+ * secret-named name/field/item, unknown fields, and
+ * direct-trap garbage refuse named
+ * `PriorityQueueRefusal`, nothing journaled. Cap:
+ * 256 live+dead items per queue. Host-owned: mock
+ * included, identical.
+ */
+export interface PriorityQueueSpec {
+  name?: string;
+  op: "enqueue" | "dequeue" | "ack" | "nack" | "status";
+  item?: string;
+  priority?: number;
+  payload?: JsonValue | null;
+  deliveryId?: string;
+  maxDeliveries?: number;
+}
+export interface PriorityQueueResult {
+  name: string;
+  op: "enqueue" | "dequeue" | "ack" | "nack" | "status";
+  status: "enqueued" | "dequeued" | "acked" | "nacked" | "dead" | "empty" | "status";
+  item: string | null;
+  priority: number | null;
+  payload: JsonValue | null;
+  deliveryId: string | null;
+  attempts: number;
+  pending: string[];
+  inflight: string[];
+  dead: string[];
+}
+export function priorityQueue(spec: PriorityQueueSpec): PriorityQueueResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `priorityQueue spec ${JSON.stringify(spec)} is invalid — write priorityQueue({ op })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("priorityQueue", withTrapSite(toJsonValue(spec, "priorityQueue arg"), captureTrapSite())) as PriorityQueueResult;
 }
 
 // --------------------------------------------------------------------- job

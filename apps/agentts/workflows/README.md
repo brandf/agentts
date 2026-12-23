@@ -6038,6 +6038,44 @@ duplicate idempotent, timeout named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.96 priority-queue trap (PM sequence 2026-12-23f slice 3)
+
+**What.** `priorityQueue({ name?, op, item?,
+priority?, payload?, deliveryId?, maxDeliveries?
+})` is a durable priority queue, host-owned and
+journaled (journal-derived per name per run, so
+pending/inflight/dead state survives SIGKILL and a
+replay returns the stored result, each op journaled
+exactly once). `"enqueue"` adds `item` at integer
+`priority` (default 0, -1000..1000, higher first)
+with JSON `payload` (at most 16KB, no secret-named
+keys) and `maxDeliveries` (default 3, 1..10);
+enqueueing a live item refuses named. `"dequeue"`
+takes the highest-priority pending item, FIFO
+within a priority, inflight as `deliveryId`
+`"<item>#<attempt>"`; empty returns
+`status: "empty"`. `"ack"` settles an inflight
+delivery; `"nack"` redelivers it, bounded — at
+`maxDeliveries` attempts it dead-letters
+(`status: "dead"`). `"status"` reports only.
+Ack/nack of an unknown delivery refuses named.
+Result: `{name, op, status, item, priority,
+payload, deliveryId, attempts, pending, inflight,
+dead}` (pending in dequeue order). Queryable with
+`agentts priority-queue list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad
+op/item/priority/maxDeliveries, oversized/secret
+payload, secret-named name/field/item, unknown
+fields, and direct-trap garbage refuse named
+`PriorityQueueRefusal`, nothing journaled. Cap: 256
+items per queue. Host-owned: mock identical.
+
+**State.** Tested (`tests/test-priority-queue.ts`,
+section `priority-queue`: order + FIFO exact,
+ack/nack redelivery + dead-letter bounded, hostile
++ direct refusals, SIGKILL cross-shift
+exactly-once, mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

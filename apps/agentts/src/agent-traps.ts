@@ -9,7 +9,8 @@
 // consensus-vote, reflection, file-watch, dependency-wait,
 // lineage,
 // lease,
-// barrier. Each is a durable
+// barrier,
+// priority-queue. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -5057,5 +5058,198 @@ export function resolveBarrierTrap(
       arrived, missing, party, deadlineMs,
     });
   }
+  return { value };
+}
+
+// -------------------------------------------------------- priority-queue
+export const MAX_PRIORITY_QUEUE_ITEMS = 256;
+export const MAX_PRIORITY_QUEUE_PAYLOAD_BYTES = 16 * 1024;
+interface PriorityQueueItem {
+  item: string; priority: number; payload: unknown;
+  maxDeliveries: number; seq: number; attempts: number;
+  state: "pending" | "inflight" | "dead"; deliveryId: string | null;
+}
+/** One priorityQueue trap (2026-12-23f slice 3) —
+ * see agentts.ts priorityQueue(). Journal-derived
+ * per name per run: priority-queue-enqueued carries
+ * item/priority/payload/maxDeliveries/seq,
+ * -dequeued the deliveryId + attempt, -acked/-nacked
+ * settle or redeliver (nack at maxDeliveries
+ * dead-letters). Dequeue is highest priority first,
+ * FIFO (lowest seq) within a priority; replay
+ * returns the stored result exactly once per op. */
+export function resolvePriorityQueueTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "PriorityQueueRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`priorityQueue trap ${trapId} for run ${runId} carries a non-object spec — priorityQueue is {name?, op, item?, priority?, payload?, deliveryId?, maxDeliveries?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "item", "priority", "payload", "deliveryId", "maxDeliveries"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `priorityQueue trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a priority-queue trap (they would journal); nothing journaled`
+      : `priorityQueue trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`priorityQueue trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`priorityQueue trap ${trapId} name "${name}" is secret-named — name the queue, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (op !== "enqueue" && op !== "dequeue" && op !== "ack" && op !== "nack" && op !== "status") {
+    return refuse(`priorityQueue "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be "enqueue", "dequeue", "ack", "nack", or "status"; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const events = ["priority-queue-enqueued", "priority-queue-dequeued",
+    "priority-queue-acked", "priority-queue-nacked", "priority-queue-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "priority-queue", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`priorityQueue "${name}" trap ${trapId} for run ${runId} journaled a queue op but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const items = new Map<string, PriorityQueueItem>();
+  let nextSeq = 1;
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "priority-queue-enqueued") {
+      items.set(e.item, {
+        item: e.item, priority: e.priority, payload: e.payload ?? null,
+        maxDeliveries: e.maxDeliveries, seq: e.seq, attempts: 0,
+        state: "pending", deliveryId: null,
+      });
+      nextSeq = Math.max(nextSeq, e.seq + 1);
+    } else if (e.event === "priority-queue-dequeued" && e.item) {
+      const it = items.get(e.item);
+      if (it) { it.state = "inflight"; it.attempts = e.attempts; it.deliveryId = e.deliveryId; }
+    } else if (e.event === "priority-queue-acked") {
+      items.delete(e.item);
+    } else if (e.event === "priority-queue-nacked") {
+      const it = items.get(e.item);
+      if (it) {
+        it.state = e.status === "dead" ? "dead" : "pending";
+        it.deliveryId = null;
+      }
+    }
+  }
+  const pendingOrder = (): PriorityQueueItem[] =>
+    [...items.values()].filter((i) => i.state === "pending")
+      .sort((a, b) => b.priority - a.priority || a.seq - b.seq);
+  const snapshot = (status: string, focus: PriorityQueueItem | null,
+    deliveryId: string | null = focus?.deliveryId ?? null) => ({
+    name, op, status,
+    item: focus?.item ?? null,
+    priority: focus?.priority ?? null,
+    payload: focus ? focus.payload : null,
+    deliveryId,
+    attempts: focus?.attempts ?? 0,
+    pending: pendingOrder().map((i) => i.item),
+    inflight: [...items.values()].filter((i) => i.state === "inflight")
+      .sort((a, b) => b.priority - a.priority || a.seq - b.seq).map((i) => i.item),
+    dead: [...items.values()].filter((i) => i.state === "dead")
+      .sort((a, b) => b.priority - a.priority || a.seq - b.seq).map((i) => i.item),
+  });
+  let value: any;
+  let event: string;
+  let extra: any = {};
+  if (op === "enqueue") {
+    if (arg.deliveryId !== undefined) {
+      return refuse(`priorityQueue "${name}" trap ${trapId} enqueue carries deliveryId — deliveryId belongs to ack/nack; nothing journaled`);
+    }
+    const item = arg.item;
+    if (typeof item !== "string" || item.length > MAX_ARTIFACT_NAME_CHARS ||
+        !ARTIFACT_NAME_RE.test(item)) {
+      return refuse(`priorityQueue "${name}" trap ${trapId} item ${JSON.stringify(item)?.slice(0, 40)} is invalid — an item must match ${ARTIFACT_NAME_RE} and be at most ${MAX_ARTIFACT_NAME_CHARS} chars; nothing journaled`);
+    }
+    if (item.split(/[./]/).some((seg: string) => isSecretStateKey(seg))) {
+      return refuse(`priorityQueue "${name}" trap ${trapId} item "${item}" is secret-named — name the item, never a credential; nothing journaled`);
+    }
+    const priority = arg.priority === undefined ? 0 : arg.priority;
+    if (!Number.isInteger(priority) || priority < -1000 || priority > 1000) {
+      return refuse(`priorityQueue "${name}" trap ${trapId} carries priority ${JSON.stringify(arg.priority)?.slice(0, 40)} — priority must be an integer from -1000 to 1000; nothing journaled`);
+    }
+    const maxDeliveries = arg.maxDeliveries === undefined ? 3 : arg.maxDeliveries;
+    if (!Number.isInteger(maxDeliveries) || maxDeliveries < 1 || maxDeliveries > 10) {
+      return refuse(`priorityQueue "${name}" trap ${trapId} carries maxDeliveries ${JSON.stringify(arg.maxDeliveries)?.slice(0, 40)} — maxDeliveries must be an integer from 1 to 10; nothing journaled`);
+    }
+    const payload = arg.payload === undefined ? null : arg.payload;
+    const payloadJson = canonicalJson(payload);
+    if (Buffer.byteLength(payloadJson, "utf8") > MAX_PRIORITY_QUEUE_PAYLOAD_BYTES) {
+      return refuse(`priorityQueue "${name}" trap ${trapId} payload is ${Buffer.byteLength(payloadJson, "utf8")} bytes — the cap is ${MAX_PRIORITY_QUEUE_PAYLOAD_BYTES}; nothing journaled`);
+    }
+    const secret = secretKeyPath(payload);
+    if (secret) {
+      return refuse(`priorityQueue "${name}" trap ${trapId} payload carries secret-named key "${secret}" — secrets never cross a priority-queue trap (they would journal); nothing journaled`);
+    }
+    const existing = items.get(item);
+    if (existing && existing.state !== "dead") {
+      return refuse(`priorityQueue "${name}" trap ${trapId} item "${item}" is already ${existing.state} — item ids are unique while live; ack or dead-letter it first; nothing journaled`);
+    }
+    if (items.size >= MAX_PRIORITY_QUEUE_ITEMS) {
+      return refuse(`priorityQueue "${name}" trap ${trapId} queue already holds ${items.size} items — the cap is ${MAX_PRIORITY_QUEUE_ITEMS}; nothing journaled`);
+    }
+    const rec: PriorityQueueItem = {
+      item, priority, payload, maxDeliveries, seq: nextSeq,
+      attempts: 0, state: "pending", deliveryId: null,
+    };
+    items.set(item, rec);
+    value = snapshot("enqueued", rec, null);
+    event = "priority-queue-enqueued";
+    extra = { seq: rec.seq, maxDeliveries };
+  } else if (op === "dequeue" || op === "status") {
+    if (arg.item !== undefined || arg.priority !== undefined ||
+        arg.payload !== undefined || arg.deliveryId !== undefined ||
+        arg.maxDeliveries !== undefined) {
+      return refuse(`priorityQueue "${name}" trap ${trapId} ${op} carries item/priority/payload/deliveryId/maxDeliveries — ${op} is {name?, op: "${op}"}; nothing journaled`);
+    }
+    if (op === "status") {
+      value = snapshot("status", null, null);
+      event = "priority-queue-status";
+    } else {
+      const next = pendingOrder()[0] ?? null;
+      if (!next) {
+        value = snapshot("empty", null, null);
+      } else {
+        next.state = "inflight";
+        next.attempts += 1;
+        next.deliveryId = `${next.item}#${next.attempts}`;
+        value = snapshot("dequeued", next);
+      }
+      event = "priority-queue-dequeued";
+    }
+  } else {
+    if (arg.item !== undefined || arg.priority !== undefined ||
+        arg.payload !== undefined || arg.maxDeliveries !== undefined) {
+      return refuse(`priorityQueue "${name}" trap ${trapId} ${op} carries item/priority/payload/maxDeliveries — ${op} is {name?, op: "${op}", deliveryId}; nothing journaled`);
+    }
+    const deliveryId = arg.deliveryId;
+    const focus = typeof deliveryId === "string"
+      ? [...items.values()].find((i) => i.state === "inflight" && i.deliveryId === deliveryId)
+      : undefined;
+    if (!focus) {
+      return refuse(`priorityQueue "${name}" trap ${trapId} ${op} deliveryId ${JSON.stringify(deliveryId)?.slice(0, 60)} names no inflight delivery — dequeue first and ${op} the exact deliveryId; nothing journaled`);
+    }
+    if (op === "ack") {
+      items.delete(focus.item);
+      value = snapshot("acked", focus, deliveryId);
+      event = "priority-queue-acked";
+    } else {
+      const dead = focus.attempts >= focus.maxDeliveries;
+      focus.state = dead ? "dead" : "pending";
+      focus.deliveryId = null;
+      value = snapshot(dead ? "dead" : "nacked", focus, deliveryId);
+      event = "priority-queue-nacked";
+      extra = { maxDeliveries: focus.maxDeliveries };
+    }
+  }
+  writeTrapResult(host, "priority-queue", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value, ...extra });
   return { value };
 }

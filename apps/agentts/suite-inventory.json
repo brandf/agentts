@@ -916,6 +916,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "priority-queue",
+   "file": "tests/test-priority-queue.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "priority-queue trap suite (PM 2026-12-23f slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

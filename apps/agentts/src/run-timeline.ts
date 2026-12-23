@@ -1115,6 +1115,18 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind.startsWith("priority-queue-")) {
+          const pend = Array.isArray(ev.pending)
+            ? ev.pending.map((a: any) => clean(str(a) ?? "?", 60)).join(", ")
+            : "?";
+          const line =
+            `priority-queue "${clean(str(ev.name) ?? "?", 60)}" ${kind.slice(15)} ` +
+            `item=${clean(str(ev.item) ?? "none", 60)}` +
+            (str(ev.deliveryId) ? ` delivery=${clean(str(ev.deliveryId)!, 80)}` : "") +
+            ` pending=[${pend}]`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`
