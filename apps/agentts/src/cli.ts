@@ -423,7 +423,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { Host, HostRefusalError, AutomationRefusal, AssetRefusal, NamespaceRefusal, PoolRefusal, ScheduleRefusal, WebhookRefusal, DeadlineRefusal, StateEditRefusal, defaultAdapterName, durabilityDetail, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateDurabilityMode, validateIdempotencyKey, type Asset, type AssetOutcome, type DurabilityMode, type Schedule, type ScheduleOutcome, type AutomationRule, type Pool, type Forecast, type RepairReport, type Webhook } from "./host";
+import { Host, HostRefusalError, AutomationRefusal, AssetRefusal, NamespaceRefusal, PoolRefusal, ScheduleRefusal, WebhookRefusal, DeadlineRefusal, StateEditRefusal, WorkflowRefRefusal, defaultAdapterName, durabilityDetail, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateDurabilityMode, validateIdempotencyKey, type Asset, type AssetOutcome, type DurabilityMode, type Schedule, type ScheduleOutcome, type AutomationRule, type Pool, type Forecast, type RepairReport, type Webhook } from "./host";
 import { MockAdapter } from "../plugins/mock/src/mock-adapter";
 import { DirectAdapter } from "../plugins/direct/src/direct-adapter";
 import {
@@ -538,6 +538,10 @@ function usage(): never {
   agentts webhook remove|enable|disable <name> [--state-dir DIR]
   agentts run <workflow> --deadline <ISO>|--deadline-in 30m [--warn-before 5m] [...] (deadline-forecast: ETA from profiler rates, at-risk/forecast-miss alert fires pre-miss)
   agentts run <workflow> --durability sync|async [...] (durability modes: sync is the default — journal written as it happens, flushed at every suspension/end, a driver kill loses no recorded step; async batches journal records in driver memory, flushed at the batch bound/end/clean driver exit — clean exit loses nothing, a driver kill may lose the unflushed tail and recovery restarts from the input reusing recorded answers, named in the journal; children/forks/replays/continue-as-new inherit the mode; unknown mode or the flag on any other verb refused named)
+  agentts workflow publish <name@version> <workflow.ts> [--input-schema JSON|--input-schema-file FILE] [--output-schema JSON|--output-schema-file FILE] [--registry-dir DIR] [--state-dir DIR] (reusable versioned workflows, next-slices 2026-12-23 slice 7: publish under an immutable pinned ref — source snapshot content-addressed in the registry, declared schemas become the typed contract, re-publish same content idempotent, different content refused named; bare name/@latest unpinned refused named)
+  agentts workflow list [--json] [--registry-dir DIR] [--state-dir DIR] (published refs in this namespace)
+  agentts workflow show <name@version> [--registry-dir DIR] [--state-dir DIR] (one published ref + contract as JSON; unpinned/unknown/corrupt refused named)
+  agentts run --ref <name@version> [--registry-dir DIR] [...] (submit by pinned ref, across repos via a shared --registry-dir; declared input schema checked at submit nothing enqueued on mismatch, declared output schema checked at settle named failure; in-workflow run({workflow:"ref:name@version"}) calls the same way; --registry-dir alone on run records the shared registry for ref: children)
   agentts deadline <runId> [--deadline <ISO>|--deadline-in 30m] [--warn-before 5m] [--clear] [--state-dir DIR] (show/set/clear a live run's deadline)
   agentts forecast [<runId>] [--json] [--state-dir DIR] (ETA vs deadline from profiler rates; unknown named with no history)
   agentts forecast check [--json] [--state-dir DIR] (fire due deadline alerts; exit 2 while any live run is at risk)
@@ -741,8 +745,40 @@ function materializeInlineWorkflow(source: string): string {
  * anymore. Input comes from --input-file (a JSON file) or --input
  * (inline JSON); giving both is refused. */
 async function cmdRun(args: string[]): Promise<number> {
+  // Slice 7: --ref <name@version> submits a published
+  // workflow by pinned ref (no workflow path positional);
+  // --registry-dir names the shared registry (with --ref,
+  // or alone to record it for ref: children). Flag
+  // discipline matches the other submit flags: duplicated
+  // or missing-value refused named, nothing submitted. The
+  // ref itself (pinned? published?) is the host's verdict.
+  let workflowRef: string | undefined;
+  let registryDir: string | undefined;
+  for (const flagName of ["--ref", "--registry-dir"] as const) {
+    const count = args.filter((a) => a === flagName).length;
+    if (count > 1) {
+      console.error(`workflow ref refused: ${flagName} given ${count} times — give it once; nothing submitted`);
+      return 1;
+    }
+    const value = flag(args, flagName);
+    if (count === 1 && (value === undefined || value.startsWith("--"))) {
+      console.error(`workflow ref refused: ${flagName} needs a value — nothing submitted`);
+      return 1;
+    }
+    if (flagName === "--ref") workflowRef = value;
+    else registryDir = value;
+  }
   let workflow = args[0];
-  if (!workflow) usage();
+  if (workflowRef !== undefined) {
+    if (workflow !== undefined && !workflow.startsWith("--")) {
+      console.error(
+        `workflow ref refused: --ref ${JSON.stringify(workflowRef)} and workflow path ${JSON.stringify(workflow)} conflict — submit by pinned ref or by path, not both; nothing submitted`,
+      );
+      return 1;
+    }
+    workflow = "";
+  }
+  if (!workflow && workflowRef === undefined) usage();
   // BRA-112: "-" reads the workflow source from stdin (Unix
   // convention). A TTY with no piped input is a loud error, not a
   // silent block waiting for EOF; empty stdin is a loud error too.
@@ -766,7 +802,10 @@ async function cmdRun(args: string[]): Promise<number> {
     }
     runId ??= `run-inline-${Date.now()}`;
   }
-  runId ??= `run-${path.basename(workflow, ".ts")}-${Date.now()}`;
+  runId ??=
+    workflowRef !== undefined
+      ? `run-${workflowRef.split("@")[0].replace(/[^A-Za-z0-9_-]+/g, "-")}-${Date.now()}`
+      : `run-${path.basename(workflow, ".ts")}-${Date.now()}`;
   const taskId = flag(args, "--task");
   // BRA-211: the launching session (provenance) and the owning
   // session (the one that executes and drives the run). Flags win,
@@ -984,7 +1023,14 @@ async function cmdRun(args: string[]): Promise<number> {
     // existing run's id instead of conflicting with a fresh
     // CLI-generated one. An explicit --run-id that differs
     // from the keyed run is a named conflict in enqueue.
-    const { runId: submitted, supersededRunIds, idempotentDuplicate, status: submittedStatus, pool: submittedPool } = host.submit(workflow, { runId: idempotencyKey && !explicitRunId ? undefined : runId, input, taskId, launchedBy, owner, keep: keep ? true : undefined, ...(Object.keys(costBudget).length ? { costBudget } : {}), ...(concurrencyGroup ? { concurrencyGroup } : {}), ...(cancelInProgress ? { cancelInProgress: true } : {}), ...(idempotencyKey ? { idempotencyKey } : {}), ...(searchAttributes ? { searchAttributes } : {}), ...(pool ? { pool } : {}), ...(deadline ? { deadline } : {}), ...(durability ? { durability } : {}) });
+    const submitOpts = { runId: idempotencyKey && !explicitRunId ? undefined : runId, input, taskId, launchedBy, owner, keep: keep ? true : undefined, ...(Object.keys(costBudget).length ? { costBudget } : {}), ...(concurrencyGroup ? { concurrencyGroup } : {}), ...(cancelInProgress ? { cancelInProgress: true } : {}), ...(idempotencyKey ? { idempotencyKey } : {}), ...(searchAttributes ? { searchAttributes } : {}), ...(pool ? { pool } : {}), ...(deadline ? { deadline } : {}), ...(durability ? { durability } : {}) };
+    const { runId: submitted, supersededRunIds, idempotentDuplicate, status: submittedStatus, pool: submittedPool } =
+      workflowRef !== undefined
+        ? host.submitWorkflowRef(workflowRef, { ...submitOpts, registryDir })
+        : host.submit(workflow, {
+            ...submitOpts,
+            ...(registryDir !== undefined ? { workflowRegistryDir: registryDir } : {}),
+          });
     // Slice 9: a duplicate is named, never silent — the caller
     // learns it got the existing run, and in what status.
     const duplicateLine = idempotentDuplicate
@@ -1004,6 +1050,7 @@ async function cmdRun(args: string[]): Promise<number> {
       if (submittedPool) console.log(`pool: ${submittedPool}`);
       if (deadline) console.log(`deadline: ${deadline.at} (warn ${deadline.warnBeforeMs}ms before)`);
       if (durability) console.log(`durability: ${durabilityDetail(durability)}`);
+      if (workflowRef !== undefined) console.log(`workflow ref: ${workflowRef} (pinned)`);
       // Slice 8: superseded runs are named, never silent.
       for (const old of supersededRunIds) {
         console.log(`superseded: ${old} cancelled (concurrency group ${JSON.stringify(concurrencyGroup)}, cancel-in-progress)`);
@@ -1014,6 +1061,7 @@ async function cmdRun(args: string[]): Promise<number> {
     if (submittedPool) console.log(`pool: ${submittedPool}`);
     if (deadline) console.log(`deadline: ${deadline.at} (warn ${deadline.warnBeforeMs}ms before)`);
     if (durability) console.log(`durability: ${durabilityDetail(durability)}`);
+    if (workflowRef !== undefined) console.log(`workflow ref: ${workflowRef} (pinned)`);
     if (concurrencyGroup) console.log(`concurrency group: ${concurrencyGroup}${cancelInProgress ? " (cancel-in-progress)" : ""}`);
     for (const old of supersededRunIds) {
       console.log(`superseded: ${old} cancelled (concurrency group ${JSON.stringify(concurrencyGroup)}, cancel-in-progress)`);
@@ -1045,7 +1093,7 @@ async function cmdRun(args: string[]): Promise<number> {
     }
     return printResult(host, submitted);
   } catch (e) {
-    if (e instanceof HostRefusalError || e instanceof PoolRefusal || e instanceof DeadlineRefusal) {
+    if (e instanceof HostRefusalError || e instanceof PoolRefusal || e instanceof DeadlineRefusal || e instanceof WorkflowRefRefusal) {
       console.error(`REFUSED: ${e.message}`);
       return 1;
     }
@@ -1583,6 +1631,128 @@ async function cmdArtifact(args: string[]): Promise<number> {
       return refuse(`value is not valid JSON: ${positional[1].slice(0, 120)}`);
     }
     console.log(JSON.stringify(host.putArtifact(positional[0], value), null, 2));
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
+
+/** Reusable versioned workflows (next-slices 2026-12-23
+ * slice 7): publish/list/show pinned name@version refs.
+ * Flag discipline matches store: duplicated flags,
+ * missing values, unknown flags/subcommands refused named,
+ * nothing written. */
+async function cmdWorkflow(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`workflow refused: ${msg} — nothing published or read`);
+    return 1;
+  };
+  if (sub !== "publish" && sub !== "list" && sub !== "show") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use publish|list|show`);
+  }
+  const known = new Set([
+    "--json", "--input-schema", "--input-schema-file",
+    "--output-schema", "--output-schema-file",
+    "--registry-dir", "--state-dir", "--adapter", "--namespace",
+  ]);
+  const seen = new Map<string, number>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --input-schema/--output-schema/--registry-dir/--state-dir/--json`);
+      seen.set(a, (seen.get(a) ?? 0) + 1);
+      if (seen.get(a)! > 1) return refuse(`${a} given ${seen.get(a)} times — give it once`);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined || rest[i + 1].startsWith("--")) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else {
+      positional.push(a);
+    }
+  }
+  const flagValue = (name: string): string | undefined => {
+    const i = rest.indexOf(name);
+    return i >= 0 ? rest[i + 1] : undefined;
+  };
+  const registryDir = flagValue("--registry-dir");
+  const host = await makeHost(args);
+  try {
+    if (sub === "list") {
+      if (positional.length) return refuse(`list takes no positional argument (got ${JSON.stringify(positional[0])})`);
+      const { records, registryDir: dir } = host.listWorkflowRefs({ registryDir });
+      if (seen.has("--json")) {
+        console.log(JSON.stringify({ registryDir: dir, namespace: host.namespace, refs: records }, null, 2));
+      } else if (!records.length) {
+        console.log(`no published workflow refs in namespace ${JSON.stringify(host.namespace)} (registry ${dir})`);
+      } else {
+        for (const r of records) {
+          console.log(
+            `${r.ref} hash=${r.hash.slice(0, 12)} input=${r.inputType ?? "(none)"}${r.inputSchema ? "+declared-schema" : ""} output=${r.outputType}${r.outputSchema ? "+declared-schema" : ""} publishedAt=${r.publishedAt}`,
+          );
+        }
+      }
+      return 0;
+    }
+    if (sub === "show") {
+      if (positional.length !== 1) return refuse(`show needs exactly one pinned ref (name@version)`);
+      const { record, entryPath, registryDir: dir } = host.showWorkflowRef(positional[0], { registryDir });
+      console.log(JSON.stringify({ ...record, entryPath, registryDir: dir }, null, 2));
+      return 0;
+    }
+    // publish
+    if (positional.length !== 2) {
+      return refuse(`publish needs a pinned ref and a workflow file (agentts workflow publish <name@version> <workflow.ts>)`);
+    }
+    const schemaFrom = (inlineFlag: string, fileFlag: string): unknown => {
+      const inline = flagValue(inlineFlag);
+      const file = flagValue(fileFlag);
+      if (inline !== undefined && file !== undefined) {
+        throw new WorkflowRefRefusal(
+          `workflow publish refused: ${inlineFlag} and ${fileFlag} conflict — give exactly one schema source; nothing published`,
+        );
+      }
+      if (inline !== undefined) {
+        try {
+          return JSON.parse(inline);
+        } catch (e) {
+          throw new WorkflowRefRefusal(
+            `workflow publish refused: ${inlineFlag} is not valid JSON (${e instanceof Error ? e.message : String(e)}); nothing published`,
+          );
+        }
+      }
+      if (file !== undefined) {
+        try {
+          return JSON.parse(fs.readFileSync(file, "utf8"));
+        } catch (e) {
+          throw new WorkflowRefRefusal(
+            `workflow publish refused: ${fileFlag} ${file} is not readable JSON (${e instanceof Error ? e.message : String(e)}); nothing published`,
+          );
+        }
+      }
+      return undefined;
+    };
+    const { record, alreadyPublished, registryDir: dir } = host.publishWorkflowRef(
+      positional[0],
+      positional[1],
+      {
+        inputSchema: schemaFrom("--input-schema", "--input-schema-file"),
+        outputSchema: schemaFrom("--output-schema", "--output-schema-file"),
+        registryDir,
+      },
+    );
+    console.log(
+      alreadyPublished
+        ? `already published: ${record.ref} (hash ${record.hash.slice(0, 12)}, namespace ${record.namespace}, registry ${dir}) — identical source + schemas, registry unchanged`
+        : `published: ${record.ref} (hash ${record.hash.slice(0, 12)}, namespace ${record.namespace}, registry ${dir})`,
+    );
+    console.log(
+      `contract: input ${record.inputType ?? "(none)"}${record.inputSchema ? " + declared input schema" : ""}, output ${record.outputType}${record.outputSchema ? " + declared output schema" : ""}`,
+    );
     return 0;
   } catch (e) {
     console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
@@ -3768,9 +3938,23 @@ async function main(): Promise<number> {
       );
       return 1;
     }
+    // Slice 7: --ref / --registry-dir name a published
+    // workflow / shared registry at submit or publish; on
+    // any other verb they refuse named rather than being
+    // silently ignored (a ref the operator believed they
+    // pinned must never vanish). A run's recorded registry
+    // travels on its queue entry, so queue run needs no flag.
+    if (cmd !== "run" && cmd !== "workflow" && (args.includes("--ref") || args.includes("--registry-dir"))) {
+      console.error(
+        `workflow ref refused: --ref/--registry-dir apply to "agentts run --ref <name@version>" and "agentts workflow publish|list|show" — they do not apply to "${cmd ?? ""}"; nothing done`,
+      );
+      return 1;
+    }
     switch (cmd) {
       case "run":
         return await cmdRun(args);
+      case "workflow":
+        return await cmdWorkflow(args);
       case "result":
         return await cmdResult(args);
       case "check":

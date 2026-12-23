@@ -1363,6 +1363,15 @@
    "label": "durability modes suite (next-slices 2026-12-23 slice 6)",
    "area": "core-plugin",
    "alwaysRun": false
+  },
+  {
+   "slug": "workflow-refs",
+   "file": "tests/test-workflow-refs.ts",
+   "tier": 1,
+   "estSeconds": 60,
+   "label": "reusable versioned workflows suite (next-slices 2026-12-23 slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
   }
  ]
 }

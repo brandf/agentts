@@ -4699,6 +4699,96 @@ unrecorded re-run, recorded-tail kill with no duplicates,
 torn-tail quarantine, CAN/child/fork/replay inheritance,
 mock + cancel flush; CLI cross-process with real exec).
 
+### 1.63 reusable versioned workflows — pinned refs (next-slices 2026-12-23 slice 7)
+
+**What it does.** A workflow can be published under an
+immutable pinned ref `name@version` and then called by
+that ref — from another repo, another state dir, another
+process — instead of by literal file path:
+
+```
+agentts workflow publish judge@1.2.0 ./judge.ts \
+  [--input-schema JSON] [--output-schema JSON] \
+  [--registry-dir DIR]
+agentts workflow list|show judge@1.2.0 [--registry-dir DIR]
+agentts run --ref judge@1.2.0 --input '{...}' [--registry-dir DIR]
+run<In, Out>({ workflow: "ref:judge@1.2.0", input })   // in-workflow
+```
+
+**Ref semantics.** Pinned only: a bare name (`judge`) and
+`judge@latest` refuse named as unpinned — there is no
+mutable tag to drift under a caller. Names are lowercase
+path-like handles (`judge`, `fleet/triage`); versions are
+semver-shaped `MAJOR.MINOR.PATCH` with optional
+`-pre`/`+build`. Garbage, traversal, and bad versions
+refuse named before anything is read or written; unknown
+names/versions refuse named (listing the published
+versions of that name when any exist).
+
+**Immutable tag, snapshot source.** Publish freezes +
+extracts the workflow exactly like a submit (gate +
+checker included) and copies the frozen closure into the
+registry content-addressed by closure hash
+(`<registry>/sources/<hash>/`, manifest
+`<registry>/<namespace>.json`). It is a snapshot, not a
+pointer: the original file may move, change, or be
+deleted and the ref still runs the published bytes,
+hash-verified at resolve — a tampered or truncated
+snapshot refuses named, never silently runs different
+code. Re-publishing the same ref with identical source +
+declared schemas is idempotent (named already-published);
+different source or schemas under the same tag refuse
+named and the registry is untouched. A new version is a
+new ref.
+
+**Typed contract.** Publish records the entry's extracted
+input/output types. A publisher may declare stricter
+input/output JSON schemas (`--input-schema` /
+`--output-schema`, inline or `-file`); the declared schema
+is then the contract — checked at submit (input mismatch
+refused named, nothing enqueued; in-workflow, thrown
+catchably at the call site with no child started) and at
+settle (output mismatch settles the run **failed** named,
+queue error + `workflow-ref-output-mismatch` journal
+event, never a silent done; a sync ref child's mismatch
+throws catchably in the parent). Absent a declared
+schema, the extracted entry schema is the contract, as
+for any submit/result. Garbage, oversize (>32KiB), or
+uncompilable declared schemas refuse named at publish,
+nothing written.
+
+**Registry + namespace.** Default registry:
+`<stateDir>/workflow-refs/`. `--registry-dir DIR` (or
+`$AGENTTS_WORKFLOW_REGISTRY_DIR`, or Host config
+`workflowRegistryDir`) names a shared registry — that is
+the across-repos route; a run submitted against a
+non-default registry records it on its queue entry, so
+its `ref:` children (sync, detached, fanout) resolve the
+same registry in whatever process drives it. Inside a
+registry, refs are namespace-scoped like the store and
+artifacts: another namespace's ref answers exactly like
+an unknown ref. A corrupt manifest fails closed named on
+every verb (never treated as empty); publish claims the
+tag under a registry lock, so concurrent publishers
+cannot both win one tag with different content. The ref
+provenance (ref, hash, declared schemas) rides the queue
+entry and `agentts query` (`workflowRef`); the ref is
+part of the idempotency fingerprint (same key + different
+version conflicts named).
+
+**State.** Tested (`tests/test-workflow-refs.ts`, section
+`workflow-refs`: publish/list/show/submit pinned +
+idempotent/immutable re-publish, cross-repo shared
+registry with the source deleted + in-workflow sync ref
+child, unpinned/hostile refusals with nothing enqueued,
+declared input/output contract at submit/settle,
+in-workflow sync/detached/fanout ref calls + catchable
+refusals + unpinned literal refused at extraction,
+namespace scoping, driver SIGKILL cross-shift
+exactly-once with the registry surviving, corrupt
+manifest + tampered snapshot fail-closed, host-direct +
+idempotency; CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

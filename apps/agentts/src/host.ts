@@ -275,6 +275,20 @@ import {
 } from "./deadlines";
 export type { DeadlineAlert, Forecast, RunDeadline } from "./deadlines";
 export { DeadlineRefusal } from "./deadlines";
+import {
+  WorkflowRefRefusal,
+  installWorkflowRefSource,
+  isWorkflowRefLiteral,
+  parseWorkflowRef,
+  publishWorkflowRefRecord,
+  readWorkflowRefs,
+  resolveWorkflowRef,
+  validateDeclaredSchema,
+  workflowRegistryDir,
+  type WorkflowRefRecord,
+} from "./workflow-refs";
+export type { WorkflowRefRecord } from "./workflow-refs";
+export { WorkflowRefRefusal } from "./workflow-refs";
 import { loadJournalTree, profileTree } from "./profiler";
 import {
   MAX_PROGRESS_LINE_CHARS,
@@ -769,6 +783,35 @@ export interface QueueEntry {
    * ack and status flips are never deferred) — the mode
    * governs journal + snapshot-blob durability. */
   durability?: DurabilityMode;
+  /** Workflow-ref provenance (next-slices 2026-12-23 slice
+   * 7): present when this run was submitted by pinned ref
+   * (`agentts run --ref name@version`, or a detached
+   * run({workflow:"ref:name@version"}) child). Carries the
+   * ref, the published closure hash, and the DECLARED
+   * input/output schemas (null = none declared; the
+   * extracted entry schema is then the contract) so the
+   * settle-time output check runs in whatever process
+   * drives the run, without re-reading the registry.
+   * Absent = submitted by path (today's behavior). */
+  workflowRef?: WorkflowRefProvenance;
+  /** Shared workflow registry this run resolves ref:
+   * children against (slice 7): recorded when the submitter
+   * named --registry-dir (or the run itself came from a
+   * ref in a non-default registry), so a driver in another
+   * process/repo resolves the same refs. Absent = the
+   * state dir's own registry (or the env/config default). */
+  workflowRegistryDir?: string;
+}
+
+/** Workflow-ref provenance on a queue entry (slice 7). */
+export interface WorkflowRefProvenance {
+  ref: string;
+  name: string;
+  version: string;
+  /** Published closure hash the run's frozen source came from. */
+  hash: string;
+  inputSchema: unknown | null;
+  outputSchema: unknown | null;
 }
 
 /** Per-run durability mode (next-slices 2026-12-23 slice 6).
@@ -808,6 +851,44 @@ export function validateDurabilityMode(
   throw new HostRefusalError(
     `durability refused: --durability must be "sync" or "async" (got ${JSON.stringify(mode) ?? String(mode)}) — nothing submitted`,
   );
+}
+
+/** Validate workflow-ref provenance (slice 7) at submit /
+ * enqueue: the ref must parse pinned, name/version must
+ * agree with it, the hash must be a sha256, and declared
+ * schemas must be valid declared schemas. Returns a clean
+ * copy, or undefined when absent. A garbage provenance
+ * refuses named before anything is written — a run must
+ * never carry a contract nobody declared. */
+export function validateWorkflowRefProvenance(
+  prov: WorkflowRefProvenance | undefined,
+): WorkflowRefProvenance | undefined {
+  if (prov === undefined) return undefined;
+  const parts = parseWorkflowRef(prov?.ref, "workflow ref submit");
+  if (prov.name !== parts.name || prov.version !== parts.version) {
+    throw new WorkflowRefRefusal(
+      `workflow ref submit refused: provenance name/version (${JSON.stringify(prov.name)}/${JSON.stringify(prov.version)}) disagree with ref ${parts.ref} — nothing submitted`,
+    );
+  }
+  if (typeof prov.hash !== "string" || !/^[0-9a-f]{64}$/.test(prov.hash)) {
+    throw new WorkflowRefRefusal(
+      `workflow ref submit refused: provenance hash for ${parts.ref} is not a sha256 — nothing submitted`,
+    );
+  }
+  return {
+    ref: parts.ref,
+    name: parts.name,
+    version: parts.version,
+    hash: prov.hash,
+    inputSchema:
+      prov.inputSchema == null
+        ? null
+        : validateDeclaredSchema(prov.inputSchema, `workflow ref ${parts.ref} input schema`),
+    outputSchema:
+      prov.outputSchema == null
+        ? null
+        : validateDeclaredSchema(prov.outputSchema, `workflow ref ${parts.ref} output schema`),
+  };
 }
 
 /** Continue-as-new provenance on a queue entry (slice 19). */
@@ -1291,6 +1372,10 @@ export interface RunQuery {
     bufferedEvents: number;
     recoveries: number;
   };
+  /** Workflow-ref provenance (next-slices 2026-12-23 slice
+   * 7) when this run was submitted by pinned ref, else
+   * null. */
+  workflowRef: WorkflowRefProvenance | null;
   /** Run state (next-slices slice 5): the workflow's
    * published working document, journal-derived from the
    * last state-set/state-edited event. Empty when the
@@ -1793,6 +1878,14 @@ export interface HostConfig {
    * unregistered name refuses named at construction, so a
    * typo cannot silently open a fresh silo. */
   namespace?: string;
+  /** Shared workflow registry dir (next-slices 2026-12-23
+   * slice 7): where published name@version refs live, so
+   * another repo/state dir resolves the same refs.
+   * Default: $AGENTTS_WORKFLOW_REGISTRY_DIR, else
+   * <stateDir>/workflow-refs. A run submitted with an
+   * explicit registry records it on its queue entry, and
+   * ref: children resolve against the recorded dir. */
+  workflowRegistryDir?: string;
 }
 
 export const prefixFor = (runId: string): string => runId.replace(/\//g, "_");
@@ -2472,6 +2565,10 @@ export class Host {
   readonly stateDir: string;
   /** The namespace this Host operates in (slice 20). */
   readonly namespace: string;
+  /** Explicit shared workflow registry dir (slice 7), when
+   * configured; resolution falls back to the env var, then
+   * <stateDir>/workflow-refs (workflowRegistryDir()). */
+  readonly workflowRegistryDirOverride?: string;
   /** Transient slice files (.snap/.out/.log) live here. */
   readonly workdir: string;
   readonly cacheDir: string;
@@ -2663,6 +2760,13 @@ export class Host {
       this.stateDir,
       config.namespace ?? DEFAULT_NAMESPACE,
     );
+    // Slice 7: validate an explicit registry dir at
+    // construction (a garbage dir refuses named, not at
+    // first publish/resolve).
+    this.workflowRegistryDirOverride =
+      config.workflowRegistryDir !== undefined
+        ? workflowRegistryDir(this.stateDir, config.workflowRegistryDir)
+        : undefined;
     this.clockMode = config.clock ?? "virtual";
     this.onEvent = config.onEvent;
     this.adapter = config.adapter ?? new MockAdapter({ gates: config.gates ?? "auto" });
@@ -3939,7 +4043,7 @@ export class Host {
    * is a named conflict refusal. The check is first inside the
    * queue lock, so concurrent duplicates still create one run
    * and a retry cancels nothing. */
-  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; child?: ChildProvenance; schedule?: ScheduleProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean; searchAttributes?: SearchAttributes; continuedFrom?: ContinuedFromProvenance; carriedRunState?: RunState; namespace?: string; pool?: string; webhook?: WebhookProvenance; deadline?: RunDeadline; durability?: DurabilityMode } = {}): QueueEntry {
+  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; child?: ChildProvenance; schedule?: ScheduleProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean; searchAttributes?: SearchAttributes; continuedFrom?: ContinuedFromProvenance; carriedRunState?: RunState; namespace?: string; pool?: string; webhook?: WebhookProvenance; deadline?: RunDeadline; durability?: DurabilityMode; workflowRef?: WorkflowRefProvenance; workflowRegistryDir?: string } = {}): QueueEntry {
     // Run-level cost budget (backlog slice 4): validate the cap
     // before anything is written — a garbage cap refused named at
     // submit, never silently dropped (a dropped cap is an
@@ -3964,6 +4068,8 @@ export class Host {
     // Durability mode (slice 6): same discipline — an
     // unknown mode refused named before anything is written.
     const durability = validateDurabilityMode(opts.durability);
+    // Slice 7: same discipline for workflow-ref provenance.
+    const workflowRef = validateWorkflowRefProvenance(opts.workflowRef);
     // Search attributes (slice 19): same discipline — a
     // garbage attribute map is refused named before
     // anything is written, never silently dropped (a
@@ -4023,6 +4129,10 @@ export class Host {
         // request — a same-key retry naming a different mode
         // is a different request, never a silent duplicate.
         durability: durability ?? null,
+        // Slice 7: the pinned ref + declared schemas are
+        // part of the request — a same-key retry under a
+        // different ref/version is a different request.
+        workflowRef: workflowRef ?? null,
         // Slice 20: keys are scoped per namespace, so the
         // fingerprint names it too (a same-key submit in
         // another namespace never even reaches this compare —
@@ -4189,6 +4299,8 @@ export class Host {
       ...(opts.webhook ? { webhook: opts.webhook } : {}),
       ...(opts.deadline ? { deadline: opts.deadline } : {}),
       ...(durability ? { durability } : {}),
+      ...(workflowRef ? { workflowRef } : {}),
+      ...(opts.workflowRegistryDir ? { workflowRegistryDir: opts.workflowRegistryDir } : {}),
       ...(searchAttributes ? { searchAttributes } : {}),
       ...(opts.continuedFrom ? { continuedFrom: opts.continuedFrom } : {}),
       ...(opts.carriedRunState && Object.keys(opts.carriedRunState).length
@@ -7242,7 +7354,24 @@ export class Host {
           if (this.pendingGate.has(entry.runId) || this.pendingCostPark.has(entry.runId) || this.pendingHeartbeatPark.has(entry.runId) || this.hasHeldChildRun(entry.runId)) {
             entry.status = "held";
           } else if (rc === 0) {
-            entry.status = "done";
+            // Slice 7 settle check: a run submitted by pinned
+            // ref with a DECLARED output schema must satisfy
+            // it to settle done — a mismatch is a named
+            // failure (queue error + journal event), never a
+            // silent done carrying an out-of-contract result.
+            const refOutputError = this.workflowRefOutputError(entry);
+            if (refOutputError) {
+              entry.status = "failed";
+              entry.error = refOutputError;
+              this.journalEvent(entry.runId, {
+                event: "workflow-ref-output-mismatch",
+                runId: entry.runId,
+                ref: entry.workflowRef?.ref,
+                error: refOutputError,
+              });
+            } else {
+              entry.status = "done";
+            }
           } else {
             entry.status = "failed";
             // Prefer the recorded failure reason: the C host writes the
@@ -8986,6 +9115,17 @@ export class Host {
        * --durability sync|async. Absent = sync default.
        * Validated before freeze. */
       durability?: DurabilityMode;
+      /** Workflow-ref provenance (next-slices 2026-12-23
+       * slice 7): set only by submitWorkflowRef / the ref:
+       * child paths, recorded on the queue entry. The
+       * declared input schema is checked here, before
+       * freeze/enqueue; the declared output schema is
+       * checked at settle. */
+      workflowRef?: WorkflowRefProvenance;
+      /** Shared registry dir (slice 7): recorded on the
+       * queue entry so ref: children resolve against it in
+       * whatever process drives the run. */
+      workflowRegistryDir?: string;
     } = {},
   ): { runId: string; supersededRunIds: string[]; idempotentDuplicate: boolean; status: string; namespace: string; pool: string | null; durability: DurabilityMode } {
     // Slice 8: validate the group before freezing anything — a
@@ -9002,6 +9142,32 @@ export class Host {
     validateIdempotencyKey(opts.idempotencyKey);
     // Slice 6: same for the durability mode.
     validateDurabilityMode(opts.durability);
+    // Slice 7: same for workflow-ref provenance — a garbage
+    // ref/schema refuses named before freezing anything,
+    // and the DECLARED input schema is checked against the
+    // input here: a mismatch enqueues nothing.
+    const workflowRef = validateWorkflowRefProvenance(opts.workflowRef);
+    if (workflowRef?.inputSchema != null) {
+      let cleanInput: unknown;
+      try {
+        cleanInput = opts.input === undefined ? undefined : toJsonValue(opts.input, "input");
+      } catch (e) {
+        if (e instanceof JsonBoundaryError) {
+          throw new HostRefusalError(`input is not JSON-clean: ${e.message}`);
+        }
+        throw e;
+      }
+      const issues = this.validator.validate(cleanInput, workflowRef.inputSchema);
+      if (issues.length) {
+        throw new WorkflowRefRefusal(
+          `workflow ref ${workflowRef.ref} refused: input does not match the declared input schema for ${workflowRef.ref}: ${formatSchemaIssues(issues)} — nothing enqueued`,
+        );
+      }
+    }
+    const workflowRegistryDirRecorded =
+      opts.workflowRegistryDir !== undefined
+        ? workflowRegistryDir(this.stateDir, opts.workflowRegistryDir)
+        : undefined;
     // Pools: a garbage pool name refuses before freezing;
     // existence/binding resolve in enqueue under the lock.
     if (opts.pool !== undefined) validatePoolName(opts.pool);
@@ -9059,6 +9225,8 @@ export class Host {
       webhook: opts.webhook,
       deadline: opts.deadline,
       durability: opts.durability,
+      workflowRef,
+      workflowRegistryDir: workflowRegistryDirRecorded,
       // Slice 9: an auto-generated runId must not conflict with
       // the existing keyed run — only an explicitly requested
       // runId that differs from it is a conflict (see enqueue).
@@ -9210,6 +9378,21 @@ export class Host {
         status,
         error: `result does not match ${extraction.entry.outputType}: ${issues.map((i) => `${i.path}: ${i.message}`).join("; ")}`,
       };
+    }
+    // Slice 7: a declared output schema guards the result
+    // read too (a run settled before the settle check, or a
+    // synchronous ref child's result) — never hand back an
+    // out-of-contract value as a clean result.
+    const refProv = this.latestQueueEntry(this.readQueue(), runId)?.workflowRef;
+    if (refProv?.outputSchema != null) {
+      const refIssues = this.validator.validate(parsed, refProv.outputSchema);
+      if (refIssues.length) {
+        return {
+          runId,
+          status,
+          error: `workflow ref ${refProv.ref} output mismatch: result does not match the declared output schema for ${refProv.ref}: ${formatSchemaIssues(refIssues)}`,
+        };
+      }
     }
     return { runId, status, output: parsed };
   }
@@ -11962,18 +12145,86 @@ export class Host {
         `run trap ${trapId}: arg.workflow must be a non-empty string (got ${JSON.stringify(workflow)}) — write run<...>({ workflow: "./child.ts", input: ... })`,
       );
     }
-    const parentFrozen = this.frozenFor(parentRunId);
-    if (!parentFrozen) {
-      throw new Error(
-        `run trap ${trapId}: no frozen copy for parent run ${parentRunId} — a run/call parent must be submitted (frozen) before it can start a child`,
-      );
+    // Slice 7: a ref: literal calls a published workflow by
+    // pinned ref instead of by path. Resolution reads the
+    // registry the parent run recorded (shared across
+    // repos), else this Host's registry; the snapshot bytes
+    // are verified before anything starts. Unpinned /
+    // unknown / corrupt refs and declared-input mismatches
+    // throw catchably at the call site, named, with no
+    // child started — the parent decides, like a child
+    // failure.
+    let refRecord: WorkflowRefRecord | null = null;
+    let refRegistryDir: string | undefined;
+    let childAbs: string;
+    if (isWorkflowRefLiteral(workflow)) {
+      const parentEntry = this.latestQueueEntry(this.readQueue(), parentRunId);
+      refRegistryDir = this.workflowRegistryDirFor(parentEntry?.workflowRegistryDir);
+      let resolved;
+      try {
+        resolved = resolveWorkflowRef(
+          refRegistryDir,
+          this.namespace,
+          workflow.slice("ref:".length),
+          `run trap ${trapId}`,
+        );
+      } catch (e) {
+        if (e instanceof WorkflowRefRefusal) {
+          return { throw: { name: "WorkflowRefRefusal", message: e.message } };
+        }
+        throw e;
+      }
+      refRecord = resolved.record;
+      childAbs = resolved.entryPath;
+      if (refRecord.inputSchema != null) {
+        let cleanInput: unknown;
+        try {
+          cleanInput = arg.input === undefined ? undefined : toJsonValue(arg.input, "input");
+        } catch (e) {
+          return {
+            throw: {
+              name: "WorkflowRefRefusal",
+              message: `workflow ref ${refRecord.ref} refused: input is not JSON-clean (${e instanceof Error ? e.message : String(e)}) — no child started`,
+            },
+          };
+        }
+        const issues = this.validator.validate(cleanInput, refRecord.inputSchema);
+        if (issues.length) {
+          return {
+            throw: {
+              name: "WorkflowRefRefusal",
+              message: `workflow ref ${refRecord.ref} refused: input does not match the declared input schema for ${refRecord.ref}: ${formatSchemaIssues(issues)} — no child started`,
+            },
+          };
+        }
+      }
+    } else {
+      const parentFrozen = this.frozenFor(parentRunId);
+      if (!parentFrozen) {
+        throw new Error(
+          `run trap ${trapId}: no frozen copy for parent run ${parentRunId} — a run/call parent must be submitted (frozen) before it can start a child`,
+        );
+      }
+      childAbs = path.resolve(path.dirname(parentFrozen.entryPath), workflow);
+      if (!fs.existsSync(childAbs)) {
+        throw new Error(
+          `run trap ${trapId}: child workflow ${JSON.stringify(workflow)} not found in the parent's frozen closure (resolved ${childAbs}) — the child file must exist when the parent run is submitted; it is pinned with the parent's frozen closure (BRA-71)`,
+        );
+      }
     }
-    const childAbs = path.resolve(path.dirname(parentFrozen.entryPath), workflow);
-    if (!fs.existsSync(childAbs)) {
-      throw new Error(
-        `run trap ${trapId}: child workflow ${JSON.stringify(workflow)} not found in the parent's frozen closure (resolved ${childAbs}) — the child file must exist when the parent run is submitted; it is pinned with the parent's frozen closure (BRA-71)`,
-      );
-    }
+    // Slice 7: a ref child's result must satisfy the
+    // declared output schema before it crosses back into
+    // the parent — a mismatch throws catchably, named,
+    // never delivered as an in-contract value.
+    const refOutputThrow = (output: unknown): { name: string; message: string } | null => {
+      if (!refRecord || refRecord.outputSchema == null) return null;
+      const issues = this.validator.validate(output, refRecord.outputSchema);
+      if (!issues.length) return null;
+      return {
+        name: "WorkflowRefRefusal",
+        message: `workflow ref ${refRecord.ref} output mismatch: result does not match the declared output schema for ${refRecord.ref}: ${formatSchemaIssues(issues)}`,
+      };
+    };
     const childRunId = `${trapId}/child`;
     // Slice 13: a parentClosePolicy in the spec detaches the
     // child as its own queued run under that policy; the trap
@@ -11984,7 +12235,7 @@ export class Host {
     const policy = validateParentClosePolicy(arg?.parentClosePolicy, trapId);
     if (policy !== undefined) {
       return {
-        value: this.startDetachedChild(parentRunId, trapId, workflow, childAbs, childRunId, arg.input, policy),
+        value: this.startDetachedChild(parentRunId, trapId, workflow, childAbs, childRunId, arg.input, policy, refRecord, refRegistryDir),
       };
     }
     // Re-freeze is content-addressed and idempotent: a re-dispatch
@@ -11995,7 +12246,10 @@ export class Host {
     this.frozenCopies.set(childRunId, frozen);
     const outcome = this.childOutcome(childRunId);
     if (outcome) {
-      if (outcome.state === "done") return { value: outcome.output };
+      if (outcome.state === "done") {
+        const bad = refOutputThrow(outcome.output);
+        return bad ? { throw: bad } : { value: outcome.output };
+      }
       return { throw: this.childThrow(childRunId, workflow, outcome.error) };
     }
     const started =
@@ -12010,13 +12264,17 @@ export class Host {
         childRunId,
         workflow,
         childPath: childAbs,
+        ...(refRecord ? { workflowRef: refRecord.ref, workflowRefHash: refRecord.hash } : {}),
       });
       this.startChildRun(childAbs, childRunId, parentRunId, trapId, arg.input);
     }
     const rc = this.driveToCompletion(childRunId);
     const after = this.childOutcome(childRunId);
     if (after) {
-      if (after.state === "done") return { value: after.output };
+      if (after.state === "done") {
+        const bad = refOutputThrow(after.output);
+        return bad ? { throw: bad } : { value: after.output };
+      }
       return { throw: this.childThrow(childRunId, workflow, after.error) };
     }
     // Still suspended — the child is held (a gate). Hold the parent
@@ -12061,6 +12319,8 @@ export class Host {
     childRunId: string,
     input: unknown,
     policy: ParentClosePolicy,
+    refRecord: WorkflowRefRecord | null = null,
+    refRegistryDir?: string,
   ): { childRunId: string; workflow: string; parentClosePolicy: ParentClosePolicy; status: string } {
     const existing = this.latestQueueEntry(this.readQueue(), childRunId);
     if (existing) {
@@ -12105,6 +12365,26 @@ export class Host {
         parentClosePolicy: policy,
         depth,
       },
+      // Slice 7: a detached ref child carries the ref
+      // provenance (declared schemas settle-checked on its
+      // own queue entry) + the shared registry it resolved
+      // from, so its own ref: children resolve the same way.
+      ...(refRecord
+        ? {
+            workflowRef: {
+              ref: refRecord.ref,
+              name: refRecord.name,
+              version: refRecord.version,
+              hash: refRecord.hash,
+              inputSchema: refRecord.inputSchema,
+              outputSchema: refRecord.outputSchema,
+            },
+          }
+        : {}),
+      ...(refRegistryDir &&
+      refRegistryDir !== path.join(this.stateDir, "workflow-refs")
+        ? { workflowRegistryDir: refRegistryDir }
+        : {}),
     });
     // A distinct event name on purpose: "run-child" is the
     // synchronous-child record cancelTree / hasHeldChildRun /
@@ -14898,6 +15178,7 @@ export class Host {
           : null;
       })(),
       continuedFrom: queueEntry?.continuedFrom ?? null,
+      workflowRef: queueEntry?.workflowRef ?? null,
       durability: {
         mode: queueEntry?.durability ?? this.durabilityModeFor(runId),
         detail: durabilityDetail(queueEntry?.durability ?? this.durabilityModeFor(runId)),
@@ -15655,6 +15936,181 @@ export class Host {
       const nowMs = (answer as any).value?.nowMs;
       if (typeof nowMs === "number") this.advanceClockTo(nowMs, runId, "clock-replay");
     }
+  }
+
+
+  // ----------------------- workflow refs (next-slices slice 7)
+  //
+  // Reusable versioned workflows: publish under an immutable
+  // pinned ref name@version, call/submit by that ref across
+  // repos (workflow-refs.ts carries the contract). Publish
+  // freezes + extracts the workflow exactly like a submit
+  // (gate + checker included — an unpublishable workflow
+  // refuses at publish, not at first call), snapshots the
+  // frozen closure into the registry content-addressed, and
+  // claims the tag under the registry lock. Submit-by-ref
+  // resolves + verifies the snapshot bytes, then goes
+  // through the ordinary submit path (freeze into the run,
+  // entry input validation, trap pin) with the ref
+  // provenance + declared schemas recorded on the queue
+  // entry: declared input checked at submit, declared
+  // output checked at settle (runQueue) and on result read.
+
+  /** The registry dir this Host publishes/resolves against:
+   * explicit arg, then Host config, then
+   * $AGENTTS_WORKFLOW_REGISTRY_DIR, then
+   * <stateDir>/workflow-refs. */
+  workflowRegistryDirFor(explicit?: string): string {
+    return workflowRegistryDir(
+      this.stateDir,
+      explicit ?? this.workflowRegistryDirOverride,
+    );
+  }
+
+  /** Publish `workflowPath` under pinned `ref` in this
+   * Host's namespace. Declared schemas (optional) become
+   * the typed contract; absent, the extracted entry schema
+   * is. Same ref + same source/schemas = idempotent
+   * (alreadyPublished); same ref + different = refused
+   * named, registry untouched. */
+  publishWorkflowRef(
+    ref: string,
+    workflowPath: string,
+    opts: {
+      inputSchema?: unknown;
+      outputSchema?: unknown;
+      registryDir?: string;
+    } = {},
+  ): { record: WorkflowRefRecord; alreadyPublished: boolean; registryDir: string } {
+    const what = "workflow publish";
+    const parts = parseWorkflowRef(ref, what);
+    const inputSchema =
+      opts.inputSchema === undefined
+        ? null
+        : validateDeclaredSchema(opts.inputSchema, `${what} ${parts.ref} input schema`);
+    const outputSchema =
+      opts.outputSchema === undefined
+        ? null
+        : validateDeclaredSchema(opts.outputSchema, `${what} ${parts.ref} output schema`);
+    const registryDir = this.workflowRegistryDirFor(opts.registryDir);
+    const abs = path.resolve(workflowPath);
+    if (!fs.existsSync(abs)) {
+      throw new WorkflowRefRefusal(
+        `${what} refused: workflow ${JSON.stringify(workflowPath)} does not exist (resolved ${abs}) — nothing published`,
+      );
+    }
+    // Freeze + extract first: the gate/checker verdict and
+    // the entry contract are part of what publish proves.
+    const frozen = this.freezeWorkflow(abs);
+    const { extraction } = this.prepareRun(
+      frozen.entryPath,
+      `__publish__${frozen.hash.slice(0, 16)}`,
+    );
+    if (inputSchema !== null && !extraction.entry.inputType) {
+      throw new WorkflowRefRefusal(
+        `${what} refused: ${parts.ref} declares an input schema but workflow ${extraction.entry.name} takes no input — drop --input-schema; nothing published`,
+      );
+    }
+    const frozenDir = path.join(this.stateDir, "frozen", frozen.hash);
+    const files = installWorkflowRefSource(registryDir, frozenDir, frozen.hash, what);
+    const record: WorkflowRefRecord = {
+      ref: parts.ref,
+      name: parts.name,
+      version: parts.version,
+      namespace: this.namespace,
+      hash: frozen.hash,
+      entryRel: path.relative(frozenDir, frozen.entryPath),
+      files,
+      inputType: extraction.entry.inputType,
+      outputType: extraction.entry.outputType,
+      inputSchema,
+      outputSchema,
+      sourcePath: abs,
+      publishedAt: new Date().toISOString(),
+    };
+    const claimed = publishWorkflowRefRecord(registryDir, record, what);
+    return { ...claimed, registryDir };
+  }
+
+  /** Every ref published in this Host's namespace, sorted. */
+  listWorkflowRefs(opts: { registryDir?: string } = {}): {
+    records: WorkflowRefRecord[];
+    registryDir: string;
+  } {
+    const registryDir = this.workflowRegistryDirFor(opts.registryDir);
+    return { records: readWorkflowRefs(registryDir, this.namespace), registryDir };
+  }
+
+  /** One published ref (source snapshot verified), or a
+   * named refusal for unpinned/unknown/corrupt. */
+  showWorkflowRef(
+    ref: string,
+    opts: { registryDir?: string } = {},
+  ): { record: WorkflowRefRecord; entryPath: string; registryDir: string } {
+    const registryDir = this.workflowRegistryDirFor(opts.registryDir);
+    const resolved = resolveWorkflowRef(registryDir, this.namespace, ref, "workflow show");
+    return { ...resolved, registryDir };
+  }
+
+  /** Submit a run by pinned ref: resolve + verify the
+   * published snapshot, then the ordinary submit path with
+   * ref provenance recorded. Declared input schema checked
+   * at submit (nothing enqueued on mismatch); declared
+   * output schema checked at settle. */
+  submitWorkflowRef(
+    ref: string,
+    opts: Parameters<Host["submit"]>[1] & { registryDir?: string } = {},
+  ): ReturnType<Host["submit"]> & { record: WorkflowRefRecord; registryDir: string } {
+    const registryDir = this.workflowRegistryDirFor(opts.registryDir);
+    const { record, entryPath } = resolveWorkflowRef(
+      registryDir,
+      this.namespace,
+      ref,
+      "run --ref",
+    );
+    const { registryDir: _ignored, ...submitOpts } = opts;
+    const submitted = this.submit(entryPath, {
+      ...submitOpts,
+      workflowRef: {
+        ref: record.ref,
+        name: record.name,
+        version: record.version,
+        hash: record.hash,
+        inputSchema: record.inputSchema,
+        outputSchema: record.outputSchema,
+      },
+      // Record a non-default registry so ref: children of
+      // this run resolve against the same shared registry
+      // in whatever process drives it. The default
+      // state-dir registry is not recorded (relocation).
+      ...(registryDir !== path.join(this.stateDir, "workflow-refs")
+        ? { workflowRegistryDir: registryDir }
+        : {}),
+    });
+    return { ...submitted, record, registryDir };
+  }
+
+  /** Settle-time declared-output check (slice 7): the named
+   * failure when a ref run's result violates its declared
+   * output schema (or the result file is unreadable), else
+   * null. No declared schema = no check here (the extracted
+   * entry schema already guards result()). */
+  private workflowRefOutputError(entry: QueueEntry): string | null {
+    const prov = entry.workflowRef;
+    if (!prov || prov.outputSchema == null) return null;
+    const p = this.resultPath(entry.runId);
+    if (!fs.existsSync(p)) {
+      return `workflow ref ${prov.ref} output mismatch: run ${entry.runId} completed but the result file is missing (${p}) — the declared output schema cannot be verified, so the run does not settle done`;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(fs.readFileSync(p, "utf8"));
+    } catch (e) {
+      return `workflow ref ${prov.ref} output mismatch: run ${entry.runId} result file is not valid JSON (${e instanceof Error ? e.message : String(e)}) — the declared output schema cannot be verified, so the run does not settle done`;
+    }
+    const issues = this.validator.validate(parsed, prov.outputSchema);
+    if (!issues.length) return null;
+    return `workflow ref ${prov.ref} output mismatch: result does not match the declared output schema for ${prov.ref}: ${formatSchemaIssues(issues)} — the run settles failed, not done`;
   }
 
   // ------------------------------------------- workflow-from-chat

@@ -92,6 +92,29 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   cron: ["CronSpec", "CronResult"],
 };
 
+/** Workflow-ref literal (next-slices 2026-12-23 slice 7):
+ * `run({ workflow: "ref:name@version" })` calls a published
+ * workflow by pinned ref instead of by file path — there is
+ * no child file to pin with the parent's closure (the
+ * registry snapshot is the pin, verified at dispatch), so
+ * extraction checks the ref SYNTAX only: pinned
+ * name@MAJOR.MINOR.PATCH, never a bare name or @latest
+ * (unpinned refuses here, at first run, named). The regexes
+ * mirror workflow-refs.ts; this file is copied into the
+ * mock plugin, which has no workflow-refs module, so the
+ * check is inlined and the two copies stay identical. */
+const WORKFLOW_REF_LITERAL_RE =
+  /^ref:[a-z][a-z0-9_-]*(\/[a-z][a-z0-9_-]*)*@[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$/;
+function workflowRefLiteralProblem(workflow: string): string | null {
+  if (!workflow.startsWith("ref:")) return null;
+  if (WORKFLOW_REF_LITERAL_RE.test(workflow) && workflow.length <= 204) return null;
+  const ref = workflow.slice("ref:".length);
+  if (!ref.includes("@") || ref.endsWith("@latest") || ref.endsWith("@")) {
+    return `workflow ref ${JSON.stringify(ref)} is unpinned — name the exact version (e.g. "ref:${ref.replace(/@.*$/, "")}@1.0.0"); a bare name or @latest never resolves to the newest published version`;
+  }
+  return `workflow ref ${JSON.stringify(ref)} is invalid — a pinned ref is name@MAJOR.MINOR.PATCH (e.g. "ref:judge@1.2.0", "ref:fleet/triage@0.3.1")`;
+}
+
 export interface SiteCall {
   line: number;
   column: number;
@@ -1360,6 +1383,11 @@ export function extractWorkflow(
               problems.push(
                 `${where}: run workflow must be a string literal so the host can map the trap to its contract (run:<workflow>) and pin the child file at submit — write run<...>({ workflow: "./child.ts", input: ... })`,
               );
+            } else if (workflow.startsWith("ref:")) {
+              // Slice 7: a pinned ref names no file; syntax
+              // is checked here, resolution at dispatch.
+              const problem = workflowRefLiteralProblem(workflow);
+              if (problem) problems.push(`${where}: run ${problem}`);
             } else if (!fs.existsSync(path.resolve(path.dirname(fileAbs), workflow))) {
               problems.push(
                 `${where}: run workflow ${JSON.stringify(workflow)} does not exist (resolved against ${path.dirname(fileAbs)}) — the child file must exist when the parent run is submitted`,
@@ -1479,7 +1507,10 @@ export function extractWorkflow(
           }
           const inputType = readTypeArg(typeArgs[0], "input", where, problems);
           const outputType = readTypeArg(typeArgs[1], "output", where, problems);
-          if (!fs.existsSync(path.resolve(path.dirname(fileAbs), workflow))) {
+          if (workflow.startsWith("ref:")) {
+            const problem = workflowRefLiteralProblem(workflow);
+            if (problem) problems.push(`${where}: fanout ${problem}`);
+          } else if (!fs.existsSync(path.resolve(path.dirname(fileAbs), workflow))) {
             problems.push(
               `${where}: fanout workflow ${JSON.stringify(workflow)} does not exist (resolved against ${path.dirname(fileAbs)}) — the child file must exist when the parent run is submitted`,
             );

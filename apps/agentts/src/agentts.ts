@@ -1594,6 +1594,17 @@ export function decide<Output>(spec: DecideSpec): Output {
  * fails loudly at first run; a literal naming a missing file fails
  * loudly at first run too.
  *
+ * Or call a PUBLISHED workflow by pinned ref (next-slices
+ * 2026-12-23 slice 7): `workflow: "ref:judge@1.2.0"` resolves
+ * the immutable name@version from the workflow registry
+ * (the registry the parent run was submitted with, else the
+ * state dir's own) — across repos, with the published source
+ * snapshot verified before the child starts and the declared
+ * input/output schemas checked at call/settle. A bare name
+ * or @latest is unpinned and refused named (here, before
+ * dispatch, and again at extraction); an unknown ref throws
+ * catchably at the call site, like a child failure.
+ *
  * Durability (the full story is in the host's resolveRunTrap, and
  * in workflows/README.md §3 — this is the contract the host keeps):
  * the child runs as a child run with its own runId
@@ -1664,6 +1675,18 @@ export interface RunSpec<Input> {
 }
 
 export function run<Input, Output>(spec: RunSpec<Input>): Output {
+  // Slice 7: an unpinned ref: literal refuses here, before
+  // dispatch (extraction refuses it at first run too; a
+  // direct trap() bypass is caught host-side at resolve).
+  const workflowLiteral = (spec as RunSpec<Input>)?.workflow;
+  if (typeof workflowLiteral === "string" && workflowLiteral.startsWith("ref:")) {
+    const ref = workflowLiteral.slice("ref:".length);
+    if (!ref.includes("@") || ref.endsWith("@latest") || ref.endsWith("@")) {
+      throw new Error(
+        `run: workflow ref ${JSON.stringify(ref)} is unpinned — name the exact version (e.g. "ref:${ref.replace(/@.*$/, "")}@1.0.0"); a bare name or @latest never resolves to the newest published version — nothing started`,
+      );
+    }
+  }
   const policy = (spec as RunSpec<Input>)?.parentClosePolicy;
   if (
     policy !== undefined &&
