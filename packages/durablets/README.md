@@ -167,8 +167,9 @@ The full clean-checkout build — prerequisites, the vendoring step,
 and troubleshooting — is in `BUILDING.md` at the repo root. To build
 against a tree you already have instead of the vendored one, pass
 `make DQUICKTS=/path/to/dquickts`; if the tree is missing or
-unbuilt, `make` fails fast with instructions rather than a cryptic
-linker error.
+incomplete, the vendor gate refuses named (`VENDOR REFUSED: ...`
+with the install hint) before anything is built, rather than a
+cryptic compiler/linker crash mid-build.
 
 Build + test outputs (the `durablets` binary, logs, snapshots,
 journals, blobs) go to a scratch dir, never into the package tree:

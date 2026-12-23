@@ -23,10 +23,14 @@
  *      unset. The run passes, its `scratch:` line names a dir under
  *      $HOME/workspace/tmp, no new /tmp/bra44.* dir appears, and the
  *      scratch dir is gone afterwards (success cleans it).
- *   B. Failure keeps + names: the same run with a bogus DQUICKTS
- *      (the C host build refuses). rc != 0, stderr names the kept
+ *   B. Failure keeps + names: the same run against a gate-passing
+ *      but unbuildable vendor tree (archive magic + BRA-42 header
+ *      declaration, nothing else — the vendor gate accepts it, the
+ *      C compile then fails). rc != 0, stderr names the kept
  *      scratch under the overlay ("scratch kept for inspection: ..."),
- *      and the named dir still exists afterwards.
+ *      and the named dir still exists afterwards. (A bogus
+ *      DQUICKTS no longer reaches scratch creation: the vendor
+ *      gate refuses it named first — tests/test-vendor-gate.ts.)
  *   C. Mid-run degrade: the same run inside a private mount
  *      namespace whose /tmp is a 16M tmpfs filled to 100% (the Dec 5
  *      cascade, replayed in miniature — a failed run's scratch
@@ -82,11 +86,12 @@ fs.mkdirSync(OVERLAY, { recursive: true });
 
 // The C host build needs a patched dquickts tree: the merge driver
 // always passes DQUICKTS explicitly (its default is the minimal
-// tree below), and an unset DQUICKTS makes the Makefile fall back
-// to the vendored tree, which is absent — so a direct run.sh
-// invocation without DQUICKTS dies at the host build before any
+// tree below), and an unset DQUICKTS makes run.sh's vendor gate
+// fall back to the vendored tree, which is absent — so a direct
+// run.sh invocation without DQUICKTS is VENDOR REFUSED before any
 // section runs. Pass it through (honoring an env override) for the
-// passing runs; check B overrides it with a bogus path on purpose.
+// passing runs; check B overrides it with an unbuildable tree on
+// purpose.
 const DQUICKTS = process.env.DQUICKTS ?? "/home/hatch/workspace/dquickts-build-minimal";
 
 const WORKDIR = fs.mkdtempSync(path.join(OVERLAY, "tmp-hygiene-"));
@@ -150,15 +155,25 @@ try {
     `TMP-HYGIENE A CLEANED OK: successful run's scratch is gone afterwards (${scratchA ?? "(no scratch: line)"})`,
   );
 
-  // B. Failure keeps scratch and names it (bogus DQUICKTS: the C
-  // host build refuses after scratch is created).
+  // B. Failure keeps scratch and names it. The vendor tree passes
+  // the gate (archive magic + quickjs.h declaring
+  // JS_AbandonSuspended) but cannot build the C host (the header
+  // declares nothing else), so the compile fails after scratch is
+  // created — the failure this leg pins.
+  const fakeTree = path.join(WORKDIR, "unbuildable-dquickts");
+  fs.mkdirSync(fakeTree, { recursive: true });
+  fs.writeFileSync(path.join(fakeTree, "libquickjs.a"), "!<arch>\n");
+  fs.writeFileSync(
+    path.join(fakeTree, "quickjs.h"),
+    "void JS_AbandonSuspended(void);\n",
+  );
   const resumeB = path.join(WORKDIR, "resume-b");
   const b = runSh(["--bash", "--only", "bra103", "--resume-dir", resumeB], {
     AGENTTS_RUN_RESUME_BASE: RESUME_BASE,
-    DQUICKTS: path.join(WORKDIR, "nonexistent-dquickts"),
+    DQUICKTS: fakeTree,
   });
   const keptB = b.out.match(/^scratch kept for inspection: (\S+)$/m)?.[1] ?? null;
-  check(b.rc !== 0, `TMP-HYGIENE B FAILS OK: run with a bogus DQUICKTS exits non-zero (rc ${b.rc ?? "null"})`);
+  check(b.rc !== 0, `TMP-HYGIENE B FAILS OK: run with an unbuildable vendor tree exits non-zero (rc ${b.rc ?? "null"})`);
   check(
     !!keptB && keptB.startsWith(OVERLAY + "/"),
     `TMP-HYGIENE B KEPT-OVERLAY OK: kept scratch is under the workspace overlay ${OVERLAY} (got ${keptB ?? "(no 'scratch kept' line)"})`,

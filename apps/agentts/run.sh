@@ -45,6 +45,16 @@
 #   ./run.sh --list       List sections with tiers + measured times.
 #   ./run.sh --help       This help.
 #
+# VENDOR GATE (next-slices 2026-12-23 slice 2). Every run that
+# builds or runs anything first checks the dquickts vendor tree —
+# $DQUICKTS when set, else packages/durablets/vendor/dquickts —
+# for its required pieces (libquickjs.a, quickjs.h declaring the
+# BRA-42 JS_AbandonSuspended). An absent or incomplete tree is a
+# named VENDOR REFUSED with the install hint, before the
+# fingerprint, resume dir, scratch, or C host build — never a
+# mid-build compiler/linker crash, and never silently bypassed
+# by a warm host cache. --help/--list need no vendor tree.
+#
 # TARGETED TESTS — what to run for what you changed (before tier 1,
 # or with --only). Obvious from the change; no guessing. The
 # machine-readable version of this table is the file->area map in
@@ -221,6 +231,108 @@ if [ -n "$PHASE1" ]; then
   fi
 fi
 
+# --- section inventory listing (--list/--help need no vendor) ---
+# Times are wall-clock seconds from the Nov 19 timing run
+# (~/workspace/tmp/tier-measure/timings.tsv); "—" = not timed
+# individually (tier 2 by construction). Tier 1 must total ≤180 s
+# warm; see the tier-1 budget check at the end of --list.
+list_sections() {
+  "$BUN" "$SCRIPT_DIR/scripts/suite-inventory.ts" list
+}
+if [ "$SHOW_HELP" -eq 1 ]; then
+  sed -n '2,/^set -u/p' "$0" | sed -e '$d' -e 's/^# \?//'
+  exit 0
+fi
+if [ "$LIST_ONLY" -eq 1 ]; then
+  printf '%-14s %-4s %-4s %s %s\n' SECTION TIER SECS LABEL AREA
+  list_sections
+  echo
+  echo "tier-1 timed total (numeric entries only): $(list_sections | awk '$2==1 && $3 ~ /^[0-9]+$/ {s+=$3} END {print s+0}')s — TBD entries not yet timed"
+  exit 0
+fi
+
+# Locate the durablets core package (moved up: the vendor gate
+# below resolves the default vendor tree from it, before anything
+# is built or run):
+#   working dir: ~/workspace/agentts-host -> ../agentts-repo/packages/durablets
+#   staged:      ~/workspace/agentts-repo/apps/agentts -> ../../packages/durablets
+if [ -d "$SCRIPT_DIR/../agentts-repo/packages/durablets" ]; then
+  CORE="$SCRIPT_DIR/../agentts-repo/packages/durablets"
+elif [ -d "$SCRIPT_DIR/../../packages/durablets" ]; then
+  CORE="$SCRIPT_DIR/../../packages/durablets"
+else
+  echo "cannot locate the durablets core package from $SCRIPT_DIR" >&2
+  exit 1
+fi
+# The DurableTS package dir the C host is built from (BRA-103): the
+# host records a content hash of src/durablets.c in the engine version
+# (BRA-71 G10), and it locates the package relative to its own file —
+# which misses when this script copies the host sources to scratch
+# (the scratch copy holds apps/agentts only, not packages/), so the
+# version records durablets-unknown and the bra71 B3 check fails.
+# This script is the only party that knows which durablets.c the
+# binary was built from (make -C "$CORE" below), so export it: the
+# host takes it as its first package-dir candidate. In place it is
+# the same dir the host would resolve anyway, so export
+# unconditionally — one way, not a scratch-only branch.
+export AGENTTS_DURABLETS_DIR="$CORE"
+
+# --- vendor gate (next-slices 2026-12-23 slice 2) ---
+# The C host links libquickjs.a from the dquickts vendor tree:
+# $DQUICKTS when set (re-vendor.sh proving a candidate tree, or an
+# existing patched+built tree), else the Makefile default
+# packages/durablets/vendor/dquickts (installed by re-vendor.sh;
+# a fresh clone has none until it runs). Before this gate the
+# absence surfaced only at the make step — after the inventory
+# check, fingerprint, resume dir, and scratch were already
+# created — an incomplete tree (libquickjs.a without quickjs.h)
+# crashed mid-build on a raw compiler fatal, and a warm host
+# cache bypassed the missing vendor entirely (a PASS with no
+# engine tree present). Now: check the required pieces first,
+# before the fingerprint/resume/scratch/build, and refuse named
+# with the install hint. Nothing is built or run on refusal, so
+# a refused attempt leaves no poisoned cache or resume state and
+# a later valid run succeeds. The checks are stats + an 8-byte
+# archive-magic read + one header grep, so the warm-cache fast
+# path stays fast. tests/test-vendor-gate.ts pins this.
+if [ -n "${DQUICKTS:-}" ]; then
+  VENDOR_TREE="$DQUICKTS"
+  VENDOR_SRC="the \$DQUICKTS override"
+else
+  VENDOR_TREE="$CORE/vendor/dquickts"
+  VENDOR_SRC="the default vendored tree"
+fi
+vendor_refuse() {
+  echo "VENDOR REFUSED: $1" >&2
+  echo "  Install the vendored tree: (cd packages/durablets && ./re-vendor.sh <pinned-commit>) — the pin is in packages/durablets/UPKEEP.md; it installs packages/durablets/vendor/dquickts" >&2
+  echo "  Or point at an existing patched + built tree: DQUICKTS=/path/to/dquickts ./run.sh ..." >&2
+  echo "  See BUILDING.md at the repo root. Nothing was built or run." >&2
+  exit 1
+}
+if [ ! -e "$VENDOR_TREE" ]; then
+  vendor_refuse "dquickts vendor tree absent at $VENDOR_TREE ($VENDOR_SRC)"
+fi
+if [ ! -d "$VENDOR_TREE" ]; then
+  vendor_refuse "dquickts vendor tree at $VENDOR_TREE ($VENDOR_SRC) is not a directory"
+fi
+VENDOR_MISSING=""
+for piece in libquickjs.a quickjs.h; do
+  if [ ! -f "$VENDOR_TREE/$piece" ] || [ ! -s "$VENDOR_TREE/$piece" ]; then
+    VENDOR_MISSING="$VENDOR_MISSING $piece"
+  fi
+done
+if [ -n "$VENDOR_MISSING" ]; then
+  vendor_refuse "dquickts vendor tree at $VENDOR_TREE ($VENDOR_SRC) is incomplete — missing or empty:$VENDOR_MISSING"
+fi
+VENDOR_MAGIC=$(head -c 8 "$VENDOR_TREE/libquickjs.a" 2>/dev/null)
+case "$VENDOR_MAGIC" in
+  '!<arch>'|'!<thin>') ;;
+  *) vendor_refuse "dquickts vendor tree at $VENDOR_TREE ($VENDOR_SRC) is incomplete — libquickjs.a is not a readable archive" ;;
+esac
+if ! grep -q "JS_AbandonSuspended" "$VENDOR_TREE/quickjs.h"; then
+  vendor_refuse "dquickts vendor tree at $VENDOR_TREE ($VENDOR_SRC) is incomplete — quickjs.h does not declare JS_AbandonSuspended (the BRA-42 patch is missing)"
+fi
+
 # --- tree fingerprint (BRA-137: resume guard) ---
 # sha256 over the files that can change test outcomes, plus the
 # dquickts setting and the bun version. Fast (<1 s for ~600 files).
@@ -280,26 +392,6 @@ CURRENT_START=0
 record_section_row() { # slug ok elapsed rc cause
   jsonl "{\"event\":\"section\",\"section\":\"$1\",\"ok\":$2,\"elapsed_s\":$3,\"rc\":$4,\"cause\":\"$5\",\"ts\":\"$(TS_NOW)\"}"
 }
-
-# --- section inventory (slug, tier, measured time) ---
-# Times are wall-clock seconds from the Nov 19 timing run
-# (~/workspace/tmp/tier-measure/timings.tsv); "—" = not timed
-# individually (tier 2 by construction). Tier 1 must total ≤180 s
-# warm; see the tier-1 budget check at the end of --list.
-list_sections() {
-  "$BUN" "$SCRIPT_DIR/scripts/suite-inventory.ts" list
-}
-if [ "$SHOW_HELP" -eq 1 ]; then
-  sed -n '2,/^set -u/p' "$0" | sed -e '$d' -e 's/^# \?//'
-  exit 0
-fi
-if [ "$LIST_ONLY" -eq 1 ]; then
-  printf '%-14s %-4s %-4s %s %s\n' SECTION TIER SECS LABEL AREA
-  list_sections
-  echo
-  echo "tier-1 timed total (numeric entries only): $(list_sections | awk '$2==1 && $3 ~ /^[0-9]+$/ {s+=$3} END {print s+0}')s — TBD entries not yet timed"
-  exit 0
-fi
 
 # --- inventory check (BRA-164) ---
 # suite-inventory.json is the single source for slug/tier/estimate/
@@ -647,29 +739,7 @@ trap cleanup EXIT
 trap 'on_kill 143' TERM
 trap 'on_kill 130' INT
 
-# Locate the durablets core package:
-#   working dir: ~/workspace/agentts-host -> ../agentts-repo/packages/durablets
-#   staged:      ~/workspace/agentts-repo/apps/agentts -> ../../packages/durablets
-if [ -d "$SCRIPT_DIR/../agentts-repo/packages/durablets" ]; then
-  CORE="$SCRIPT_DIR/../agentts-repo/packages/durablets"
-elif [ -d "$SCRIPT_DIR/../../packages/durablets" ]; then
-  CORE="$SCRIPT_DIR/../../packages/durablets"
-else
-  echo "cannot locate the durablets core package from $SCRIPT_DIR" >&2
-  exit 1
-fi
-# The DurableTS package dir the C host is built from (BRA-103): the
-# host records a content hash of src/durablets.c in the engine version
-# (BRA-71 G10), and it locates the package relative to its own file —
-# which misses when this script copies the host sources to scratch
-# (the scratch copy holds apps/agentts only, not packages/), so the
-# version records durablets-unknown and the bra71 B3 check fails.
-# This script is the only party that knows which durablets.c the
-# binary was built from (make -C "$CORE" below), so export it: the
-# host takes it as its first package-dir candidate. In place it is
-# the same dir the host would resolve anyway, so export
-# unconditionally — one way, not a scratch-only branch.
-export AGENTTS_DURABLETS_DIR="$CORE"
+# CORE was located above, before the vendor gate; AGENTTS_DURABLETS_DIR is already exported.
 # Locate the mock plugin (its node_modules decide whether a scratch
 # copy is needed; see below):
 #   working dir: ~/workspace/agentts-host -> ../agentts-mock-plugin
@@ -1257,6 +1327,8 @@ section tmp-hygiene 1 "/tmp hygiene suite (BACKLOG.md heading 9633 'Unfiled: /tm
   "$BUN" "$HOSTSRC/tests/test-tmp-hygiene.ts"
 section drive-watcher 1 "drive-watcher suite (BACKLOG.md heading 9594 'Unfiled: drive-watcher workflow — alarm the Director when the queue says running but no live process is advancing the drive (High)': one poll names unrecorded deliveries (trigger verification + record + relay in the trigger turn) and stale running drives (queue running, no ps line naming runId/resumeDir, progress.jsonl stale or absent); watcher state is the cross-shift record — a restart never double-fires a delivery; recorded delivery hostile case and dry-run-records-nothing pinned; thin workflow + poll script, cadence is the launcher's)" \
   env DRIVEWATCHER_WORKDIR="$SCRATCH/drive-watcher" "$BUN" "$HOSTSRC/tests/test-drive-watcher.ts"
+section vendor-gate 1 "vendor dquickts absence gate suite (next-slices 2026-12-23 slice 2: an absent or incomplete dquickts vendor tree — default packages/durablets/vendor/dquickts or the \$DQUICKTS override — is a named VENDOR REFUSED with the re-vendor/DQUICKTS install hint at the first-run gate, before the fingerprint, resume dir, scratch, or C host build; hostile nonexistent/empty-dir/file-not-dir/lib-only/header-only/unpatched-header/garbage-archive/empty-lib trees each refuse named with the missing piece, nothing built or run and no resume/scratch state created, a seeded warm host cache does not bypass the gate, --help/--list need no vendor, the Makefile check-engine refuses the same way; cross-shift the refusal is byte-identical across fresh processes and a subsequent valid \$DQUICKTS run on the same resume base passes — no poisoned state from the refused attempt)" \
+  env VENDOR_GATE_WORKDIR="$SCRATCH/vendor-gate" "$BUN" "$HOSTSRC/tests/test-vendor-gate.ts"
 
 # --- bench (tier 3 only; BRA-93) ---
 # Benchmark regression alarms (bench/check.sh runs the suite itself).

@@ -4347,6 +4347,59 @@ early-return/overwrite divergence named, SIGKILL
 cross-shift exactly one marker, forged secret-named edit
 refused; all CLI cross-process).
 
+### 1.58 vendor dquickts absence gate (next-slices 2026-12-23 slice 2)
+
+**What it does.** The C host links `libquickjs.a` from the
+dquickts vendor tree — `$DQUICKTS` when set, else
+`packages/durablets/vendor/dquickts` (installed by
+`re-vendor.sh`; a fresh clone has none until it runs). Every
+`run.sh` invocation that builds or runs anything checks that
+tree at the first-run gate, before the fingerprint, resume
+dir, scratch, or C host build; a direct `make` in
+`packages/durablets` checks the same pieces. An absent or
+incomplete tree is a named refusal with the install hint,
+never a mid-build compiler/linker crash and never silently
+bypassed by a warm host cache.
+
+```sh
+./run.sh --only layering
+# VENDOR REFUSED: dquickts vendor tree absent at .../packages/durablets/vendor/dquickts (the default vendored tree)
+#   Install the vendored tree: (cd packages/durablets && ./re-vendor.sh <pinned-commit>) ...
+#   Or point at an existing patched + built tree: DQUICKTS=/path/to/dquickts ./run.sh ...
+#   See BUILDING.md at the repo root. Nothing was built or run.
+DQUICKTS=/path/to/dquickts ./run.sh --only layering   # existing patched + built tree
+```
+
+**Contract.**
+
+- **Required pieces, named missing.** The tree must be a
+  directory holding a non-empty `libquickjs.a` (readable
+  archive) and a non-empty `quickjs.h` declaring
+  `JS_AbandonSuspended` (the BRA-42 patch). Nonexistent path,
+  empty dir, file-not-dir, lib-only, header-only, unpatched
+  header, garbage archive, and empty lib each refuse named
+  with the specific missing piece — exit nonzero, nothing
+  built or run, no resume/scratch state created, so a refused
+  attempt cannot poison a later valid run (the refusal is
+  deterministic across fresh processes).
+- **Gate before cache.** The check runs before the host-build
+  cache is consulted: a warm cache never substitutes for a
+  missing vendor tree. With a valid tree the warm-cache fast
+  path is unchanged (the gate is stats + an 8-byte magic read
+  + one header grep). `--help` / `--list` need no vendor tree.
+- **Same refusal from `make`.** `check-engine` in
+  `packages/durablets/Makefile` applies the identical checks
+  and wording, so building the core directly refuses the same
+  way instead of crashing in `cc`/`ld`.
+
+**State.** Tested (`tests/test-vendor-gate.ts`, section
+`vendor-gate`: absent default, eight hostile override trees,
+seeded warm-cache bypass closed, help/list without vendor,
+Makefile absent/incomplete, byte-identical refusal
+cross-shift, valid run after refusal on the same resume
+base; `test-tmp-hygiene.ts` leg B now uses a gate-passing
+unbuildable tree for its scratch-keep pin).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -1327,6 +1327,15 @@
    "label": "drive-watcher suite (BACKLOG heading 9594: unrecorded-delivery trigger + stale running drive alarm, cross-shift no-double-fire)",
    "area": "drive-watcher",
    "alwaysRun": false
+  },
+  {
+   "slug": "vendor-gate",
+   "file": "tests/test-vendor-gate.ts",
+   "tier": 1,
+   "estSeconds": 60,
+   "label": "vendor dquickts absence gate suite (next-slices 2026-12-23 slice 2)",
+   "area": "suite",
+   "alwaysRun": false
   }
  ]
 }

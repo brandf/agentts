@@ -119,8 +119,11 @@ behaves.
   checkout): skip step 2 and build with
   `make -C packages/durablets DQUICKTS=/path/to/dquickts durablets`.
   The tree must already be built (`libquickjs.a` present) and carry
-  the BRA-42 patch. If the path is wrong, `make` fails fast with
-  instructions instead of a cryptic linker error.
+  the BRA-42 patch. If the path is wrong or the tree is
+  incomplete, the vendor gate refuses named (`VENDOR REFUSED: ...`,
+  with the install hint) before anything is built — in `make`
+  and in `apps/agentts/run.sh` alike — instead of a cryptic
+  compiler/linker crash mid-build.
 - **You want the vendored tree elsewhere**: run
   `./re-vendor.sh 96a9a79 --dest /path/to/dquickts` (or set
   `$DQUICKTS_DEST`), then build with `make DQUICKTS=/path/to/dquickts`.
@@ -132,11 +135,14 @@ behaves.
 
 ## Troubleshooting
 
-- **`make` fails: "no patched dquickts tree at ... (libquickjs.a
-  missing)"** — step 2 has not been run for this checkout (or the
-  vendored tree was deleted). Run `./re-vendor.sh 96a9a79` from
-  `packages/durablets`, or pass an existing tree with
-  `make DQUICKTS=/path/to/dquickts`.
+- **`VENDOR REFUSED: dquickts vendor tree absent/incomplete at
+  ...`** — step 2 has not been run for this checkout (or the
+  vendored tree was deleted, or `$DQUICKTS` points at a tree
+  missing `libquickjs.a` / `quickjs.h` / the BRA-42 patch). Run
+  `./re-vendor.sh 96a9a79` from `packages/durablets`, or point at
+  an existing patched + built tree (`make DQUICKTS=/path/to/dquickts`
+  / `DQUICKTS=/path/to/dquickts ./run.sh ...`). Nothing was built
+  or run; fix the tree and re-invoke.
 - **`re-vendor.sh`: "PATCH DOES NOT APPLY CLEANLY"** — the BRA-42
   patch no longer applies to the pinned commit. This needs a human:
   rebase the patch by hand, save the new diff to

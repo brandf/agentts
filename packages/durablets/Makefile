@@ -27,16 +27,43 @@ ENGINE_SOURCE_HASH := $(shell cat src/durablets.c src/durablets.h | sha256sum | 
 
 durablets: check-engine $(OUT_DIR)/durablets
 
-# Fail fast with instructions when the vendored engine tree is absent
-# (e.g. a fresh clone where re-vendor.sh has not been run yet),
-# instead of dying later on a cryptic missing-libquickjs.a error.
+# Vendor gate (next-slices 2026-12-23 slice 2): fail fast, named,
+# when the vendored engine tree is absent or incomplete (e.g. a
+# fresh clone where re-vendor.sh has not been run yet, or a tree
+# with libquickjs.a but no quickjs.h), instead of dying mid-build
+# on a cryptic compiler/linker error. Same required pieces and
+# same VENDOR REFUSED wording as the run.sh first-run gate
+# (apps/agentts/run.sh; tests/test-vendor-gate.ts pins both).
 check-engine:
-	@if [ ! -f "$(DQUICKTS)/libquickjs.a" ]; then \
-		echo "error: no patched dquickts tree at $(DQUICKTS) (libquickjs.a missing)" >&2; \
-		echo "  Build it with: ./re-vendor.sh <pinned-commit>   (from packages/durablets; the pin is in UPKEEP.md)" >&2; \
-		echo "  Or point at an existing tree: make DQUICKTS=/path/to/dquickts durablets" >&2; \
-		echo "  See BUILDING.md at the repo root." >&2; \
+	@refuse() { \
+		echo "VENDOR REFUSED: $$1" >&2; \
+		echo "  Install the vendored tree: (cd packages/durablets && ./re-vendor.sh <pinned-commit>) — the pin is in packages/durablets/UPKEEP.md; it installs packages/durablets/vendor/dquickts" >&2; \
+		echo "  Or point at an existing patched + built tree: make DQUICKTS=/path/to/dquickts durablets" >&2; \
+		echo "  See BUILDING.md at the repo root. Nothing was built or run." >&2; \
 		exit 1; \
+	}; \
+	if [ ! -e "$(DQUICKTS)" ]; then \
+		refuse "dquickts vendor tree absent at $(DQUICKTS)"; \
+	fi; \
+	if [ ! -d "$(DQUICKTS)" ]; then \
+		refuse "dquickts vendor tree at $(DQUICKTS) is not a directory"; \
+	fi; \
+	missing=""; \
+	for piece in libquickjs.a quickjs.h; do \
+		if [ ! -f "$(DQUICKTS)/$$piece" ] || [ ! -s "$(DQUICKTS)/$$piece" ]; then \
+			missing="$$missing $$piece"; \
+		fi; \
+	done; \
+	if [ -n "$$missing" ]; then \
+		refuse "dquickts vendor tree at $(DQUICKTS) is incomplete — missing or empty:$$missing"; \
+	fi; \
+	magic=$$(head -c 8 "$(DQUICKTS)/libquickjs.a" 2>/dev/null); \
+	case "$$magic" in \
+		'!<arch>'|'!<thin>') ;; \
+		*) refuse "dquickts vendor tree at $(DQUICKTS) is incomplete — libquickjs.a is not a readable archive" ;; \
+	esac; \
+	if ! grep -q "JS_AbandonSuspended" "$(DQUICKTS)/quickjs.h"; then \
+		refuse "dquickts vendor tree at $(DQUICKTS) is incomplete — quickjs.h does not declare JS_AbandonSuspended (the BRA-42 patch is missing)"; \
 	fi
 
 $(OUT_DIR)/durablets: src/durablets.c src/durablets.h

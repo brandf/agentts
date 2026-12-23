@@ -1004,6 +1004,11 @@
       "apps/agentts/suite-inventory.json",
       "apps/agentts/tests/test-two-phase-tier1.ts"
     ],
+    "vendor-gate": [
+      "apps/agentts/run.sh",
+      "apps/agentts/tests/test-vendor-gate.ts",
+      "packages/durablets/src/durablets.c"
+    ],
     "versioning": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-versioning.ts"
@@ -3381,6 +3386,18 @@
       "unresolved read arg: path.join(REPO_ROOT, f)",
       "unresolved read arg: path.join(REPO_ROOT, key)",
       "unresolved read arg: path.join(WF_BASE, `sections-${i}.json`)"
+    ],
+    "vendor-gate": [
+      "dynamic read arg: p",
+      "unresolved const path: base = resume-cross-shift",
+      "unresolved const path: hdr = quickjs.h",
+      "unresolved const path: lib = libquickjs.a",
+      "unresolved path segments: make-out-absent/durablets",
+      "unresolved path segments: make-out-lib-only/durablets",
+      "unresolved read arg: Bun.env.CHUNK_FILE",
+      "unresolved read arg: Bun.env.REPORT",
+      "unresolved read arg: Bun.env.SECTIONS_FILE",
+      "unresolved read arg: r.resumeBase"
     ],
     "versioning": [
       "dynamic read arg: c",
