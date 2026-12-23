@@ -980,6 +980,18 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+
+        if (kind === "retry-attempt" || kind === "retry-exhausted") {
+          const line = kind === "retry-exhausted"
+            ? `retry "${clean(str(ev.name) ?? "?", 60)}" exhausted at attempt ${num(ev.attempt) ?? "?"}/${num(ev.maxAttempts) ?? "?"} (${clean(str(ev.reason) ?? "?", 30)})`
+            : ev.outcome === "succeeded"
+              ? `retry "${clean(str(ev.name) ?? "?", 60)}" attempt ${num(ev.attempt) ?? "?"}/${num(ev.maxAttempts) ?? "?"} succeeded`
+              : ev.retry
+                ? `retry "${clean(str(ev.name) ?? "?", 60)}" attempt ${num(ev.attempt) ?? "?"}/${num(ev.maxAttempts) ?? "?"} failed — retrying after ${num(ev.delayMs) ?? "?"}ms backoff${str(ev.error) ? ` (${clean(str(ev.error)!, 100)})` : ""}`
+                : `retry "${clean(str(ev.name) ?? "?", 60)}" attempt ${num(ev.attempt) ?? "?"}/${num(ev.maxAttempts) ?? "?"} failed — no retry (${clean(str(ev.reason) ?? "?", 30)})`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

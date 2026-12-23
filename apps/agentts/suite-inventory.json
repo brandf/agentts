@@ -826,6 +826,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "retry-policy",
+   "file": "tests/test-retry-policy.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "retry-policy trap suite (PM 2026-12-23d slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

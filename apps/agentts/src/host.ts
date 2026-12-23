@@ -89,6 +89,7 @@ import {
   resolveTraceSpanTrap,
   resolveFeedbackTrap,
   resolveAgentPlanTrap,
+  resolveRetryPolicyTrap,
   resolveObserveTrap,
   resolveDelegateTrap,
   resolveCheckpointTrap,
@@ -10814,6 +10815,12 @@ export class Host {
         // (src/agent-traps.ts).
         return resolveObserveTrap(this.agentTrapHost(), runId, trapId, arg);
       }
+      case "retryPolicy": {
+        // Retry-policy trap (PM 2026-12-23d slice 7): host-owned
+        // declarative backoff/jitter budget journaled per attempt
+        // (src/agent-traps.ts).
+        return resolveRetryPolicyTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
         // direct adapter holds every gate, so without this the run
@@ -15660,6 +15667,35 @@ export class Host {
         value: e.value ?? null, unit: e.unit ?? null,
         message: e.message ?? null, attributes: e.attributes ?? {},
       }));
+  }
+
+  /** Queryable retry attempts (PM 2026-12-23d slice 7):
+   * journaled retry attempts + exhaustions for a run. */
+  listRetries(runId: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`retry refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`retry refused: no run ${runId} — nothing to list`);
+    }
+    const out: any[] = [];
+    for (const e of events) {
+      if (e.event === "retry-attempt") {
+        out.push({
+          status: "attempt", name: e.name, runId,
+          attempt: e.attempt, maxAttempts: e.maxAttempts,
+          outcome: e.outcome, retry: e.retry, delayMs: e.delayMs,
+          reason: e.reason, error: e.error ?? null,
+        });
+      } else if (e.event === "retry-exhausted") {
+        out.push({
+          status: "exhausted", name: e.name, runId,
+          attempt: e.attempt, maxAttempts: e.maxAttempts, reason: e.reason,
+        });
+      }
+    }
+    return out;
   }
 
   /** Queue a gate answer + re-queue the run (and any held parent).

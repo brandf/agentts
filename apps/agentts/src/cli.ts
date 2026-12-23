@@ -535,6 +535,8 @@ function usage(): never {
   agentts role remove <name> [--namespace NAME] [--state-dir DIR]
   agentts role remove <name> [--namespace NAME] [--state-dir DIR]
   agentts observe list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (observation trap, PM 2026-12-23d slice 6: list a run's recorded metric/event observations from its journal — workflows observe({name, kind:"metric", value, unit?, attributes?}) / observe({name, kind:"event", message, attributes?}) record structured observations queryable here and in the timeline)
+  agentts observe list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (observation trap, PM 2026-12-23d slice 6: list a run's recorded metric/event observations from its journal — workflows observe({name, kind:"metric", value, unit?, attributes?}) / observe({name, kind:"event", message, attributes?}) record structured observations queryable here and in the timeline)
+  agentts retry list <runId> [--json] [--namespace NAME] [--state-dir DIR] (retry-policy trap, PM 2026-12-23d slice 7: list a run's journaled retry attempts + exhaustions — workflows retryPolicy({name?, attempt, maxAttempts, baseBackoffMs?, jitterMs?, maxTotalDelayMs?, outcome, error?}) declare bounded retry with backoff/jitter budget journaled per attempt, attempts bounded named max-attempts/delay-budget)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -2507,6 +2509,59 @@ async function cmdObserve(args: string[]): Promise<number> {
         console.log(o.kind === "metric"
           ? `${o.observationId} metric "${o.name}" = ${o.value}${o.unit ? ` ${o.unit}` : ""}`
           : `${o.observationId} event "${o.name}" — ${o.message}`);
+      }
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
+
+
+/** Retry list (PM 2026-12-23d slice 7): a run's journaled
+ * retry attempts + exhaustions. Flag discipline matches
+ * observe (unknown/duplicated flags refused named). */
+async function cmdRetry(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`retry refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const retries = host.listRetries(runId);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, retries }, null, 2));
+    } else if (!retries.length) {
+      console.log(`no retry attempts for run ${runId}`);
+    } else {
+      for (const r of retries) {
+        console.log(r.status === "exhausted"
+          ? `retry "${r.name}" exhausted at attempt ${r.attempt}/${r.maxAttempts} (${r.reason})`
+          : `retry "${r.name}" attempt ${r.attempt}/${r.maxAttempts} ${r.outcome}${r.retry ? ` — retrying after ${r.delayMs}ms` : ` (${r.reason})`}`);
       }
     }
     return 0;
@@ -4810,6 +4865,8 @@ async function main(): Promise<number> {
         return await cmdRole(args);
       case "observe":
         return await cmdObserve(args);
+      case "retry":
+        return await cmdRetry(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

@@ -3568,3 +3568,134 @@ export function resolveObserveTrap(
   });
   return { value: observation };
 }
+
+
+// ------------------------------------------------------------- retry-policy
+export const MAX_RETRY_ATTEMPTS = 10;
+export const MAX_RETRY_DELAY_MS = 60_000;
+/** One retryPolicy trap (2026-12-23d slice 7) — see
+ * agentts.ts retryPolicy(). Journal-derived policy +
+ * attempt sequence; deterministic jitter from the trap
+ * id; the host sleeps the declared delay before
+ * returning retry:true; replay returns the journaled
+ * decision without re-sleeping. */
+export function resolveRetryPolicyTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "RetryRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`retryPolicy trap ${trapId} for run ${runId} carries a non-object spec — retryPolicy is {name?, attempt, maxAttempts, baseBackoffMs?, jitterMs?, maxTotalDelayMs?, outcome, error?}; nothing journaled`);
+  }
+  const allowed = ["name", "attempt", "maxAttempts", "baseBackoffMs", "jitterMs", "maxTotalDelayMs", "outcome", "error"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `retryPolicy trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a retry trap (they would journal); nothing journaled`
+      : `retryPolicy trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`retryPolicy trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`retryPolicy trap ${trapId} name "${name}" is secret-named — name the policy, never a credential; nothing journaled`);
+  }
+  const maxAttempts = arg.maxAttempts;
+  if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > MAX_RETRY_ATTEMPTS) {
+    return refuse(`retryPolicy "${name}" trap ${trapId} carries maxAttempts ${JSON.stringify(arg.maxAttempts)?.slice(0, 40)} — maxAttempts must be an integer in [1, ${MAX_RETRY_ATTEMPTS}]; nothing journaled`);
+  }
+  const attempt = arg.attempt;
+  if (!Number.isInteger(attempt) || attempt < 1) {
+    return refuse(`retryPolicy "${name}" trap ${trapId} carries attempt ${JSON.stringify(arg.attempt)?.slice(0, 40)} — attempt must be a positive integer; nothing journaled`);
+  }
+  if (attempt > maxAttempts) {
+    return refuse(`retryPolicy "${name}" trap ${trapId} attempt ${attempt} exceeds maxAttempts ${maxAttempts} — attempts are bounded by the declared policy; nothing journaled`);
+  }
+  const baseBackoffMs = arg.baseBackoffMs === undefined ? 0 : arg.baseBackoffMs;
+  const jitterMs = arg.jitterMs === undefined ? 0 : arg.jitterMs;
+  const maxTotalDelayMs = arg.maxTotalDelayMs === undefined ? null : arg.maxTotalDelayMs;
+  for (const [field, v] of [["baseBackoffMs", baseBackoffMs], ["jitterMs", jitterMs]] as const) {
+    if (!Number.isInteger(v) || v < 0 || v > MAX_RETRY_DELAY_MS) {
+      return refuse(`retryPolicy "${name}" trap ${trapId} carries ${field} ${JSON.stringify(arg[field])?.slice(0, 40)} — ${field} must be an integer in [0, ${MAX_RETRY_DELAY_MS}]; nothing journaled`);
+    }
+  }
+  if (maxTotalDelayMs !== null &&
+      (!Number.isInteger(maxTotalDelayMs) || maxTotalDelayMs < 0)) {
+    return refuse(`retryPolicy "${name}" trap ${trapId} carries maxTotalDelayMs ${JSON.stringify(arg.maxTotalDelayMs)?.slice(0, 40)} — maxTotalDelayMs must be a non-negative integer; nothing journaled`);
+  }
+  if (arg.outcome !== "failed" && arg.outcome !== "succeeded") {
+    return refuse(`retryPolicy "${name}" trap ${trapId} carries outcome ${JSON.stringify(arg.outcome)?.slice(0, 40)} — outcome must be "failed" or "succeeded"; nothing journaled`);
+  }
+  if (arg.error !== undefined &&
+      (typeof arg.error !== "string" || arg.error.length > 512)) {
+    return refuse(`retryPolicy "${name}" trap ${trapId} error must be a string of at most 512 chars; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  if (journal.some((e) => e.event === "retry-attempt" && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "retry-policy", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`retryPolicy "${name}" trap ${trapId} for run ${runId} journaled retry-attempt but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const declaredNow = { maxAttempts, baseBackoffMs, jitterMs, maxTotalDelayMs };
+  let declared: any = null;
+  let lastAttempt = 0;
+  let totalDelayMs = 0;
+  for (const e of journal) {
+    if (e.event !== "retry-attempt" || e.name !== name) continue;
+    if (!declared && e.declared) declared = e.declared;
+    lastAttempt = Math.max(lastAttempt, e.attempt ?? 0);
+    totalDelayMs += typeof e.delayMs === "number" ? e.delayMs : 0;
+  }
+  if (declared && canonicalJson(declared) !== canonicalJson(declaredNow)) {
+    return refuse(`retryPolicy "${name}" trap ${trapId} policy drifts from the declared policy ${canonicalJson(declared)} — the policy is fixed per name per run; nothing journaled`);
+  }
+  if (attempt !== lastAttempt + 1) {
+    return refuse(`retryPolicy "${name}" trap ${trapId} attempt ${attempt} is out of sequence — the last journaled attempt is ${lastAttempt}, so the next attempt is ${lastAttempt + 1}; nothing journaled`);
+  }
+  let retry = false;
+  let delayMs = 0;
+  let exhausted = false;
+  let reason: string;
+  if (arg.outcome === "succeeded") {
+    reason = "succeeded";
+  } else if (attempt >= maxAttempts) {
+    exhausted = true;
+    reason = "max-attempts";
+  } else {
+    const backoff = Math.min(
+      MAX_RETRY_DELAY_MS, baseBackoffMs * 2 ** (attempt - 1));
+    const jitter = jitterMs === 0 ? 0
+      : parseInt(sha256Hex(`${name}\n${trapId}\n${attempt}`).slice(0, 8), 16) % (jitterMs + 1);
+    delayMs = backoff + jitter;
+    if (maxTotalDelayMs !== null && totalDelayMs + delayMs > maxTotalDelayMs) {
+      exhausted = true;
+      reason = "delay-budget";
+      delayMs = 0;
+    } else {
+      retry = true;
+      reason = "retry";
+    }
+  }
+  const value = {
+    name, attempt, maxAttempts, retry, delayMs,
+    attemptsLeft: maxAttempts - attempt, exhausted, reason,
+  };
+  writeTrapResult(host, "retry-policy", runId, trapId, value);
+  host.journalEvent(runId, {
+    event: "retry-attempt", runId, trapId, name, attempt, maxAttempts,
+    outcome: arg.outcome, retry, delayMs, exhausted, reason,
+    ...(arg.error !== undefined ? { error: arg.error } : {}),
+    declared: declaredNow,
+  });
+  if (exhausted) {
+    host.journalEvent(runId, {
+      event: "retry-exhausted", runId, trapId, name, attempt, maxAttempts, reason,
+    });
+  }
+  if (retry && delayMs > 0) sleepSync(delayMs);
+  return { value };
+}

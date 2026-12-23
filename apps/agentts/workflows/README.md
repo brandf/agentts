@@ -5659,6 +5659,44 @@ query, hostile + direct refusals, SIGKILL cross-shift
 exactly-once, mock leg; CLI cross-process with real
 exec).
 
+
+### 1.86 retry-policy trap (PM sequence 2026-12-23d slice 7)
+
+**What.** `retryPolicy({ name?, attempt, maxAttempts,
+baseBackoffMs?, jitterMs?, maxTotalDelayMs?, outcome:
+"failed" | "succeeded", error? })` is declarative retry
+with backoff/jitter budget journaled per attempt. The
+workflow consults the policy after each attempt; on a
+failed attempt with attempts left the host sleeps the
+declared delay — exponential backoff `baseBackoffMs *
+2^(attempt-1)` (capped 60000ms) plus deterministic
+jitter in `[0, jitterMs]` derived from the trap, so
+replay computes the same delay — and returns
+`retry: true` for the workflow to loop. Attempts are
+bounded named: at `maxAttempts` or when cumulative delay
+would exceed `maxTotalDelayMs` the result is
+`retry: false, exhausted: true` with reason
+`max-attempts` / `delay-budget`, journaled
+`retry-exhausted`; every attempt journals
+`retry-attempt` with outcome/delay/reason, queryable
+with `agentts retry list <runId> [--json]`. The declared
+policy is fixed per name per run and attempts must
+arrive in sequence 1,2,3… — drift, repeats, skips,
+attempt beyond maxAttempts, bad bounds/outcome,
+secret-named or unknown fields, and direct-trap garbage
+refuse named `RetryRefusal`, nothing journaled. A
+replayed attempt returns its journaled decision without
+re-sleeping, so SIGKILL cross-shift is exactly-once.
+Caps: maxAttempts 1–10, baseBackoffMs/jitterMs 0–60000,
+error 512 chars. Host-owned: the mock adapter records
+identically.
+
+**State.** Tested (`tests/test-retry-policy.ts`, section
+`retry-policy`: flaky loop to success + backoff journal,
+max-attempts + delay-budget exhaustion named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

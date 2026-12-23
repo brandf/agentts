@@ -145,6 +145,7 @@ const TRAP_FRAME_NAMES = new Set([
   "traceSpan",
   "feedback",
   "agentPlan",
+  "retryPolicy",
   "observe",
   "delegate",
   "checkpoint",
@@ -353,7 +354,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -2600,6 +2601,70 @@ export function observe(spec: ObserveSpec): ObserveResult {
     );
   }
   return trapAndRefreshBoundLocals("observe", withTrapSite(toJsonValue(spec, "observe arg"), captureTrapSite())) as ObserveResult;
+}
+
+
+// ------------------------------------------------------------- retry-policy
+/**
+ * Retry-policy trap (PM sequence 2026-12-23d slice 7):
+ * declarative retry with backoff/jitter budget journaled
+ * per attempt, as one host-owned trap. The workflow
+ * consults the policy after each attempt:
+ * `retryPolicy({ name?, attempt, maxAttempts,
+ * baseBackoffMs?, jitterMs?, maxTotalDelayMs?, outcome:
+ * "failed" | "succeeded", error? })` returns `{name,
+ * attempt, maxAttempts, retry, delayMs, attemptsLeft,
+ * exhausted, reason}`. On a failed attempt with attempts
+ * left the host sleeps the declared delay — exponential
+ * backoff `baseBackoffMs * 2^(attempt-1)` (capped
+ * 60000ms) plus deterministic jitter in `[0, jitterMs]`
+ * derived from the trap, so replay computes the same
+ * delay — and returns `retry: true`; the workflow loops.
+ * Attempts are bounded named: at `maxAttempts` or when
+ * the cumulative delay would exceed `maxTotalDelayMs`
+ * the result is `retry: false, exhausted: true` with
+ * reason "max-attempts" / "delay-budget", journaled
+ * `retry-exhausted`; every attempt journals
+ * `retry-attempt` with outcome/delay/reason (queryable:
+ * `agentts retry list <runId> [--json]`). The declared
+ * policy is fixed per name per run and attempts must
+ * arrive in sequence 1,2,3… — drift, repeats, skips,
+ * attempt beyond maxAttempts, bad bounds/outcome,
+ * secret-named or unknown fields, and direct-trap
+ * garbage refuse named `RetryRefusal`, nothing journaled.
+ * A replayed attempt returns its journaled decision
+ * without re-sleeping, so SIGKILL cross-shift is
+ * exactly-once. Caps: maxAttempts 1-10, baseBackoffMs/
+ * jitterMs 0-60000, error 512 chars. Host-owned: mock
+ * included, identical checks.
+ */
+export interface RetryPolicySpec {
+  name?: string;
+  attempt: number;
+  maxAttempts: number;
+  baseBackoffMs?: number;
+  jitterMs?: number;
+  maxTotalDelayMs?: number;
+  outcome: "failed" | "succeeded";
+  error?: string;
+}
+export interface RetryPolicyResult {
+  name: string;
+  attempt: number;
+  maxAttempts: number;
+  retry: boolean;
+  delayMs: number;
+  attemptsLeft: number;
+  exhausted: boolean;
+  reason: "succeeded" | "retry" | "max-attempts" | "delay-budget";
+}
+export function retryPolicy(spec: RetryPolicySpec): RetryPolicyResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `retryPolicy spec ${JSON.stringify(spec)} is invalid — write retryPolicy({ attempt, maxAttempts, outcome })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("retryPolicy", withTrapSite(toJsonValue(spec, "retryPolicy arg"), captureTrapSite())) as RetryPolicyResult;
 }
 
 // --------------------------------------------------------------------- job
