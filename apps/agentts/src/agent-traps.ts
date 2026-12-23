@@ -3053,3 +3053,189 @@ export function resolveBudgetAlertTrap(
   });
   return { value };
 }
+
+
+// --------------------------------------------------------------- checkpoint
+export interface CheckpointRecord {
+  name: string;
+  state: unknown;
+  stateHash: string;
+  runId: string;
+  trapId: string;
+  createdAt: string;
+  forkedFrom: string | null;
+}
+function checkpointDir(stateDir: string, namespace: string): string {
+  return path.join(stateDir, "checkpoints", namespace);
+}
+function checkpointPath(stateDir: string, namespace: string, name: string): string {
+  return path.join(checkpointDir(stateDir, namespace), `${name}.json`);
+}
+export function readCheckpoint(
+  stateDir: string, namespace: string, name: string,
+): CheckpointRecord | null {
+  const p = checkpointPath(stateDir, namespace, name);
+  if (!fs.existsSync(p)) return null;
+  let parsed: any;
+  try {
+    parsed = JSON.parse(fs.readFileSync(p, "utf8"));
+  } catch (e) {
+    throw new AgentTrapRefusal(
+      `checkpoint store ${p} is corrupt (${e instanceof Error ? e.message : String(e)}) — refusing until repaired by hand; nothing stored`);
+  }
+  if (!parsed || parsed.v !== 1 || parsed.name !== name || !("state" in parsed) ||
+      typeof parsed.stateHash !== "string" || typeof parsed.runId !== "string" ||
+      typeof parsed.trapId !== "string") {
+    throw new AgentTrapRefusal(
+      `checkpoint store ${p} is malformed — refusing until repaired by hand; nothing stored`);
+  }
+  return {
+    name, state: parsed.state, stateHash: parsed.stateHash,
+    runId: parsed.runId, trapId: parsed.trapId,
+    createdAt: typeof parsed.createdAt === "string" ? parsed.createdAt : "",
+    forkedFrom: typeof parsed.forkedFrom === "string" ? parsed.forkedFrom : null,
+  };
+}
+export function listCheckpoints(stateDir: string, namespace: string): CheckpointRecord[] {
+  const dir = checkpointDir(stateDir, namespace);
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir)
+    .filter((f) => f.endsWith(".json"))
+    .map((f) => readCheckpoint(stateDir, namespace, f.slice(0, -5))!)
+    .filter(Boolean)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+function writeCheckpoint(stateDir: string, namespace: string, rec: CheckpointRecord): void {
+  fs.mkdirSync(checkpointDir(stateDir, namespace), { recursive: true });
+  atomicWriteFile(checkpointPath(stateDir, namespace, rec.name),
+    JSON.stringify({ v: 1, ...rec }, null, 1) + "\n");
+}
+function checkpointResult(op: string, rec: CheckpointRecord): any {
+  return {
+    op, name: rec.name, state: rec.state, stateHash: rec.stateHash,
+    savedByRunId: rec.runId, createdAt: rec.createdAt, forkedFrom: rec.forkedFrom,
+  };
+}
+/** One checkpoint trap (2026-12-23d slice 4) — see
+ * agentts.ts checkpoint(). Namespace-scoped named state;
+ * save/restore/fork journal hash + provenance only, the
+ * state itself lives in the checkpoint store and restores
+ * exact after SIGKILL; replays store/journal nothing twice. */
+export function resolveCheckpointTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "CheckpointRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`checkpoint trap ${trapId} for run ${runId} carries a non-object spec — checkpoint is {op: "save", name, state} | {op: "restore", name} | {op: "fork", name, as}; nothing stored`);
+  }
+  const allowed = ["op", "name", "state", "as"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `checkpoint trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a checkpoint trap (they would persist); nothing stored`
+      : `checkpoint trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing stored`);
+  }
+  if (arg.op !== "save" && arg.op !== "restore" && arg.op !== "fork") {
+    return refuse(`checkpoint trap ${trapId} carries op ${JSON.stringify(arg.op)?.slice(0, 40)} — op must be "save", "restore", or "fork"; nothing stored`);
+  }
+  const validName = (v: unknown): v is string =>
+    typeof v === "string" && v.length <= 64 && AGENT_NAME_RE.test(v);
+  if (!validName(arg.name)) {
+    return refuse(`checkpoint trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing stored`);
+  }
+  if (isSecretStateKey(arg.name)) {
+    return refuse(`checkpoint trap ${trapId} name "${arg.name}" is secret-named — name the checkpoint, never a credential; nothing stored`);
+  }
+  const journal = host.journal(runId);
+  const read = (name: string): any => {
+    try {
+      return readCheckpoint(host.stateDir, host.namespace, name);
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+  };
+  if (arg.op === "save") {
+    if (arg.as !== undefined) {
+      return refuse(`checkpoint trap ${trapId} save carries as — save is {op: "save", name, state}; nothing stored`);
+    }
+    if (!("state" in arg) || arg.state === undefined) {
+      return refuse(`checkpoint "${arg.name}" trap ${trapId} save carries no state — save is {op: "save", name, state}; nothing stored`);
+    }
+    const secret = secretKeyPath(arg.state);
+    if (secret) {
+      return refuse(`checkpoint "${arg.name}" trap ${trapId} state carries secret-named key "${secret}" — secrets never enter a checkpoint (they would persist); nothing stored`);
+    }
+    const stateJson = canonicalJson(arg.state);
+    const stateBytes = Buffer.byteLength(stateJson, "utf8");
+    if (stateBytes > MAX_AGENT_TRAP_JSON_BYTES) {
+      return refuse(`checkpoint "${arg.name}" trap ${trapId} state is ${stateBytes} bytes — the cap is ${MAX_AGENT_TRAP_JSON_BYTES}; nothing stored`);
+    }
+    const existing = read(arg.name);
+    if (existing && "throw" in existing) return existing;
+    if (existing) {
+      if (existing.runId === runId && existing.trapId === trapId) {
+        return { value: checkpointResult("save", existing) };
+      }
+      return refuse(`checkpoint trap ${trapId} name "${arg.name}" already exists in namespace "${host.namespace}" (saved by run ${existing.runId}) — checkpoint names are unique per namespace; fork it or pick a new name; nothing stored`);
+    }
+    const rec: CheckpointRecord = {
+      name: arg.name, state: arg.state, stateHash: sha256Hex(stateJson),
+      runId, trapId, createdAt: new Date().toISOString(), forkedFrom: null,
+    };
+    writeCheckpoint(host.stateDir, host.namespace, rec);
+    if (!journal.some((e) => e.event === "checkpoint-saved" && e.trapId === trapId)) {
+      host.journalEvent(runId, {
+        event: "checkpoint-saved", runId, trapId, name: rec.name,
+        stateHash: rec.stateHash, stateBytes,
+      });
+    }
+    return { value: checkpointResult("save", rec) };
+  }
+  if (arg.state !== undefined) {
+    return refuse(`checkpoint trap ${trapId} ${arg.op} carries state — ${arg.op} is {op: "${arg.op}", name${arg.op === "fork" ? ", as" : ""}}; nothing stored`);
+  }
+  const source = read(arg.name);
+  if (source && "throw" in source) return source;
+  if (!source) {
+    return refuse(`checkpoint trap ${trapId} name "${arg.name}" names no checkpoint in namespace "${host.namespace}" — save it first; nothing ${arg.op === "fork" ? "forked" : "restored"}`);
+  }
+  if (arg.op === "restore") {
+    if (arg.as !== undefined) {
+      return refuse(`checkpoint trap ${trapId} restore carries as — restore is {op: "restore", name}; nothing restored`);
+    }
+    if (!journal.some((e) => e.event === "checkpoint-restored" && e.trapId === trapId)) {
+      host.journalEvent(runId, {
+        event: "checkpoint-restored", runId, trapId, name: source.name,
+        stateHash: source.stateHash, savedByRunId: source.runId,
+      });
+    }
+    return { value: checkpointResult("restore", source) };
+  }
+  // fork
+  if (!validName(arg.as)) {
+    return refuse(`checkpoint "${arg.name}" trap ${trapId} fork as must match ${AGENT_NAME_RE} and be at most 64 chars; nothing forked`);
+  }
+  if (isSecretStateKey(arg.as)) {
+    return refuse(`checkpoint trap ${trapId} fork as "${arg.as}" is secret-named — name the checkpoint, never a credential; nothing forked`);
+  }
+  const existing = read(arg.as);
+  if (existing && "throw" in existing) return existing;
+  if (existing) {
+    if (existing.runId === runId && existing.trapId === trapId) {
+      return { value: checkpointResult("fork", existing) };
+    }
+    return refuse(`checkpoint trap ${trapId} fork as "${arg.as}" already exists in namespace "${host.namespace}" — checkpoint names are unique per namespace; nothing forked`);
+  }
+  const rec: CheckpointRecord = {
+    name: arg.as, state: source.state, stateHash: source.stateHash,
+    runId, trapId, createdAt: new Date().toISOString(), forkedFrom: source.name,
+  };
+  writeCheckpoint(host.stateDir, host.namespace, rec);
+  if (!journal.some((e) => e.event === "checkpoint-forked" && e.trapId === trapId)) {
+    host.journalEvent(runId, {
+      event: "checkpoint-forked", runId, trapId, name: rec.name,
+      from: source.name, stateHash: rec.stateHash,
+    });
+  }
+  return { value: checkpointResult("fork", rec) };
+}

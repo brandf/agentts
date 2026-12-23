@@ -799,6 +799,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "checkpoint",
+   "file": "tests/test-checkpoint.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "checkpoint trap suite (PM 2026-12-23d slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

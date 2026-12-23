@@ -463,7 +463,7 @@ import { httpAsync } from "./worker-http";
 import { serverConfigFromArgs, WorkerServer } from "./agentts-worker";
 import { checkWatchdog, DEFAULT_WATCHDOG_STALE_MINUTES } from "./watchdog";
 import { namespaceExists, readNamespaces, requireNamespaceAuth, validateNamespaceName } from "./namespaces";
-import { addProvider, addTool, clearPinRegistry, listStoredContexts, readPinRegistry, readProviders, readStoredContext, readTools, removeProvider, removeTool, setPinRegistry, addRetriever, readRetrievers, removeRetriever, readMemories } from "./agent-traps";
+import { addProvider, addTool, clearPinRegistry, listStoredContexts, readPinRegistry, readProviders, readStoredContext, readTools, removeProvider, removeTool, setPinRegistry, addRetriever, readRetrievers, removeRetriever, readMemories, listCheckpoints } from "./agent-traps";
 import { parsePoolWindow, validatePoolName } from "./pools";
 import { parseWebhookRequire } from "./webhooks";
 import { parseDeadlineDuration, validateRunDeadline, type RunDeadline } from "./deadlines";
@@ -527,6 +527,8 @@ function usage(): never {
   agentts memory list [--json] [--namespace NAME] [--state-dir DIR] (memory-recall trap, PM 2026-12-23d slice 2: list this namespace's remembered memories with provenance — memoryId/key/tags/source run; workflows memoryRecall({op:"remember", key?, text, tags?}) store and memoryRecall({op:"recall", query, topK?, minScore?}) recall prior runs' memories ranked by token overlap, provenance journaled, no cross-namespace leak)
   agentts budget-alert give <runId> --raise-usd N | --raise-tokens N [--by NAME] [--namespace NAME] [--state-dir DIR] (budget-alert trap, PM 2026-12-23d slice 3: raise the hard cap of a run parked at budgetAlert({name?, costUsd?, tokens?, warnUsd?, capUsd?, warnTokens?, capTokens?}) — warn thresholds journal budget-alert once, hard cap parks held budget-parked, raise validated against parked spend before anything queues, then queue run resumes it budget-raised)
   agentts budget-alert list <runId> [--json] [--namespace NAME] [--state-dir DIR] (alerts + parks + raises for a run, from its journal)
+  agentts budget-alert list <runId> [--json] [--namespace NAME] [--state-dir DIR] (alerts + parks + raises for a run, from its journal)
+  agentts checkpoint list [--json] [--namespace NAME] [--state-dir DIR] (checkpoint trap, PM 2026-12-23d slice 4: list this namespace's named state checkpoints with provenance — name/state hash/source run/forked-from; workflows checkpoint({op:"save", name, state}) store, checkpoint({op:"restore", name}) restore exact, checkpoint({op:"fork", name, as}) fork)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -2328,6 +2330,62 @@ async function cmdBudgetAlert(args: string[]): Promise<number> {
       runId, ...answer,
       next: `agentts queue run --state-dir ${host.stateDir}`,
     }, null, 2));
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
+
+
+/** Checkpoint list (PM 2026-12-23d slice 4): this
+ * namespace's named state checkpoints with provenance.
+ * Flag discipline matches memory. State lists only with
+ * --json. */
+async function cmdCheckpoint(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`checkpoint refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else return refuse(`list takes no name (got ${JSON.stringify(a)})`);
+  }
+  try {
+    const host = await makeHost(args);
+    const ns = (host as any).namespace as string;
+    const checkpoints = listCheckpoints(host.stateDir, ns);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({
+        namespace: ns,
+        checkpoints: checkpoints.map((c) => ({
+          name: c.name, state: c.state, stateHash: c.stateHash,
+          savedByRunId: c.runId, createdAt: c.createdAt, forkedFrom: c.forkedFrom,
+        })),
+      }, null, 2));
+    } else if (!checkpoints.length) {
+      console.log(`no checkpoints saved in namespace "${ns}"`);
+    } else {
+      for (const c of checkpoints) {
+        console.log(`${c.name} — sha256 ${c.stateHash.slice(0, 12)}…, saved by run ${c.runId}${c.forkedFrom ? `, forked from "${c.forkedFrom}"` : ""} (${c.createdAt})`);
+      }
+    }
     return 0;
   } catch (e) {
     console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
@@ -4623,6 +4681,8 @@ async function main(): Promise<number> {
         return await cmdMemory(args);
       case "budget-alert":
         return await cmdBudgetAlert(args);
+      case "checkpoint":
+        return await cmdCheckpoint(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

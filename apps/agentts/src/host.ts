@@ -89,6 +89,7 @@ import {
   resolveTraceSpanTrap,
   resolveFeedbackTrap,
   resolveAgentPlanTrap,
+  resolveCheckpointTrap,
   resolveBudgetAlertTrap,
   resolveMemoryRecallTrap,
   resolveRetrieveTrap,
@@ -10792,6 +10793,12 @@ export class Host {
         // warn alerts journaled, hard cap parks named until an
         // operator raise (src/agent-traps.ts).
         return resolveBudgetAlertTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "checkpoint": {
+        // Checkpoint trap (PM 2026-12-23d slice 4): host-owned
+        // named durable state checkpoint, restore/fork
+        // (src/agent-traps.ts).
+        return resolveCheckpointTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

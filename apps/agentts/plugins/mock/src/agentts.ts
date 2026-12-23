@@ -145,6 +145,7 @@ const TRAP_FRAME_NAMES = new Set([
   "traceSpan",
   "feedback",
   "agentPlan",
+  "checkpoint",
   "budgetAlert",
   "memoryRecall",
   "retrieve",
@@ -350,7 +351,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -2447,6 +2448,57 @@ export function budgetAlert(spec: BudgetAlertSpec): BudgetAlertResult {
     );
   }
   return trapAndRefreshBoundLocals("budgetAlert", withTrapSite(toJsonValue(spec, "budgetAlert arg"), captureTrapSite())) as BudgetAlertResult;
+}
+
+
+// --------------------------------------------------------------- checkpoint
+/**
+ * Checkpoint trap (PM sequence 2026-12-23d slice 4): a
+ * named durable checkpoint of agent state, restore/fork
+ * from checkpoint, as one host-owned trap. `checkpoint({
+ * op: "save", name, state })` stores the JSON state
+ * namespace-scoped journaled `checkpoint-saved` (state
+ * hash + bytes, never the state); `checkpoint({ op:
+ * "restore", name })` returns the exact stored state
+ * journaled `checkpoint-restored` with provenance;
+ * `checkpoint({ op: "fork", name, as })` copies a
+ * checkpoint under a new name journaled
+ * `checkpoint-forked`, returning the state with
+ * `forkedFrom` provenance. Checkpoints survive SIGKILL
+ * and cross runs within the namespace; another namespace
+ * restores nothing (`agentts checkpoint list [--json]`
+ * lists this namespace's). A replayed save/fork stores
+ * nothing twice and a replayed restore journals nothing
+ * twice, so cross-shift is exactly-once. Duplicate name,
+ * unknown checkpoint, bad op/name, op-mismatched fields,
+ * secret-named keys anywhere in state, oversize state,
+ * secret-named or unknown fields, and direct-trap garbage
+ * refuse named `CheckpointRefusal`, nothing stored. Caps:
+ * name 64 chars, state 256KB canonical JSON. Host-owned:
+ * mock included, identical checks.
+ */
+export interface CheckpointSpec {
+  op: "save" | "restore" | "fork";
+  name: string;
+  state?: JsonValue;
+  as?: string;
+}
+export interface CheckpointResult {
+  op: "save" | "restore" | "fork";
+  name: string;
+  state: JsonValue;
+  stateHash: string;
+  savedByRunId: string;
+  createdAt: string;
+  forkedFrom: string | null;
+}
+export function checkpoint(spec: CheckpointSpec): CheckpointResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `checkpoint spec ${JSON.stringify(spec)} is invalid — write checkpoint({ op: "save", name, state }) or checkpoint({ op: "restore", name })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("checkpoint", withTrapSite(toJsonValue(spec, "checkpoint arg"), captureTrapSite())) as CheckpointResult;
 }
 
 // --------------------------------------------------------------------- job

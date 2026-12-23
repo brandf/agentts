@@ -5566,6 +5566,38 @@ raise refused + raise resume + list, hostile + direct
 refusals, SIGKILL cross-shift exactly-once, mock park
 leg; CLI cross-process with real exec).
 
+
+### 1.83 checkpoint trap (PM sequence 2026-12-23d slice 4)
+
+**What.** `checkpoint({ op: "save", name, state })` stores
+JSON agent state namespace-scoped
+(`checkpoints/<namespace>/<name>.json`, corrupt fails
+closed), journaled `checkpoint-saved` (state hash +
+bytes, never the state). `checkpoint({ op: "restore",
+name })` returns the exact stored state journaled
+`checkpoint-restored` with provenance (`savedByRunId`);
+`checkpoint({ op: "fork", name, as })` copies a
+checkpoint under a new name journaled
+`checkpoint-forked`, returning the state with
+`forkedFrom`. Checkpoints survive SIGKILL and cross runs
+within the namespace; another namespace restores nothing
+(`agentts checkpoint list [--json]` lists this
+namespace's). A replayed save/fork stores nothing twice
+and a replayed restore journals nothing twice, so
+cross-shift is exactly-once. Duplicate name, unknown
+checkpoint, bad op/name, op-mismatched fields,
+secret-named keys anywhere in state, oversize state,
+secret-named or unknown fields, and direct-trap garbage
+refuse named `CheckpointRefusal`, nothing stored. Caps:
+name 64 chars, state 256KB canonical JSON. Host-owned:
+the mock adapter records identically.
+
+**State.** Tested (`tests/test-checkpoint.ts`, section
+`checkpoint`: save/restore exact + fork + timeline,
+cross-run restore, namespace isolation, hostile + direct
+refusals, SIGKILL cross-shift restore exact, mock leg;
+CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

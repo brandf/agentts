@@ -949,6 +949,16 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+
+        if (kind === "checkpoint-saved" || kind === "checkpoint-restored" || kind === "checkpoint-forked") {
+          const line = kind === "checkpoint-saved"
+            ? `checkpoint "${clean(str(ev.name) ?? "?", 60)}" saved (${num(ev.stateBytes) ?? "?"} bytes, sha256 ${clean(str(ev.stateHash) ?? "?", 12)}…)`
+            : kind === "checkpoint-restored"
+              ? `checkpoint "${clean(str(ev.name) ?? "?", 60)}" restored (saved by run ${clean(str(ev.savedByRunId) ?? "?", 40)})`
+              : `checkpoint "${clean(str(ev.name) ?? "?", 60)}" forked from "${clean(str(ev.from) ?? "?", 60)}"`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`
