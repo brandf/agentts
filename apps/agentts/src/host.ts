@@ -115,6 +115,7 @@ import {
   resolvePaginationTrap,
   resolveDebounceTrap,
   resolveFencingTrap,
+  resolveOutboxTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -8503,6 +8504,31 @@ export class Host {
       }));
   }
 
+
+  /** Queryable outbox (PM 2026-12-23h slice 5):
+   * journaled outbox-published, outbox-acked, outbox-pending, outbox-duplicate, outbox-status records, optionally filtered by name. */
+  listOutbox(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`outbox refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`outbox refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["outbox-published", "outbox-acked", "outbox-pending", "outbox-duplicate", "outbox-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        id: e.id ?? null,
+        messageStatus: e.status ?? null,
+        pending: e.pending ?? null,
+        published: e.published ?? null,
+        acked: e.acked ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -11693,6 +11719,12 @@ export class Host {
         // Fencing trap (PM 2026-12-23h slice 4):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveFencingTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+
+      case "outbox": {
+        // Outbox trap (PM 2026-12-23h slice 5):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveOutboxTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

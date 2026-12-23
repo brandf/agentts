@@ -7352,3 +7352,141 @@ export function resolveFencingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ----------------------------------------------------------------- outbox
+/** One outbox trap (2026-12-23h slice 5) — see
+ * agentts.ts outbox(). Journal-derived per name per
+ * run: outbox-published carries id/payload,
+ * outbox-acked the id, outbox-pending/-duplicate/
+ * -status the pending shape, so publish/ack state
+ * is exact across SIGKILL. Unacked messages are
+ * redelivered by pending in publish order; an acked
+ * id refuses named on republish; replay returns the
+ * stored result exactly once per call. */
+export function resolveOutboxTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "OutboxRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`outbox trap ${trapId} for run ${runId} carries a non-object spec — outbox is {name?, op, id?, payload?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "id", "payload"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `outbox trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross an outbox trap (they would journal); nothing journaled`
+      : `outbox trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`outbox trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`outbox trap ${trapId} name "${name}" is secret-named — name the outbox, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (op !== "publish" && op !== "ack" && op !== "pending" && op !== "status") {
+    return refuse(`outbox "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be "publish", "ack", "pending", or "status"; nothing journaled`);
+  }
+  if (arg.id !== undefined &&
+      (typeof arg.id !== "string" || arg.id.length > 64 ||
+       !AGENT_NAME_RE.test(arg.id))) {
+    return refuse(`outbox "${name}" trap ${trapId} id ${JSON.stringify(arg.id)?.slice(0, 40)} is invalid — an id must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (typeof arg.id === "string" && isSecretStateKey(arg.id)) {
+    return refuse(`outbox "${name}" trap ${trapId} id "${arg.id}" is secret-named — name the message, never a credential; nothing journaled`);
+  }
+  if (arg.payload !== undefined &&
+      (typeof arg.payload !== "string" || arg.payload.length > 1024)) {
+    return refuse(`outbox "${name}" trap ${trapId} payload must be a string of at most 1024 chars; nothing journaled`);
+  }
+  if ((op === "publish" || op === "ack") && arg.id === undefined) {
+    return refuse(`outbox "${name}" trap ${trapId} ${op} without an id — ${op} carries id; nothing journaled`);
+  }
+  if (op === "publish" && arg.payload === undefined) {
+    return refuse(`outbox "${name}" trap ${trapId} publish id "${arg.id}" without a payload — publish carries payload; nothing journaled`);
+  }
+  if (op !== "publish" && arg.payload !== undefined) {
+    return refuse(`outbox "${name}" trap ${trapId} op "${op}" carries a payload — payload belongs to publish only; nothing journaled`);
+  }
+  if ((op === "pending" || op === "status") && arg.id !== undefined) {
+    return refuse(`outbox "${name}" trap ${trapId} op "${op}" carries an id — id belongs to publish/ack only; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const events = ["outbox-published", "outbox-acked", "outbox-pending",
+    "outbox-duplicate", "outbox-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "outbox", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`outbox "${name}" trap ${trapId} for run ${runId} journaled an outbox transition but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const messages = new Map<string, { payload: string; acked: boolean }>();
+  const order: string[] = [];
+  for (const e of journal) {
+    if (e.name !== name || !events.includes(e.event)) continue;
+    if (e.event === "outbox-published" && !messages.has(e.id)) {
+      messages.set(e.id, { payload: e.payload, acked: false });
+      order.push(e.id);
+    } else if (e.event === "outbox-acked" && messages.has(e.id)) {
+      messages.get(e.id)!.acked = true;
+    }
+  }
+  const shape = () => {
+    const pendingIds = order.filter((id) => !messages.get(id)!.acked);
+    return {
+      pendingIds,
+      pendingPayloads: pendingIds.map((id) => messages.get(id)!.payload),
+      published: order.length,
+      acked: order.filter((id) => messages.get(id)!.acked).length,
+      pending: pendingIds.length,
+    };
+  };
+  let value: any;
+  let event: string;
+  if (op === "publish") {
+    const existing = messages.get(arg.id);
+    if (existing?.acked) {
+      return refuse(`outbox "${name}" trap ${trapId} publish id "${arg.id}" but it was already acked — acked messages are never republished; nothing journaled`);
+    }
+    if (existing && existing.payload !== arg.payload) {
+      return refuse(`outbox "${name}" trap ${trapId} publish id "${arg.id}" payload conflict — the published payload differs, an id names one message; nothing journaled`);
+    }
+    if (existing) {
+      value = { name, op, id: arg.id, status: "already-published",
+        payload: arg.payload, ...shape() };
+      event = "outbox-duplicate";
+    } else {
+      messages.set(arg.id, { payload: arg.payload, acked: false });
+      order.push(arg.id);
+      value = { name, op, id: arg.id, status: "published",
+        payload: arg.payload, ...shape() };
+      event = "outbox-published";
+    }
+  } else if (op === "ack") {
+    const existing = messages.get(arg.id);
+    if (!existing) {
+      return refuse(`outbox "${name}" trap ${trapId} ack unknown id "${arg.id}" — nothing published under that id; nothing journaled`);
+    }
+    if (existing.acked) {
+      return refuse(`outbox "${name}" trap ${trapId} ack id "${arg.id}" but it is already acked — ack is exactly once; nothing journaled`);
+    }
+    existing.acked = true;
+    value = { name, op, id: arg.id, status: "acked",
+      payload: existing.payload, ...shape() };
+    event = "outbox-acked";
+  } else if (op === "pending") {
+    value = { name, op, id: null, status: "pending", payload: null, ...shape() };
+    event = "outbox-pending";
+  } else {
+    value = { name, op, id: null, status: "status", payload: null, ...shape() };
+    event = "outbox-status";
+  }
+  writeTrapResult(host, "outbox", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

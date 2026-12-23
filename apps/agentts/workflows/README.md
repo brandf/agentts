@@ -6535,6 +6535,37 @@ named, hostile + direct refusals, SIGKILL
 cross-shift exactly-once, mock leg; CLI
 cross-process).
 
+
+### 1.112 outbox trap (PM sequence 2026-12-23h slice 5)
+
+**What.** `outbox({ name?, op, id?, payload? })`
+keeps a durable named outbox per name per run,
+host-owned and journaled (`outbox-published` /
+`outbox-acked` / `outbox-pending` /
+`outbox-duplicate` / `outbox-status`; a SIGKILL
+replay returns the stored result exactly once).
+Publish records id+payload exactly once:
+re-publishing an unacked id with the same payload
+is named already-published, with a different
+payload refuses named conflict, and an acked id is
+never republished. Pending redelivers every
+unacked id+payload in publish order; ack of an
+unknown or already-acked id refuses named. Result:
+`{name, op, id, status, payload, pendingIds,
+pendingPayloads, published, acked, pending}`.
+Queryable with `agentts outbox list <runId>
+[--name NAME] [--json]`; timeline plain words. Bad
+id/op/payload, fields on the wrong op, secret-named
+name/id/field, unknown fields, and direct-trap
+garbage refuse named `OutboxRefusal`. Host-owned:
+the mock adapter outboxes identically.
+
+**State.** Tested (`tests/test-outbox.ts`, section
+`outbox`: publish/ack exact, unacked redelivered,
+acked never republished, hostile + direct
+refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

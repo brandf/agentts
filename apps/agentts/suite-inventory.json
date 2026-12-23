@@ -1060,6 +1060,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "outbox",
+   "file": "tests/test-outbox.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "outbox trap suite (PM 2026-12-23h slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

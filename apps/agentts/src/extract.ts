@@ -129,6 +129,7 @@ export const WRAPPER_NAMES = new Set([
   "paginate",
   "debounce",
   "fencing",
+  "outbox",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -184,6 +185,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   paginate: ["PaginateSpec", "PaginateResult"],
   debounce: ["DebounceSpec", "DebounceResult"],
   fencing: ["FencingSpec", "FencingResult"],
+  outbox: ["OutboxSpec", "OutboxResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

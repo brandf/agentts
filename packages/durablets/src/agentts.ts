@@ -171,6 +171,7 @@ const TRAP_FRAME_NAMES = new Set([
   "paginate",
   "debounce",
   "fencing",
+  "outbox",
   "observe",
   "delegate",
   "checkpoint",
@@ -379,7 +380,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -4221,6 +4222,62 @@ export function fencing(spec: FencingSpec): FencingResult {
     );
   }
   return trapAndRefreshBoundLocals("fencing", withTrapSite(toJsonValue(spec, "fencing arg"), captureTrapSite())) as FencingResult;
+}
+
+
+// ----------------------------------------------------------------- outbox
+/**
+ * Outbox trap (PM sequence 2026-12-23h slice 5):
+ * durable named outbox, host-owned and journaled.
+ * `outbox({ name?, op, id?, payload? })` with op
+ * "publish" | "ack" | "pending" | "status":
+ * publish records id+payload exactly once —
+ * re-publishing an unacked id with the same payload
+ * is named already-published, with a different
+ * payload refuses named conflict, and an acked id
+ * is never republished (refused named). Pending
+ * redelivers every unacked id+payload in publish
+ * order; ack of an unknown or already-acked id
+ * refuses named. State is journal-derived
+ * (`outbox-published` / `outbox-acked` /
+ * `outbox-pending` / `outbox-duplicate` /
+ * `outbox-status`), exact across SIGKILL replay,
+ * which returns the stored result exactly once per
+ * call. Result: `{name, op, id, status, payload,
+ * pendingIds, pendingPayloads, published, acked,
+ * pending}`. Queryable outside the run: `agentts
+ * outbox list <runId> [--name NAME] [--json]`. Bad
+ * id/op/payload, fields on the wrong op,
+ * secret-named name/id/field, unknown fields, and
+ * direct-trap garbage refuse named `OutboxRefusal`,
+ * nothing journaled. Host-owned: mock included,
+ * identical.
+ */
+export interface OutboxSpec {
+  name?: string;
+  op: "publish" | "ack" | "pending" | "status";
+  id?: string;
+  payload?: string;
+}
+export interface OutboxResult {
+  name: string;
+  op: "publish" | "ack" | "pending" | "status";
+  id: string | null;
+  status: "published" | "already-published" | "acked" | "pending" | "status";
+  payload: string | null;
+  pendingIds: string[];
+  pendingPayloads: string[];
+  published: number;
+  acked: number;
+  pending: number;
+}
+export function outbox(spec: OutboxSpec): OutboxResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `outbox spec ${JSON.stringify(spec)} is invalid — write outbox({ op: "publish", id, payload })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("outbox", withTrapSite(toJsonValue(spec, "outbox arg"), captureTrapSite())) as OutboxResult;
 }
 
 // --------------------------------------------------------------------- job
