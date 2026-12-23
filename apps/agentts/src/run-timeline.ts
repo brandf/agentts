@@ -959,6 +959,16 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+
+        if (kind === "delegation-begin" || kind === "delegation-return" || kind === "delegation-failed") {
+          const line = kind === "delegation-begin"
+            ? `delegated to role "${clean(str(ev.role) ?? "?", 60)}" (${num(ev.taskChars) ?? "?"}-char task)`
+            : kind === "delegation-return"
+              ? `delegation to role "${clean(str(ev.role) ?? "?", 60)}" returned (${num(ev.wallMs) ?? "?"}ms)`
+              : `delegation to role "${clean(str(ev.role) ?? "?", 60)}" failed (${clean(str(ev.kind) ?? "?", 30)}): ${clean(str(ev.failure) ?? "?", 140)}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

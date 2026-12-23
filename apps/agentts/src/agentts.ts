@@ -145,6 +145,7 @@ const TRAP_FRAME_NAMES = new Set([
   "traceSpan",
   "feedback",
   "agentPlan",
+  "delegate",
   "checkpoint",
   "budgetAlert",
   "memoryRecall",
@@ -351,7 +352,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -2499,6 +2500,54 @@ export function checkpoint(spec: CheckpointSpec): CheckpointResult {
     );
   }
   return trapAndRefreshBoundLocals("checkpoint", withTrapSite(toJsonValue(spec, "checkpoint arg"), captureTrapSite())) as CheckpointResult;
+}
+
+
+// --------------------------------------------------------------- delegation
+/**
+ * Delegation trap (PM sequence 2026-12-23d slice 5):
+ * delegate a subtask to a named agent role, result
+ * journaled, timeout named, as one host-owned trap.
+ * Roles are operator-registered per namespace (`agentts
+ * role add NAME --cmd CMD`); `delegate({ role, task,
+ * context?, timeoutMs? })` runs the role command
+ * host-side with `{task, context?}` JSON on stdin;
+ * stdout JSON `{result}` is the subtask result, returned
+ * as `{role, task, result, wallMs}`. The handoff
+ * journals `delegation-begin` (task/context hashes) and
+ * `delegation-return` (result hash + wall time) — task,
+ * context, and result payloads never journal. The result
+ * is stored per trap, so a SIGKILLed drive resumes with
+ * the same result and the role runs exactly once. A role
+ * exceeding `timeoutMs` (default 60000, 1-600000) is
+ * killed and throws `DelegationTimeout` named; a
+ * failing/garbage role throws `DelegationFailed` named,
+ * both journaled `delegation-failed`. Unknown role, bad
+ * task/context/timeout, secret-named keys in context,
+ * secret-named or unknown fields, and direct-trap
+ * garbage refuse named `DelegationRefusal`, nothing run.
+ * Caps: task 4096 chars, context/result 256KB canonical
+ * JSON. Host-owned: mock included, identical checks.
+ */
+export interface DelegateSpec {
+  role: string;
+  task: string;
+  context?: JsonObject;
+  timeoutMs?: number;
+}
+export interface DelegateResult {
+  role: string;
+  task: string;
+  result: JsonValue;
+  wallMs: number;
+}
+export function delegate(spec: DelegateSpec): DelegateResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `delegate spec ${JSON.stringify(spec)} is invalid — write delegate({ role, task, context? })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("delegate", withTrapSite(toJsonValue(spec, "delegate arg"), captureTrapSite())) as DelegateResult;
 }
 
 // --------------------------------------------------------------------- job

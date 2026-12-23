@@ -5598,6 +5598,39 @@ cross-run restore, namespace isolation, hostile + direct
 refusals, SIGKILL cross-shift restore exact, mock leg;
 CLI cross-process with real exec).
 
+
+### 1.84 delegation trap (PM sequence 2026-12-23d slice 5)
+
+**What.** `delegate({ role, task, context?, timeoutMs? })`
+delegates a subtask to a named agent role, operator-
+registered per namespace (`agentts role add NAME --cmd
+CMD [--arg A ...]`, `list`/`remove`; registry
+`roles/<namespace>.json`, corrupt fails closed). The host
+runs the role command with `{task, context?}` JSON on
+stdin; stdout JSON `{result}` is the subtask result,
+returned as `{role, task, result, wallMs}`. The handoff
+journals `delegation-begin` (task/context hashes) and
+`delegation-return` (result hash + wall time) — payloads
+never journal. The result is stored per trap, so a
+SIGKILLed drive resumes with the same result and the
+role runs exactly once. A role exceeding `timeoutMs`
+(default 60000) is killed and throws `DelegationTimeout`
+named; a failing/garbage role throws `DelegationFailed`
+named, both journaled `delegation-failed` with kind.
+Unknown role, bad task/context/timeout, secret-named
+keys in context, secret-named or unknown fields, and
+direct-trap garbage refuse named `DelegationRefusal`,
+nothing run. Caps: task 4096 chars, context/result
+256KB canonical JSON, timeoutMs 1–600000. Host-owned:
+the mock adapter records identically.
+
+**State.** Tested (`tests/test-delegation.ts`, section
+`delegation`: registry + namespace + corrupt, handoff
+round-trip + timeline, timeout/failure/garbage named,
+hostile + direct refusals, SIGKILL cross-shift
+exactly-once, mock leg; CLI cross-process with real
+exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

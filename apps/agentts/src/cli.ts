@@ -463,7 +463,7 @@ import { httpAsync } from "./worker-http";
 import { serverConfigFromArgs, WorkerServer } from "./agentts-worker";
 import { checkWatchdog, DEFAULT_WATCHDOG_STALE_MINUTES } from "./watchdog";
 import { namespaceExists, readNamespaces, requireNamespaceAuth, validateNamespaceName } from "./namespaces";
-import { addProvider, addTool, clearPinRegistry, listStoredContexts, readPinRegistry, readProviders, readStoredContext, readTools, removeProvider, removeTool, setPinRegistry, addRetriever, readRetrievers, removeRetriever, readMemories, listCheckpoints } from "./agent-traps";
+import { addProvider, addTool, clearPinRegistry, listStoredContexts, readPinRegistry, readProviders, readStoredContext, readTools, removeProvider, removeTool, setPinRegistry, addRetriever, readRetrievers, removeRetriever, readMemories, listCheckpoints, addRole, readRoles, removeRole } from "./agent-traps";
 import { parsePoolWindow, validatePoolName } from "./pools";
 import { parseWebhookRequire } from "./webhooks";
 import { parseDeadlineDuration, validateRunDeadline, type RunDeadline } from "./deadlines";
@@ -529,6 +529,10 @@ function usage(): never {
   agentts budget-alert list <runId> [--json] [--namespace NAME] [--state-dir DIR] (alerts + parks + raises for a run, from its journal)
   agentts budget-alert list <runId> [--json] [--namespace NAME] [--state-dir DIR] (alerts + parks + raises for a run, from its journal)
   agentts checkpoint list [--json] [--namespace NAME] [--state-dir DIR] (checkpoint trap, PM 2026-12-23d slice 4: list this namespace's named state checkpoints with provenance — name/state hash/source run/forked-from; workflows checkpoint({op:"save", name, state}) store, checkpoint({op:"restore", name}) restore exact, checkpoint({op:"fork", name, as}) fork)
+  agentts checkpoint list [--json] [--namespace NAME] [--state-dir DIR] (checkpoint trap, PM 2026-12-23d slice 4: list this namespace's named state checkpoints with provenance — name/state hash/source run/forked-from; workflows checkpoint({op:"save", name, state}) store, checkpoint({op:"restore", name}) restore exact, checkpoint({op:"fork", name, as}) fork)
+  agentts role add <name> --cmd CMD [--arg A ...] [--namespace NAME] [--state-dir DIR] (delegation trap, PM 2026-12-23d slice 5: register what an agent role IS in this namespace — workflows delegate({role, task, context?, timeoutMs?}) run it host-side with {task, context?} JSON on stdin, stdout JSON {result} is the subtask result, begin/return journaled with hashes, timeout named DelegationTimeout; role list/remove manage the registry, corrupt registry fails closed)
+  agentts role list [--json] [--namespace NAME] [--state-dir DIR]
+  agentts role remove <name> [--namespace NAME] [--state-dir DIR]
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -2386,6 +2390,68 @@ async function cmdCheckpoint(args: string[]): Promise<number> {
         console.log(`${c.name} — sha256 ${c.stateHash.slice(0, 12)}…, saved by run ${c.runId}${c.forkedFrom ? `, forked from "${c.forkedFrom}"` : ""} (${c.createdAt})`);
       }
     }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
+
+/** Role registry (PM 2026-12-23d slice 5): operator-
+ * registered agent roles per namespace for the
+ * delegate trap. add/list/remove; flag discipline matches
+ * provider (unknown/duplicated flags refused named,
+ * nothing written). --arg repeats by design. */
+async function cmdRole(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`role refused: ${msg} — nothing written`);
+    return 1;
+  };
+  if (sub !== "add" && sub !== "list" && sub !== "remove") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use add|list|remove`);
+  }
+  const known = new Set(["--cmd", "--arg", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Map<string, number>();
+  const positional: string[] = [];
+  const roleArgs: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --cmd/--arg/--json/--namespace/--state-dir`);
+      seen.set(a, (seen.get(a) ?? 0) + 1);
+      if (a !== "--arg" && a !== "--json" && seen.get(a)! > 1) return refuse(`${a} given ${seen.get(a)} times — give it once`);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        if (a === "--arg") roleArgs.push(rest[i + 1]);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (sub === "list" && (seen.has("--cmd") || seen.has("--arg"))) return refuse(`list takes no --cmd/--arg`);
+  if (sub === "remove" && (seen.has("--cmd") || seen.has("--arg") || seen.has("--json"))) return refuse(`remove takes only a name, --namespace, and --state-dir`);
+  if (sub === "add" && !seen.has("--cmd")) return refuse(`add needs --cmd CMD (the command the host runs; request JSON arrives on stdin, stdout JSON {result} is the result)`);
+  try {
+    const host = await makeHost(args);
+    const ns = (host as any).namespace as string;
+    if (sub === "list") {
+      if (positional.length) return refuse(`list takes no name (got ${JSON.stringify(positional[0])})`);
+      const roles = Object.values(readRoles(host.stateDir, ns)).sort((a, b) => a.name.localeCompare(b.name));
+      if (seen.has("--json")) console.log(JSON.stringify({ namespace: ns, roles }, null, 2));
+      else if (!roles.length) console.log(`no roles registered in namespace "${ns}"`);
+      else for (const t of roles) console.log(`${t.name} — ${t.cmd}${t.args.length ? " " + t.args.join(" ") : ""} (registered ${t.createdAt})`);
+      return 0;
+    }
+    if (positional.length !== 1) return refuse(`${sub} needs exactly one role name`);
+    if (sub === "remove") {
+      const removed = removeRole(host.stateDir, ns, positional[0]);
+      console.log(JSON.stringify({ removed: removed.name, namespace: ns }, null, 2));
+      return 0;
+    }
+    const record = addRole(host.stateDir, ns, positional[0], flag(args, "--cmd")!, roleArgs);
+    console.log(JSON.stringify({ ...record, namespace: ns }, null, 2));
     return 0;
   } catch (e) {
     console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
@@ -4683,6 +4749,8 @@ async function main(): Promise<number> {
         return await cmdBudgetAlert(args);
       case "checkpoint":
         return await cmdCheckpoint(args);
+      case "role":
+        return await cmdRole(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

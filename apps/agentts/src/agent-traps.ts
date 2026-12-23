@@ -3239,3 +3239,226 @@ export function resolveCheckpointTrap(
   }
   return { value: checkpointResult("fork", rec) };
 }
+
+
+// --------------------------------------------------------------- delegation
+export interface RoleRecord {
+  name: string;
+  cmd: string;
+  args: string[];
+  createdAt: string;
+}
+function rolesPath(stateDir: string, namespace: string): string {
+  return path.join(stateDir, "roles", `${namespace}.json`);
+}
+export function readRoles(stateDir: string, namespace: string): Record<string, RoleRecord> {
+  const p = rolesPath(stateDir, namespace);
+  if (!fs.existsSync(p)) return {};
+  let parsed: any;
+  try {
+    parsed = JSON.parse(fs.readFileSync(p, "utf8"));
+  } catch (e) {
+    throw new AgentTrapRefusal(
+      `role registry ${p} is corrupt (${e instanceof Error ? e.message : String(e)}) — refusing to operate until it is repaired by hand; nothing run`,
+    );
+  }
+  if (!parsed || parsed.v !== 1 || typeof parsed.roles !== "object" || parsed.roles === null || Array.isArray(parsed.roles)) {
+    throw new AgentTrapRefusal(
+      `role registry ${p} is malformed (expected {v:1, roles:{...}}) — refusing to operate until it is repaired by hand; nothing run`,
+    );
+  }
+  const out: Record<string, RoleRecord> = {};
+  for (const [name, rec] of Object.entries<any>(parsed.roles)) {
+    if (!AGENT_NAME_RE.test(name) || !rec || typeof rec.cmd !== "string" || !rec.cmd ||
+        !Array.isArray(rec.args) || rec.args.some((a: unknown) => typeof a !== "string")) {
+      throw new AgentTrapRefusal(
+        `role registry ${p} is malformed (role "${name}" is not {cmd, args[]}) — refusing to operate until it is repaired by hand; nothing run`,
+      );
+    }
+    out[name] = { name, cmd: rec.cmd, args: rec.args, createdAt: typeof rec.createdAt === "string" ? rec.createdAt : "" };
+  }
+  return out;
+}
+function writeRoles(stateDir: string, namespace: string, roles: Record<string, RoleRecord>): void {
+  fs.mkdirSync(path.dirname(rolesPath(stateDir, namespace)), { recursive: true });
+  atomicWriteFile(rolesPath(stateDir, namespace), JSON.stringify({ v: 1, roles }, null, 1) + "\n");
+}
+export function addRole(stateDir: string, namespace: string, name: string, cmd: string, args: string[]): RoleRecord {
+  if (!AGENT_NAME_RE.test(name) || name.length > 64) {
+    throw new AgentTrapRefusal(`role refused: name ${JSON.stringify(name)} is invalid — a role name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing written`);
+  }
+  if (!cmd || cmd.length > 512 || /[\u0000-\u001f\u007f]/.test(cmd)) {
+    throw new AgentTrapRefusal(`role refused: --cmd must be a non-empty command of at most 512 chars without control characters; nothing written`);
+  }
+  if (args.length > 64 || args.some((a) => a.length > 1024 || /[\u0000]/.test(a))) {
+    throw new AgentTrapRefusal(`role refused: at most 64 --arg values of at most 1024 chars each; nothing written`);
+  }
+  const roles = readRoles(stateDir, namespace);
+  if (roles[name]) {
+    throw new AgentTrapRefusal(`role refused: role "${name}" already exists in namespace "${namespace}" — remove it first: agentts role remove ${name}; nothing written`);
+  }
+  if (Object.keys(roles).length >= 256) {
+    throw new AgentTrapRefusal(`role refused: namespace "${namespace}" already holds 256 roles (the cap); nothing written`);
+  }
+  const rec: RoleRecord = { name, cmd, args, createdAt: new Date().toISOString() };
+  roles[name] = rec;
+  writeRoles(stateDir, namespace, roles);
+  return rec;
+}
+export function removeRole(stateDir: string, namespace: string, name: string): RoleRecord {
+  const roles = readRoles(stateDir, namespace);
+  const rec = roles[name];
+  if (!rec) {
+    throw new AgentTrapRefusal(`role refused: no role ${JSON.stringify(name)} in namespace "${namespace}"; nothing written`);
+  }
+  delete roles[name];
+  writeRoles(stateDir, namespace, roles);
+  return rec;
+}
+
+
+export const MAX_DELEGATION_TASK_CHARS = 4_096;
+/** One delegate trap (2026-12-23d slice 5) — see
+ * agentts.ts delegate(). Begin/return journal hashes
+ * only; the result lives in the per-trap result store so
+ * replay after SIGKILL returns it exact, role run once.
+ * Timeout is enforced on the role process and named
+ * DelegationTimeout, distinct from DelegationFailed. */
+export function resolveDelegateTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "DelegationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`delegate trap ${trapId} for run ${runId} carries a non-object spec — delegate is {role, task, context?, timeoutMs?}; nothing run`);
+  }
+  const allowed = ["role", "task", "context", "timeoutMs"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `delegate trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a delegation trap (they would journal; the registered role command owns its credentials); nothing run`
+      : `delegate trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing run`);
+  }
+  const role = arg.role;
+  if (typeof role !== "string" || role.length > 64 || !AGENT_NAME_RE.test(role)) {
+    return refuse(`delegate trap ${trapId} for run ${runId} carries role ${JSON.stringify(role) ?? String(role)} — a role name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing run`);
+  }
+  if (isSecretStateKey(role)) {
+    return refuse(`delegate trap ${trapId} role "${role}" is secret-named — name the role, never a credential; nothing run`);
+  }
+  const task = arg.task;
+  if (typeof task !== "string" || !task || task.length > MAX_DELEGATION_TASK_CHARS) {
+    return refuse(`delegate "${role}" trap ${trapId} task must be a non-empty string of at most ${MAX_DELEGATION_TASK_CHARS} chars; nothing run`);
+  }
+  if (arg.context !== undefined &&
+      (!arg.context || typeof arg.context !== "object" || Array.isArray(arg.context))) {
+    return refuse(`delegate "${role}" trap ${trapId} context must be a JSON object when given; nothing run`);
+  }
+  if (arg.context !== undefined) {
+    const secret = secretKeyPath(arg.context);
+    if (secret) {
+      return refuse(`delegate "${role}" trap ${trapId} context carries secret-named key "${secret}" — secrets never cross a delegation packet; nothing run`);
+    }
+    if (Buffer.byteLength(canonicalJson(arg.context), "utf8") > MAX_AGENT_TRAP_JSON_BYTES) {
+      return refuse(`delegate "${role}" trap ${trapId} context exceeds ${MAX_AGENT_TRAP_JSON_BYTES} bytes; nothing run`);
+    }
+  }
+  const timeoutMs = arg.timeoutMs === undefined ? 60_000 : arg.timeoutMs;
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000) {
+    return refuse(`delegate "${role}" trap ${trapId} carries timeoutMs ${JSON.stringify(arg.timeoutMs)} — timeoutMs must be an integer in [1, 600000]; nothing run`);
+  }
+  const journal = host.journal(runId);
+  if (journal.some((e) => e.event === "delegation-return" && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "delegation", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`delegate "${role}" trap ${trapId} for run ${runId} journaled delegation-return but its result store entry is missing — refusing to re-run the role; nothing run`);
+  }
+  let record: RoleRecord | undefined;
+  try {
+    record = readRoles(host.stateDir, host.namespace)[role];
+  } catch (e) {
+    return refuse(e instanceof Error ? e.message : String(e));
+  }
+  if (!record) {
+    return refuse(`delegate trap ${trapId} for run ${runId} names role "${role}", which is not registered in namespace "${host.namespace}" — register it first: agentts role add ${role} --cmd CMD; nothing run`);
+  }
+  if (!journal.some((e) => e.event === "delegation-begin" && e.trapId === trapId)) {
+    host.journalEvent(runId, {
+      event: "delegation-begin", runId, trapId, role,
+      taskHash: sha256Hex(task), taskChars: task.length,
+      ...(arg.context !== undefined
+        ? { contextHash: sha256Hex(canonicalJson(arg.context)) } : {}),
+      timeoutMs,
+    });
+  }
+  const request: Record<string, unknown> = { task };
+  if (arg.context !== undefined) request.context = arg.context;
+  const started = Date.now();
+  const r = spawnSync(record.cmd, record.args, {
+    input: canonicalJson(request), encoding: "utf8", timeout: timeoutMs,
+    maxBuffer: 4 * 1024 * 1024,
+    env: {
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      AGENTTS_ROLE: role, AGENTTS_NAMESPACE: host.namespace,
+    },
+  });
+  const wallMs = Date.now() - started;
+  let result: unknown;
+  let failure: string | null = null;
+  let kind = "exit";
+  if (r.error) {
+    if ((r.error as NodeJS.ErrnoException).code === "ETIMEDOUT") {
+      kind = "timeout";
+      failure = `timed out after ${timeoutMs}ms`;
+    } else {
+      failure = `spawn failed: ${r.error.message}`;
+    }
+  } else if (r.status !== 0) {
+    failure = `exit ${r.status}${r.signal ? ` signal ${r.signal}` : ""}${r.stderr ? `: ${String(r.stderr).slice(0, 300)}` : ""}`;
+  } else {
+    const stdout = String(r.stdout ?? "").trim();
+    let parsed: any;
+    try { parsed = JSON.parse(stdout); }
+    catch { kind = "garbage"; failure = `stdout is not JSON: ${stdout.slice(0, 200)}`; }
+    if (failure === null) {
+      const extra = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? unknownField(parsed, ["result"]) : null;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+          !("result" in parsed) || extra) {
+        kind = "garbage";
+        failure = `stdout JSON is not {result}${extra ? ` (unknown field "${extra}")` : ""}: ${stdout.slice(0, 200)}`;
+      } else if (Buffer.byteLength(canonicalJson(parsed.result), "utf8") > MAX_AGENT_TRAP_JSON_BYTES) {
+        kind = "garbage";
+        failure = `result exceeds ${MAX_AGENT_TRAP_JSON_BYTES} bytes`;
+      } else if (secretKeyPath(parsed.result)) {
+        kind = "garbage";
+        failure = `result carries secret-named key "${secretKeyPath(parsed.result)}"`;
+      } else {
+        result = parsed.result;
+      }
+    }
+  }
+  if (failure !== null) {
+    host.journalEvent(runId, {
+      event: "delegation-failed", runId, trapId, role, kind, wallMs, failure,
+    });
+    return {
+      throw: {
+        name: kind === "timeout" ? "DelegationTimeout" : "DelegationFailed",
+        message: kind === "timeout"
+          ? `delegate "${role}" trap ${trapId} for run ${runId} timed out after ${timeoutMs}ms — the role was killed, no result journaled`
+          : `delegate "${role}" trap ${trapId} for run ${runId} failed: ${failure}`,
+      },
+    };
+  }
+  const value = { role, task, result, wallMs };
+  writeTrapResult(host, "delegation", runId, trapId, value);
+  host.journalEvent(runId, {
+    event: "delegation-return", runId, trapId, role, wallMs,
+    resultHash: sha256Hex(canonicalJson(result ?? null)),
+  });
+  return { value };
+}
