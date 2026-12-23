@@ -22,7 +22,8 @@
 // join,
 // window-counter,
 // semaphore,
-// cache. Each is a durable
+// cache,
+// pagination. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -6908,4 +6909,151 @@ export function resolveCacheTrap(
   writeTrapResult(host, "cache", runId, trapId, value);
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
+}
+
+
+// ------------------------------------------------------------- pagination
+export const MAX_PAGINATION_ITEMS = 1000;
+export const MAX_PAGINATION_PAGE_SIZE = 100;
+/** One pagination trap (2026-12-23h slice 2) — see
+ * agentts.ts paginate(). Journal-derived per name
+ * per run: pagination-opened carries the ordered
+ * items + pageSize, pagination-page/-status carry
+ * offset/nextOffset/total/cursor, so the cursor is
+ * exact across SIGKILL. The cursor is
+ * "<offset>.<checksum>" over name+items; a checksum
+ * mismatch refuses named tampered, an offset that
+ * is not the journaled offset refuses named gap;
+ * replay returns the stored result exactly once
+ * per call. */
+export function resolvePaginationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "PaginationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`pagination trap ${trapId} for run ${runId} carries a non-object spec — paginate is {name?, op, items?, pageSize?, cursor?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "items", "pageSize", "cursor"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `pagination trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a pagination trap (they would journal); nothing journaled`
+      : `pagination trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`pagination trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`pagination trap ${trapId} name "${name}" is secret-named — name the pagination, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (op !== "open" && op !== "next" && op !== "status") {
+    return refuse(`pagination "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be "open", "next", or "status"; nothing journaled`);
+  }
+  if (arg.pageSize !== undefined &&
+      (!Number.isInteger(arg.pageSize) || arg.pageSize < 1 ||
+       arg.pageSize > MAX_PAGINATION_PAGE_SIZE)) {
+    return refuse(`pagination "${name}" trap ${trapId} carries pageSize ${JSON.stringify(arg.pageSize)?.slice(0, 40)} — pageSize must be an integer from 1 to ${MAX_PAGINATION_PAGE_SIZE}; nothing journaled`);
+  }
+  if (arg.items !== undefined &&
+      (!Array.isArray(arg.items) || arg.items.length > MAX_PAGINATION_ITEMS ||
+       arg.items.some((i: any) => typeof i !== "string" || i.length > 256))) {
+    return refuse(`pagination "${name}" trap ${trapId} items must be an array of at most ${MAX_PAGINATION_ITEMS} strings of at most 256 chars; nothing journaled`);
+  }
+  if (arg.cursor !== undefined && typeof arg.cursor !== "string") {
+    return refuse(`pagination "${name}" trap ${trapId} cursor must be the opaque string a previous page returned; nothing journaled`);
+  }
+  if (op === "open" && (arg.items === undefined || arg.pageSize === undefined)) {
+    return refuse(`pagination "${name}" trap ${trapId} open without items/pageSize — open declares both; nothing journaled`);
+  }
+  if (op === "open" && arg.cursor !== undefined) {
+    return refuse(`pagination "${name}" trap ${trapId} open carries a cursor — cursor belongs to next only; nothing journaled`);
+  }
+  if (op === "next" && arg.cursor === undefined) {
+    return refuse(`pagination "${name}" trap ${trapId} next without a cursor — next carries the cursor the previous page returned; nothing journaled`);
+  }
+  if (op !== "open" && (arg.items !== undefined || arg.pageSize !== undefined)) {
+    return refuse(`pagination "${name}" trap ${trapId} op "${op}" carries items/pageSize — those belong to open only; nothing journaled`);
+  }
+  if (op === "status" && arg.cursor !== undefined) {
+    return refuse(`pagination "${name}" trap ${trapId} status carries a cursor — cursor belongs to next only; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const events = ["pagination-opened", "pagination-page", "pagination-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "pagination", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`pagination "${name}" trap ${trapId} for run ${runId} journaled a pagination transition but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  let items: string[] | null = null;
+  let pageSize: number | null = null;
+  let offset = 0;
+  for (const e of journal) {
+    if (e.name !== name || !events.includes(e.event)) continue;
+    if (e.event === "pagination-opened") {
+      items = e.items; pageSize = e.pageSize;
+    }
+    if ((e.event === "pagination-opened" || e.event === "pagination-page") &&
+        Number.isInteger(e.nextOffset)) {
+      offset = e.nextOffset;
+    }
+  }
+  const checksum = (list: string[]): string =>
+    sha256Hex(`${name}\n${canonicalJson(list)}`).slice(0, 12);
+  let value: any;
+  let event: string;
+  if (op === "open") {
+    if (items !== null) {
+      return refuse(`pagination "${name}" trap ${trapId} open but "${name}" is already open (${items.length} items, pageSize ${pageSize}, offset ${offset}) — items/pageSize are fixed per name per run; nothing journaled`);
+    }
+    const list: string[] = arg.items;
+    const size: number = arg.pageSize;
+    const nextOffset = Math.min(size, list.length);
+    value = { name, op, status: nextOffset >= list.length ? "exhausted" : "paging",
+      page: list.slice(0, nextOffset), offset: 0, nextOffset,
+      total: list.length, pageSize: size,
+      cursor: `${nextOffset}.${checksum(list)}`,
+      done: nextOffset >= list.length, items: list };
+    event = "pagination-opened";
+  } else if (op === "next") {
+    if (items === null || pageSize === null) {
+      return refuse(`pagination "${name}" trap ${trapId} next before open — open declares the items first; nothing journaled`);
+    }
+    const m = /^(\d+)\.([0-9a-f]{12})$/.exec(arg.cursor);
+    if (!m || m[2] !== checksum(items)) {
+      return refuse(`pagination "${name}" trap ${trapId} cursor ${JSON.stringify(arg.cursor)?.slice(0, 40)} is tampered — its checksum does not match the opened items; nothing journaled`);
+    }
+    const cursorOffset = Number(m[1]);
+    if (cursorOffset !== offset) {
+      return refuse(`pagination "${name}" trap ${trapId} cursor offset ${cursorOffset} leaves a gap — the journaled offset is ${offset}, pages are exactly once in order; nothing journaled`);
+    }
+    if (offset >= items.length) {
+      return refuse(`pagination "${name}" trap ${trapId} next but pagination is exhausted (${items.length} of ${items.length} paged) — no page remains; nothing journaled`);
+    }
+    const nextOffset = Math.min(offset + pageSize, items.length);
+    value = { name, op, status: nextOffset >= items.length ? "exhausted" : "paging",
+      page: items.slice(offset, nextOffset), offset, nextOffset,
+      total: items.length, pageSize,
+      cursor: `${nextOffset}.${checksum(items)}`,
+      done: nextOffset >= items.length };
+    event = "pagination-page";
+  } else {
+    value = items === null
+      ? { name, op, status: "unopened", page: [], offset: 0, nextOffset: 0,
+          total: null, pageSize: null, cursor: null, done: false }
+      : { name, op, status: offset >= items.length ? "exhausted" : "paging",
+          page: [], offset, nextOffset: offset, total: items.length,
+          pageSize, cursor: `${offset}.${checksum(items)}`,
+          done: offset >= items.length };
+    event = "pagination-status";
+  }
+  const { items: _items, ...result } = value;
+  writeTrapResult(host, "pagination", runId, trapId, result);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value: result };
 }

@@ -6441,6 +6441,37 @@ Host-owned: the mock adapter caches identically.
 + direct refusals, SIGKILL cross-shift
 exactly-once, mock leg; CLI cross-process).
 
+
+### 1.109 pagination trap (PM sequence 2026-12-23h slice 2)
+
+**What.** `paginate({ name?, op, items?, pageSize?,
+cursor? })` keeps a durable named cursor over
+ordered items per name per run, host-owned and
+journaled (`pagination-opened` / `pagination-page`
+/ `pagination-status`; a SIGKILL replay returns
+the stored result exactly once). Open declares
+items (at most 1000 strings) and pageSize (1..100)
+fixed per name and returns the first page plus an
+opaque cursor; next requires that cursor and
+pages exactly once to exhausted. A tampered cursor
+(checksum mismatch) and a gap cursor (offset not
+the journaled offset) refuse named, as do re-open,
+next before open, and next when exhausted. Result:
+`{name, op, status, page, offset, nextOffset,
+total, pageSize, cursor, done}`. Queryable with
+`agentts pagination list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad
+op/items/pageSize/cursor, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `PaginationRefusal`. Host-owned: the mock
+adapter paginates identically.
+
+**State.** Tested (`tests/test-pagination.ts`,
+section `pagination`: pages exact exactly once,
+tamper/gap named, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI
+cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

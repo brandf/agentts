@@ -168,6 +168,7 @@ const TRAP_FRAME_NAMES = new Set([
   "windowCounter",
   "semaphore",
   "cache",
+  "paginate",
   "observe",
   "delegate",
   "checkpoint",
@@ -376,7 +377,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -4045,6 +4046,64 @@ export function cache(spec: CacheSpec): CacheResult {
     );
   }
   return trapAndRefreshBoundLocals("cache", withTrapSite(toJsonValue(spec, "cache arg"), captureTrapSite())) as CacheResult;
+}
+
+
+// ------------------------------------------------------------- pagination
+/**
+ * Pagination trap (PM sequence 2026-12-23h slice 2):
+ * durable named cursor over ordered items,
+ * host-owned and journaled. `paginate({ name?, op,
+ * items?, pageSize?, cursor? })` with op "open" |
+ * "next" | "status": open declares `items`
+ * (strings, at most 1000) and `pageSize` (1..100)
+ * fixed per name per run and returns the first
+ * page plus an opaque cursor; next requires that
+ * cursor and returns each page exactly once until
+ * exhausted. A tampered cursor (checksum mismatch)
+ * refuses named, a gap cursor (offset not the
+ * journaled offset — skipping or replaying a page)
+ * refuses named, re-open, next before open, and
+ * next when exhausted refuse named. State is
+ * journal-derived (`pagination-opened` /
+ * `pagination-page` / `pagination-status`), exact
+ * across SIGKILL replay, which returns the stored
+ * result exactly once per call. Result: `{name, op,
+ * status, page, offset, nextOffset, total,
+ * pageSize, cursor, done}`. Queryable outside the
+ * run: `agentts pagination list <runId> [--name
+ * NAME] [--json]`. Bad op/items/pageSize/cursor,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `PaginationRefusal`, nothing journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface PaginateSpec {
+  name?: string;
+  op: "open" | "next" | "status";
+  items?: string[];
+  pageSize?: number;
+  cursor?: string;
+}
+export interface PaginateResult {
+  name: string;
+  op: "open" | "next" | "status";
+  status: "paging" | "exhausted" | "unopened";
+  page: string[];
+  offset: number;
+  nextOffset: number;
+  total: number | null;
+  pageSize: number | null;
+  cursor: string | null;
+  done: boolean;
+}
+export function paginate(spec: PaginateSpec): PaginateResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `paginate spec ${JSON.stringify(spec)} is invalid — write paginate({ op: "open", items, pageSize })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("paginate", withTrapSite(toJsonValue(spec, "paginate arg"), captureTrapSite())) as PaginateResult;
 }
 
 // --------------------------------------------------------------------- job

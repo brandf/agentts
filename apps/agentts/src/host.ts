@@ -112,6 +112,7 @@ import {
   resolveWindowCounterTrap,
   resolveSemaphoreTrap,
   resolveCacheTrap,
+  resolvePaginationTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -8427,6 +8428,31 @@ export class Host {
       }));
   }
 
+
+  /** Queryable pagination (PM 2026-12-23h slice 2):
+   * journaled pagination-opened, pagination-page, pagination-status records, optionally filtered by name. */
+  listPagination(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`pagination refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`pagination refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["pagination-opened", "pagination-page", "pagination-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        pageStatus: e.status ?? null,
+        offset: e.offset ?? null,
+        nextOffset: e.nextOffset ?? null,
+        total: e.total ?? null,
+        done: e.done ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -11599,6 +11625,12 @@ export class Host {
         // Cache trap (PM 2026-12-23h slice 1):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveCacheTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+
+      case "paginate": {
+        // Pagination trap (PM 2026-12-23h slice 2):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolvePaginationTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
