@@ -5287,6 +5287,47 @@ result/throw/events, rule-order semantics, hostile +
 direct-trap refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process with real exec).
 
+### 1.75 grounded-answer trap (PM sequence 2026-12-23c slice 3)
+
+**What.** `groundedAnswer({ answer, sources, claims,
+minCitedRatio?, onFail? })` — an answer must cite its
+retrieved sources, as one durable host-owned trap. Each
+source is `{ id, text?, title? }` and each claim is
+`{ text, sourceIds }`. A claim is cited when it names at
+least one known source id; the cited ratio (cited claims /
+all claims) must reach `minCitedRatio` (default 1 — every
+claim cited) and no claim may name an unknown source id. A
+pass returns `{ answer, claims, citedRatio, sources:
+[source ids], overridden: false, uncitedClaimIndexes,
+unknownSourceIds }` and journals `grounded-answer-checked`
+with counts + cited ratio + answer/claims hashes + source
+ids — never raw claim or source text. A fail parks held
+named: `grounded-answer-parked` journals the uncited claim
+indexes + unknown source ids + counts + hashes (raw claim
+text absent from the event, the inbox question, and any
+throw; the generic trap event carries the author spec like
+every trap arg), the inbox offers override/fail — override
+resumes with `overridden: true` journaled
+`grounded-answer-overridden`, fail (or `onFail: "throw"`)
+throws catchable `GroundedAnswerParked` naming the uncited
+claim indexes and unknown source ids, journaled
+`grounded-answer-failed`. Empty claims or sources, a
+duplicate source id, a ratio outside [0, 1], bad onFail,
+secret-named or unknown fields (top, source, or claim),
+oversize input, and direct-trap garbage refuse named
+`GroundedAnswerRefusal`, nothing passes. Caps, all named
+refusals: answer 32768 chars, 64 sources (id 128 chars,
+title 512, text 8192), 128 claims (text 4096 chars, 64
+sourceIds each). Host-owned: the mock adapter checks
+identically.
+
+**State.** Tested (`tests/test-grounded-answer.ts`, section
+`grounded-answer`: pass + partial-ratio counts/journal/
+timeline, park override/fail with raw claim text absent
+from event/question/throw, onFail throw named, hostile +
+direct-trap refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

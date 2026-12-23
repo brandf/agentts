@@ -858,6 +858,20 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind.startsWith("grounded-answer-")) {
+          const op = kind.slice("grounded-answer-".length);
+          const cited = `${num(ev.citedCount) ?? "?"}/${num(ev.claimCount) ?? "?"} claim(s) cited`;
+          const plain: Record<string, string> = {
+            checked: `grounded answer checked — ${cited} from ${num(ev.sourceCount) ?? "?"} source(s)`,
+            parked: `grounded answer PARKED uncited — ${cited}, uncited claim(s) [${Array.isArray(ev.uncitedClaimIndexes) ? ev.uncitedClaimIndexes.join(", ") : "?"}] — override or fail?`,
+            overridden: `grounded answer overridden despite uncited claims — ${cited}`,
+            failed: `grounded answer FAILED — uncited claims did not pass (${cited})`,
+          };
+          const line = plain[op] ?? `recorded a grounded-answer event "${clean(op, 40)}"`;
+          if (op === "failed") { failures++; lastFailure = line; }
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

@@ -2,7 +2,7 @@
 // 2026-12-23b): tool-call, multi-agent handoff, eval harness,
 // prompt/version pinning, structured-output validation,
 // context compaction, agent sandbox exec, model-call,
-// guardrail. Each is a durable
+// guardrail, grounded-answer. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -1523,4 +1523,186 @@ export function resolveGuardrailTrap(
     redactionCount: redactions.reduce((a, r) => a + r.count, 0),
   });
   return { value: { text: current, redactions, checked } };
+}
+
+// -------------------------------------------------------- grounded-answer
+export const MAX_GROUNDED_ANSWER_CHARS = 32_768;
+export const MAX_GROUNDED_SOURCES = 64;
+export const MAX_GROUNDED_SOURCE_ID_CHARS = 128;
+export const MAX_GROUNDED_SOURCE_TITLE_CHARS = 512;
+export const MAX_GROUNDED_SOURCE_TEXT_CHARS = 8_192;
+export const MAX_GROUNDED_CLAIMS = 128;
+export const MAX_GROUNDED_CLAIM_CHARS = 4_096;
+export const MAX_GROUNDED_CLAIM_SOURCE_IDS = 64;
+export const GROUNDED_SOURCE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:\/-]*$/;
+/** One groundedAnswer trap (2026-12-23c slice 3) — see
+ * agentts.ts groundedAnswer(). A claim is cited when it
+ * names at least one known source id; pass needs cited
+ * ratio >= minCitedRatio (default 1) and no unknown source
+ * ids. Fail parks held (grounded-answer-parked, override/
+ * fail via inbox) or throws GroundedAnswerParked when
+ * onFail is "throw" / the parked answer is "fail". Events
+ * carry counts + ratio + hashes + source ids + uncited
+ * claim indexes only — never raw claim/source text. */
+export function resolveGroundedAnswerTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer | typeof HOLD {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "GroundedAnswerRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`groundedAnswer trap ${trapId} for run ${runId} carries a non-object spec — groundedAnswer is {answer, sources, claims, minCitedRatio?, onFail?}; nothing passes`);
+  }
+  const allowed = ["answer", "sources", "claims", "minCitedRatio", "onFail"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `groundedAnswer trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a groundedAnswer trap (they would journal); nothing passes`
+      : `groundedAnswer trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing passes`);
+  }
+  if (arg.onFail !== undefined && arg.onFail !== "park" && arg.onFail !== "throw") {
+    return refuse(`groundedAnswer trap ${trapId} carries onFail ${JSON.stringify(arg.onFail)?.slice(0, 40)} — onFail must be "park" or "throw"; nothing passes`);
+  }
+  const minCitedRatio = arg.minCitedRatio === undefined ? 1 : arg.minCitedRatio;
+  if (typeof minCitedRatio !== "number" || !Number.isFinite(minCitedRatio) ||
+      minCitedRatio < 0 || minCitedRatio > 1) {
+    return refuse(`groundedAnswer trap ${trapId} carries minCitedRatio ${JSON.stringify(arg.minCitedRatio)?.slice(0, 40)} — minCitedRatio must be a number in [0, 1]; nothing passes`);
+  }
+  const answer = arg.answer;
+  if (typeof answer !== "string" || answer.length === 0 ||
+      answer.length > MAX_GROUNDED_ANSWER_CHARS) {
+    return refuse(`groundedAnswer trap ${trapId} answer must be a non-empty string of at most ${MAX_GROUNDED_ANSWER_CHARS} chars; nothing passes`);
+  }
+  if (!Array.isArray(arg.sources) || arg.sources.length === 0 ||
+      arg.sources.length > MAX_GROUNDED_SOURCES) {
+    return refuse(`groundedAnswer trap ${trapId} sources must be an array of 1-${MAX_GROUNDED_SOURCES} sources; nothing passes`);
+  }
+  const sourceIds: string[] = [];
+  const known = new Set<string>();
+  for (const entry of arg.sources) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return refuse(`groundedAnswer trap ${trapId} carries a non-object source — each source is {id, text?, title?}; nothing passes`);
+    }
+    const badSourceField = unknownField(entry, ["id", "text", "title"]);
+    if (badSourceField) {
+      return refuse(isSecretStateKey(badSourceField)
+        ? `groundedAnswer trap ${trapId} source carries secret-named field "${badSourceField}" — secrets never cross a groundedAnswer trap; nothing passes`
+        : `groundedAnswer trap ${trapId} source carries unknown field "${badSourceField}" — allowed source fields are id, text, title; nothing passes`);
+    }
+    const id = entry.id;
+    if (typeof id !== "string" || id.length > MAX_GROUNDED_SOURCE_ID_CHARS ||
+        !GROUNDED_SOURCE_ID_RE.test(id)) {
+      return refuse(`groundedAnswer trap ${trapId} carries a source with an invalid id — a source id must match ${GROUNDED_SOURCE_ID_RE} and be at most ${MAX_GROUNDED_SOURCE_ID_CHARS} chars; nothing passes`);
+    }
+    if (isSecretStateKey(id)) {
+      return refuse(`groundedAnswer trap ${trapId} source id "${id}" is secret-named — name the source, never a credential; nothing passes`);
+    }
+    if (known.has(id)) {
+      return refuse(`groundedAnswer trap ${trapId} repeats source id "${id}" — source ids are unique; nothing passes`);
+    }
+    known.add(id);
+    sourceIds.push(id);
+    if (entry.title !== undefined &&
+        (typeof entry.title !== "string" || entry.title.length > MAX_GROUNDED_SOURCE_TITLE_CHARS)) {
+      return refuse(`groundedAnswer source "${id}" trap ${trapId} title must be a string of at most ${MAX_GROUNDED_SOURCE_TITLE_CHARS} chars; nothing passes`);
+    }
+    if (entry.text !== undefined &&
+        (typeof entry.text !== "string" || entry.text.length > MAX_GROUNDED_SOURCE_TEXT_CHARS)) {
+      return refuse(`groundedAnswer source "${id}" trap ${trapId} text must be a string of at most ${MAX_GROUNDED_SOURCE_TEXT_CHARS} chars; nothing passes`);
+    }
+  }
+  if (!Array.isArray(arg.claims) || arg.claims.length === 0 ||
+      arg.claims.length > MAX_GROUNDED_CLAIMS) {
+    return refuse(`groundedAnswer trap ${trapId} claims must be an array of 1-${MAX_GROUNDED_CLAIMS} claims; nothing passes`);
+  }
+  const claims: { text: string; sourceIds: string[] }[] = [];
+  for (let i = 0; i < arg.claims.length; i++) {
+    const entry = arg.claims[i];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return refuse(`groundedAnswer trap ${trapId} claim ${i} is a non-object — each claim is {text, sourceIds}; nothing passes`);
+    }
+    const badClaimField = unknownField(entry, ["text", "sourceIds"]);
+    if (badClaimField) {
+      return refuse(isSecretStateKey(badClaimField)
+        ? `groundedAnswer trap ${trapId} claim ${i} carries secret-named field "${badClaimField}" — secrets never cross a groundedAnswer trap; nothing passes`
+        : `groundedAnswer trap ${trapId} claim ${i} carries unknown field "${badClaimField}" — allowed claim fields are text, sourceIds; nothing passes`);
+    }
+    if (typeof entry.text !== "string" || entry.text.length === 0 ||
+        entry.text.length > MAX_GROUNDED_CLAIM_CHARS) {
+      return refuse(`groundedAnswer trap ${trapId} claim ${i} text must be a non-empty string of at most ${MAX_GROUNDED_CLAIM_CHARS} chars; nothing passes`);
+    }
+    if (!Array.isArray(entry.sourceIds) ||
+        entry.sourceIds.length > MAX_GROUNDED_CLAIM_SOURCE_IDS ||
+        entry.sourceIds.some((s: unknown) => typeof s !== "string" ||
+          (s as string).length > MAX_GROUNDED_SOURCE_ID_CHARS ||
+          !GROUNDED_SOURCE_ID_RE.test(s as string))) {
+      return refuse(`groundedAnswer trap ${trapId} claim ${i} sourceIds must be an array of at most ${MAX_GROUNDED_CLAIM_SOURCE_IDS} source id strings; nothing passes`);
+    }
+    claims.push({ text: entry.text, sourceIds: [...new Set<string>(entry.sourceIds)] });
+  }
+  const uncitedClaimIndexes: number[] = [];
+  const unknownSourceIds: string[] = [];
+  let citedCount = 0;
+  claims.forEach((claim, i) => {
+    let cited = false;
+    for (const id of claim.sourceIds) {
+      if (known.has(id)) cited = true;
+      else if (!unknownSourceIds.includes(id)) unknownSourceIds.push(id);
+    }
+    if (cited) citedCount++;
+    else uncitedClaimIndexes.push(i);
+  });
+  const citedRatio = citedCount / claims.length;
+  const answerHash = sha256Hex(answer);
+  const claimsHash = sha256Hex(canonicalJson(claims));
+  const record = {
+    claimCount: claims.length, citedCount, citedRatio, minCitedRatio,
+    sourceCount: sourceIds.length, sources: sourceIds,
+    uncitedClaimIndexes, unknownSourceIds, answerHash, claimsHash,
+  };
+  const journalOnce = (event: any): void => {
+    if (!host.journal(runId).some((e) => e.event === event.event && e.trapId === trapId)) {
+      host.journalEvent(runId, event);
+    }
+  };
+  const value = (overridden: boolean) => ({
+    answer, claims, citedRatio, sources: sourceIds,
+    overridden, uncitedClaimIndexes, unknownSourceIds,
+  });
+  if (unknownSourceIds.length === 0 && citedRatio >= minCitedRatio) {
+    journalOnce({ event: "grounded-answer-checked", runId, trapId, ...record });
+    return { value: value(false) };
+  }
+  const detail = `uncited claim indexes [${uncitedClaimIndexes.join(", ")}], ` +
+    `unknown source ids [${unknownSourceIds.join(", ")}], ` +
+    `cited ratio ${citedRatio} (minCitedRatio ${minCitedRatio}) ` +
+    `(${citedCount}/${claims.length} claims cited)`;
+  const journal = host.journal(runId);
+  if (journal.some((e) => e.event === "grounded-answer-overridden" && e.trapId === trapId)) {
+    return { value: value(true) };
+  }
+  const delivered = host.takeGateAnswer(runId);
+  const parkedAnswer = delivered.found
+    ? (typeof delivered.value === "string" ? delivered.value : (delivered.value as any)?.answer)
+    : undefined;
+  if (parkedAnswer === "override") {
+    journalOnce({ event: "grounded-answer-overridden", runId, trapId, ...record });
+    return { value: value(true) };
+  }
+  if (parkedAnswer === "fail" || arg.onFail === "throw") {
+    journalOnce({ event: "grounded-answer-failed", runId, trapId, ...record });
+    return {
+      throw: {
+        name: "GroundedAnswerParked",
+        message: `groundedAnswer trap ${trapId} for run ${runId} is not grounded: ${detail} — the answer does not pass uncited`,
+      },
+    };
+  }
+  if (delivered.found) {
+    return refuse(`groundedAnswer trap ${trapId} parked answer ${JSON.stringify(delivered.value)} is neither "override" nor "fail" — answer with: agentts inbox resume ${runId} '{"answer":"override"}'`);
+  }
+  journalOnce({
+    event: "grounded-answer-parked", runId, trapId, ...record,
+    question: `Grounded answer not grounded: ${detail} — override or fail?`,
+    options: ["override", "fail"],
+  });
+  return HOLD;
 }

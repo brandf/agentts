@@ -140,6 +140,7 @@ const TRAP_FRAME_NAMES = new Set([
   "sandboxExec",
   "modelCall",
   "guardrail",
+  "groundedAnswer",
   "patched",
   "getVersion",
   "deprecatePatch",
@@ -342,7 +343,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -1944,6 +1945,74 @@ export function guardrail(spec: GuardrailSpec): GuardrailResult {
     );
   }
   return trapAndRefreshBoundLocals("guardrail", withTrapSite(toJsonValue(spec, "guardrail arg"), captureTrapSite())) as GuardrailResult;
+}
+
+// ---------------------------------------------------------- grounded-answer
+/**
+ * Grounded-answer trap (PM sequence 2026-12-23c slice 3):
+ * an answer must cite its retrieved sources, as one durable
+ * host-owned trap. `groundedAnswer({ answer, sources,
+ * claims, minCitedRatio?, onFail? })` where each source is
+ * `{ id, text?, title? }` and each claim is `{ text,
+ * sourceIds }`. A claim is cited when it names at least one
+ * known source id; the cited ratio is cited claims / all
+ * claims and must reach `minCitedRatio` (default 1 — every
+ * claim cited), and no claim may name an unknown source id.
+ * A pass returns `{ answer, claims, citedRatio, sources:
+ * [source ids], overridden: false, uncitedClaimIndexes,
+ * unknownSourceIds }` and journals `grounded-answer-checked`
+ * with counts + cited ratio + answer/claims hashes + source
+ * ids — never raw claim or source text. A fail PARKS held
+ * named (`grounded-answer-parked` journaled with the uncited
+ * claim indexes + unknown source ids + counts + hashes,
+ * raw claim text absent from the event, the question, and
+ * any throw; the generic trap event carries the author spec
+ * like every trap arg): the inbox offers override/fail —
+ * override resumes with `overridden: true` journaled
+ * `grounded-answer-overridden`, fail (or `onFail: "throw"`)
+ * throws catchable `GroundedAnswerParked` naming the uncited
+ * claim indexes and unknown source ids. Empty claims or
+ * sources, a duplicate source id, a ratio outside [0, 1],
+ * bad onFail, secret-named or unknown fields (top, source,
+ * or claim), oversize input, and direct-trap garbage refuse
+ * named `GroundedAnswerRefusal` and nothing passes. Caps,
+ * all named refusals: answer 32768 chars, 64 sources (id
+ * 128 chars, title 512, text 8192), 128 claims (text 4096
+ * chars, 64 sourceIds each). Host-owned: mock included,
+ * identical checks.
+ */
+export interface GroundedSource {
+  id: string;
+  text?: string;
+  title?: string;
+}
+export interface GroundedClaim {
+  text: string;
+  sourceIds: string[];
+}
+export interface GroundedAnswerSpec {
+  answer: string;
+  sources: GroundedSource[];
+  claims: GroundedClaim[];
+  minCitedRatio?: number;
+  onFail?: "park" | "throw";
+}
+export interface GroundedAnswerResult {
+  answer: string;
+  claims: GroundedClaim[];
+  citedRatio: number;
+  sources: string[];
+  overridden: boolean;
+  uncitedClaimIndexes: number[];
+  unknownSourceIds: string[];
+}
+export function groundedAnswer(spec: GroundedAnswerSpec): GroundedAnswerResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `groundedAnswer spec ${JSON.stringify(spec)} is invalid — write groundedAnswer({ answer, sources: [{ id }], claims: [{ text, sourceIds }] })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("groundedAnswer", withTrapSite(toJsonValue(spec, "groundedAnswer arg"), captureTrapSite())) as GroundedAnswerResult;
 }
 
 // --------------------------------------------------------------------- job

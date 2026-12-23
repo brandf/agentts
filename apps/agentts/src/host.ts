@@ -84,6 +84,7 @@ import {
   resolveToolCallTrap,
   resolveModelCallTrap,
   resolveGuardrailTrap,
+  resolveGroundedAnswerTrap,
   type AgentTrapHost,
 } from "./agent-traps";
 import {
@@ -10703,6 +10704,13 @@ export class Host {
         // journal hash + rule only (src/agent-traps.ts).
         return resolveGuardrailTrap(this.agentTrapHost(), runId, trapId, arg);
       }
+      case "groundedAnswer": {
+        // Grounded-answer trap (PM 2026-12-23c slice 3):
+        // host-owned citation check — uncited claims park
+        // held named, override/fail via inbox
+        // (src/agent-traps.ts).
+        return resolveGroundedAnswerTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
         // direct adapter holds every gate, so without this the run
@@ -13406,10 +13414,11 @@ export class Host {
         ? { value: cachedValue, cacheHit: true, cacheKey: cacheKey! }
         : this.resolveAnswer(type, arg, runId, trapId, ordinal, site);
     if (answer === HOLD) {
-      if (type === "evalHarness" || type === "structuredOutput") {
+      if (type === "evalHarness" || type === "structuredOutput" || type === "groundedAnswer") {
         // Agent-trap park (eval below threshold / structured
-        // output exhausted): the resolver journaled the park
-        // record (eval-parked / structured-parked with
+        // output exhausted / grounded answer uncited): the
+        // resolver journaled the park record (eval-parked /
+        // structured-parked / grounded-answer-parked with
         // question+options); pendingGate marks the run held
         // so runQueue/inbox treat it as a parked decision.
         this.pendingGate.add(runId);
@@ -15204,19 +15213,21 @@ export class Host {
       ) {
         envGate = null;
       } else if (
-        (e.event === "eval-parked" || e.event === "structured-parked") &&
+        (e.event === "eval-parked" || e.event === "structured-parked" || e.event === "grounded-answer-parked") &&
         lastTrap !== null &&
         e.trapId === lastTrap.trapId
       ) {
-        // Agent-trap park (PM 2026-12-23b slices 3/5): an
-        // eval below threshold / structured output exhausted
-        // parks like a gate; the park event carries the
+        // Agent-trap park (PM 2026-12-23b slices 3/5, 23c
+        // slice 3): an eval below threshold / structured
+        // output exhausted / grounded answer uncited parks
+        // like a gate; the park event carries the
         // question/options deliverGate/inbox read. A settled
         // event (overridden/accepted/failed) clears it.
         agentPark = e;
       } else if (
         (e.event === "eval-overridden" || e.event === "eval-failed" ||
-          e.event === "structured-accepted" || e.event === "structured-failed") &&
+          e.event === "structured-accepted" || e.event === "structured-failed" ||
+          e.event === "grounded-answer-overridden" || e.event === "grounded-answer-failed") &&
         agentPark !== null &&
         e.trapId === agentPark.trapId
       ) {
@@ -15225,7 +15236,7 @@ export class Host {
     }
     if (lastTrap === null || resolvedAfter) return null;
     if (lastTrap.type === "gate") return lastTrap;
-    if ((lastTrap.type === "evalHarness" || lastTrap.type === "structuredOutput") && agentPark !== null) {
+    if ((lastTrap.type === "evalHarness" || lastTrap.type === "structuredOutput" || lastTrap.type === "groundedAnswer") && agentPark !== null) {
       return {
         ...lastTrap,
         arg: {
@@ -15336,12 +15347,12 @@ export class Host {
         `deliver-gate refused: run ${runId} is waiting for signal "${pending.name}" — answer it with: agentts signal ${runId} ${pending.name} '{"answer":"..."}' --state-dir ${this.stateDir}`,
       );
     }
-    // Agent-trap park (eval/structured): the answer must be
+    // Agent-trap park (eval/structured/grounded): the answer must be
     // one of the park options exactly — a wrong answer queues
     // nothing (the resolver also refuses a queued garbage
     // answer named, for direct queue writes).
     const agentTrap = this.pendingGateTrap(runId);
-    if (agentTrap && (agentTrap.type === "evalHarness" || agentTrap.type === "structuredOutput")) {
+    if (agentTrap && (agentTrap.type === "evalHarness" || agentTrap.type === "structuredOutput" || agentTrap.type === "groundedAnswer")) {
       const value =
         typeof answer === "string"
           ? answer
