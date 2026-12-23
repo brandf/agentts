@@ -837,3 +837,148 @@ export function resolveStructuredTrap(
   }
   return HOLD;
 }
+
+// ----------------------------------------------------- context compaction
+const CONTEXT_ROLES = ["system", "user", "assistant", "tool"];
+function contextDir(stateDir: string, namespace: string): string {
+  return path.join(stateDir, "context", namespace);
+}
+export interface StoredContext {
+  originalHash: string;
+  name: string;
+  messages: { role: string; content: string }[];
+  storedAt: string;
+  runId: string;
+}
+export function readStoredContext(
+  stateDir: string, namespace: string, originalHash: string,
+): StoredContext | null {
+  const p = path.join(contextDir(stateDir, namespace), `${originalHash}.json`);
+  if (!fs.existsSync(p)) return null;
+  let parsed: any;
+  try {
+    parsed = JSON.parse(fs.readFileSync(p, "utf8"));
+  } catch (e) {
+    throw new AgentTrapRefusal(
+      `context store ${p} is corrupt (${e instanceof Error ? e.message : String(e)}) — refusing until repaired by hand`);
+  }
+  if (!parsed || !Array.isArray(parsed.messages) ||
+      parsed.messages.some((m: any) => !m || typeof m.role !== "string" || typeof m.content !== "string")) {
+    throw new AgentTrapRefusal(`context store ${p} is malformed — refusing until repaired by hand`);
+  }
+  return {
+    originalHash, name: typeof parsed.name === "string" ? parsed.name : "",
+    messages: parsed.messages,
+    storedAt: typeof parsed.storedAt === "string" ? parsed.storedAt : "",
+    runId: typeof parsed.runId === "string" ? parsed.runId : "",
+  };
+}
+export function listStoredContexts(stateDir: string, namespace: string): StoredContext[] {
+  const dir = contextDir(stateDir, namespace);
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir)
+    .filter((f) => /^[0-9a-f]{64}\.json$/.test(f))
+    .map((f) => readStoredContext(stateDir, namespace, f.slice(0, 64))!)
+    .filter(Boolean)
+    .sort((a, b) => a.originalHash.localeCompare(b.originalHash));
+}
+/** One compactContext trap (slice 6) — see agentts.ts. */
+export function resolveCompactTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ContextRefusal", message } });
+  const bad = unknownField(arg, ["name", "messages", "maxChars", "keepLast"]);
+  if (bad) return refuse(`compactContext trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are name, messages, maxChars, keepLast; nothing stored`);
+  const name = arg?.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`compactContext trap ${trapId} carries name ${JSON.stringify(name) ?? String(name)} — a name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing stored`);
+  }
+  const maxChars = arg.maxChars === undefined ? 2000 : arg.maxChars;
+  if (!Number.isInteger(maxChars) || maxChars < 100 || maxChars > 20_000) {
+    return refuse(`compact "${name}" trap ${trapId} carries maxChars ${JSON.stringify(arg.maxChars)} — maxChars must be an integer in [100, 20000]; nothing stored`);
+  }
+  const keepLast = arg.keepLast === undefined ? 2 : arg.keepLast;
+  if (!Number.isInteger(keepLast) || keepLast < 0 || keepLast > 20) {
+    return refuse(`compact "${name}" trap ${trapId} carries keepLast ${JSON.stringify(arg.keepLast)} — keepLast must be an integer in [0, 20]; nothing stored`);
+  }
+  const messages = arg.messages;
+  if (!Array.isArray(messages) || messages.length === 0 || messages.length > 512) {
+    return refuse(`compact "${name}" trap ${trapId} messages must be an array of 1-512 messages; nothing stored`);
+  }
+  for (const [i, m] of messages.entries()) {
+    if (!m || typeof m !== "object" || Array.isArray(m) || unknownField(m, ["role", "content"]) ||
+        !CONTEXT_ROLES.includes(m.role) || typeof m.content !== "string" || m.content.length > 65_536) {
+      return refuse(`compact "${name}" trap ${trapId} message ${i} is malformed — each message is {role: ${CONTEXT_ROLES.join("|")}, content: string <= 65536 chars}; nothing stored`);
+    }
+  }
+  const originalJson = canonicalJson(messages);
+  if (Buffer.byteLength(originalJson, "utf8") > 512 * 1024) {
+    return refuse(`compact "${name}" trap ${trapId} messages total ${Buffer.byteLength(originalJson, "utf8")} bytes — the cap is ${512 * 1024}; nothing stored`);
+  }
+  const originalHash = sha256Hex(originalJson);
+  const originalChars = messages.reduce((a: number, m: any) => a + m.content.length, 0);
+  // Store the original content-addressed, once.
+  const dir = contextDir(host.stateDir, host.namespace);
+  const storePath = path.join(dir, `${originalHash}.json`);
+  try {
+    if (!fs.existsSync(storePath)) {
+      fs.mkdirSync(dir, { recursive: true });
+      atomicWriteFile(storePath, JSON.stringify({
+        name, messages, storedAt: new Date().toISOString(), runId,
+      }) + "\n");
+    } else {
+      readStoredContext(host.stateDir, host.namespace, originalHash);
+    }
+  } catch (e) {
+    return refuse(e instanceof Error ? e.message : String(e));
+  }
+  const kept = keepLast === 0 ? [] : messages.slice(-keepLast);
+  const digested = messages.slice(0, messages.length - kept.length);
+  const lines = digested.map((m: any) => {
+    const first = m.content.split(/(?<=[.!?])\s+/)[0].trim().slice(0, 160);
+    return `${m.role}: ${first}`;
+  });
+  let summary = lines.join("\n");
+  if (summary.length > maxChars) {
+    summary = summary.slice(0, maxChars - 20) + "\n[summary truncated]";
+  }
+  if (!host.journal(runId).some((e) => e.event === "context-compacted" && e.trapId === trapId)) {
+    host.journalEvent(runId, {
+      event: "context-compacted", runId, trapId, name, originalHash,
+      originalChars, summaryChars: summary.length,
+      messageCount: messages.length, keptCount: kept.length,
+    });
+  }
+  return {
+    value: {
+      name, summary, originalHash, originalChars,
+      summaryChars: summary.length, messageCount: messages.length, kept,
+    },
+  };
+}
+/** One retrieveContext trap (slice 6). */
+export function resolveRetrieveContextTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ContextRefusal", message } });
+  const bad = unknownField(arg, ["originalHash"]);
+  if (bad) return refuse(`retrieveContext trap ${trapId} carries unknown field "${bad}" — allowed fields are originalHash; nothing retrieved`);
+  const hash = arg?.originalHash;
+  if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) {
+    return refuse(`retrieveContext trap ${trapId} carries originalHash ${JSON.stringify(hash) ?? String(hash)} — an original hash is a sha256 hex digest (64 chars, no paths); nothing retrieved`);
+  }
+  let stored: StoredContext | null;
+  try {
+    stored = readStoredContext(host.stateDir, host.namespace, hash);
+  } catch (e) {
+    return refuse(e instanceof Error ? e.message : String(e));
+  }
+  if (!stored) {
+    return refuse(`retrieveContext trap ${trapId} hash ${hash} has no stored original in namespace "${host.namespace}" — compact it first with compactContext(); nothing retrieved`);
+  }
+  host.journalEvent(runId, {
+    event: "context-retrieved", runId, trapId, originalHash: hash,
+    messageCount: stored.messages.length,
+  });
+  return { value: { originalHash: hash, messages: stored.messages } };
+}

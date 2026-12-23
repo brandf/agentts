@@ -87,6 +87,8 @@ export const WRAPPER_NAMES = new Set([
   "evalHarness",
   "pinVersions",
   "structuredOutput",
+  "compactContext",
+  "retrieveContext",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -100,6 +102,8 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   evalHarness: ["EvalSpec", "EvalResult"],
   pinVersions: ["PinSpec", "PinResult"],
   structuredOutput: ["StructuredSpec", "StructuredResult"],
+  compactContext: ["CompactSpec", "CompactResult"],
+  retrieveContext: ["RetrieveContextSpec", "RetrieveContextResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

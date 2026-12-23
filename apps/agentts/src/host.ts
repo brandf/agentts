@@ -76,6 +76,8 @@ import { atomicWriteFile, CorruptionLog, type CorruptionRecord } from "./corrupt
 import {
   resolveEvalTrap,
   resolvePinTrap,
+  resolveCompactTrap,
+  resolveRetrieveContextTrap,
   resolveStructuredTrap,
   resolveHandoffTrap,
   resolveToolCallTrap,
@@ -10673,6 +10675,13 @@ export class Host {
         // host-owned schema validation + bounded repair;
         // exhausted parks held (structured-parked journal).
         return resolveStructuredTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "compactContext": {
+        // Context compaction trap (PM 2026-12-23b slice 6).
+        return resolveCompactTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "retrieveContext": {
+        return resolveRetrieveContextTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

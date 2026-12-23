@@ -5131,6 +5131,36 @@ hostile $ref/invalid/secret/direct refusals, park/accept
 then SIGKILL cross-shift exactly once, mock leg; CLI
 cross-process with real exec).
 
+### 1.71 context compaction trap (PM sequence 2026-12-23b slice 6)
+
+**What.** `compactContext({ name, messages, maxChars?,
+keepLast? })` + `retrieveContext({ originalHash })` —
+summarize a long context durably with the original
+retained, as host-owned traps. The original messages are
+stored content-addressed under
+`<stateDir>/context/<namespace>/<hash>.json` (same
+messages, same hash, stored once); the result carries an
+extractive summary (first sentence per digested message,
+role-prefixed, capped at `maxChars` — named extractive,
+not a model summary), the last `keepLast` messages
+verbatim, and `originalHash`/sizes. `context-compacted`
+journals hash + sizes, never content. The original is
+retrievable exactly in-workflow via `retrieveContext` or
+operator-side via `agentts context get <hash>` /
+`context list`, namespace-scoped. Bad roles
+(system/user/assistant/tool only), empty/oversize lists,
+unknown fields, malformed/traversal/unknown hashes, and a
+corrupt store refuse named `ContextRefusal`. Host-owned:
+mock included; compaction + retrieval survive
+kill/restart.
+
+**State.** Tested (`tests/test-context-compaction.ts`,
+section `context-compaction`: summary + kept tail + exact
+retrieval + journal + timeline + CLI list/get, idempotent
+hash, namespace scope, hostile + traversal + corrupt
+refusals, SIGKILL cross-shift exact retrieval, mock leg;
+CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

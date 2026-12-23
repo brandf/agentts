@@ -463,7 +463,7 @@ import { httpAsync } from "./worker-http";
 import { serverConfigFromArgs, WorkerServer } from "./agentts-worker";
 import { checkWatchdog, DEFAULT_WATCHDOG_STALE_MINUTES } from "./watchdog";
 import { namespaceExists, readNamespaces, requireNamespaceAuth, validateNamespaceName } from "./namespaces";
-import { addTool, clearPinRegistry, readPinRegistry, readTools, removeTool, setPinRegistry } from "./agent-traps";
+import { addTool, clearPinRegistry, listStoredContexts, readPinRegistry, readStoredContext, readTools, removeTool, setPinRegistry } from "./agent-traps";
 import { parsePoolWindow, validatePoolName } from "./pools";
 import { parseWebhookRequire } from "./webhooks";
 import { parseDeadlineDuration, validateRunDeadline, type RunDeadline } from "./deadlines";
@@ -515,6 +515,8 @@ function usage(): never {
   agentts pin set --prompt name@version [--prompt-hash HEX] --model name@version [--namespace NAME] [--state-dir DIR] (version pinning, PM 2026-12-23b slice 4: operator pin registry per namespace — workflow pinVersions() traps refuse named VersionDriftRefusal when the presented prompt/model differs from the registry or an earlier pin in the run, incl. drift while held)
   agentts pin list [--json] [--namespace NAME] [--state-dir DIR]
   agentts pin clear [--namespace NAME] [--state-dir DIR]
+  agentts context get <originalHash> [--json] [--namespace NAME] [--state-dir DIR] (context compaction, PM 2026-12-23b slice 6: retrieve the exact original messages a compactContext trap stored content-addressed; context list names stored originals)
+  agentts context list [--json] [--namespace NAME] [--state-dir DIR]
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
   agentts inbox [--json] [--state-dir DIR] (parked-decision inbox: held runs waiting on a decision, oldest first with age + context + resume verb; exit 2 while parked, 0 empty)
   agentts inbox resume <runId> [answer-json] [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (resume one parked decision via its validated path — gate/signal answer, cost-cap raise, token-budget release, heartbeat-timeout park re-queued for a fresh attempt; then queue run)
@@ -2126,6 +2128,64 @@ async function cmdPin(args: string[]): Promise<number> {
     const reg = setPinRegistry(host.stateDir, ns,
       { ...prompt, ...(hash ? { hash } : {}) }, model);
     console.log(JSON.stringify({ namespace: ns, pin: reg }, null, 2));
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
+
+/** Stored context originals (PM 2026-12-23b slice 6). */
+async function cmdContext(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`context refused: ${msg} — nothing done`);
+    return 1;
+  };
+  if (sub !== "get" && sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use get|list`);
+  }
+  const known = new Set(["--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined || rest[i + 1].startsWith("--")) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  try {
+    const host = await makeHost(args);
+    const ns = (host as any).namespace as string;
+    if (sub === "list") {
+      if (positional.length) return refuse(`list takes no hash (got ${JSON.stringify(positional[0])})`);
+      const contexts = listStoredContexts(host.stateDir, ns);
+      if (seen.has("--json")) {
+        console.log(JSON.stringify({ namespace: ns, contexts: contexts.map((c) => ({
+          originalHash: c.originalHash, name: c.name,
+          messageCount: c.messages.length, storedAt: c.storedAt, runId: c.runId,
+        })) }, null, 2));
+      } else if (!contexts.length) console.log(`no stored context originals in namespace "${ns}"`);
+      else for (const c of contexts) console.log(`${c.originalHash} — "${c.name}" ${c.messages.length} messages (stored ${c.storedAt} by ${c.runId})`);
+      return 0;
+    }
+    if (positional.length !== 1) return refuse(`get needs exactly one originalHash`);
+    const hash = positional[0];
+    if (!/^[0-9a-f]{64}$/.test(hash)) {
+      return refuse(`originalHash ${JSON.stringify(hash)} is not a sha256 hex digest (64 chars, no paths)`);
+    }
+    const stored = readStoredContext(host.stateDir, ns, hash);
+    if (!stored) return refuse(`no stored original ${hash} in namespace "${ns}"`);
+    if (seen.has("--json")) console.log(JSON.stringify(stored, null, 2));
+    else for (const m of stored.messages) console.log(`${m.role}: ${m.content}`);
     return 0;
   } catch (e) {
     console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
@@ -4214,6 +4274,8 @@ async function main(): Promise<number> {
         return await cmdTool(args);
       case "pin":
         return await cmdPin(args);
+      case "context":
+        return await cmdContext(args);
       case "fork":
         return await cmdFork(args);
       case "replay":

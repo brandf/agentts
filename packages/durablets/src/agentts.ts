@@ -135,6 +135,8 @@ const TRAP_FRAME_NAMES = new Set([
   "evalHarness",
   "pinVersions",
   "structuredOutput",
+  "compactContext",
+  "retrieveContext",
   "patched",
   "getVersion",
   "deprecatePatch",
@@ -337,7 +339,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -1661,6 +1663,71 @@ export function structuredOutput(spec: StructuredSpec): StructuredResult {
     );
   }
   return trapAndRefreshBoundLocals("structuredOutput", withTrapSite(toJsonValue(spec, "structuredOutput arg"), captureTrapSite())) as StructuredResult;
+}
+
+
+// ---------------------------------------------------------- compactContext
+/**
+ * Context compaction trap (PM sequence 2026-12-23b slice 6):
+ * summarize a long context durably, original retained, as
+ * host-owned traps. `compactContext({ name, messages,
+ * maxChars?, keepLast? })` stores the original messages
+ * content-addressed under `<stateDir>/context/<namespace>/`
+ * and returns `{ name, summary, originalHash,
+ * originalChars, summaryChars, messageCount, kept }`:
+ * `kept` is the last `keepLast` messages verbatim (default
+ * 2); the summary is a deterministic extractive digest of
+ * the rest (first sentence per message, role-prefixed,
+ * capped at `maxChars` default 2000) — named extractive,
+ * not a model summary. `context-compacted` journals the
+ * hash + sizes (never the content). The original is
+ * retrievable exactly: in-workflow
+ * `retrieveContext({ originalHash })`, or operator-side
+ * `agentts context get <hash>` / `context list`. Compaction
+ * is idempotent by content hash (same messages, same hash,
+ * stored once) and survives kill/restart — the summary is
+ * the trap result, the original is on disk. Bad roles
+ * (system/user/assistant/tool only), empty/oversize
+ * message lists, unknown fields, a malformed/traversal
+ * hash, an unknown hash, and a corrupt store refuse named
+ * `ContextRefusal`. Host-owned: mock included.
+ */
+export interface ContextMessage {
+  role: string;
+  content: string;
+}
+export interface CompactSpec {
+  name: string;
+  messages: ContextMessage[];
+  maxChars?: number;
+  keepLast?: number;
+}
+export interface CompactResult {
+  name: string;
+  summary: string;
+  originalHash: string;
+  originalChars: number;
+  summaryChars: number;
+  messageCount: number;
+  kept: ContextMessage[];
+}
+export interface RetrieveContextSpec {
+  originalHash: string;
+}
+export interface RetrieveContextResult {
+  originalHash: string;
+  messages: ContextMessage[];
+}
+export function compactContext(spec: CompactSpec): CompactResult {
+  if (!spec || typeof spec.name !== "string" || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(spec.name)) {
+    throw new Error(
+      `compactContext name ${JSON.stringify(spec?.name)} is invalid — a name must match /^[A-Za-z][A-Za-z0-9_-]*$/`,
+    );
+  }
+  return trapAndRefreshBoundLocals("compactContext", withTrapSite(toJsonValue(spec, "compactContext arg"), captureTrapSite())) as CompactResult;
+}
+export function retrieveContext(spec: RetrieveContextSpec): RetrieveContextResult {
+  return trapAndRefreshBoundLocals("retrieveContext", withTrapSite(toJsonValue(spec, "retrieveContext arg"), captureTrapSite())) as RetrieveContextResult;
 }
 
 // --------------------------------------------------------------------- job

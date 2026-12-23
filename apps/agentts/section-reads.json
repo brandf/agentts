@@ -529,6 +529,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-concurrency-group.ts"
     ],
+    "context-compaction": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-context-compaction.ts"
+    ],
     "cost-budget": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-cost-budget.ts"
@@ -2523,6 +2527,18 @@
       "unresolved const path: qPath = queue.json"
     ],
     "concurrency-group": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved const path: p = counter.txt",
+      "unresolved path segments: queue.json"
+    ],
+    "context-compaction": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
