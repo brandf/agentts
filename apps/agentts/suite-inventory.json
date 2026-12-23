@@ -1069,6 +1069,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "feature-flag",
+   "file": "tests/test-feature-flag.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "feature-flag trap suite (PM 2026-12-23h slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

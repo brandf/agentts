@@ -6566,6 +6566,38 @@ acked never republished, hostile + direct
 refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
+
+### 1.113 feature-flag trap (PM sequence 2026-12-23h slice 6)
+
+**What.** `featureFlag({ name?, op, flag?,
+rolloutPercent?, subject? })` keeps
+namespace-scoped flags per scope (`name`) per run,
+host-owned and journaled (`feature-flag-defined` /
+`feature-flag-checked` / `feature-flag-status`; a
+SIGKILL replay returns the stored result exactly
+once). Define declares flag + rolloutPercent
+(0..100, fixed per flag — drift refuses, same
+percent named already-defined); check requires a
+defined flag (unknown refuses named) and buckets
+deterministically by scope+subject hash (bucket
+0..99, enabled iff bucket < rolloutPercent; one
+subject buckets identically across flags). Result:
+`{name, op, flag, subject, status, rolloutPercent,
+bucket, enabled, flags}`. Queryable with `agentts
+feature-flag list <runId> [--name NAME] [--json]`;
+timeline plain words. Bad flag/op/percent/subject,
+fields on the wrong op, secret-named
+name/flag/subject/field, unknown fields, and
+direct-trap garbage refuse named
+`FeatureFlagRefusal`. Host-owned: the mock adapter
+flags identically.
+
+**State.** Tested (`tests/test-feature-flag.ts`,
+section `feature-flag`: bucket deterministic and
+boundary-exact, unknown flag named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

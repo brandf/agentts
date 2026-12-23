@@ -1296,6 +1296,16 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+
+        if (kind.startsWith("feature-flag-")) {
+          const line =
+            `feature-flag "${clean(str(ev.name) ?? "?", 60)}" ` +
+            `${kind.slice(13)} ${clean(str(ev.flag) ?? "-", 60)} ` +
+            `${clean(str(ev.subject) ?? "-", 60)} ` +
+            `enabled=${ev.enabled === null || ev.enabled === undefined ? "null" : ev.enabled === true}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

@@ -7490,3 +7490,127 @@ export function resolveOutboxTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ----------------------------------------------------------- feature-flag
+/** One feature-flag trap (2026-12-23h slice 6) —
+ * see agentts.ts featureFlag(). Journal-derived per
+ * scope (name) per run: feature-flag-defined
+ * carries flag/rolloutPercent, feature-flag-checked
+ * flag/subject/bucket/enabled, feature-flag-status
+ * the flag list, so definitions are exact across
+ * SIGKILL. Bucket is sha256(scope:subject) mod 100
+ * — deterministic, identical across flags for one
+ * subject; enabled iff bucket < rolloutPercent;
+ * replay returns the stored result exactly once per
+ * call. */
+export function resolveFeatureFlagTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "FeatureFlagRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`feature-flag trap ${trapId} for run ${runId} carries a non-object spec — featureFlag is {name?, op, flag?, rolloutPercent?, subject?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "flag", "rolloutPercent", "subject"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `feature-flag trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a feature-flag trap (they would journal); nothing journaled`
+      : `feature-flag trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`feature-flag trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`feature-flag trap ${trapId} name "${name}" is secret-named — name the scope, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (op !== "define" && op !== "check" && op !== "status") {
+    return refuse(`feature-flag "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be "define", "check", or "status"; nothing journaled`);
+  }
+  for (const field of ["flag", "subject"] as const) {
+    const v = arg[field];
+    if (v !== undefined &&
+        (typeof v !== "string" || v.length > 64 || !AGENT_NAME_RE.test(v))) {
+      return refuse(`feature-flag "${name}" trap ${trapId} ${field} ${JSON.stringify(v)?.slice(0, 40)} is invalid — a ${field} must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+    }
+    if (typeof v === "string" && isSecretStateKey(v)) {
+      return refuse(`feature-flag "${name}" trap ${trapId} ${field} "${v}" is secret-named — name the ${field}, never a credential; nothing journaled`);
+    }
+  }
+  if (arg.rolloutPercent !== undefined &&
+      (!Number.isInteger(arg.rolloutPercent) || arg.rolloutPercent < 0 ||
+       arg.rolloutPercent > 100)) {
+    return refuse(`feature-flag "${name}" trap ${trapId} carries rolloutPercent ${JSON.stringify(arg.rolloutPercent)?.slice(0, 40)} — rolloutPercent must be an integer from 0 to 100; nothing journaled`);
+  }
+  if (op === "define" && (arg.flag === undefined ||
+      arg.rolloutPercent === undefined)) {
+    return refuse(`feature-flag "${name}" trap ${trapId} define without flag/rolloutPercent — define declares both; nothing journaled`);
+  }
+  if (op === "define" && arg.subject !== undefined) {
+    return refuse(`feature-flag "${name}" trap ${trapId} define carries a subject — subject belongs to check only; nothing journaled`);
+  }
+  if (op === "check" && (arg.flag === undefined || arg.subject === undefined)) {
+    return refuse(`feature-flag "${name}" trap ${trapId} check without flag/subject — check carries both; nothing journaled`);
+  }
+  if (op === "check" && arg.rolloutPercent !== undefined) {
+    return refuse(`feature-flag "${name}" trap ${trapId} check carries rolloutPercent — rolloutPercent belongs to define only; nothing journaled`);
+  }
+  if (op === "status" && (arg.flag !== undefined ||
+      arg.rolloutPercent !== undefined || arg.subject !== undefined)) {
+    return refuse(`feature-flag "${name}" trap ${trapId} status carries flag/rolloutPercent/subject — status takes none; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const events = ["feature-flag-defined", "feature-flag-checked",
+    "feature-flag-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "feature-flag", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`feature-flag "${name}" trap ${trapId} for run ${runId} journaled a feature-flag transition but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const defined = new Map<string, number>();
+  for (const e of journal) {
+    if (e.name !== name || e.event !== "feature-flag-defined") continue;
+    if (!defined.has(e.flag)) defined.set(e.flag, e.rolloutPercent);
+  }
+  const flagList = (): string[] =>
+    [...defined.entries()].map(([f, p]) => `${f}=${p}`);
+  let value: any;
+  let event: string;
+  if (op === "define") {
+    const existing = defined.get(arg.flag);
+    if (existing !== undefined && existing !== arg.rolloutPercent) {
+      return refuse(`feature-flag "${name}" trap ${trapId} define flag "${arg.flag}" rolloutPercent ${arg.rolloutPercent} drifts from the defined ${existing} — rollout is fixed per flag per run; nothing journaled`);
+    }
+    if (existing === undefined) defined.set(arg.flag, arg.rolloutPercent);
+    value = { name, op, flag: arg.flag, subject: null,
+      status: existing === undefined ? "defined" : "already-defined",
+      rolloutPercent: arg.rolloutPercent, bucket: null, enabled: null,
+      flags: flagList() };
+    event = "feature-flag-defined";
+  } else if (op === "check") {
+    const percent = defined.get(arg.flag);
+    if (percent === undefined) {
+      return refuse(`feature-flag "${name}" trap ${trapId} check unknown flag "${arg.flag}" — defined flags are [${flagList().join(", ")}], define it first; nothing journaled`);
+    }
+    const bucket = parseInt(
+      sha256Hex(`${name}:${arg.subject}`).slice(0, 8), 16) % 100;
+    const enabled = bucket < percent;
+    value = { name, op, flag: arg.flag, subject: arg.subject,
+      status: enabled ? "enabled" : "disabled",
+      rolloutPercent: percent, bucket, enabled, flags: flagList() };
+    event = "feature-flag-checked";
+  } else {
+    value = { name, op, flag: null, subject: null, status: "status",
+      rolloutPercent: null, bucket: null, enabled: null, flags: flagList() };
+    event = "feature-flag-status";
+  }
+  writeTrapResult(host, "feature-flag", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

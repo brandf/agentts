@@ -172,6 +172,7 @@ const TRAP_FRAME_NAMES = new Set([
   "debounce",
   "fencing",
   "outbox",
+  "featureFlag",
   "observe",
   "delegate",
   "checkpoint",
@@ -380,7 +381,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -4278,6 +4279,64 @@ export function outbox(spec: OutboxSpec): OutboxResult {
     );
   }
   return trapAndRefreshBoundLocals("outbox", withTrapSite(toJsonValue(spec, "outbox arg"), captureTrapSite())) as OutboxResult;
+}
+
+
+// ----------------------------------------------------------- feature-flag
+/**
+ * Feature-flag trap (PM sequence 2026-12-23h
+ * slice 6): namespace-scoped flags with
+ * deterministic rollout bucketing, host-owned and
+ * journaled. `featureFlag({ name?, op, flag?,
+ * rolloutPercent?, subject? })` with op "define" |
+ * "check" | "status": `name` is the scope; define
+ * declares flag + rolloutPercent (0..100, fixed per
+ * scope per run — drift refuses, same percent is
+ * named already-defined); check requires a defined
+ * flag (unknown refuses named) and a subject, and
+ * buckets deterministically by scope+subject hash
+ * (bucket 0..99, enabled iff bucket <
+ * rolloutPercent — the same subject buckets
+ * identically across flags and replays). State is
+ * journal-derived (`feature-flag-defined` /
+ * `feature-flag-checked` / `feature-flag-status`),
+ * exact across SIGKILL replay, which returns the
+ * stored result exactly once per call. Result:
+ * `{name, op, flag, subject, status,
+ * rolloutPercent, bucket, enabled, flags}`.
+ * Queryable outside the run: `agentts feature-flag
+ * list <runId> [--name NAME] [--json]`. Bad
+ * flag/op/percent/subject, fields on the wrong op,
+ * secret-named name/flag/subject/field, unknown
+ * fields, and direct-trap garbage refuse named
+ * `FeatureFlagRefusal`, nothing journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface FeatureFlagSpec {
+  name?: string;
+  op: "define" | "check" | "status";
+  flag?: string;
+  rolloutPercent?: number;
+  subject?: string;
+}
+export interface FeatureFlagResult {
+  name: string;
+  op: "define" | "check" | "status";
+  flag: string | null;
+  subject: string | null;
+  status: "defined" | "already-defined" | "enabled" | "disabled" | "status";
+  rolloutPercent: number | null;
+  bucket: number | null;
+  enabled: boolean | null;
+  flags: string[];
+}
+export function featureFlag(spec: FeatureFlagSpec): FeatureFlagResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `featureFlag spec ${JSON.stringify(spec)} is invalid — write featureFlag({ op: "define", flag, rolloutPercent })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("featureFlag", withTrapSite(toJsonValue(spec, "featureFlag arg"), captureTrapSite())) as FeatureFlagResult;
 }
 
 // --------------------------------------------------------------------- job
