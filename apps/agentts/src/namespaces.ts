@@ -57,11 +57,31 @@
 // against the run's recorded namespace, so a caller cannot
 // file another project's job under its own name.
 //
-// What namespaces are NOT: an authentication boundary.
-// Anyone with state-dir access can pass --namespace; this
-// stops projects stepping on each other by accident (the
-// CAMwise rules firing on AgentTS work and vice versa),
-// it does not stop a deliberate operator. The driver lock
+// Authentication (namespace-auth slice): a namespace may
+// be registered WITH a token (`namespace add <name>
+// --token-env VAR`, or `namespace set-token` later / to
+// rotate). Only a salted SHA-256 hash is stored in the
+// registry — the plaintext is never journaled, logged,
+// listed, or written anywhere in the state dir. Operating
+// in a token namespace then REQUIRES the matching token:
+// the CLI takes --namespace-token / $AGENTTS_NAMESPACE_TOKEN,
+// the worker server takes the X-AgentTS-Namespace-Token
+// header (header only — never query/body, which get logged
+// and journaled), and a Host refuses construction without
+// it. Missing and wrong tokens refuse named
+// (NamespaceAuthRefusal; HTTP 401 on the server), and
+// another namespace's token is just a wrong token. A
+// namespace WITHOUT a token keeps the slice-20 behavior
+// exactly (back-compat, named): accident isolation, no
+// authentication — anyone with state-dir access can pass
+// --namespace. The implicit "default" namespace cannot
+// take a token (it is never stored; legacy work stays
+// reachable), so token auth protects named projects, not
+// default. Stated limit: state-dir write access still
+// wins (the registry is a file) — this stops a caller who
+// can reach the CLI/server but does not hold the project's
+// token, not a deliberate operator with the disk. The
+// driver lock
 // also stays per state dir: queue runs for two namespaces
 // serialize rather than drive in parallel (the queue file
 // and trap cache are shared; parallel drivers are a later
@@ -73,6 +93,7 @@
 // namespace refuses while it still holds runs or records:
 // the history is the record, and deleting the boundary
 // must not strand it.
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { atomicWriteFile } from "./corruption";
@@ -87,6 +108,17 @@ export const MAX_NAMESPACE_NAME_CHARS = 64;
 export const MAX_NAMESPACE_DESCRIPTION_CHARS = 256;
 /** Caps: projects sharing one state dir, not tenants. */
 export const MAX_NAMESPACES = 64;
+/** Namespace token bounds (namespace-auth slice). The
+ * minimum is the entropy floor the salted-SHA-256 storage
+ * relies on: a token is a machine secret, not a password
+ * a human memorizes — generate one (e.g. `openssl rand
+ * -hex 32`). Whitespace/control characters refuse: a token
+ * travels in an env var and an HTTP header, both of which
+ * mangle them silently. */
+export const MIN_NAMESPACE_TOKEN_CHARS = 16;
+export const MAX_NAMESPACE_TOKEN_CHARS = 512;
+/** Stored form: `sha256:<saltHex>:<hashHex>`. */
+export const NAMESPACE_TOKEN_HASH_RE = /^sha256:[0-9a-f]{32}:[0-9a-f]{64}$/;
 
 export class NamespaceRefusal extends Error {
   constructor(message: string) {
@@ -95,10 +127,32 @@ export class NamespaceRefusal extends Error {
   }
 }
 
+/** Authentication refusal (namespace-auth slice): the
+ * namespace has a token and the caller presented none or
+ * a wrong one. A NamespaceRefusal subclass so CLI refusal
+ * handling is unchanged; the worker server maps it to
+ * HTTP 401 (vs 400 for a bad selection). The message
+ * never carries the presented token. */
+export class NamespaceAuthRefusal extends NamespaceRefusal {
+  constructor(message: string) {
+    super(message);
+    this.name = "NamespaceAuthRefusal";
+  }
+}
+
 export interface NamespaceRecord {
   name: string;
   description?: string;
   createdAt: string;
+  /** Salted token hash (namespace-auth slice), present
+   * only on a token namespace. INTERNAL: list/add/set-token
+   * surfaces strip it and report `tokenRequired` instead —
+   * a leaked hash is an offline guessing oracle. */
+  tokenHash?: string;
+  /** Public projection: whether operating in this
+   * namespace requires a token. Set by list/add/set-token
+   * returns; never stored in the registry. */
+  tokenRequired?: boolean;
 }
 
 export interface NamespacesStore {
@@ -186,12 +240,22 @@ export function readNamespaces(stateDir: string): NamespacesStore {
         `namespace registry ${p} is malformed (namespace "${name}" is not a record) — refusing to operate until it is repaired by hand; nothing written`,
       );
     }
+    if (r.tokenHash !== undefined &&
+        (typeof r.tokenHash !== "string" || !NAMESPACE_TOKEN_HASH_RE.test(r.tokenHash))) {
+      // A malformed hash must fail closed like any other
+      // registry corruption: treating it as "no token"
+      // would silently drop the authentication boundary.
+      throw new NamespaceRefusal(
+        `namespace registry ${p} is malformed (namespace "${name}" has a malformed tokenHash) — refusing to operate until it is repaired by hand; nothing written`,
+      );
+    }
     namespaces[name] = {
       name,
       ...(typeof r.description === "string" && r.description
         ? { description: r.description }
         : {}),
       createdAt: typeof r.createdAt === "string" ? r.createdAt : "",
+      ...(typeof r.tokenHash === "string" ? { tokenHash: r.tokenHash } : {}),
     };
   }
   return { v: 1, namespaces };
@@ -223,4 +287,91 @@ export function requireRegisteredNamespace(stateDir: string, name: unknown): str
     );
   }
   return valid;
+}
+
+/** Validate a token being REGISTERED (add / set-token).
+ * Refuses named; the refusal never echoes the token. */
+export function validateNamespaceToken(token: unknown): string {
+  if (
+    typeof token !== "string" ||
+    token.length < MIN_NAMESPACE_TOKEN_CHARS ||
+    token.length > MAX_NAMESPACE_TOKEN_CHARS ||
+    /[\s\u0000-\u001f\u007f]/.test(token)
+  ) {
+    throw new NamespaceRefusal(
+      `namespace refused: token must be ${MIN_NAMESPACE_TOKEN_CHARS}-${MAX_NAMESPACE_TOKEN_CHARS} chars without whitespace or control characters (generate one, e.g. openssl rand -hex 32) — nothing written`,
+    );
+  }
+  return token;
+}
+
+/** Hash a token for storage: salted SHA-256. The token is
+ * a high-entropy machine secret (the length floor above),
+ * so a fast hash with a per-namespace salt is the right
+ * storage — verification runs per CLI invocation and per
+ * server request (tick/get-job polling included), where a
+ * password KDF would tax every poll. The plaintext is
+ * never stored, journaled, or logged. */
+export function hashNamespaceToken(token: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = crypto.createHash("sha256").update(`${salt}:${token}`).digest("hex");
+  return `sha256:${salt}:${hash}`;
+}
+
+/** Constant-time check of a presented token against the
+ * stored hash. A malformed stored hash never matches
+ * (readNamespaces refuses it before this is reached). */
+export function namespaceTokenMatches(storedHash: string, presented: unknown): boolean {
+  if (typeof presented !== "string" || !presented) return false;
+  const m = /^sha256:([0-9a-f]{32}):([0-9a-f]{64})$/.exec(storedHash);
+  if (!m) return false;
+  const actual = crypto.createHash("sha256").update(`${m[1]}:${presented}`).digest();
+  const expected = Buffer.from(m[2], "hex");
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+}
+
+/** Does operating in this namespace require a token?
+ * Default never does (implicit, never stored — named). */
+export function namespaceTokenRequired(stateDir: string, name: string): boolean {
+  if (name === DEFAULT_NAMESPACE) return false;
+  return readNamespaces(stateDir).namespaces[name]?.tokenHash !== undefined;
+}
+
+/** Authenticate a caller for one namespace (namespace-auth
+ * slice): a namespace without a token passes untouched
+ * (back-compat, named); a token namespace requires the
+ * matching token — missing and wrong refuse named
+ * NamespaceAuthRefusal, and another namespace's token is
+ * simply wrong here. The refusal names the namespace and
+ * the presentation forms, never the presented value. The
+ * caller validates registration first
+ * (requireRegisteredNamespace); an unregistered name has
+ * no record and therefore no token, so this passes it —
+ * registration refusal stays the caller's named error. */
+export function requireNamespaceAuth(
+  stateDir: string,
+  name: string,
+  presented: string | undefined,
+): void {
+  if (name === DEFAULT_NAMESPACE) return;
+  const record = readNamespaces(stateDir).namespaces[name];
+  if (!record?.tokenHash) return;
+  if (presented === undefined || presented === "") {
+    throw new NamespaceAuthRefusal(
+      `namespace auth refused: namespace ${JSON.stringify(name)} requires a token — present it via --namespace-token / $AGENTTS_NAMESPACE_TOKEN (CLI) or the X-AgentTS-Namespace-Token header (worker server); nothing done`,
+    );
+  }
+  if (!namespaceTokenMatches(record.tokenHash, presented)) {
+    throw new NamespaceAuthRefusal(
+      `namespace auth refused: wrong token for namespace ${JSON.stringify(name)} — nothing done`,
+    );
+  }
+}
+
+/** Public projection of a record: tokenHash stripped,
+ * tokenRequired named. Every surface that prints or
+ * returns a record to a caller goes through this. */
+export function publicNamespaceRecord(record: NamespaceRecord): NamespaceRecord {
+  const { tokenHash, ...rest } = record;
+  return { ...rest, tokenRequired: tokenHash !== undefined };
 }

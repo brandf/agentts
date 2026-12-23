@@ -460,7 +460,7 @@ import { workerServerUrl } from "./worker-protocol";
 import { httpAsync } from "./worker-http";
 import { serverConfigFromArgs, WorkerServer } from "./agentts-worker";
 import { checkWatchdog, DEFAULT_WATCHDOG_STALE_MINUTES } from "./watchdog";
-import { namespaceExists, readNamespaces, validateNamespaceName } from "./namespaces";
+import { namespaceExists, readNamespaces, requireNamespaceAuth, validateNamespaceName } from "./namespaces";
 import { parsePoolWindow, validatePoolName } from "./pools";
 import { parseWebhookRequire } from "./webhooks";
 import { parseDeadlineDuration, validateRunDeadline, type RunDeadline } from "./deadlines";
@@ -502,10 +502,11 @@ function usage(): never {
   agentts env add <name> [--protected] [--secret INJECTED=HOST_VAR ...] [--state-dir DIR] (secrets + environments, slice 18: define a target; secrets map injected name -> host env var NAME, values never accepted/stored; exec({environment:"<name>",secrets:["INJECTED"]}) injects env-only into the exec child, masked in journal/result; a protected target holds at a host gate on first use per run until deliver-gate/inbox answers yes/no)
   agentts env list [--json] [--state-dir DIR] (defined environments: protected flag + secret references, never values)
   agentts env remove <name> [--state-dir DIR] (remove a target; unknown refused named)
-  agentts namespace add <name> [--description TEXT] [--state-dir DIR] (namespaces, slice 20: per-project isolation over one state dir — create a project boundary; "default" always exists and holds pre-slice-20 work)
-  agentts namespace list [--json] [--state-dir DIR]
-  agentts namespace remove <name> [--state-dir DIR] (refused named while the namespace still holds runs/rules/schedules/assets/environments/artifacts)
-  (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique)
+  agentts namespace add <name> [--description TEXT] [--token-env VAR | --token TOKEN] [--state-dir DIR] (namespaces, slice 20: per-project isolation over one state dir — create a project boundary; "default" always exists and holds pre-slice-20 work. --token-env/--token registers it WITH an auth token: only a salted hash is stored, never the plaintext; --token-env is preferred, --token is visible in ps/shell history)
+  agentts namespace set-token <name> (--token-env VAR | --token TOKEN) [--state-dir DIR] (set/rotate a namespace token; rotating requires the current token via --namespace-token/$AGENTTS_NAMESPACE_TOKEN; no clear-token verb — dropping auth is a registry hand-edit)
+  agentts namespace list [--json] [--state-dir DIR] (tokenRequired named per namespace; hashes never shown)
+  agentts namespace remove <name> [--state-dir DIR] (refused named while the namespace still holds runs/rules/schedules/assets/environments/artifacts; a token namespace also requires its token)
+  (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
   agentts inbox [--json] [--state-dir DIR] (parked-decision inbox: held runs waiting on a decision, oldest first with age + context + resume verb; exit 2 while parked, 0 empty)
   agentts inbox resume <runId> [answer-json] [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (resume one parked decision via its validated path — gate/signal answer, cost-cap raise, token-budget release, heartbeat-timeout park re-queued for a fresh attempt; then queue run)
   agentts inbox cancel <runId> [--reason R] [--launched-by SESSION | --owner SESSION] [--state-dir DIR] (cancel a parked run only)
@@ -606,6 +607,38 @@ function namespaceArg(args: string[]): string | undefined {
     return value;
   }
   return process.env.AGENTTS_NAMESPACE ?? undefined;
+}
+
+/** The caller's namespace token (namespace-auth slice):
+ * --namespace-token wins, $AGENTTS_NAMESPACE_TOKEN is the
+ * ambient form (preferred — argv is visible in ps).
+ * Flag discipline matches --namespace: given twice or
+ * without a value refuses named, and the refusal never
+ * echoes a presented value. Whether a token is REQUIRED
+ * (and whether it matches) is the Host/server's check —
+ * a tokenless namespace ignores a presented token. */
+function namespaceTokenArg(args: string[]): string | undefined {
+  const count = args.filter((a) => a === "--namespace-token").length;
+  if (count > 1) {
+    console.error(`namespace auth refused: --namespace-token given ${count} times — give it once; nothing done`);
+    process.exit(1);
+  }
+  if (count === 1) {
+    const value = flag(args, "--namespace-token");
+    if (value === undefined || value.startsWith("--")) {
+      console.error(`namespace auth refused: --namespace-token needs a token value — nothing done`);
+      process.exit(1);
+    }
+    return value;
+  }
+  return process.env.AGENTTS_NAMESPACE_TOKEN ?? undefined;
+}
+
+/** Header form of the presented token for worker-server
+ * calls from the CLI (namespace-auth slice). */
+function namespaceTokenHeaders(args: string[]): Record<string, string> | undefined {
+  const token = namespaceTokenArg(args);
+  return token ? { "x-agentts-namespace-token": token } : undefined;
 }
 
 /** Read a JSON config file (workers config / mock answers). A
@@ -712,7 +745,7 @@ async function makeHost(args: string[]): Promise<Host> {
   if (adapter instanceof MockAdapter) {
     adapter.setCanned("decide", (_type, arg) => ({ value: decideLocal(arg.question, arg.options) }));
   }
-  const host = new Host({ stateDir: stateDir(args), adapter, clock, workersConfig, namespace: namespaceArg(args) });
+  const host = new Host({ stateDir: stateDir(args), adapter, clock, workersConfig, namespace: namespaceArg(args), namespaceToken: namespaceTokenArg(args) });
   cliHosts.add(host);
   return host;
 }
@@ -1252,6 +1285,11 @@ async function cmdWatchdog(args: string[]): Promise<number> {
       console.error(`namespace refused: no namespace ${JSON.stringify(ns)} in ${dir} — create it first: agentts namespace add ${ns} --state-dir ${dir}; nothing checked`);
       return 1;
     }
+    // Namespace-auth: the watchdog reads a namespace's
+    // pending work without constructing a Host, so it
+    // authenticates here — a token namespace's pending
+    // list is not readable tokenless.
+    requireNamespaceAuth(dir, ns, namespaceTokenArg(args));
   } catch (e) {
     console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
     return 1;
@@ -1428,7 +1466,7 @@ async function cmdSearch(args: string[]): Promise<number> {
       i++;
     } else if (a === "--json") {
       json = true;
-    } else if (a === "--state-dir" || a === "--adapter" || a === "--namespace") {
+    } else if (a === "--state-dir" || a === "--adapter" || a === "--namespace" || a === "--namespace-token") {
       if (args[i + 1] === undefined) return refuse(`${a} needs a value`);
       i++;
     } else {
@@ -1495,7 +1533,7 @@ async function cmdSubscribe(args: string[]): Promise<number> {
   const timeoutMs = numFlag("--timeout-ms", 1);
   const pollMs = numFlag("--poll-ms", 10);
   if (after === null || timeoutMs === null || pollMs === null) return 1;
-  const known = new Set(["--after", "--timeout-ms", "--poll-ms", "--state-dir", "--adapter", "--namespace"]);
+  const known = new Set(["--after", "--timeout-ms", "--poll-ms", "--state-dir", "--adapter", "--namespace", "--namespace-token"]);
   for (let i = 0; i < rest.length; i++) {
     if (rest[i].startsWith("--") && !known.has(rest[i])) {
       console.error(`subscribe refused: unknown flag ${JSON.stringify(rest[i])} — use --after/--timeout-ms/--poll-ms/--state-dir, nothing streamed`);
@@ -1573,7 +1611,7 @@ async function cmdArtifact(args: string[]): Promise<number> {
   if (sub !== "list" && sub !== "get" && sub !== "put") {
     return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list|get|put`);
   }
-  const known = new Set(["--json", "--version", "--state-dir", "--adapter", "--namespace"]);
+  const known = new Set(["--json", "--version", "--state-dir", "--adapter", "--namespace", "--namespace-token"]);
   const seen = new Map<string, number>();
   const positional: string[] = [];
   for (let i = 0; i < rest.length; i++) {
@@ -1657,7 +1695,7 @@ async function cmdWorkflow(args: string[]): Promise<number> {
   const known = new Set([
     "--json", "--input-schema", "--input-schema-file",
     "--output-schema", "--output-schema-file",
-    "--registry-dir", "--state-dir", "--adapter", "--namespace",
+    "--registry-dir", "--state-dir", "--adapter", "--namespace", "--namespace-token",
   ]);
   const seen = new Map<string, number>();
   const positional: string[] = [];
@@ -1777,7 +1815,7 @@ async function cmdStore(args: string[]): Promise<number> {
   if (sub !== "put" && sub !== "get" && sub !== "delete" && sub !== "list" && sub !== "search") {
     return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use put|get|delete|list|search`);
   }
-  const known = new Set(["--json", "--tag", "--prefix", "--limit", "--state-dir", "--adapter", "--namespace"]);
+  const known = new Set(["--json", "--tag", "--prefix", "--limit", "--state-dir", "--adapter", "--namespace", "--namespace-token"]);
   const seen = new Map<string, number>();
   const tags: string[] = [];
   const positional: string[] = [];
@@ -1883,7 +1921,7 @@ async function cmdEnv(args: string[]): Promise<number> {
   if (sub !== "add" && sub !== "list" && sub !== "remove") {
     return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use add|list|remove`);
   }
-  const known = new Set(["--protected", "--secret", "--json", "--state-dir", "--adapter", "--namespace"]);
+  const known = new Set(["--protected", "--secret", "--json", "--state-dir", "--adapter", "--namespace", "--namespace-token"]);
   const seen = new Map<string, number>();
   const positional: string[] = [];
   const secretPairs: string[] = [];
@@ -1893,7 +1931,7 @@ async function cmdEnv(args: string[]): Promise<number> {
       if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --protected/--secret/--json/--state-dir`);
       seen.set(a, (seen.get(a) ?? 0) + 1);
       if (a !== "--secret" && seen.get(a)! > 1) return refuse(`${a} given ${seen.get(a)} times — give it once`);
-      if (a === "--secret" || a === "--state-dir" || a === "--adapter" || a === "--namespace") {
+      if (a === "--secret" || a === "--state-dir" || a === "--adapter" || a === "--namespace" || a === "--namespace-token") {
         if (rest[i + 1] === undefined || rest[i + 1].startsWith("--")) return refuse(`${a} needs a value`);
         if (a === "--secret") secretPairs.push(rest[i + 1]);
         i++;
@@ -1960,9 +1998,16 @@ async function cmdEnv(args: string[]): Promise<number> {
  * $AGENTTS_NAMESPACE) to operate inside one. The registry
  * verbs themselves always run from the default namespace —
  * creating a project must not require already being in it.
- * Flag discipline matches env/artifact: duplicated flags,
- * missing values, unknown flags/subcommands refused named,
- * nothing written. */
+ * Authentication (namespace-auth slice): add takes
+ * --token-env VAR (preferred) or --token TOKEN to register
+ * with a token (only the salted hash is stored); set-token
+ * sets/rotates (rotation requires the current token via
+ * --namespace-token/$AGENTTS_NAMESPACE_TOKEN); remove of a
+ * token namespace requires its token; list names
+ * tokenRequired and never shows a hash. Flag discipline
+ * matches env/artifact: duplicated flags, missing values,
+ * unknown flags/subcommands refused named, nothing
+ * written — and no refusal ever echoes a token value. */
 async function cmdNamespace(args: string[]): Promise<number> {
   const sub = args[0];
   const rest = args.slice(1);
@@ -1970,16 +2015,16 @@ async function cmdNamespace(args: string[]): Promise<number> {
     console.error(`namespace refused: ${msg} — nothing written`);
     return 1;
   };
-  if (sub !== "add" && sub !== "list" && sub !== "remove") {
-    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use add|list|remove`);
+  if (sub !== "add" && sub !== "list" && sub !== "remove" && sub !== "set-token") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use add|list|remove|set-token`);
   }
-  const known = new Set(["--description", "--json", "--state-dir"]);
+  const known = new Set(["--description", "--json", "--state-dir", "--token", "--token-env", "--namespace-token"]);
   const seen = new Map<string, number>();
   const positional: string[] = [];
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a.startsWith("--")) {
-      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --description/--json/--state-dir`);
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --description/--json/--state-dir/--token/--token-env/--namespace-token`);
       seen.set(a, (seen.get(a) ?? 0) + 1);
       if (seen.get(a)! > 1) return refuse(`${a} given ${seen.get(a)} times — give it once`);
       if (a !== "--json") {
@@ -1990,9 +2035,32 @@ async function cmdNamespace(args: string[]): Promise<number> {
       positional.push(a);
     }
   }
-  if (sub === "list" && seen.has("--description")) return refuse(`list takes no --description`);
-  if (sub === "remove" && (seen.has("--description") || seen.has("--json"))) {
-    return refuse(`remove takes only a name and --state-dir`);
+  if (sub === "list" && (seen.has("--description") || seen.has("--token") || seen.has("--token-env"))) {
+    return refuse(`list takes no --description/--token/--token-env`);
+  }
+  if (sub === "remove" && (seen.has("--description") || seen.has("--json") || seen.has("--token") || seen.has("--token-env"))) {
+    return refuse(`remove takes only a name, --namespace-token (when the namespace has a token), and --state-dir`);
+  }
+  if (sub === "set-token" && (seen.has("--description") || seen.has("--json"))) {
+    return refuse(`set-token takes only a name, --token-env/--token, --namespace-token (current, when rotating), and --state-dir`);
+  }
+  if (seen.has("--token") && seen.has("--token-env")) {
+    return refuse(`give --token-env or --token, not both`);
+  }
+  // Resolve the token being registered, if any. --token-env
+  // names the env var holding it (preferred: argv is
+  // visible in ps and shell history); an unset/empty var
+  // refuses named without echoing anything.
+  let newToken: string | undefined;
+  if (seen.has("--token-env")) {
+    const varName = flag(args, "--token-env")!;
+    newToken = process.env[varName];
+    if (!newToken) return refuse(`--token-env ${JSON.stringify(varName)} is unset or empty in this process env`);
+  } else if (seen.has("--token")) {
+    newToken = flag(args, "--token");
+  }
+  if (sub === "set-token" && newToken === undefined) {
+    return refuse(`set-token needs --token-env VAR or --token TOKEN`);
   }
   const host = new Host({ stateDir: stateDir(args) });
   try {
@@ -2003,18 +2071,23 @@ async function cmdNamespace(args: string[]): Promise<number> {
         console.log(JSON.stringify({ namespaces }, null, 2));
       } else {
         for (const n of namespaces) {
-          console.log(`${n.name}${n.description ? ` — ${n.description}` : ""}${n.createdAt ? ` (created ${n.createdAt})` : " (implicit)"}`);
+          console.log(`${n.name}${n.description ? ` — ${n.description}` : ""}${n.createdAt ? ` (created ${n.createdAt})` : " (implicit)"}${n.tokenRequired ? " (token required)" : ""}`);
         }
       }
       return 0;
     }
     if (positional.length !== 1) return refuse(`${sub} needs exactly one namespace name`);
     if (sub === "remove") {
-      const removed = host.removeNamespace(positional[0]);
+      const removed = host.removeNamespace(positional[0], namespaceTokenArg(args));
       console.log(JSON.stringify({ removed: removed.name }, null, 2));
       return 0;
     }
-    const record = host.addNamespace(positional[0], flag(args, "--description"));
+    if (sub === "set-token") {
+      const record = host.setNamespaceToken(positional[0], newToken!, namespaceTokenArg(args));
+      console.log(JSON.stringify(record, null, 2));
+      return 0;
+    }
+    const record = host.addNamespace(positional[0], flag(args, "--description"), newToken);
     console.log(JSON.stringify(record, null, 2));
     return 0;
   } catch (e) {
@@ -2136,7 +2209,7 @@ async function cmdInbox(args: string[]): Promise<number> {
  * unknown flags and extra positionals refuse named before
  * any Host exists. */
 async function cmdState(args: string[]): Promise<number> {
-  const allowedFlags = new Set(["--state-dir", "--namespace", "--by", "--adapter", "--gates", "--clock"]);
+  const allowedFlags = new Set(["--state-dir", "--namespace", "--namespace-token", "--by", "--adapter", "--gates", "--clock"]);
   for (const a of args) {
     if (a.startsWith("--") && !allowedFlags.has(a)) {
       console.error(`state refused: unknown flag ${JSON.stringify(a)} — use: agentts state <runId> | agentts state edit <runId> '<patch-json>' [--by NAME]; nothing done`);
@@ -2419,7 +2492,7 @@ async function cmdStatus(args: string[]): Promise<number> {
  * discipline is strict: an unknown flag or a second run id
  * refuses named rather than silently reading the wrong run. */
 async function cmdTimeline(args: string[]): Promise<number> {
-  const known = new Set(["--state-dir", "--adapter", "--namespace"]);
+  const known = new Set(["--state-dir", "--adapter", "--namespace", "--namespace-token"]);
   const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -2546,6 +2619,8 @@ async function cmdCancel(args: string[]): Promise<number> {
     const jobsRes = await httpAsync(
       "GET",
       `${serverUrl}/jobs?namespace=${encodeURIComponent(host.namespace)}`,
+      undefined,
+      namespaceTokenHeaders(args),
     );
     if (jobsRes.status !== 200) throw new Error(`GET /jobs returned HTTP ${jobsRes.status}`);
     const list: any[] = Array.isArray(jobsRes.body?.jobs) ? jobsRes.body.jobs : [];
@@ -2555,7 +2630,7 @@ async function cmdCancel(args: string[]): Promise<number> {
         jobId: j.jobId,
         reason,
         namespace: host.namespace,
-      });
+      }, namespaceTokenHeaders(args));
       if (r.status === 200) jobsCancelled += 1;
     }
   } catch (e) {
@@ -2695,14 +2770,18 @@ async function cmdWorker(args: string[]): Promise<number> {
     const health = await httpAsync(
       "GET",
       `${serverUrl}/health?namespace=${encodeURIComponent(workerNs)}`,
+      undefined,
+      namespaceTokenHeaders(args),
     );
     if (health.status !== 200) {
-      console.error(`worker server ${serverUrl} is not answering (HTTP ${health.status})`);
+      console.error(`worker server ${serverUrl} is not answering (HTTP ${health.status}${health.body?.error ? `: ${health.body.error}` : ""})`);
       return 1;
     }
     const jobs = await httpAsync(
       "GET",
       `${serverUrl}/jobs?namespace=${encodeURIComponent(workerNs)}`,
+      undefined,
+      namespaceTokenHeaders(args),
     );
     const list: any[] = Array.isArray(jobs.body?.jobs) ? jobs.body.jobs : [];
     const counts: Record<string, number> = {};
@@ -2721,7 +2800,7 @@ async function cmdWorker(args: string[]): Promise<number> {
       jobId,
       reason: flag(args, "--reason") ?? "cancelled via CLI",
       namespace: workerNs,
-    });
+    }, namespaceTokenHeaders(args));
     console.log(JSON.stringify(r.body));
     return r.status === 200 ? 0 : 1;
   }
@@ -2739,10 +2818,23 @@ async function cmdWorker(args: string[]): Promise<number> {
       console.error(`worker ${sub}: script not found (tried ${candidates.join(", ")})`);
       return 1;
     }
-    const rest = args.slice(1);
+    const presentedToken = namespaceTokenArg(args);
+    // Strip --namespace-token from the passthrough: the
+    // token reaches the script via env only, never its argv.
+    const rest: string[] = [];
+    for (let i = 1; i < args.length; i++) {
+      if (args[i] === "--namespace-token") i++;
+      else rest.push(args[i]);
+    }
     if (!rest.includes("--server")) rest.push("--server", serverUrl);
     const r = spawnSync("/opt/hatch-image/bin/bun", [script, ...rest], {
       encoding: "utf8",
+      // Namespace-auth: the one-shot worker scripts present
+      // the token from env (header), never argv.
+      env: {
+        ...process.env,
+        ...(presentedToken ? { AGENTTS_NAMESPACE_TOKEN: presentedToken } : {}),
+      },
       // BRA-174: Bun/Node spawnSync caps captured stdout at ~1MB by
       // default (maxBuffer); anything larger fails the spawn with
       // ENOBUFS. get-job prints one job record including its whole

@@ -29,7 +29,8 @@
  *   # or {"job": null} when no job arrived within the wait (ask again).
  *   # or {"job": null, "closed": true} when the lead closed this worker (stop).
  * Env: AGENTTS_WORKER_SERVER, AGENTTS_WORKER_ID, AGENTTS_OWNER_SESSION,
- * AGENTTS_NAMESPACE (the namespace this worker serves; absent = default).
+ * AGENTTS_NAMESPACE (the namespace this worker serves; absent = default),
+ * AGENTTS_NAMESPACE_TOKEN (its auth token, when it has one; header only).
  */
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
@@ -45,11 +46,14 @@ if (!WORKER_ID) {
 }
 const OWNER_SESSION = flag(ARGS, "--owner-session") ?? process.env.AGENTTS_OWNER_SESSION ?? "";
 const NAMESPACE = flag(ARGS, "--namespace") ?? process.env.AGENTTS_NAMESPACE ?? "";
+const NAMESPACE_TOKEN = process.env.AGENTTS_NAMESPACE_TOKEN ?? "";
 const WAIT_MS = flag(ARGS, "--wait-ms") ?? "60000";
 const q = new URLSearchParams({ workerId: WORKER_ID, waitMs: WAIT_MS });
 if (OWNER_SESSION) q.set("ownerSession", OWNER_SESSION);
 if (NAMESPACE) q.set("namespace", NAMESPACE);
-const res = await fetch(`${SERVER}/get-job?${q.toString()}`);
+const res = await fetch(`${SERVER}/get-job?${q.toString()}`, {
+  headers: NAMESPACE_TOKEN ? { "x-agentts-namespace-token": NAMESPACE_TOKEN } : {},
+});
 const text = await res.text();
 if (res.status !== 200) {
   console.error(`get-job: HTTP ${res.status}: ${text.slice(0, 300)}`);

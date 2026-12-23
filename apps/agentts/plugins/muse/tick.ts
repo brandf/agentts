@@ -23,7 +23,9 @@
  *       # (a queue drive) and every ~20s while one runs (background
  *       # loop) — otherwise the watchdog presumes the agent dead
  *       # mid-drive.
- * Env: AGENTTS_WORKER_SERVER, AGENTTS_TICK_TIMEOUT_MS.
+ * Env: AGENTTS_WORKER_SERVER, AGENTTS_TICK_TIMEOUT_MS,
+ * AGENTTS_NAMESPACE + AGENTTS_NAMESPACE_TOKEN (the namespace
+ * whose events this tick drains, and its token when it has one).
  */
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
@@ -35,9 +37,15 @@ function has(args: string[], name: string): boolean {
 export {};
 const ARGS = process.argv.slice(2);
 const SERVER = (flag(ARGS, "--server") ?? process.env.AGENTTS_WORKER_SERVER ?? "http://127.0.0.1:18741").replace(/\/$/, "");
+const NAMESPACE = flag(ARGS, "--namespace") ?? process.env.AGENTTS_NAMESPACE ?? "";
+const NAMESPACE_TOKEN = process.env.AGENTTS_NAMESPACE_TOKEN ?? "";
+const NS_HEADERS: Record<string, string> = {
+  ...(NAMESPACE ? { "x-agentts-namespace": NAMESPACE } : {}),
+  ...(NAMESPACE_TOKEN ? { "x-agentts-namespace-token": NAMESPACE_TOKEN } : {}),
+};
 
 if (has(ARGS, "--beat")) {
-  const res = await fetch(`${SERVER}/tick-beat`, { method: "POST" });
+  const res = await fetch(`${SERVER}/tick-beat`, { method: "POST", headers: NS_HEADERS });
   const text = await res.text();
   if (res.status !== 200) {
     console.error(`tick-beat: HTTP ${res.status}: ${text.slice(0, 300)}`);
@@ -59,7 +67,7 @@ const ctl = new AbortController();
 const abortTimer = setTimeout(() => ctl.abort(), TIMEOUT_MS + 10_000);
 let res: Response;
 try {
-  res = await fetch(`${SERVER}/tick?timeoutMs=${TIMEOUT_MS}`, { signal: ctl.signal });
+  res = await fetch(`${SERVER}/tick?timeoutMs=${TIMEOUT_MS}`, { signal: ctl.signal, headers: NS_HEADERS });
 } catch (e) {
   console.error(`tick: request failed: ${e instanceof Error ? e.message : String(e)}`);
   process.exit(1);

@@ -75,6 +75,13 @@ import { HOLD, type Adapter, type TrapAnswer, type TrapContext } from "../../../
 import { decideLocal } from "../../../src/decision-model";
 import { runStreaming } from "../../../src/progress";
 import { httpAsync, httpGetSync, httpPostSync, serverHealthy } from "../../../src/worker-http";
+
+/** Namespace-auth header (namespace-auth slice): the token
+ * travels ONLY as this header — never in a job body, which
+ * the server persists and logs. */
+function tokenHeaders(token?: string): Record<string, string> | undefined {
+  return token ? { "x-agentts-namespace-token": token } : undefined;
+}
 import {
   DEFAULT_LEASE_MS,
   DEFAULT_MAX_ATTEMPTS,
@@ -98,6 +105,10 @@ export interface JobHandle {
   trapId?: string;
   /** The job's namespace (next-slices slice 4); absent = default. */
   namespace?: string;
+  /** The namespace's auth token (namespace-auth slice);
+   * presented as a header on job-status/cancel, never in
+   * a body. Absent for tokenless namespaces. */
+  namespaceToken?: string;
 }
 /** BRA-174: Bun/Node spawnSync caps captured stdout at ~1MB by
  * default (maxBuffer); anything larger fails the spawn with ENOBUFS.
@@ -135,6 +146,9 @@ export interface JobSpec {
    * default. Presented to the worker server on enqueue /
    * job-status / cancel so the job is scoped to its project. */
   namespace?: string;
+  /** The namespace's auth token (namespace-auth slice);
+   * header-only presentation, never in the job body. */
+  namespaceToken?: string;
 }
 export interface JobResult {
   value?: unknown;
@@ -463,7 +477,7 @@ export class MuseAdapter implements Adapter {
       ...(typeof jobArg?.target === "string" ? { target: jobArg.target } : {}),
       ...(typeof jobArg?.targetSession === "string" ? { targetSession: jobArg.targetSession } : {}),
       ...(typeof jobArg?.targetName === "string" ? { targetName: jobArg.targetName } : {}),
-    });
+    }, 10_000, tokenHeaders(ctx.namespaceToken));
     if (r.status !== 200 || typeof r.body?.jobId !== "string") {
       throw new Error(
         `muse adapter: enqueue failed for jobspec "${spec}": HTTP ${r.status} ${JSON.stringify(r.body).slice(0, 300)}`,
@@ -484,6 +498,8 @@ export class MuseAdapter implements Adapter {
     for (;;) {
       const r = httpGetSync(
         `${this.serverUrl}/job-status?jobId=${encodeURIComponent(jobId)}${ctx.namespace ? `&namespace=${encodeURIComponent(ctx.namespace)}` : ""}`,
+        10_000,
+        tokenHeaders(ctx.namespaceToken),
       );
       if (r.status === 200 && r.body) {
         seen = this.observeJob(ctx, r.body, seen);
@@ -523,13 +539,13 @@ export class MuseAdapter implements Adapter {
 
   /** Cancel a job by id (sync, for the host path). The run resumes
    * by throwing at the call site via the wait loop. */
-  cancelJobById(jobId: string, reason = "cancelled via adapter", namespace?: string): void {
+  cancelJobById(jobId: string, reason = "cancelled via adapter", namespace?: string, namespaceToken?: string): void {
     this.ensureServer();
     const r = httpPostSync(`${this.serverUrl}/cancel-job`, {
       jobId,
       reason,
       ...(namespace ? { namespace } : {}),
-    });
+    }, 10_000, tokenHeaders(namespaceToken));
     if (r.status !== 200) {
       throw new Error(`muse adapter: cancel-job ${jobId} failed: HTTP ${r.status} ${JSON.stringify(r.body).slice(0, 300)}`);
     }
@@ -626,7 +642,7 @@ export class MuseAdapter implements Adapter {
             ...(ctx.namespace ? { namespace: ctx.namespace } : {}),
             trapId: ctx.trapId,
             question: typeof arg?.question === "string" ? arg.question : "",
-          });
+          }, 10_000, tokenHeaders(ctx.namespaceToken));
         } catch {
           /* notification is informational */
         }
@@ -654,7 +670,7 @@ export class MuseAdapter implements Adapter {
       trapId: spec.trapId,
       ...(spec.namespace ? { namespace: spec.namespace } : {}),
       workspace,
-    });
+    }, tokenHeaders(spec.namespaceToken));
     if (r.status !== 200 || typeof r.body?.jobId !== "string") {
       throw new Error(`muse adapter: spawnJob failed: HTTP ${r.status} ${JSON.stringify(r.body).slice(0, 300)}`);
     }
@@ -663,6 +679,7 @@ export class MuseAdapter implements Adapter {
       runId: spec.runId,
       trapId: spec.trapId,
       ...(spec.namespace ? { namespace: spec.namespace } : {}),
+      ...(spec.namespaceToken ? { namespaceToken: spec.namespaceToken } : {}),
     };
   }
 
@@ -681,6 +698,8 @@ export class MuseAdapter implements Adapter {
       const r = await httpAsync(
         "GET",
         `${this.serverUrl}/job-status?jobId=${encodeURIComponent(handle.id)}${handle.namespace ? `&namespace=${encodeURIComponent(handle.namespace)}` : ""}`,
+        undefined,
+        tokenHeaders(handle.namespaceToken),
       );
       if (r.status === 200 && r.body) {
         seen = this.observeJob(ctx, r.body, seen);
@@ -713,19 +732,22 @@ export class MuseAdapter implements Adapter {
       jobId: handle.id,
       reason,
       ...(handle.namespace ? { namespace: handle.namespace } : {}),
-    });
+    }, tokenHeaders(handle.namespaceToken));
     if (r.status !== 200) {
       throw new Error(`muse adapter: cancelJob ${handle.id} failed: HTTP ${r.status}`);
     }
   }
 
   async runExec(command: string, args: string[], cwd: string): Promise<ExecResult> {
-    const r = spawnSync(command, args, { encoding: "utf8", cwd: cwd || this.cwd, shell: false, maxBuffer: SPAWN_STDOUT_MAX_BYTES });
+    // Namespace-auth: exec children never inherit the token.
+    const env = { ...process.env };
+    delete env.AGENTTS_NAMESPACE_TOKEN;
+    const r = spawnSync(command, args, { env, encoding: "utf8", cwd: cwd || this.cwd, shell: false, maxBuffer: SPAWN_STDOUT_MAX_BYTES });
     if (r.error) return { stdout: "", stderr: String(r.error), exitCode: 1 };
     return { stdout: r.stdout ?? "", stderr: r.stderr ?? "", exitCode: r.status ?? 1 };
   }
 
-  async deliverGate(trapId: string, runId: string, question: string, namespace?: string): Promise<void> {
+  async deliverGate(trapId: string, runId: string, question: string, namespace?: string, namespaceToken?: string): Promise<void> {
     try {
       this.ensureServer();
       await httpAsync("POST", `${this.serverUrl}/gate-notify`, {
@@ -733,7 +755,7 @@ export class MuseAdapter implements Adapter {
         trapId,
         question,
         ...(namespace ? { namespace } : {}),
-      });
+      }, tokenHeaders(namespaceToken));
     } catch {
       /* notification is informational */
     }

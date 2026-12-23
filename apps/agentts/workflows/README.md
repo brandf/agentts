@@ -3765,10 +3765,11 @@ agentts cancel <runId> --namespace camwise
 - **Limits, stated plainly.** RunIds stay globally unique
   (journals/blobs key on them): a collision with another
   namespace's run refuses generic already-exists, naming
-  neither status nor namespace. Namespaces stop projects
-  stepping on each other by accident; they are not an
-  authentication boundary — anyone with state-dir access
-  can pass `--namespace`. The driver lock stays per state
+  neither status nor namespace. A namespace registered
+  without a token is accident isolation only — anyone
+  with state-dir access can pass `--namespace`; register
+  it with a token for authentication (§1.64). The driver
+  lock stays per state
   dir, so two namespaces' queue runs serialize. The
   worker server enforces namespaces server-side since
   next-slices slice 4 (§1.53).
@@ -4054,9 +4055,10 @@ agentts worker cancel <jobId> --namespace camwise
 - **Limits, stated plainly.** Cost-model estimates and
   jobspec prose stay global (spec names + timings / shared
   library text, no run data); the tick liveness file and
-  driver lock stay per state dir. Accident isolation, not
-  authentication — anyone who can reach the loopback
-  server can present any registered namespace.
+  driver lock stay per state dir. A tokenless namespace
+  is accident isolation, not authentication — anyone who
+  can reach the loopback server can present it; a token
+  namespace requires its token header (§1.64).
 
 **State.** Tested (`tests/test-worker-namespaces.ts`,
 section `worker-namespaces`: selection validation, job
@@ -4788,6 +4790,74 @@ namespace scoping, driver SIGKILL cross-shift
 exactly-once with the registry surviving, corrupt
 manifest + tampered snapshot fail-closed, host-direct +
 idempotency; CLI cross-process with real exec).
+
+### 1.64 namespace authentication — per-namespace tokens
+
+**What it does.** A namespace may be registered with an
+auth token; operating in it then requires presenting the
+matching token, on the CLI and on the worker server.
+Namespaces without a token keep the §1.48/§1.53 behavior
+exactly (back-compat, named).
+
+```sh
+export CAMWISE_TOKEN=$(openssl rand -hex 32)
+agentts namespace add camwise --token-env CAMWISE_TOKEN
+AGENTTS_NAMESPACE=camwise AGENTTS_NAMESPACE_TOKEN=$CAMWISE_TOKEN \
+  agentts run wf.ts
+agentts namespace set-token camwise --token-env NEW_TOKEN  # rotate:
+#   requires the current token in $AGENTTS_NAMESPACE_TOKEN
+curl -H 'X-AgentTS-Namespace: camwise' \
+     -H "X-AgentTS-Namespace-Token: $CAMWISE_TOKEN" \
+     localhost:18741/queue/list
+```
+
+**Contract.**
+
+- **Storage.** Only a salted SHA-256 hash
+  (`sha256:<salt>:<hash>`) is stored in `namespaces.json`;
+  the plaintext is never journaled, logged, listed, or
+  written anywhere in the state dir, and is masked out of
+  journals and stripped from trap/worker child env.
+  `namespace list` names `tokenRequired`, never the hash.
+  Tokens are 16–512 chars without whitespace (a machine
+  secret, not a memorized password); `--token-env VAR` is
+  preferred over `--token` (argv is visible in `ps`).
+- **CLI.** Every verb operating in a token namespace
+  requires `--namespace-token` or
+  `$AGENTTS_NAMESPACE_TOKEN` (enforced at Host
+  construction, so library callers are covered too);
+  missing/wrong — including another namespace's token —
+  refuse named `NamespaceAuthRefusal`, nothing done.
+  `namespace remove` of a token namespace requires its
+  token; `set-token` sets a first token on a tokenless
+  namespace or rotates (rotation requires the current
+  token; there is no clear-token verb — dropping auth is
+  a registry hand-edit). The implicit `default` namespace
+  cannot take a token.
+- **Worker server.** Every request selecting a token
+  namespace requires the `X-AgentTS-Namespace-Token`
+  header — header only, a query/body token is ignored,
+  never accepted (and so never logged or persisted).
+  Missing/wrong refuse 401 named. The presented token
+  threads into driver Hosts and the `/queue/run` child
+  (via env, never argv); the muse adapter, CLI worker
+  verbs, and worker scripts present it the same way.
+- **Limits, stated plainly.** State-dir write access
+  still wins (the registry is a file): this stops a
+  caller who can reach the CLI/server without holding
+  the project's token, not a deliberate operator with
+  the disk. A malformed stored hash fails closed like
+  any registry corruption.
+
+**State.** Tested (`tests/test-namespace-auth.ts`,
+section `namespace-auth`: registry hash-only storage +
+set-token/rotation/remove/default/malformed-hash, CLI
+missing/wrong/cross-namespace refusals with nothing
+submitted or driven + tokenless/default back-compat,
+secret absent from state-dir grep + trap child env,
+server 401 matrix incl. query/body token + correct-token
+enqueue/get-job/complete/queue-run, server restart and
+driver SIGKILL cross-shift, mock leg).
 
 ## 2. Versioning and pinning
 

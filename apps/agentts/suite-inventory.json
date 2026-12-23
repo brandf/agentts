@@ -610,6 +610,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "namespace-auth",
+   "file": "tests/test-namespace-auth.ts",
+   "tier": 1,
+   "estSeconds": 180,
+   "label": "namespace authentication suite (per-namespace token auth)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "state-edit",
    "file": "tests/test-state-edit.ts",
    "tier": 1,

@@ -111,6 +111,13 @@ export const DEFAULT_WORKER_PORT = 18741;
  * (next-slices slice 4); ?namespace= and a body `namespace`
  * field are the other two forms. Absent = default. */
 export const NAMESPACE_HEADER = "x-agentts-namespace";
+/** Header carrying the namespace auth token (namespace-auth
+ * slice). Header ONLY: a token in ?query= or a body field
+ * would land in logs and persisted job records. Required
+ * when the selected namespace was registered with a token;
+ * missing/wrong refuses 401 named. Tokenless namespaces
+ * ignore it (back-compat). */
+export const NAMESPACE_TOKEN_HEADER = "x-agentts-namespace-token";
 export const DEFAULT_LEASE_MS = 300_000;
 export const DEFAULT_MAX_ATTEMPTS = 3;
 /** Cost-derived lease (BRA-61): a lease is the cost-model p90 for

@@ -267,6 +267,10 @@ export function childEnv(
   base: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
   const strip = declaredHostVars(store);
+  // Namespace-auth: the namespace token authenticates the
+  // operator to the Host/server; a trap child is workflow
+  // code and must never inherit it, declared or not.
+  strip.add("AGENTTS_NAMESPACE_TOKEN");
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(base)) {
     if (v !== undefined && !strip.has(k)) out[k] = v;

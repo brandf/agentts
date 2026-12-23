@@ -170,6 +170,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/src/namespaces.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-namespaces.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-namespaces-child.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-namespace-auth.ts": ["core-plugin"],
   "apps/agentts/src/run-timeline.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-timeline.ts": ["core-plugin"],
   "apps/agentts/src/pools.ts": ["core-plugin"],
