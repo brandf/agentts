@@ -132,6 +132,7 @@ const TRAP_FRAME_NAMES = new Set([
   "fanout",
   "toolCall",
   "handoff",
+  "evalHarness",
   "patched",
   "getVersion",
   "deprecatePatch",
@@ -334,7 +335,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -1477,6 +1478,78 @@ export function handoff(spec: HandoffSpec): HandoffResult {
     );
   }
   return trapAndRefreshBoundLocals("handoff", withTrapSite(toJsonValue(spec, "handoff arg"), captureTrapSite())) as HandoffResult;
+}
+
+
+// ------------------------------------------------------------- evalHarness
+/**
+ * Eval harness trap (PM sequence 2026-12-23b slice 3): score
+ * a run output against a rubric inline, gate on a threshold,
+ * as one durable host-owned trap. Scoring is deterministic
+ * host-side checks (no model call): each criterion is
+ * `{ criterion, weight?, check }` with check kind one of
+ * `contains` / `notContains` (value), `regex` (pattern),
+ * `equals` (value, against the string output or its JSON),
+ * `minLength` (min chars), `jsonField` (field dot-path in an
+ * object output, optional value equality). A criterion
+ * scores 0 or 1; the eval score is the weighted mean.
+ * At/above `threshold` (0-1) the trap returns
+ * `{ name, score, threshold, passed: true, overridden:
+ * false, scores }` and journals `eval-scored` with the
+ * per-criterion scores (the output itself never journals —
+ * only its hash). Below threshold the run PARKS held named
+ * (`eval-parked` journaled with scores, inbox lists it with
+ * options override/fail): `agentts inbox resume <runId>
+ * '{"answer":"override"}'` (or deliver-gate) resumes with
+ * `passed: false, overridden: true` journaled
+ * `eval-overridden`; `"fail"` throws catchable
+ * `EvalBelowThreshold` naming score/threshold/scores.
+ * `onFail: "throw"` skips the park and throws immediately.
+ * Malformed rubric/threshold/check, invalid regex, duplicate
+ * criteria, secret-named output keys, and oversize output
+ * refuse named `EvalRefusal` before anything scores.
+ * Host-owned: mock included, identical scoring.
+ */
+export interface EvalCheck {
+  kind: string;
+  value?: string;
+  pattern?: string;
+  field?: string;
+  min?: number;
+}
+export interface EvalCriterion {
+  criterion: string;
+  weight?: number;
+  check: EvalCheck;
+}
+export interface EvalSpec {
+  name: string;
+  output: JsonValue;
+  rubric: EvalCriterion[];
+  threshold: number;
+  onFail?: string;
+}
+export interface EvalScore {
+  criterion: string;
+  score: number;
+  weight: number;
+  detail: string;
+}
+export interface EvalResult {
+  name: string;
+  score: number;
+  threshold: number;
+  passed: boolean;
+  overridden: boolean;
+  scores: EvalScore[];
+}
+export function evalHarness(spec: EvalSpec): EvalResult {
+  if (!spec || typeof spec.name !== "string" || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(spec.name)) {
+    throw new Error(
+      `evalHarness name ${JSON.stringify(spec?.name)} is invalid — an eval name must match /^[A-Za-z][A-Za-z0-9_-]*$/`,
+    );
+  }
+  return trapAndRefreshBoundLocals("evalHarness", withTrapSite(toJsonValue(spec, "evalHarness arg"), captureTrapSite())) as EvalResult;
 }
 
 // --------------------------------------------------------------------- job

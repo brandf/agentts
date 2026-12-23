@@ -366,3 +366,160 @@ export function resolveHandoffTrap(
     },
   };
 }
+
+// ------------------------------------------------------------ eval harness
+const EVAL_CHECK_KINDS = ["contains", "notContains", "regex", "equals", "minLength", "jsonField"];
+/** One evalHarness trap (slice 3) — see agentts.ts. Below
+ * threshold parks (HOLD) with eval-parked journaled; the
+ * operator answer arrives over the gate channel
+ * (override/fail), validated in Host.deliverGate. */
+export function resolveEvalTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer | typeof HOLD {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "EvalRefusal", message } });
+  const bad = unknownField(arg, ["name", "output", "rubric", "threshold", "onFail"]);
+  if (bad) return refuse(`evalHarness trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are name, output, rubric, threshold, onFail; nothing scored`);
+  const name = arg?.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`evalHarness trap ${trapId} carries name ${JSON.stringify(name) ?? String(name)} — an eval name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing scored`);
+  }
+  if (typeof arg.threshold !== "number" || !Number.isFinite(arg.threshold) || arg.threshold < 0 || arg.threshold > 1) {
+    return refuse(`eval "${name}" trap ${trapId} carries threshold ${JSON.stringify(arg.threshold)} — threshold must be a number in [0, 1]; nothing scored`);
+  }
+  if (arg.onFail !== undefined && arg.onFail !== "park" && arg.onFail !== "throw") {
+    return refuse(`eval "${name}" trap ${trapId} carries onFail ${JSON.stringify(arg.onFail)} — onFail must be "park" or "throw"; nothing scored`);
+  }
+  if (!Array.isArray(arg.rubric) || arg.rubric.length === 0 || arg.rubric.length > 32) {
+    return refuse(`eval "${name}" trap ${trapId} rubric must be an array of 1-32 criteria; nothing scored`);
+  }
+  const output = arg.output === undefined ? null : arg.output;
+  const outputJson = canonicalJson(output);
+  if (Buffer.byteLength(outputJson, "utf8") > MAX_AGENT_TRAP_JSON_BYTES) {
+    return refuse(`eval "${name}" trap ${trapId} output is ${Buffer.byteLength(outputJson, "utf8")} bytes — the cap is ${MAX_AGENT_TRAP_JSON_BYTES}; nothing scored`);
+  }
+  const secret = secretKeyPath(output);
+  if (secret) {
+    return refuse(`eval "${name}" trap ${trapId} output carries secret-named key "${secret}" — secrets never cross an eval trap; nothing scored`);
+  }
+  const text = typeof output === "string" ? output : outputJson;
+  const seen = new Set<string>();
+  const scores: { criterion: string; score: number; weight: number; detail: string }[] = [];
+  for (const entry of arg.rubric) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry) ||
+        unknownField(entry, ["criterion", "weight", "check"]) ||
+        typeof entry.criterion !== "string" || !entry.criterion || entry.criterion.length > 128) {
+      return refuse(`eval "${name}" trap ${trapId} rubric entry ${JSON.stringify(entry)} is malformed — each entry is {criterion: string, weight?, check}; nothing scored`);
+    }
+    if (seen.has(entry.criterion)) {
+      return refuse(`eval "${name}" trap ${trapId} repeats criterion "${entry.criterion}" — criteria are unique; nothing scored`);
+    }
+    seen.add(entry.criterion);
+    const weight = entry.weight === undefined ? 1 : entry.weight;
+    if (typeof weight !== "number" || !Number.isFinite(weight) || weight <= 0 || weight > 1000) {
+      return refuse(`eval "${name}" criterion "${entry.criterion}" carries weight ${JSON.stringify(entry.weight)} — weight must be a number in (0, 1000]; nothing scored`);
+    }
+    const check = entry.check;
+    if (!check || typeof check !== "object" || Array.isArray(check) ||
+        unknownField(check, ["kind", "value", "pattern", "field", "min"]) ||
+        !EVAL_CHECK_KINDS.includes(check.kind)) {
+      return refuse(`eval "${name}" criterion "${entry.criterion}" carries check ${JSON.stringify(check)} — kind must be one of ${EVAL_CHECK_KINDS.join("|")}; nothing scored`);
+    }
+    let score = 0;
+    let detail = "";
+    if (check.kind === "contains" || check.kind === "notContains" || check.kind === "equals") {
+      if (typeof check.value !== "string") {
+        return refuse(`eval "${name}" criterion "${entry.criterion}" ${check.kind} check needs a string value; nothing scored`);
+      }
+      const hit = check.kind === "contains" ? text.includes(check.value)
+        : check.kind === "notContains" ? !text.includes(check.value)
+        : text === check.value;
+      score = hit ? 1 : 0;
+      detail = hit ? `${check.kind} satisfied` : `${check.kind} ${JSON.stringify(check.value.slice(0, 80))} not satisfied`;
+    } else if (check.kind === "regex") {
+      if (typeof check.pattern !== "string" || check.pattern.length > 512) {
+        return refuse(`eval "${name}" criterion "${entry.criterion}" regex check needs a pattern string of at most 512 chars; nothing scored`);
+      }
+      let re: RegExp;
+      try { re = new RegExp(check.pattern); }
+      catch (e) {
+        return refuse(`eval "${name}" criterion "${entry.criterion}" regex ${JSON.stringify(check.pattern)} is invalid (${e instanceof Error ? e.message : String(e)}); nothing scored`);
+      }
+      score = re.test(text) ? 1 : 0;
+      detail = score ? "regex matched" : `regex ${JSON.stringify(check.pattern.slice(0, 80))} did not match`;
+    } else if (check.kind === "minLength") {
+      if (!Number.isInteger(check.min) || check.min < 0 || check.min > 1_000_000) {
+        return refuse(`eval "${name}" criterion "${entry.criterion}" minLength check needs integer min in [0, 1000000]; nothing scored`);
+      }
+      score = text.length >= check.min ? 1 : 0;
+      detail = `length ${text.length} ${score ? ">=" : "<"} ${check.min}`;
+    } else {
+      // jsonField
+      if (typeof check.field !== "string" || !/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/.test(check.field)) {
+        return refuse(`eval "${name}" criterion "${entry.criterion}" jsonField check needs a dot-path field; nothing scored`);
+      }
+      let cur: any = output;
+      for (const part of check.field.split(".")) {
+        cur = cur !== null && typeof cur === "object" ? cur[part] : undefined;
+      }
+      const present = cur !== undefined;
+      const hit = check.value === undefined ? present : present && canonicalJson(cur) === canonicalJson(check.value);
+      score = hit ? 1 : 0;
+      detail = hit ? `field ${check.field} satisfied` : `field ${check.field} ${present ? "mismatched" : "missing"}`;
+    }
+    scores.push({ criterion: entry.criterion, score, weight, detail });
+  }
+  const totalWeight = scores.reduce((a, s) => a + s.weight, 0);
+  const score = Math.round((scores.reduce((a, s) => a + s.score * s.weight, 0) / totalWeight) * 1e6) / 1e6;
+  const threshold = arg.threshold;
+  const passed = score >= threshold;
+  const outputHash = sha256Hex(outputJson);
+  const result = (overridden: boolean) => ({
+    value: { name, score, threshold, passed, overridden, scores },
+  });
+  if (passed) {
+    if (!host.journal(runId).some((e) => e.event === "eval-scored" && e.trapId === trapId)) {
+      host.journalEvent(runId, { event: "eval-scored", runId, trapId, name, score, threshold, passed: true, scores, outputHash });
+    }
+    return result(false);
+  }
+  // Below threshold: an operator answer may already be queued
+  // (park -> deliver -> re-dispatch), or journaled settled.
+  const journal = host.journal(runId);
+  if (journal.some((e) => e.event === "eval-overridden" && e.trapId === trapId)) {
+    return result(true);
+  }
+  const delivered = host.takeGateAnswer(runId);
+  const answer = delivered.found
+    ? (typeof delivered.value === "string" ? delivered.value
+      : (delivered.value as any)?.answer)
+    : undefined;
+  if (answer === "override") {
+    host.journalEvent(runId, { event: "eval-overridden", runId, trapId, name, score, threshold, scores, outputHash });
+    return result(true);
+  }
+  if (answer === "fail" || arg.onFail === "throw") {
+    if (!host.journal(runId).some((e) => e.event === "eval-failed" && e.trapId === trapId)) {
+      host.journalEvent(runId, { event: "eval-failed", runId, trapId, name, score, threshold, scores, outputHash });
+    }
+    return {
+      throw: {
+        name: "EvalBelowThreshold",
+        message: `eval "${name}" trap ${trapId} for run ${runId} scored ${score} below threshold ${threshold} — ${scores.map((s) => `${s.criterion}=${s.score}`).join(", ")}`,
+      },
+    };
+  }
+  if (delivered.found) {
+    // An answer that is neither override nor fail: deliverGate
+    // validates options, so this is a direct queue write —
+    // refuse named rather than guess (answer consumed).
+    return refuse(`eval "${name}" trap ${trapId} parked answer ${JSON.stringify(delivered.value)} is neither "override" nor "fail" — answer with: agentts inbox resume ${runId} '{"answer":"override"}'`);
+  }
+  if (!journal.some((e) => e.event === "eval-parked" && e.trapId === trapId)) {
+    host.journalEvent(runId, {
+      event: "eval-parked", runId, trapId, name, score, threshold, scores, outputHash,
+      question: `Eval "${name}" scored ${score} below threshold ${threshold} (${scores.map((s) => `${s.criterion}=${s.score}`).join(", ")}) — override or fail?`,
+      options: ["override", "fail"],
+    });
+  }
+  return HOLD;
+}

@@ -783,6 +783,22 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind.startsWith("eval-")) {
+          const op = kind.slice("eval-".length);
+          const evalName = str(ev.name);
+          const score = num(ev.score);
+          const threshold = num(ev.threshold);
+          const plain: Record<string, string> = {
+            scored: `eval passed (${score ?? "?"} >= ${threshold ?? "?"})`,
+            parked: `eval below threshold (${score ?? "?"} < ${threshold ?? "?"}) — parked for override/fail`,
+            overridden: `eval override accepted (${score ?? "?"} < ${threshold ?? "?"})`,
+            failed: `eval FAILED (${score ?? "?"} < ${threshold ?? "?"})`,
+          };
+          const line = `${plain[op] ?? `recorded an eval event "${clean(op, 40)}"`}${evalName ? ` — eval "${clean(evalName, 80)}"` : ""}`;
+          if (op === "failed") { failures++; lastFailure = line; }
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         att.entries.push({ kind: "line", text: `recorded an event of type "${clean(kind, 60)}" (not interpreted here)` });
         break;
       }

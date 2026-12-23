@@ -664,6 +664,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "eval-harness",
+   "file": "tests/test-eval-harness.ts",
+   "tier": 1,
+   "estSeconds": 150,
+   "label": "eval harness trap suite (PM 2026-12-23b slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

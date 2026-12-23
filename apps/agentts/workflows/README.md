@@ -5032,6 +5032,40 @@ refusals, SIGKILL cross-shift same child exactly once,
 namespace invisibility, mock leg; CLI cross-process with
 real exec).
 
+### 1.68 eval harness trap (PM sequence 2026-12-23b slice 3)
+
+**What.** `evalHarness({ name, output, rubric, threshold,
+onFail? })` — score a run output against a rubric inline
+and gate on a threshold, as one durable host-owned trap.
+Scoring is deterministic host-side checks (no model call):
+each criterion `{ criterion, weight?, check }` with check
+kind `contains` / `notContains` / `equals` (value), `regex`
+(pattern), `minLength` (min), or `jsonField` (dot-path,
+optional value equality); a criterion scores 0/1 and the
+eval score is the weighted mean. At/above threshold the
+trap returns `{ name, score, threshold, passed: true,
+overridden: false, scores }` and journals `eval-scored`
+(per-criterion scores + output hash — the output itself
+never journals). Below threshold the run parks held named
+(`eval-parked` with scores; the parked inbox lists it with
+options override/fail): `inbox resume <runId>
+'{"answer":"override"}'` resumes with `passed: false,
+overridden: true` (`eval-overridden` journaled);
+`"fail"` throws catchable `EvalBelowThreshold` naming
+score/threshold/scores. A wrong park answer refuses named
+at deliver-gate, nothing queued. `onFail: "throw"` skips
+the park. Malformed rubric/threshold/check, invalid
+regex, duplicate criteria, secret-named output keys, and
+oversize output refuse named `EvalRefusal` before anything
+scores. Host-owned: mock scoring identical.
+
+**State.** Tested (`tests/test-eval-harness.ts`, section
+`eval-harness`: weighted pass + journal + timeline, park
+held + inbox + wrong-answer refusal + override + fail,
+onFail throw, hostile + direct refusals, park/override
+then SIGKILL cross-shift exactly once, mock leg; CLI
+cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

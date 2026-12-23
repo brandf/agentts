@@ -74,6 +74,7 @@ import { workerServerUrl, type SystemEvent, type SystemEventType } from "./worke
 import { httpGetSync } from "./worker-http";
 import { atomicWriteFile, CorruptionLog, type CorruptionRecord } from "./corruption";
 import {
+  resolveEvalTrap,
   resolveHandoffTrap,
   resolveToolCallTrap,
   type AgentTrapHost,
@@ -10654,6 +10655,12 @@ export class Host {
         // packet/return channel journals in agent-traps.ts.
         return resolveHandoffTrap(this.agentTrapHost(), runId, trapId, arg);
       }
+      case "evalHarness": {
+        // Eval harness trap (PM 2026-12-23b slice 3):
+        // host-owned deterministic rubric scoring; below
+        // threshold parks held (HOLD + eval-parked journal).
+        return resolveEvalTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
         // direct adapter holds every gate, so without this the run
@@ -13357,6 +13364,14 @@ export class Host {
         ? { value: cachedValue, cacheHit: true, cacheKey: cacheKey! }
         : this.resolveAnswer(type, arg, runId, trapId, ordinal, site);
     if (answer === HOLD) {
+      if (type === "evalHarness" || type === "structuredOutput") {
+        // Agent-trap park (eval below threshold / structured
+        // output exhausted): the resolver journaled the park
+        // record (eval-parked / structured-parked with
+        // question+options); pendingGate marks the run held
+        // so runQueue/inbox treat it as a parked decision.
+        this.pendingGate.add(runId);
+      }
       if (type === "gate") {
         this.pendingGate.add(runId);
         this.journalEvent(runId, {
@@ -15120,11 +15135,13 @@ export class Host {
     let lastTrap: any = null;
     let resolvedAfter = false;
     let envGate: any = null;
+    let agentPark: any = null;
     for (const e of this.journal(runId)) {
       if (e.event === "trap") {
         lastTrap = e;
         resolvedAfter = false;
         envGate = null;
+        agentPark = null;
       } else if (e.event === "trap-result" || e.event === "trap-error") {
         resolvedAfter = true;
       } else if (
@@ -15144,10 +15161,38 @@ export class Host {
         e.trapId === envGate.trapId
       ) {
         envGate = null;
+      } else if (
+        (e.event === "eval-parked" || e.event === "structured-parked") &&
+        lastTrap !== null &&
+        e.trapId === lastTrap.trapId
+      ) {
+        // Agent-trap park (PM 2026-12-23b slices 3/5): an
+        // eval below threshold / structured output exhausted
+        // parks like a gate; the park event carries the
+        // question/options deliverGate/inbox read. A settled
+        // event (overridden/accepted/failed) clears it.
+        agentPark = e;
+      } else if (
+        (e.event === "eval-overridden" || e.event === "eval-failed" ||
+          e.event === "structured-accepted" || e.event === "structured-failed") &&
+        agentPark !== null &&
+        e.trapId === agentPark.trapId
+      ) {
+        agentPark = null;
       }
     }
     if (lastTrap === null || resolvedAfter) return null;
     if (lastTrap.type === "gate") return lastTrap;
+    if ((lastTrap.type === "evalHarness" || lastTrap.type === "structuredOutput") && agentPark !== null) {
+      return {
+        ...lastTrap,
+        arg: {
+          ...(lastTrap.arg ?? {}),
+          question: agentPark.question ?? null,
+          options: agentPark.options ?? [],
+        },
+      };
+    }
     if (lastTrap.type === "exec" && envGate !== null) {
       // Enrich a copy with the gate's question/options/
       // environment so deliverGate/query/inbox read one
@@ -15248,6 +15293,27 @@ export class Host {
       throw new HostRefusalError(
         `deliver-gate refused: run ${runId} is waiting for signal "${pending.name}" — answer it with: agentts signal ${runId} ${pending.name} '{"answer":"..."}' --state-dir ${this.stateDir}`,
       );
+    }
+    // Agent-trap park (eval/structured): the answer must be
+    // one of the park options exactly — a wrong answer queues
+    // nothing (the resolver also refuses a queued garbage
+    // answer named, for direct queue writes).
+    const agentTrap = this.pendingGateTrap(runId);
+    if (agentTrap && (agentTrap.type === "evalHarness" || agentTrap.type === "structuredOutput")) {
+      const value =
+        typeof answer === "string"
+          ? answer
+          : answer !== null && typeof answer === "object" && !Array.isArray(answer)
+            ? (answer as any).answer
+            : undefined;
+      const options: string[] = Array.isArray(agentTrap.arg?.options) ? agentTrap.arg.options : [];
+      if (typeof value !== "string" || !options.includes(value)) {
+        throw new HostRefusalError(
+          `deliver-gate refused: run ${runId} is parked at a ${agentTrap.type} trap — answer exactly {"answer":${options.map((o) => JSON.stringify(o)).join(" | ")}} (got ${JSON.stringify(answer)}); nothing queued`,
+        );
+      }
+      this.deliverGateAnswer(runId, { answer: value });
+      return;
     }
     // Slice 18: a protected-environment hold is answered
     // yes/no only. The decision is journaled
