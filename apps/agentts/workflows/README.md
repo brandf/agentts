@@ -6265,6 +6265,33 @@ exact, partial named, hostile + direct refusals,
 SIGKILL cross-shift exactly-once, mock leg; CLI
 cross-process).
 
+### 1.103 aggregation trap (PM sequence 2026-12-23g slice 3)
+
+**What.** `aggregation({ name?, items })` computes
+deterministic sum/count/min/max/avg over named
+numeric items (`{name, value}`, 1..256 distinct
+names, finite values with |value| <= 1e15),
+host-owned and journaled (`aggregation-computed`
+carries the aggregates, item names, min/max items,
+and the items hash — never the raw item list; a
+SIGKILL replay returns the stored result exactly
+once). Ties for min/max keep the first item.
+Result: `{name, count, sum, min, max, avg,
+minItem, maxItem, itemsHash}`. Queryable with
+`agentts aggregation list <runId> [--name NAME]
+[--json]`; timeline plain words. Empty/duplicate/
+oversized items, non-numeric or oversized values,
+secret-named name/field/item, unknown fields, and
+direct-trap garbage refuse named
+`AggregationRefusal`. Host-owned: the mock adapter
+aggregates identically.
+
+**State.** Tested (`tests/test-aggregation.ts`,
+section `aggregation`: aggregates exact incl. ties
+and negatives, hostile + direct refusals, SIGKILL
+cross-shift exactly-once, mock leg; CLI
+cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

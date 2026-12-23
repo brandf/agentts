@@ -1191,6 +1191,14 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind === "aggregation-computed") {
+          const line =
+            `aggregation "${clean(str(ev.name) ?? "?", 60)}" ` +
+            `count=${num(ev.count) ?? "?"} sum=${num(ev.sum) ?? "?"} ` +
+            `min=${num(ev.min) ?? "?"} max=${num(ev.max) ?? "?"} avg=${num(ev.avg) ?? "?"}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

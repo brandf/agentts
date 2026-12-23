@@ -979,6 +979,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "aggregation",
+   "file": "tests/test-aggregation.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "aggregation trap suite (PM 2026-12-23g slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

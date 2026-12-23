@@ -162,6 +162,7 @@ const TRAP_FRAME_NAMES = new Set([
   "routing",
   "deduplication",
   "batching",
+  "aggregation",
   "observe",
   "delegate",
   "checkpoint",
@@ -370,7 +371,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -3690,6 +3691,59 @@ export function batching(spec: BatchingSpec): BatchingResult {
     );
   }
   return trapAndRefreshBoundLocals("batching", withTrapSite(toJsonValue(spec, "batching arg"), captureTrapSite())) as BatchingResult;
+}
+
+// ------------------------------------------------------------ aggregation
+/**
+ * Aggregation trap (PM sequence 2026-12-23g slice 3):
+ * deterministic aggregates over named numeric
+ * items, host-owned and journaled.
+ * `aggregation({ name?, items })` where each item
+ * is `{name, value}` (1..256 distinct names, finite
+ * values, |value| <= 1e15) computes sum, count,
+ * min, max, and avg exactly in item order; ties for
+ * min/max keep the first item (`minItem`/`maxItem`
+ * named). The journal record `aggregation-computed`
+ * carries the aggregates, item names, and
+ * `itemsHash` (sha256 of the canonical items —
+ * never the raw item list) per name per run; a
+ * SIGKILL replay returns the stored result exactly
+ * once. Result: `{name, count, sum, min, max, avg,
+ * minItem, maxItem, itemsHash}`. Queryable outside
+ * the run: `agentts aggregation list <runId>
+ * [--name NAME] [--json]`. Empty/duplicate/
+ * oversized items, non-numeric or oversized values,
+ * secret-named name/field/item, unknown fields,
+ * and direct-trap garbage refuse named
+ * `AggregationRefusal`, nothing journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface AggregationItem {
+  name: string;
+  value: number;
+}
+export interface AggregationSpec {
+  name?: string;
+  items: AggregationItem[];
+}
+export interface AggregationResult {
+  name: string;
+  count: number;
+  sum: number;
+  min: number;
+  max: number;
+  avg: number;
+  minItem: string;
+  maxItem: string;
+  itemsHash: string;
+}
+export function aggregation(spec: AggregationSpec): AggregationResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `aggregation spec ${JSON.stringify(spec)} is invalid — write aggregation({ items })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("aggregation", withTrapSite(toJsonValue(spec, "aggregation arg"), captureTrapSite())) as AggregationResult;
 }
 
 // --------------------------------------------------------------------- job

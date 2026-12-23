@@ -16,7 +16,8 @@
 // assertion,
 // routing,
 // deduplication,
-// batching. Each is a durable
+// batching,
+// aggregation. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -6110,5 +6111,105 @@ export function resolveBatchingTrap(
       });
     }
   }
+  return { value };
+}
+
+// ------------------------------------------------------------ aggregation
+export const MAX_AGGREGATION_ITEMS = 256;
+export const MAX_AGGREGATION_VALUE = 1e15;
+/** One aggregation trap (2026-12-23g slice 3) — see
+ * agentts.ts aggregation(). Deterministic
+ * sum/count/min/max/avg over named numeric items;
+ * aggregation-computed journals the aggregates,
+ * item names, min/max items, and the items hash
+ * (never the raw item list) per name per run.
+ * Ties for min/max keep the first item. Empty,
+ * duplicate, oversized, or non-numeric items refuse
+ * named, nothing journaled; replay returns the
+ * stored result exactly once per call. */
+export function resolveAggregationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "AggregationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`aggregation trap ${trapId} for run ${runId} carries a non-object spec — aggregation is {name?, items}; nothing journaled`);
+  }
+  const allowed = ["name", "items"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `aggregation trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross an aggregation trap (they would journal); nothing journaled`
+      : `aggregation trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`aggregation trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`aggregation trap ${trapId} name "${name}" is secret-named — name the aggregation, never a credential; nothing journaled`);
+  }
+  const items = arg.items;
+  if (!Array.isArray(items) || items.length < 1 ||
+      items.length > MAX_AGGREGATION_ITEMS) {
+    return refuse(`aggregation "${name}" trap ${trapId} items must be an array of 1 to ${MAX_AGGREGATION_ITEMS} named numeric items — empty aggregation refused; nothing journaled`);
+  }
+  const seenNames = new Set<string>();
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (!it || typeof it !== "object" || Array.isArray(it)) {
+      return refuse(`aggregation "${name}" trap ${trapId} item ${i} is not an object — an item is {name, value}; nothing journaled`);
+    }
+    const badItem = unknownField(it, ["name", "value"]);
+    if (badItem) {
+      return refuse(isSecretStateKey(badItem)
+        ? `aggregation "${name}" trap ${trapId} item ${i} carries secret-named field "${badItem}" — secrets never cross an aggregation trap; nothing journaled`
+        : `aggregation "${name}" trap ${trapId} item ${i} carries unknown field "${badItem}" — allowed item fields are name, value; nothing journaled`);
+    }
+    if (typeof it.name !== "string" || it.name.length > 64 ||
+        !AGENT_NAME_RE.test(it.name)) {
+      return refuse(`aggregation "${name}" trap ${trapId} item ${i} name ${JSON.stringify(it.name)?.slice(0, 40)} is invalid — an item name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+    }
+    if (isSecretStateKey(it.name)) {
+      return refuse(`aggregation "${name}" trap ${trapId} item "${it.name}" is secret-named — name the item, never a credential; nothing journaled`);
+    }
+    if (seenNames.has(it.name)) {
+      return refuse(`aggregation "${name}" trap ${trapId} item "${it.name}" repeats — item names are distinct; nothing journaled`);
+    }
+    seenNames.add(it.name);
+    if (typeof it.value !== "number" || !Number.isFinite(it.value) ||
+        Math.abs(it.value) > MAX_AGGREGATION_VALUE) {
+      return refuse(`aggregation "${name}" trap ${trapId} item "${it.name}" value ${JSON.stringify(it.value)?.slice(0, 40)} is non-numeric or oversized — a value must be a finite number with absolute value at most ${MAX_AGGREGATION_VALUE}; nothing journaled`);
+    }
+  }
+  const journal = host.journal(runId);
+  if (journal.some((e) => e.event === "aggregation-computed" && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "aggregation", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`aggregation "${name}" trap ${trapId} for run ${runId} journaled aggregation-computed but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  let sum = 0;
+  let minItem = items[0];
+  let maxItem = items[0];
+  for (const it of items) {
+    sum += it.value;
+    if (it.value < minItem.value) minItem = it;
+    if (it.value > maxItem.value) maxItem = it;
+  }
+  const value = {
+    name, count: items.length, sum,
+    min: minItem.value, max: maxItem.value,
+    avg: sum / items.length,
+    minItem: minItem.name, maxItem: maxItem.name,
+    itemsHash: sha256Hex(canonicalJson(items)),
+  };
+  writeTrapResult(host, "aggregation", runId, trapId, value);
+  host.journalEvent(runId, {
+    event: "aggregation-computed", runId, trapId, ...value,
+    itemNames: items.map((it: any) => it.name),
+  });
   return { value };
 }
