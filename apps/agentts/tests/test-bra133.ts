@@ -237,7 +237,7 @@ async function main(): Promise<void> {
       `D SHARED OK: deliver-result for the legit (non-terminal) run is 400, not 404 (got ${delLegit.status}, ${JSON.stringify(delLegit.body).slice(0, 160)})`,
     );
     const serverSrc = fs.readFileSync(path.join(ROOT, "src", "agentts-worker.ts"), "utf8");
-    const queueCond = (serverSrc.match(/host\.readQueue\(\)\.some\(\(e\) => e\.runId === runId\)/g) ?? []).length;
+    const queueCond = (serverSrc.match(/host\.visibleEntries\(\)\.some\(\(e\) => e\.runId === runId\)/g) ?? []).length;
     check(
       queueCond === 1,
       `D SHARED OK: the queue-entry condition appears exactly once in agentts-worker.ts (inside runExists; got ${queueCond})`,

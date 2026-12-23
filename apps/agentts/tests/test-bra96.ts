@@ -31,11 +31,14 @@
  *      delivery — and the event still lands.
  *   E. Child-exit delivery: the load-bearing property. E1 runs off
  *      the end (the event loop drains, the fetch lands). E2 calls
- *      process.exit(0) with no flush — the event is LOST,
- *      deterministically: an explicit exit abandons in-flight
- *      fetches. That loss is the flush contract, not a bug: the CLI
- *      must await flushNotifications() before exiting, and E3 proves
- *      a child that flushes then exits DOES deliver.
+ *      process.exit(0) with no flush — delivery is NOT guaranteed:
+ *      an explicit exit abandons the in-flight fetch client-side,
+ *      but the request may already be on the wire and land anyway
+ *      (observed Dec 22, 2026: hits 10, bra96-noflush delivered).
+ *      So E2 pins at-most-once, never deterministic loss. The flush
+ *      contract is the guarantee, not the loss: the CLI must await
+ *      flushNotifications() before exiting, and E3 proves a child
+ *      that flushes then exits DOES deliver.
  *   F. onEvent sink: still takes precedence, no HTTP at all.
  *   G. Malformed server URL: notifyEvent never throws (fetch throws
  *      synchronously for a bad URL; the try/catch must swallow it).
@@ -200,10 +203,13 @@ if (hits.length > beforeE) {
 }
 
 // E2: the child calls notifyEvent then process.exit(0) with NO flush
-// — the event is lost, deterministically. An explicit exit abandons
-// in-flight fetches; this is the flush contract, not a bug: the CLI
-// must await flushNotifications() before exiting (BRA-110 proved
-// the loss matters — the standin drives only on run-submitted).
+// — delivery is racy, not deterministically lost: the explicit exit
+// abandons the fetch client-side, but the request can already have
+// reached the server (Dec 22, 2026 full pass: it landed). Pin
+// at-most-once with the right payload if it lands; the guarantee
+// is E3's flush, which is why the CLI must await
+// flushNotifications() before exiting (BRA-110 proved the loss
+// matters — the standin drives only on run-submitted).
 const childNoFlushScript = path.join(WORKDIR, "bra96-child-noflush.ts");
 fs.writeFileSync(
   childNoFlushScript,
@@ -220,7 +226,15 @@ const childNoFlush = spawn([BUN, childNoFlushScript], {
 });
 await childNoFlush.exited;
 await Bun.sleep(500);
-check(hits.length === beforeE2, `E NOFLUSH OK: an explicit exit with no flush loses the event (hits ${hits.length}, no bra96-noflush)`);
+const noFlushHits = hits.slice(beforeE2).filter((h) => h.body?.runId === "bra96-noflush");
+check(
+  hits.length === beforeE2 || hits.length === beforeE2 + 1,
+  `E NOFLUSH OK: an explicit exit with no flush delivers at most once, never guaranteed (hits ${hits.length}, before ${beforeE2})`,
+);
+check(
+  noFlushHits.length === hits.length - beforeE2,
+  `E NOFLUSH OK: any no-flush hit that landed is the right event exactly once (got ${noFlushHits.length})`,
+);
 
 // E3: the child calls notifyEvent, awaits flushNotifications(), then
 // process.exit(0) — the event lands. This is the CLI's contract.
