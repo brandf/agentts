@@ -6384,6 +6384,34 @@ expiry exact, over-limit named, hostile + direct
 refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
+### 1.107 semaphore trap (PM sequence 2026-12-23g slice 7)
+
+**What.** `semaphore({ name?, holder, action,
+permits? })` keeps durable named permits per name
+per run, host-owned and journaled
+(`semaphore-acquired` / `semaphore-released` /
+`semaphore-status`; a SIGKILL replay returns the
+stored result exactly once). The first acquire
+declares `permits` (1..64, fixed per name — drift
+refuses). Over-acquire with all permits held
+refuses named with the holders, duplicate acquire
+by a holder refuses named, release by a
+non-holder refuses named. Result: `{name, holder,
+action, permits, holders, available, status}`.
+Queryable with `agentts semaphore list <runId>
+[--name NAME] [--json]`; timeline plain words.
+Bad holder/action/permits, permits drift,
+secret-named name/field/holder, unknown fields,
+and direct-trap garbage refuse named
+`SemaphoreRefusal`. Host-owned: the mock adapter
+semaphores identically.
+
+**State.** Tested (`tests/test-semaphore.ts`,
+section `semaphore`: permits exact, over-acquire
+and non-holder release named, hostile + direct
+refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

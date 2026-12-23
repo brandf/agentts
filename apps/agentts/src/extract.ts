@@ -124,6 +124,7 @@ export const WRAPPER_NAMES = new Set([
   "ranking",
   "joinPairs",
   "windowCounter",
+  "semaphore",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -174,6 +175,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   ranking: ["RankingSpec", "RankingResult"],
   joinPairs: ["JoinPairsSpec", "JoinPairsResult"],
   windowCounter: ["WindowCounterSpec", "WindowCounterResult"],
+  semaphore: ["SemaphoreSpec", "SemaphoreResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

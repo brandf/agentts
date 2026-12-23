@@ -20,7 +20,8 @@
 // aggregation,
 // ranking,
 // join,
-// window-counter. Each is a durable
+// window-counter,
+// semaphore. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -6630,5 +6631,137 @@ export function resolveWindowCounterTrap(
     event: allowedHit ? "window-counter-hit" : "window-counter-refused",
     runId, trapId, ...value, atMs: now,
   });
+  return { value };
+}
+
+// -------------------------------------------------------------- semaphore
+export const MAX_SEMAPHORE_PERMITS = 64;
+/** One semaphore trap (2026-12-23g slice 7) — see
+ * agentts.ts semaphore(). Journal-derived per name
+ * per run: semaphore-acquired/-released/-status
+ * carry holder/permits/holders/available, so the
+ * permit count is exact across SIGKILL. The first
+ * acquire declares `permits` (fixed per name,
+ * drift refuses); over-acquire with no permits
+ * available refuses named, duplicate acquire by a
+ * holder refuses named, release by a non-holder
+ * refuses named; replay returns the stored result
+ * exactly once per call. */
+export function resolveSemaphoreTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SemaphoreRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`semaphore trap ${trapId} for run ${runId} carries a non-object spec — semaphore is {name?, holder, action, permits?}; nothing journaled`);
+  }
+  const allowed = ["name", "holder", "action", "permits"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `semaphore trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a semaphore trap (they would journal); nothing journaled`
+      : `semaphore trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`semaphore trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`semaphore trap ${trapId} name "${name}" is secret-named — name the semaphore, never a credential; nothing journaled`);
+  }
+  const holder = arg.holder;
+  if (typeof holder !== "string" || holder.length > 64 ||
+      !AGENT_NAME_RE.test(holder)) {
+    return refuse(`semaphore "${name}" trap ${trapId} holder ${JSON.stringify(holder)?.slice(0, 40)} is invalid — a holder must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(holder)) {
+    return refuse(`semaphore "${name}" trap ${trapId} holder "${holder}" is secret-named — name the holder, never a credential; nothing journaled`);
+  }
+  const action = arg.action;
+  if (action !== "acquire" && action !== "release" && action !== "status") {
+    return refuse(`semaphore "${name}" trap ${trapId} carries action ${JSON.stringify(action)?.slice(0, 40)} — action must be "acquire", "release", or "status"; nothing journaled`);
+  }
+  if (arg.permits !== undefined &&
+      (!Number.isInteger(arg.permits) || arg.permits < 1 ||
+       arg.permits > MAX_SEMAPHORE_PERMITS)) {
+    return refuse(`semaphore "${name}" trap ${trapId} carries permits ${JSON.stringify(arg.permits)?.slice(0, 40)} — permits must be an integer from 1 to ${MAX_SEMAPHORE_PERMITS}; nothing journaled`);
+  }
+  if (action !== "acquire" && arg.permits !== undefined) {
+    return refuse(`semaphore "${name}" trap ${trapId} action "${action}" carries permits — permits belongs to acquire only; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const events = ["semaphore-acquired", "semaphore-released",
+    "semaphore-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "semaphore", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`semaphore "${name}" trap ${trapId} for run ${runId} journaled a semaphore transition but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  let declaredPermits: number | null = null;
+  const holders: string[] = [];
+  for (const e of journal) {
+    if (e.name !== name || !events.includes(e.event)) continue;
+    if (declaredPermits === null && Number.isInteger(e.permits)) {
+      declaredPermits = e.permits;
+    }
+    if (e.event === "semaphore-acquired" && typeof e.holder === "string" &&
+        !holders.includes(e.holder)) {
+      holders.push(e.holder);
+    } else if (e.event === "semaphore-released" &&
+        typeof e.holder === "string") {
+      const at = holders.indexOf(e.holder);
+      if (at >= 0) holders.splice(at, 1);
+    }
+  }
+  const permits: number | null = arg.permits === undefined
+    ? declaredPermits : arg.permits;
+  if (declaredPermits !== null && arg.permits !== undefined &&
+      arg.permits !== declaredPermits) {
+    return refuse(`semaphore "${name}" trap ${trapId} permits ${arg.permits} drifts from the declared permits ${declaredPermits} — the permit count is fixed per name per run; nothing journaled`);
+  }
+  let value: any;
+  let event: string;
+  if (action === "status") {
+    value = {
+      name, holder, action, permits, holders: [...holders],
+      available: permits === null ? null : permits - holders.length,
+      status: permits === null ? "undeclared"
+        : holders.length >= permits ? "full" : "available",
+    };
+    event = "semaphore-status";
+  } else if (action === "acquire") {
+    if (permits === null) {
+      return refuse(`semaphore "${name}" trap ${trapId} acquire by "${holder}" without permits — the first acquire declares the permit count (1 to ${MAX_SEMAPHORE_PERMITS}); nothing journaled`);
+    }
+    if (holders.includes(holder)) {
+      return refuse(`semaphore "${name}" trap ${trapId} acquire by "${holder}" but "${holder}" already holds a permit — release it before re-acquiring; nothing journaled`);
+    }
+    if (holders.length >= permits) {
+      return refuse(`semaphore "${name}" trap ${trapId} over-acquire by "${holder}": all ${permits} permits are held by [${holders.join(", ")}] — no permit available; nothing journaled`);
+    }
+    holders.push(holder);
+    value = {
+      name, holder, action, permits, holders: [...holders],
+      available: permits - holders.length,
+      status: holders.length >= permits ? "full" : "available",
+    };
+    event = "semaphore-acquired";
+  } else {
+    if (!holders.includes(holder)) {
+      return refuse(`semaphore "${name}" trap ${trapId} release by non-holder "${holder}" — holders are [${holders.join(", ")}], only a holder releases; nothing journaled`);
+    }
+    holders.splice(holders.indexOf(holder), 1);
+    value = {
+      name, holder, action, permits, holders: [...holders],
+      available: permits === null ? null : permits - holders.length,
+      status: "released",
+    };
+    event = "semaphore-released";
+  }
+  writeTrapResult(host, "semaphore", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }

@@ -166,6 +166,7 @@ const TRAP_FRAME_NAMES = new Set([
   "ranking",
   "joinPairs",
   "windowCounter",
+  "semaphore",
   "observe",
   "delegate",
   "checkpoint",
@@ -374,7 +375,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -3935,6 +3936,56 @@ export function windowCounter(spec: WindowCounterSpec): WindowCounterResult {
     );
   }
   return trapAndRefreshBoundLocals("windowCounter", withTrapSite(toJsonValue(spec, "windowCounter arg"), captureTrapSite())) as WindowCounterResult;
+}
+
+// -------------------------------------------------------------- semaphore
+/**
+ * Semaphore trap (PM sequence 2026-12-23g slice 7):
+ * durable named permits, host-owned and journaled.
+ * `semaphore({ name?, holder, action, permits? })`
+ * with action "acquire" | "release" | "status":
+ * the first acquire declares `permits` (1..64,
+ * fixed per name per run — drift refuses).
+ * Acquire takes a permit when one is available;
+ * over-acquire with all permits held refuses named
+ * (holders named), duplicate acquire by a holder
+ * refuses named, release by a non-holder refuses
+ * named. State is journal-derived
+ * (`semaphore-acquired` / `semaphore-released` /
+ * `semaphore-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, holder, action,
+ * permits, holders, available, status}`. Queryable
+ * outside the run: `agentts semaphore list <runId>
+ * [--name NAME] [--json]`. Bad holder/action/
+ * permits, permits drift, permits on release/
+ * status, secret-named name/field/holder, unknown
+ * fields, and direct-trap garbage refuse named
+ * `SemaphoreRefusal`, nothing journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface SemaphoreSpec {
+  name?: string;
+  holder: string;
+  action: "acquire" | "release" | "status";
+  permits?: number;
+}
+export interface SemaphoreResult {
+  name: string;
+  holder: string;
+  action: "acquire" | "release" | "status";
+  permits: number | null;
+  holders: string[];
+  available: number | null;
+  status: "available" | "full" | "released" | "undeclared";
+}
+export function semaphore(spec: SemaphoreSpec): SemaphoreResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `semaphore spec ${JSON.stringify(spec)} is invalid — write semaphore({ holder, action: "acquire", permits })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("semaphore", withTrapSite(toJsonValue(spec, "semaphore arg"), captureTrapSite())) as SemaphoreResult;
 }
 
 // --------------------------------------------------------------------- job
