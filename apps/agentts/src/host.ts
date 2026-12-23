@@ -2234,10 +2234,25 @@ export class Host {
    * (status/profile): throws the unknown-run refusal when
    * the run is outside this Host's namespace. */
   assertRunInNamespace(runId: string): void {
-    this.assertRunVisible(
-      runId,
-      () => new HostRefusalError(`no run ${runId} in ${this.stateDir}`),
-    );
+    try {
+      this.assertRunVisible(
+        runId,
+        () => new HostRefusalError(`no run ${runId} in ${this.stateDir}`),
+      );
+    } catch (e) {
+      // A corrupt queue must not make a journal-only read
+      // (status/timeline, slice 6/21) report the run missing:
+      // visibility then rests on the journal's recorded
+      // namespace alone (the lifecycle-started event carries
+      // it; absent = default, so a non-default caller still
+      // sees nothing). The caller surfaces the corruption.
+      if (!(e instanceof CorruptQueueError)) throw e;
+      this.assertRunVisible(
+        runId,
+        () => new HostRefusalError(`no run ${runId} in ${this.stateDir}`),
+        [],
+      );
+    }
   }
 
   /** Queue entries in this Host's namespace (slice 20) —

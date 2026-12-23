@@ -88,6 +88,7 @@ bun src/cli.ts deliveries [--json] --state-dir ./.agentts-state
 bun src/cli.ts escalate '<json>' --state-dir ./.agentts-state
 bun src/cli.ts watchdog [--stale-minutes N] [--json] --state-dir ./.agentts-state
 bun src/cli.ts status <runId> --state-dir ./.agentts-state
+bun src/cli.ts timeline <runId> --state-dir ./.agentts-state
 bun src/cli.ts queue list --state-dir ./.agentts-state
 bun src/cli.ts queue run --state-dir ./.agentts-state
 bun src/cli.ts queue repair [--force] --state-dir ./.agentts-state

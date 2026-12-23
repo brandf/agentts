@@ -3783,6 +3783,64 @@ inheritance, from-chat approval per-namespace, hostile
 flags + corrupt registry, SIGKILL mid-exec cross-shift,
 mock leg).
 
+### 1.49 run timeline — plain-words CLI only (backlog slice 21)
+
+**What it does.** The run timeline UI is demoted to a
+plain-words CLI verb — there is no timeline web/UI surface.
+`agentts timeline <runId>` prints what happened, in the
+order it was recorded, from the same records `agentts
+status` reads (latest queue entry + journal):
+`agentts profile` remains the detailed profiler view.
+
+```sh
+agentts timeline <runId> [--namespace NAME] --state-dir ./.agentts-state
+```
+
+**Contract.**
+
+- **Plain words, recorded order.** Each step the workflow
+  asked for (command, decision, human checkpoint, named
+  output pass, rollback checkpoint, lifecycle step, child
+  run, wait) with its duration when the journal proves one,
+  every retry and failure named — including a command's
+  non-zero exit code and stderr, which `status` now counts
+  as a step error too, so the two verbs never disagree.
+  Artifact publish/read, saga transitions, branch markers,
+  search-label updates, environment approval/denial (never
+  secret values), continue-as-new, timers, cancellation,
+  and cost-budget parks render as sentences, not event keys.
+- **Attempts are history.** Every recorded attempt under
+  the run id is shown; earlier attempts are labelled
+  history and the closing `status:` line (from the same
+  summary `status` prints) reflects the latest segment.
+  A held checkpoint's re-dispatch after the human answer
+  is the designed resume, named as such — not a retry;
+  the gate wait itself is timed and named.
+- **Bounded, honest records.** Rendering caps at 200
+  entries with the overflow named; totals cover every
+  recorded event. Missing/corrupt/partial records are
+  named, never crashed on and never papered over: unknown
+  run exits 1, a failed run's timeline exits 0 (a
+  successful read), a corrupt queue degrades to a named
+  journal-only timeline at exit 1, corrupt journal lines
+  and backwards clocks are named with durations shown as
+  not recorded rather than guessed. Recorded strings are
+  whitespace-collapsed so they cannot forge timeline or
+  status lines. Parallel-branch steps live in separate
+  journals and are pointed at `agentts profile`.
+- **Namespace-scoped like status.** Another namespace's
+  runId reads exactly like an unknown run — no workflow,
+  status, or namespace named. Hostile CLI (no/two run ids,
+  unknown flags, dup `--namespace`) refuses named.
+
+**State.** Tested (`tests/test-timeline.ts`, section
+`timeline`: story run held/done with order + durations +
+recovered failure, failed/queued/unknown exits, namespace
+no-leak + ambient, hostile CLI, hostile hand-written
+records incl. bounded rendering and corrupt queue, SIGKILL
+mid-exec cross-shift with exactly-once restart, mock leg).
+This is the last slice of the Dec 22 backlog sequence.
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

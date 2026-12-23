@@ -1,0 +1,758 @@
+/**
+ * Plain-words run timeline (backlog slice 21 — the run
+ * timeline UI demoted to a plain-words CLI verb only; no
+ * web/UI surface is built or implied).
+ *
+ * `agentts timeline <runId>` prints what happened, in the order it
+ * was recorded: each step the workflow asked for, how long it took,
+ * every retry, and every failure — in plain words, from the same
+ * records `agentts status` reads (latest queue entry + journal).
+ * `agentts profile` remains the detailed profiler view (counters,
+ * call sites, branch journals, HTML); this is the readable story.
+ *
+ * Records are evidence, never a script (the run-summary rule):
+ * anything missing, partial, or unrecognized is named as such, a
+ * duration is shown only when the journal carries the timestamps
+ * or the measured wallMs to prove it, and hostile record shapes
+ * never throw and never invent an outcome. Every recorded attempt
+ * under the run id is shown, labelled — an earlier attempt is
+ * history, and the closing status line (from summarizeRun, so the
+ * two verbs can never disagree) reflects the latest segment.
+ *
+ * Branch (fork) steps live in separate journals, which this view
+ * does not read; a fork is named and pointed at `agentts profile`.
+ * The rendered entries are bounded so a huge journal cannot blow a
+ * caller's stdout budget; the closing counts always cover every
+ * recorded event, shown or not.
+ */
+import { plainStepType, summarizeRun, type RunSummaryInput } from "./run-summary";
+
+export interface RunTimeline {
+  /** Plain status word, identical to summarizeRun's. */
+  status: string;
+  /** The full multi-line plain-words timeline. */
+  text: string;
+  /** True when no record of the run exists at all. */
+  missing: boolean;
+}
+
+/** Rendered step/standalone entries cap (counts still cover all). */
+const MAX_ENTRIES = 200;
+
+type Ev = Record<string, unknown>;
+
+function isEv(v: unknown): v is Ev {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+function str(v: unknown): string | undefined {
+  return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+function num(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) ? v : undefined;
+}
+/** Recorded text, made safe to print on one line: whitespace
+ * collapsed (a recorded string must not forge timeline lines),
+ * length clipped. */
+function clean(s: string, n = 200): string {
+  const one = s.replace(/\s+/g, " ").trim();
+  return one.length > n ? `${one.slice(0, n)}…` : one;
+}
+function wallTs(ev: Ev): number | undefined {
+  const t = str(ev.wallTs);
+  if (!t) return undefined;
+  const ms = Date.parse(t);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+/** Plain duration: "850ms", "1.2 seconds", "3 minutes 5 seconds". */
+export function plainDuration(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const s = ms / 1000;
+  if (s < 60) {
+    const r = Math.round(s * 10) / 10;
+    return `${Number.isInteger(r) ? r.toFixed(0) : r} second${r === 1 ? "" : "s"}`;
+  }
+  const m = Math.floor(s / 60);
+  const rs = Math.round(s % 60);
+  if (m < 60) return `${m} minute${m === 1 ? "" : "s"}${rs ? ` ${rs} second${rs === 1 ? "" : "s"}` : ""}`;
+  const h = Math.floor(m / 60);
+  const rm = m % 60;
+  if (h < 48) return `${h} hour${h === 1 ? "" : "s"}${rm ? ` ${rm} minute${rm === 1 ? "" : "s"}` : ""}`;
+  const d = Math.floor(h / 24);
+  return `${d} day${d === 1 ? "" : "s"}${h % 24 ? ` ${h % 24} hour${h % 24 === 1 ? "" : "s"}` : ""}`;
+}
+
+/** What a step asked for, in plain words, from its recorded arg.
+ * Only the identifying field is shown (spec / command / question /
+ * wait length) — never the whole arg blob. */
+function stepSubject(type: string, arg: unknown): string {
+  if (!isEv(arg)) return "";
+  const spec = str(arg.spec);
+  if (spec) return ` "${clean(spec, 120)}"`;
+  const cmd = str(arg.cmd);
+  if (cmd) {
+    const args = Array.isArray(arg.args)
+      ? arg.args.filter((a): a is string => typeof a === "string").join(" ")
+      : "";
+    const env = str(arg.environment);
+    return ` "${clean(args ? `${cmd} ${args}` : cmd, 160)}"${env ? ` in environment "${clean(env, 80)}"` : ""}`;
+  }
+  const question = str(arg.question);
+  if (question) return ` "${clean(question, 160)}"`;
+  const ms = num(arg.ms);
+  if (ms !== undefined && ms >= 0) return ` for ${plainDuration(ms)}`;
+  const at = str(arg.at);
+  if (at) return ` until ${clean(at, 60)}`;
+  const artifactName = str(arg.name);
+  if (type === "artifact" && artifactName) {
+    const op = str(arg.op);
+    return ` ${op === "get" ? "reading" : op === "put" ? "publishing" : "passing"} "${clean(artifactName, 120)}"`;
+  }
+  if (type === "saga") {
+    const sagaName = str(arg.saga);
+    const op = str(arg.op);
+    const stepName = str(arg.step);
+    if (sagaName) return ` "${clean(sagaName, 80)}"${op ? ` ${clean(op, 40)}` : ""}${stepName ? ` step "${clean(stepName, 80)}"` : ""}`;
+  }
+  if (type === "lifecycle") {
+    const op = str(arg.op);
+    const changeId = str(arg.changeId);
+    if (op) return ` ${clean(op, 60)}${changeId ? ` "${clean(changeId, 80)}"` : ""}`;
+  }
+  const environment = str(arg.environment);
+  const workflow = str(arg.workflow) ?? str(arg.workflowPath) ?? str(arg.path);
+  if (workflow) return ` "${clean(workflow, 160)}"`;
+  if (environment) return ` in environment "${clean(environment, 80)}"`;
+  void type;
+  return "";
+}
+
+/** Error text from a recorded value of unknown shape. */
+function errorText(v: unknown): string | undefined {
+  const s = str(v);
+  if (s) return clean(s, 300);
+  if (isEv(v)) {
+    const m = str(v.message) ?? str(v.error);
+    if (m) return clean(m, 300);
+  }
+  return undefined;
+}
+
+interface Step {
+  kind: "step";
+  n: number;
+  trapId: string | undefined;
+  type: string;
+  subject: string;
+  startedWall: number | undefined;
+  outcome: "answered" | "host-answered" | "failed" | "unanswered";
+  durationMs: number | undefined;
+  gateHoldMs: number | undefined;
+  virtualMs: number;
+  error: string | undefined;
+  sub: string[];
+}
+interface Standalone {
+  kind: "line";
+  text: string;
+}
+type Entry = Step | Standalone;
+
+interface Attempt {
+  /** 1-based attempt number, or 0 for records before any start. */
+  n: number;
+  startedAt: string | undefined;
+  entries: Entry[];
+  suspends: number;
+  outcome: string;
+  firstWall: number | undefined;
+  lastWall: number | undefined;
+}
+
+export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
+  const { runId, stateDir } = input;
+  const summary = summarizeRun(input);
+  const q = isEv(input.queueEntry) ? input.queueEntry : null;
+  const rawEvents = Array.isArray(input.events) ? input.events : [];
+  const all = rawEvents.filter(isEv);
+  const unrecognized = rawEvents.length - all.length;
+
+  if (summary.missing) {
+    return {
+      status: summary.status,
+      missing: true,
+      text: [
+        `No record of run ${runId} was found in ${stateDir}.`,
+        "Nothing ran under this run id here — there is no queue entry and no journal for it, so there is no timeline to show.",
+        "The run id may be mistyped, or the run may live in a different state directory; nothing in these records says which.",
+        `Next step: check the run id, or list what is here with: agentts runs --state-dir ${stateDir}`,
+        `status: ${summary.status}`,
+      ].join("\n"),
+    };
+  }
+
+  // ---- split into attempts at each lifecycle "started"
+  const attempts: Attempt[] = [];
+  let cur: Attempt | null = null;
+  let attemptNo = 0;
+  const ensure = (): Attempt => {
+    if (!cur) {
+      cur = { n: 0, startedAt: undefined, entries: [], suspends: 0, outcome: "", firstWall: undefined, lastWall: undefined };
+      attempts.push(cur);
+    }
+    return cur;
+  };
+
+  let stepNo = 0;
+  let steps = 0;
+  let answered = 0;
+  let failedSteps = 0;
+  let retries = 0;
+  let failures = 0;
+  let lastFailure: string | undefined;
+  let sawFork = false;
+  let backwardsClocks = 0;
+  let progressEvents = 0;
+  // Steps still awaiting an answer, by trapId (queue: a trapId may
+  // legitimately recur across attempts, and hostile journals may
+  // repeat one inside an attempt — earliest unanswered wins).
+  const pending = new Map<string, Step[]>();
+  const latestByTrap = new Map<string, Step>();
+  const gateHeldAt = new Map<string, number | undefined>();
+
+  const attach = (trapId: string | undefined, line: string): boolean => {
+    const step = trapId ? latestByTrap.get(trapId) : undefined;
+    if (!step) return false;
+    step.sub.push(line);
+    return true;
+  };
+
+  for (const ev of all) {
+    const kind = str(ev.event);
+    if (kind === "lifecycle" && ev.lifecycle === "started") {
+      attemptNo++;
+      cur = {
+        n: attemptNo,
+        startedAt: str(ev.wallTs),
+        entries: [],
+        suspends: 0,
+        outcome: "",
+        firstWall: wallTs(ev),
+        lastWall: wallTs(ev),
+      };
+      attempts.push(cur);
+      pending.clear();
+      latestByTrap.clear();
+      gateHeldAt.clear();
+      continue;
+    }
+    const att = ensure();
+    const w = wallTs(ev);
+    if (w !== undefined) {
+      if (att.firstWall === undefined) att.firstWall = w;
+      att.lastWall = w;
+    }
+    const trapId = str(ev.trapId);
+
+    switch (kind) {
+      case "lifecycle": {
+        const lc = str(ev.lifecycle) ?? "unrecorded";
+        if (lc === "suspended") att.suspends++;
+        else if (lc === "resumed") { /* counted via suspends */ }
+        else if (lc === "completed") att.outcome = "finished successfully";
+        else if (lc === "failed") {
+          const err = errorText(ev.error);
+          att.outcome = err ? `failed: ${err}` : "failed (no error message recorded)";
+          failures++;
+          lastFailure = err ?? "the run failed with no error message recorded";
+        } else {
+          att.entries.push({ kind: "line", text: `the run recorded a lifecycle state "${clean(lc, 60)}"` });
+        }
+        break;
+      }
+      case "trap": {
+        stepNo++;
+        steps++;
+        const type = str(ev.type) ?? "unrecorded";
+        const step: Step = {
+          kind: "step",
+          n: stepNo,
+          trapId,
+          type,
+          subject: stepSubject(type, ev.arg),
+          startedWall: w,
+          outcome: "unanswered",
+          durationMs: undefined,
+          gateHoldMs: undefined,
+          virtualMs: 0,
+          error: undefined,
+          sub: [],
+        };
+        att.entries.push(step);
+        if (trapId) {
+          const queue = pending.get(trapId) ?? [];
+          queue.push(step);
+          pending.set(trapId, queue);
+          latestByTrap.set(trapId, step);
+        }
+        break;
+      }
+      case "trap-dispatch": {
+        if (ev.redispatched === true) {
+          const step = trapId ? latestByTrap.get(trapId) : undefined;
+          if (step?.type === "gate") {
+            // A held checkpoint re-dispatches when the human
+            // answer arrives — that is the designed resume,
+            // not a retry of a failed dispatch.
+            step.sub.push("resumed after the human answer was delivered");
+          } else {
+            retries++;
+            const line = "retry: this step was sent out again after an earlier dispatch did not finish";
+            if (!attach(trapId, line)) att.entries.push({ kind: "line", text: `${line} (step id ${trapId ? clean(trapId, 80) : "not recorded"})` });
+          }
+        }
+        break;
+      }
+      case "trap-dispatched": {
+        // The host recorded the answer; the workflow's receipt is
+        // the trap-result that normally follows. Only settle the
+        // step on this alone when no result ever arrives (the
+        // outcome is downgraded at render if still host-answered).
+        const step = trapId ? pending.get(trapId)?.[0] : undefined;
+        if (step && step.outcome === "unanswered") {
+          step.outcome = "host-answered";
+          const wallMs = num(ev.wallMs);
+          if (wallMs !== undefined && wallMs >= 0) step.durationMs = wallMs;
+          const err = isEv(ev.result) ? errorText(ev.result.error) : undefined;
+          const exitCode = isEv(ev.result) ? num(ev.result.exitCode) : undefined;
+          if (err) step.error = err;
+          else if (exitCode !== undefined && exitCode !== 0) step.error = `the command exited with code ${exitCode}`;
+        }
+        break;
+      }
+      case "trap-result":
+      case "trap-error": {
+        const queue = trapId ? pending.get(trapId) : undefined;
+        const step = queue?.shift();
+        if (!step) {
+          const err = kind === "trap-error" ? errorText(ev.error) : undefined;
+          att.entries.push({
+            kind: "line",
+            text: `an answer was recorded for step id ${trapId ? clean(trapId, 80) : "(not recorded)"} with no matching step before it in the journal${err ? ` — it reported an error: ${err}` : ""}`,
+          });
+          if (err) { failures++; lastFailure = err; }
+          break;
+        }
+        if (trapId) latestByTrap.set(trapId, step);
+        // Duration: the measured wallMs when recorded, else the
+        // wall-clock difference step -> answer, else unknown.
+        const wallMs = num(ev.wallMs);
+        if (wallMs !== undefined && wallMs >= 0) step.durationMs = wallMs;
+        else if (step.startedWall !== undefined && w !== undefined) {
+          if (w >= step.startedWall) step.durationMs = w - step.startedWall;
+          else backwardsClocks++;
+        }
+        if (trapId && gateHeldAt.has(trapId)) {
+          const held = gateHeldAt.get(trapId);
+          if (held !== undefined && w !== undefined && w >= held) step.gateHoldMs = w - held;
+        }
+        const exitCode = isEv(ev.result) ? num(ev.result.exitCode) : undefined;
+        const resultErr =
+          kind === "trap-error"
+            ? (errorText(ev.error) ?? errorText(ev.result) ?? "the step reported an error with no message recorded")
+            : isEv(ev.result)
+              ? (errorText(ev.result.error) ??
+                (ev.result.ok === false
+                  ? "the answer reported ok=false"
+                  : exitCode !== undefined && exitCode !== 0
+                    ? `the command exited with code ${exitCode}${str(ev.result.stderr) ? `: ${clean(ev.result.stderr as string, 200)}` : ""}`
+                    : undefined))
+              : undefined;
+        if (resultErr) {
+          step.outcome = "failed";
+          step.error = resultErr;
+          failedSteps++;
+          failures++;
+          lastFailure = resultErr;
+        } else {
+          step.outcome = "answered";
+          answered++;
+        }
+        break;
+      }
+      case "gate-held": {
+        if (trapId) gateHeldAt.set(trapId, w);
+        const question = str(ev.question);
+        const line = `paused at a human checkpoint${question ? ` — asked: "${clean(question, 200)}"` : " (the question was not recorded)"}`;
+        if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+        break;
+      }
+      case "job-requeued": {
+        retries++;
+        const reason = str(ev.reason);
+        const line = `retry: the work was put back in the queue${reason ? ` — ${clean(reason, 200)}` : " (no reason recorded)"}`;
+        if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+        break;
+      }
+      case "job-attempt": {
+        retries++;
+        const attemptsCount = num(ev.attempts);
+        const worker = str(ev.workerId) ?? str(ev.worker);
+        const line = `retry: a new attempt started${worker ? ` on worker ${clean(worker, 80)}` : ""}${attemptsCount !== undefined ? ` (recorded attempt count ${attemptsCount})` : ""}`;
+        if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+        break;
+      }
+      case "job-nudged": {
+        const silent = num(ev.silentMs);
+        const line = `the worker went quiet and was nudged${silent !== undefined && silent >= 0 ? ` after ${plainDuration(silent)} of silence` : ""}`;
+        if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+        break;
+      }
+      case "validation-error": {
+        retries++;
+        const phase = str(ev.phase);
+        const attempt = num(ev.attempt);
+        const first = Array.isArray(ev.errors) ? ev.errors.find(isEv) : undefined;
+        const detail = first ? (str(first.message) ?? str(first.issue) ?? str(first.code)) : undefined;
+        const line = `retry: the answer was rejected${phase ? ` by the ${clean(phase, 40)} check` : ""}${attempt !== undefined ? ` (repair attempt ${attempt})` : ""} and sent back for repair${detail ? ` — ${clean(detail, 200)}` : ""}`;
+        if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+        break;
+      }
+      case "clock-advance": {
+        const from = str(ev.from);
+        const to = str(ev.to);
+        const delta = from && to ? Date.parse(to) - Date.parse(from) : NaN;
+        // A clock advance inside a pending wait step belongs to
+        // that step (virtual wait, not real time); otherwise it
+        // stands on its own line.
+        const pendingSteps = [...pending.values()].flat();
+        const waitStep = pendingSteps.find((s) => s.type === "sleep" && s.outcome === "unanswered");
+        if (waitStep && Number.isFinite(delta) && delta > 0) {
+          waitStep.virtualMs += delta;
+        } else {
+          const reason = str(ev.reason);
+          att.entries.push({
+            kind: "line",
+            text: `the run's clock advanced${Number.isFinite(delta) && delta > 0 ? ` by ${plainDuration(delta)}` : ""}${reason ? ` (${clean(reason, 80)})` : ""} — virtual time, not real waiting`,
+          });
+        }
+        break;
+      }
+      case "fork": {
+        sawFork = true;
+        const branches = num(ev.branches);
+        att.entries.push({
+          kind: "line",
+          text: `split into ${branches !== undefined ? branches : "an unrecorded number of"} parallel branch${branches === 1 ? "" : "es"}`,
+        });
+        break;
+      }
+      case "join":
+        att.entries.push({ kind: "line", text: "the parallel branches rejoined" });
+        break;
+      case "run-child": {
+        const child = str(ev.childRunId) ?? str(ev.runId);
+        att.entries.push({ kind: "line", text: `started a child run${child && child !== runId ? ` ${clean(child, 80)}` : ""}` });
+        break;
+      }
+      case "run-child-cancelled":
+        att.entries.push({ kind: "line", text: "a child run was cancelled" });
+        break;
+      case "run-cancelled": {
+        const reason = str(ev.reason);
+        att.outcome = `cancelled${reason ? `: ${clean(reason, 200)}` : ""}`;
+        att.entries.push({ kind: "line", text: `the run was cancelled${reason ? ` — ${clean(reason, 200)}` : " (no reason recorded)"}` });
+        break;
+      }
+      case "host-crash": {
+        failures++;
+        const detail = errorText(ev.error) ?? str(ev.reason) ?? str(ev.detail);
+        lastFailure = detail ? clean(detail, 300) : "the host process crashed mid-run";
+        att.entries.push({ kind: "line", text: `the host process crashed mid-run${detail ? ` — ${clean(detail, 200)}` : ""}` });
+        break;
+      }
+      case "host-crash-resumed":
+        att.entries.push({ kind: "line", text: "the run resumed after the host crash" });
+        break;
+      case "queue-repaired": {
+        const reason = str(ev.reason);
+        att.entries.push({ kind: "line", text: `the queue entry was repaired${reason ? ` — ${clean(reason, 200)}` : ""}` });
+        break;
+      }
+      case "drive-cap":
+        att.entries.push({ kind: "line", text: "the drive stopped at its step cap and will resume on a later drive" });
+        break;
+      case "trap-code-mismatch": {
+        failures++;
+        const file = str(ev.file);
+        lastFailure = "the workflow code changed after submit and a step was refused";
+        att.entries.push({ kind: "line", text: `a step was refused because the workflow code changed after submit${file ? ` (${clean(file, 160)})` : ""}` });
+        break;
+      }
+      case "engine-version-mismatch":
+        att.entries.push({ kind: "line", text: "the run's snapshot was written by a different engine version" });
+        break;
+      case "artifact-put":
+      case "artifact-get": {
+        const name = str(ev.name);
+        const version = num(ev.version);
+        const line = kind === "artifact-put"
+          ? `published named output${name ? ` "${clean(name, 120)}"` : ""}${version !== undefined ? ` (version ${version})` : ""}${ev.idempotent === true ? " — already recorded, not duplicated" : ""}`
+          : `read named output${name ? ` "${clean(name, 120)}"` : ""}${version !== undefined ? ` (version ${version})` : ""}`;
+        if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+        break;
+      }
+      case "environment-use":
+      case "environment-approved":
+      case "environment-denied": {
+        const env = str(ev.environment);
+        const line = kind === "environment-use"
+          ? `used protected environment${env ? ` "${clean(env, 80)}"` : ""} (secret values are never shown)`
+          : kind === "environment-approved"
+            ? `a human approved use of environment${env ? ` "${clean(env, 80)}"` : ""} for this run`
+            : `a human denied use of environment${env ? ` "${clean(env, 80)}"` : ""} — that command did not run`;
+        if (kind === "environment-denied") { failures++; lastFailure = line; }
+        if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+        break;
+      }
+      case "version-marker": {
+        const changeId = str(ev.changeId);
+        const version = num(ev.version);
+        const branch = str(ev.branch);
+        const line = `took the ${branch ? clean(branch, 40) : version !== undefined && version < 0 ? "old" : "new"} branch for change${changeId ? ` "${clean(changeId, 80)}"` : ""}${version !== undefined ? ` (recorded version ${version})` : ""}`;
+        if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+        break;
+      }
+      case "search-attributes-updated": {
+        const set = Array.isArray(ev.set) ? ev.set.filter((x): x is string => typeof x === "string") : [];
+        const deleted = Array.isArray(ev.deleted) ? ev.deleted.filter((x): x is string => typeof x === "string") : [];
+        const parts = [
+          ...(set.length ? [`set ${set.slice(0, 8).map((k) => clean(k, 60)).join(", ")}`] : []),
+          ...(deleted.length ? [`removed ${deleted.slice(0, 8).map((k) => clean(k, 60)).join(", ")}`] : []),
+        ];
+        const line = `updated the run's search labels${parts.length ? ` (${parts.join("; ")})` : ""}`;
+        if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+        break;
+      }
+      case "continued-as-new": {
+        const successor = str(ev.successorRunId);
+        const generation = num(ev.generation);
+        const line = `continued as a fresh run${successor ? ` ${clean(successor, 100)}` : ""}${generation !== undefined ? ` (generation ${generation})` : ""} — this run ends here and the successor carries on`;
+        att.outcome = att.outcome || `continued as ${successor ? clean(successor, 100) : "a fresh run"}`;
+        if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+        break;
+      }
+      case "timer-fired":
+        att.entries.push({ kind: "line", text: "a durable timer fired and the run woke" });
+        break;
+      case "sleep-deadline": {
+        const wakeAt = str(ev.wakeAt) ?? str(ev.at) ?? str(ev.deadline);
+        att.entries.push({ kind: "line", text: `went to sleep durably${wakeAt ? ` until ${clean(wakeAt, 60)}` : ""} — a restart wakes it from the recorded deadline` });
+        break;
+      }
+      case "gate-answered":
+      case "signal-delivered":
+      case "chat-workflow-approved": {
+        const name = str(ev.name) ?? str(ev.signal);
+        const line = kind === "chat-workflow-approved"
+          ? "a human approved the from-chat workflow, so its steps may run"
+          : `a human answer was delivered${name ? ` for "${clean(name, 80)}"` : ""}`;
+        if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+        break;
+      }
+      case "cancel-requested":
+      case "cancel-delivered": {
+        const reason = str(ev.reason);
+        const line = kind === "cancel-requested"
+          ? `cancellation was requested${reason ? ` — ${clean(reason, 200)}` : ""}; the run gets to clean up at its next step`
+          : "the cancellation was delivered to the workflow";
+        att.entries.push({ kind: "line", text: line });
+        break;
+      }
+      case "cost-budget-parked":
+      case "cost-budget-updated": {
+        const detail = str(ev.detail) ?? str(ev.reason);
+        const line = kind === "cost-budget-parked"
+          ? `paused at its cost budget${detail ? ` — ${clean(detail, 200)}` : ""}`
+          : "its cost budget was changed";
+        if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+        break;
+      }
+      case "automation-fired":
+      case "automation-failed": {
+        const rule = str(ev.rule) ?? str(ev.name);
+        const line = kind === "automation-fired"
+          ? `an automation rule${rule ? ` "${clean(rule, 80)}"` : ""} fired from this run`
+          : `an automation rule${rule ? ` "${clean(rule, 80)}"` : ""} failed to fire`;
+        if (kind === "automation-failed") { failures++; lastFailure = line; }
+        att.entries.push({ kind: "line", text: line });
+        break;
+      }
+      case "run-child-detached": {
+        const child = str(ev.childRunId);
+        att.entries.push({ kind: "line", text: `a child run${child ? ` ${clean(child, 80)}` : ""} was left running independently` });
+        break;
+      }
+      case "parent-close-policy": {
+        const policy = str(ev.policy) ?? str(ev.parentClosePolicy);
+        att.entries.push({ kind: "line", text: `recorded what happens to its children when it ends${policy ? `: ${clean(policy, 60)}` : ""}` });
+        break;
+      }
+      case "fork-seed":
+        att.entries.push({ kind: "line", text: "this run was forked from an earlier run's recorded steps" });
+        break;
+      case "fork-divergence": {
+        failures++;
+        lastFailure = "the forked run diverged from its recorded steps";
+        att.entries.push({ kind: "line", text: "the forked run diverged from the steps it was seeded with" });
+        break;
+      }
+      case "queue-started":
+        att.entries.push({ kind: "line", text: "the queue driver picked this run up" });
+        break;
+      case "trap-progress":
+      case "trap-progress-dropped":
+        // Streaming progress can be voluminous; the step line
+        // already carries the outcome. Counted in totals via
+        // the journal, never rendered one-per-event.
+        progressEvents++;
+        break;
+      case "job-name-resolved":
+      case "job-owner-resolved":
+        break;
+      case "note": {
+        const text = str(ev.text) ?? str(ev.message) ?? str(ev.note);
+        if (text) att.entries.push({ kind: "line", text: `note: ${clean(text, 200)}` });
+        break;
+      }
+      case undefined:
+        att.entries.push({ kind: "line", text: "a journal entry with no recorded event type (not interpreted here)" });
+        break;
+      default: {
+        if (kind.startsWith("saga-")) {
+          const op = kind.slice("saga-".length);
+          const sagaName = str(ev.saga);
+          const stepName = str(ev.step);
+          const detail = str(ev.detail);
+          const plain: Record<string, string> = {
+            begin: "started a rollback-guarded section",
+            step: "completed a guarded step (its undo is registered)",
+            hook: "registered an undo hook",
+            compensate: "ran an undo",
+            compensated: "finished undoing",
+            "compensation-failed": "an undo FAILED",
+            done: "finished the rollback-guarded section cleanly",
+            failed: "the rollback-guarded section failed and rolled back",
+          };
+          const line = `${plain[op] ?? `recorded a rollback event "${clean(op, 40)}"`}${sagaName ? ` in "${clean(sagaName, 80)}"` : ""}${stepName ? ` (step "${clean(stepName, 80)}")` : ""}${detail ? ` — ${clean(detail, 200)}` : ""}`;
+          if (op === "compensation-failed" || op === "failed") { failures++; lastFailure = line; }
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
+        att.entries.push({ kind: "line", text: `recorded an event of type "${clean(kind, 60)}" (not interpreted here)` });
+        break;
+      }
+    }
+  }
+
+  // Steps the host answered but whose receipt never journaled
+  // count as answered, named as such on their line.
+  let hostAnswered = 0;
+  let hostFailed = 0;
+  for (const att of attempts) {
+    for (const e of att.entries) {
+      if (e.kind === "step" && e.outcome === "host-answered") {
+        hostAnswered++;
+        if (e.error) hostFailed++;
+      }
+    }
+  }
+  const unanswered = steps - answered - failedSteps - hostAnswered;
+
+  // ---- render
+  const lines: string[] = [`Timeline for run ${runId}:`];
+  const workflow = str(q?.workflowPath);
+  const enqueuedAt = str(q?.enqueuedAt);
+  if (workflow) lines.push(`Workflow: ${clean(workflow, 200)}${enqueuedAt ? ` (submitted at ${clean(enqueuedAt, 60)})` : ""}`);
+  else if (q) lines.push("Workflow: its path was not recorded on its queue entry.");
+  else if (all.length) lines.push("Workflow: no queue entry survives, so its path is not recorded here.");
+
+  if (all.length === 0) {
+    lines.push(
+      summary.status === "queued"
+        ? "No steps yet — the run is queued and has not started."
+        : "No journal survives for this run, so no steps can be shown — this rests on the queue entry alone.",
+    );
+  }
+
+  let shown = 0;
+  let hidden = 0;
+  for (const att of attempts) {
+    if (shown >= MAX_ENTRIES) { hidden += att.entries.length; continue; }
+    const span =
+      att.firstWall !== undefined && att.lastWall !== undefined && att.lastWall >= att.firstWall
+        ? plainDuration(att.lastWall - att.firstWall)
+        : undefined;
+    const head =
+      att.n === 0
+        ? "Records before any recorded start:"
+        : `Attempt ${att.n}${attempts.some((a) => a.n > att.n) ? " (earlier attempt — history, not the current outcome)" : ""}: started ${att.startedAt ? clean(att.startedAt, 60) : "at a time the journal does not record"}${att.outcome ? `, ${att.outcome}` : ", no final outcome recorded"}${span ? `; recorded span ${span}` : "; recorded span unknown (timestamps missing)"}${att.suspends ? `; paused and resumed ${att.suspends} time${att.suspends === 1 ? "" : "s"} while steps ran` : ""}`;
+    lines.push(head);
+    if (!att.entries.length) lines.push("  (no steps recorded)");
+    for (const e of att.entries) {
+      if (shown >= MAX_ENTRIES) { hidden++; continue; }
+      shown++;
+      if (e.kind === "line") {
+        lines.push(`  - ${e.text}`);
+        continue;
+      }
+      const dur = e.durationMs !== undefined ? ` in ${plainDuration(e.durationMs)}` : "";
+      const gate = e.gateHoldMs !== undefined ? `; waited ${plainDuration(e.gateHoldMs)} for the human answer` : "";
+      const virt = e.virtualMs > 0 ? `; advanced the run's clock by ${plainDuration(e.virtualMs)} (virtual wait, not real time)` : "";
+      let outcome: string;
+      if (e.outcome === "answered") outcome = `answered${dur || " (duration not recorded)"}`;
+      else if (e.outcome === "host-answered" && e.error)
+        outcome = `FAILED${dur}: ${e.error} — the host recorded the answer, but the workflow's receipt is not in the journal`;
+      else if (e.outcome === "host-answered")
+        outcome = `answered${dur || " (duration not recorded)"} — the host recorded the answer, but the workflow's receipt is not in the journal`;
+      else if (e.outcome === "failed") outcome = `FAILED${dur}: ${e.error ?? "no error message recorded"}`;
+      else outcome = "no answer recorded yet";
+      lines.push(`  ${e.n}. ${plainStepType(e.type)}${e.subject} — ${outcome}${gate}${virt}`);
+      for (const sub of e.sub.slice(0, 20)) lines.push(`     ${sub}`);
+      if (e.sub.length > 20) lines.push(`     … ${e.sub.length - 20} more recorded notes on this step not shown`);
+    }
+  }
+  if (hidden > 0) {
+    lines.push(`… ${hidden} more recorded entr${hidden === 1 ? "y" : "ies"} not shown (timeline bounded at ${MAX_ENTRIES}); the counts below cover every recorded event.`);
+  }
+
+  if (all.length) {
+    const parts = [
+      `${steps} step${steps === 1 ? "" : "s"}: ${answered + hostAnswered - hostFailed} answered, ${failedSteps + hostFailed} failed, ${unanswered} with no answer recorded`,
+      `${retries} retr${retries === 1 ? "y" : "ies"}`,
+      `${failures} failure${failures === 1 ? "" : "s"} recorded`,
+    ];
+    lines.push(`In total: ${parts.join("; ")}.${lastFailure && failures ? ` Last failure: ${lastFailure}.` : ""}`);
+  }
+  if (progressEvents) {
+    lines.push(`Note: ${progressEvents} streaming progress update${progressEvents === 1 ? "" : "s"} were recorded while steps ran; they are counted here, not listed one by one.`);
+  }
+  if (sawFork) {
+    lines.push(`Note: parallel-branch steps live in separate journals and are not shown here; see them with: agentts profile ${runId} --state-dir ${stateDir}`);
+  }
+  if (backwardsClocks) {
+    lines.push(`Record warning: timestamps go backwards on ${backwardsClocks} step${backwardsClocks === 1 ? "" : "s"} — those durations are shown as not recorded rather than guessed.`);
+  }
+  if (input.queueError) {
+    lines.push(`Record warning: the queue file could not be read (${clean(input.queueError, 200)}) — this timeline rests on the journal alone and may miss queue-only facts.`);
+  } else if (!q && all.length) {
+    lines.push("Record warning: no queue entry survives for this run — this timeline rests on the journal alone.");
+  }
+  if (input.corruptJournalLines) {
+    lines.push(`Record warning: ${input.corruptJournalLines} corrupt journal line${input.corruptJournalLines === 1 ? " was" : "s were"} skipped while reading (see corruption.log in the state directory) — the timeline covers the readable records only.`);
+  }
+  if (unrecognized > 0) {
+    lines.push(`Record warning: ${unrecognized} journal entr${unrecognized === 1 ? "y was" : "ies were"} not in a recognizable shape and ${unrecognized === 1 ? "was" : "were"} ignored.`);
+  }
+  lines.push(`status: ${summary.status}`);
+  return { status: summary.status, text: lines.join("\n"), missing: false };
+}

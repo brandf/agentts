@@ -57,14 +57,18 @@ function clip(s: string, n = 300): string {
 
 /** Plain name for a trap (work-request) type. Unknown types keep
  * their recorded name — named, never relabeled by guesswork. */
-function plainStepType(type: string): string {
+export function plainStepType(type: string): string {
   switch (type) {
     case "job": return "work request to a worker";
     case "decide": return "decision";
     case "exec": return "command";
     case "gate": return "human checkpoint";
     case "sleep": return "wait";
+    case "cron": return "wait until a set time";
     case "run": return "child run";
+    case "artifact": return "named output pass";
+    case "saga": return "rollback checkpoint";
+    case "lifecycle": return "run lifecycle step";
     default: return `step of recorded type "${type}"`;
   }
 }
@@ -127,7 +131,16 @@ export function summarizeRun(input: RunSummaryInput): RunSummary {
     .map(([type, n]) => `${n} ${plainStepType(type)}${n === 1 ? "" : "s"}`)
     .join(", ");
   const answered = seg.filter((e) => e.event === "trap-result").length;
-  const stepErrors = seg.filter((e) => e.event === "trap-error");
+  // A step error is a trap-error, or a trap-result whose answer
+  // itself reports failure (ok=false, an error field, or a
+  // command's non-zero exit code) — the same reading the
+  // timeline verb gives, so the two verbs never disagree.
+  const stepErrors = seg.filter((e) => {
+    if (e.event === "trap-error") return true;
+    if (e.event !== "trap-result" || !isEv(e.result)) return false;
+    if (str(e.result.error) || e.result.ok === false) return true;
+    return typeof e.result.exitCode === "number" && e.result.exitCode !== 0;
+  });
 
   const ranParts: string[] = [];
   if (workflow) ranParts.push(`the workflow ${workflow}`);

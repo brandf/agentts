@@ -565,6 +565,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "timeline",
+   "file": "tests/test-timeline.ts",
+   "tier": 1,
+   "estSeconds": 180,
+   "label": "plain-words run timeline suite (backlog slice 21)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

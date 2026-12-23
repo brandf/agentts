@@ -266,6 +266,13 @@
  *           (plain-words summary from the run's records: what
  *           ran, what failed, why, next step; missing/corrupt/
  *           partial records named, never crashed on)
+ *   agentts timeline <runId> [--state-dir DIR]
+ *           (slice 21: the run timeline UI demoted to this
+ *           plain-words CLI verb only — each step in recorded
+ *           order with its duration, every retry/failure named,
+ *           earlier attempts labelled history; same records,
+ *           namespace scoping, and exit codes as status;
+ *           `profile` stays the detailed profiler view)
  *   agentts queue list [--state-dir DIR]
  *   agentts queue run [--state-dir DIR]
  *   agentts queue repair [--force] [--state-dir DIR]
@@ -364,7 +371,8 @@ import { httpAsync } from "./worker-http";
 import { serverConfigFromArgs, WorkerServer } from "./agentts-worker";
 import { checkWatchdog, DEFAULT_WATCHDOG_STALE_MINUTES } from "./watchdog";
 import { namespaceExists, readNamespaces, validateNamespaceName } from "./namespaces";
-import { summarizeRun } from "./run-summary";
+import { summarizeRun, type RunSummaryInput } from "./run-summary";
+import { renderRunTimeline } from "./run-timeline";
 import {
   loadJournalTree,
   loadJournalTreeFromFile,
@@ -426,6 +434,7 @@ function usage(): never {
   agentts escalate '<json>' [--state-dir DIR]
   agentts watchdog [--state-dir DIR] [--stale-minutes N] [--json]
   agentts status <runId> [--state-dir DIR]
+  agentts timeline <runId> [--state-dir DIR] (plain-words timeline: steps/durations/retries/failures in recorded order; slice 21, CLI only — no timeline UI)
   agentts queue list [--state-dir DIR]
   agentts queue run [--state-dir DIR]
   agentts queue repair [--force] [--state-dir DIR]
@@ -1706,31 +1715,36 @@ async function cmdFromChat(args: string[]): Promise<number> {
   return 0;
 }
 
-/** Plain-words run status (slice 6): what ran, what failed, why,
- * and the next step, read from the run's records (latest queue
- * entry + journal) — never jargon keys alone, never a raw event
- * dump. Missing/corrupt/partial records are named in the summary,
- * not crashed on and not papered over: a queued run with no
- * journal yet summarizes as queued; a run with no records at all
- * exits 1 saying so; a corrupt queue file degrades to a
- * journal-only summary with the corruption named (exit 1). */
-async function cmdStatus(args: string[]): Promise<number> {
-  const runId = args[0];
-  if (!runId) usage();
+/** The records status/timeline read: latest queue entry +
+ * journal events + corrupt-line count, namespace-scoped
+ * (slice 20: another namespace's run reads as missing — no
+ * journal, no queue entry, no attribution leaks), with a
+ * corrupt queue degraded to a named queueError instead of a
+ * crash. Shared so the two verbs can never read different
+ * records for the same run. */
+async function loadRunRecords(
+  args: string[],
+  runId: string,
+): Promise<{ input: RunSummaryInput; queueError?: string }> {
   const host = await makeHost(args);
-  // Slice 20: another namespace's run summarizes as missing
-  // — no journal, no queue entry, no attribution leaks.
+  // Capture before the visibility check: it reads the journal
+  // (namespace fallback), which quarantines corrupt lines —
+  // counting after would miss them and under-report.
+  const corruptBefore = host.corruption.length;
   let visible = true;
   try {
     host.assertRunInNamespace(runId);
   } catch {
     visible = false;
   }
-  const corruptBefore = host.corruption.length;
   const events = visible ? host.journal(runId) : [];
-  const corruptJournalLines = host.corruption
-    .slice(corruptBefore)
-    .filter((c) => c.kind === "journal-line" && c.runId === runId).length;
+  // An invisible (other-namespace) run reports no corrupt
+  // lines either — even that would confirm it exists.
+  const corruptJournalLines = visible
+    ? host.corruption
+        .slice(corruptBefore)
+        .filter((c) => c.kind === "journal-line" && c.runId === runId).length
+    : 0;
   let queueEntry: Record<string, unknown> | null = null;
   let queueError: string | undefined;
   try {
@@ -1742,25 +1756,87 @@ async function cmdStatus(args: string[]): Promise<number> {
   // runAttribution re-reads the queue — on a corrupt queue it would
   // throw and crash the very summary that must name the corruption.
   let attribution: { launchedBy?: string; owner?: string } | null = null;
-  if (!queueError) {
+  if (!queueError && visible) {
     try {
       attribution = host.runAttribution(runId);
     } catch {
       attribution = null;
     }
   }
-  const summary = summarizeRun({
-    runId,
-    stateDir: host.stateDir,
-    queueEntry,
+  return {
+    input: {
+      runId,
+      stateDir: host.stateDir,
+      queueEntry,
+      queueError,
+      events,
+      corruptJournalLines,
+      launchedBy: attribution?.launchedBy,
+      owner: attribution?.owner,
+    },
     queueError,
-    events,
-    corruptJournalLines,
-    launchedBy: attribution?.launchedBy,
-    owner: attribution?.owner,
-  });
+  };
+}
+
+/** Plain-words run status (slice 6): what ran, what failed, why,
+ * and the next step, read from the run's records (latest queue
+ * entry + journal) — never jargon keys alone, never a raw event
+ * dump. Missing/corrupt/partial records are named in the summary,
+ * not crashed on and not papered over: a queued run with no
+ * journal yet summarizes as queued; a run with no records at all
+ * exits 1 saying so; a corrupt queue file degrades to a
+ * journal-only summary with the corruption named (exit 1). */
+async function cmdStatus(args: string[]): Promise<number> {
+  const runId = args[0];
+  if (!runId) usage();
+  const { input, queueError } = await loadRunRecords(args, runId);
+  const summary = summarizeRun(input);
   console.log(summary.text);
   if (summary.missing || queueError) return 1;
+  return 0;
+}
+
+/** Plain-words run timeline (backlog slice 21 — the timeline
+ * UI demoted to CLI only): each step in recorded order with
+ * its duration, every retry and failure named, earlier
+ * attempts labelled history, from the same records, with the
+ * same namespace scoping and exit codes as `status` (1 when
+ * no record exists or the queue file is corrupt, 0 otherwise
+ * — a failed run's timeline is a successful read). Flag
+ * discipline is strict: an unknown flag or a second run id
+ * refuses named rather than silently reading the wrong run. */
+async function cmdTimeline(args: string[]): Promise<number> {
+  const known = new Set(["--state-dir", "--adapter", "--namespace"]);
+  const positional: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (known.has(a)) {
+      const value = args[i + 1];
+      if (value === undefined || value.startsWith("--")) {
+        console.error(`timeline refused: ${a} needs a value — nothing read`);
+        return 1;
+      }
+      i++;
+    } else if (a.startsWith("--")) {
+      console.error(
+        `timeline refused: unknown argument ${JSON.stringify(a)} — use: agentts timeline <runId> [--namespace NAME] [--state-dir DIR]; nothing read`,
+      );
+      return 1;
+    } else {
+      positional.push(a);
+    }
+  }
+  if (positional.length !== 1) {
+    console.error(
+      `timeline refused: exactly one run id is required (got ${positional.length}) — use: agentts timeline <runId> [--namespace NAME] [--state-dir DIR]; nothing read`,
+    );
+    return 1;
+  }
+  const runId = positional[0];
+  const { input, queueError } = await loadRunRecords(args, runId);
+  const timeline = renderRunTimeline(input);
+  console.log(timeline.text);
+  if (timeline.missing || queueError) return 1;
   return 0;
 }
 
@@ -2864,6 +2940,8 @@ async function main(): Promise<number> {
         return await cmdWatchdog(args);
       case "status":
         return await cmdStatus(args);
+      case "timeline":
+        return await cmdTimeline(args);
       case "runs":
         return await cmdRuns(args);
       case "cancel":
