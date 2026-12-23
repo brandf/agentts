@@ -171,6 +171,7 @@
  *           starts nothing twice; unaligned/over-cap ranges
  *           refused named before anything starts)
  *   agentts asset remove|enable|disable <name> [--state-dir DIR]
+  (child workflows: run({workflow,input,parentClosePolicy:"terminate"|"request-cancel"|"abandon"}) in a workflow starts a detached child as its own queued run returning a ChildHandle; at parent close terminate hard-cancels it named, request-cancel delivers a catchable CancellationError at its next drive for cleanup, abandon leaves it independent; query <runId> lists children + policy + parent-close action)
   agentts deliver-result <runId> [--state-dir DIR]
            (record a terminal run's delivery in the outbox — the
            tick agent's delivery path; exit 1 when the run is not

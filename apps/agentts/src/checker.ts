@@ -396,9 +396,16 @@ function collectTrapSites(program: ts.Program, files: string[]): TrapSiteRecord[
               }
               // BRA-105: a direct trap("run", ...) keys on the child
               // workflow literal, like a job keys on its spec.
+              // Slice 13: a parentClosePolicy literal = detached
+              // child, keyed apart (see siteKeyFor in extract.ts).
               if (trapType === "run") {
                 const workflow = literalProp(node.arguments[1], "workflow");
-                key = workflow !== null ? `run:${workflow}` : trapType;
+                key =
+                  workflow !== null
+                    ? literalProp(node.arguments[1], "parentClosePolicy") !== null
+                      ? `run-detached:${workflow}`
+                      : `run:${workflow}`
+                    : trapType;
               }
               if (args.length === 2) {
                 push(key, "trap", node.arguments[1], args[0], args[1]);
@@ -428,7 +435,14 @@ function collectTrapSites(program: ts.Program, files: string[]): TrapSiteRecord[
               // arg's `input` property, same as job.
               if (args.length === 2) {
                 const workflow = literalProp(node.arguments[0], "workflow");
-                push(workflow !== null ? `run:${workflow}` : "run", "run", jobInputValue(node.arguments[0]), args[0], args[1]);
+                const detached = literalProp(node.arguments[0], "parentClosePolicy") !== null;
+                push(
+                  workflow !== null ? (detached ? `run-detached:${workflow}` : `run:${workflow}`) : "run",
+                  "run",
+                  jobInputValue(node.arguments[0]),
+                  args[0],
+                  args[1],
+                );
               }
             } else if (resolved === "decide") {
               if (args.length === 1) push("decide", "decide", node.arguments[0], undefined, args[0]);

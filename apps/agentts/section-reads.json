@@ -517,6 +517,10 @@
       "apps/agentts/tests/workflows/workflow-checker-class.ts",
       "apps/agentts/tests/workflows/workflow-checker-wiring-pass.ts"
     ],
+    "child-policy": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-child-policy.ts"
+    ],
     "concurrency-group": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-concurrency-group.ts"
@@ -2301,6 +2305,17 @@
       "dynamic read arg: d",
       "dynamic read arg: entryPath",
       "unresolved path segments: /proc/meminfo"
+    ],
+    "child-policy": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved const path: p = counter.txt.log",
+      "unresolved const path: qPath = queue.json"
     ],
     "concurrency-group": [
       "dynamic read arg: c",

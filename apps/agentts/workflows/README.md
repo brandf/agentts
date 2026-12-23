@@ -3293,6 +3293,62 @@ explicit + missed backfill named, hostile creation/backfill,
 failure isolation/retry, collision, disable/enable, corrupt
 store, concurrent checks, CLI cross-process with real exec).
 
+### 1.41 detached child workflows + parent-close policy (backlog slice 13)
+
+**What it does.** `run({ workflow, input, parentClosePolicy })`
+starts a child workflow as its OWN queued run and returns a
+`ChildHandle` immediately (`run<ChildInput, ChildHandle>(...)`)
+instead of suspending the parent until the child settles (the
+synchronous form, no policy). The parent may close — done,
+failed, or cancelled — while the child is still live; the
+policy (Temporal's ParentClosePolicy) says what happens then:
+
+- `terminate` — the child is cancelled hard at parent close:
+  queue entry flipped cancelled with a named reason, park
+  records dropped, it never drives again, no cleanup runs.
+  Its own detached children get their policies applied in
+  turn.
+- `request-cancel` — cancellation is requested at parent
+  close (visible as `cancelRequested` on `agentts query`) and
+  delivered into the child at its next queue drive as a
+  catchable `CancellationError` at its suspended trap:
+  cleanup traps run, a child that returns finishes done, one
+  that lets it propagate ends cancelled. A child that never
+  started is cancelled outright, named (nothing to clean up).
+- `abandon` — the child is left alone and drives to its own
+  outcome independently, cross-shift.
+
+**Contract.** The policy is required to detach — there is no
+silent-orphan default; a garbage policy is refused named
+before anything starts, through `run()` and through a direct
+`trap("run", ...)` alike. The policy must be a string literal
+at the call site (the extractor keys detached sites
+`run-detached:<workflow>`, apart from the synchronous
+contract, so one parent may both await and detach the same
+child file). The child runId is the deterministic
+`<trapId>/child`: a parent re-dispatch finds the existing
+child and returns its handle, never starts a second; a
+runId collision with a run that is not this parent's child
+is refused named. Provenance (parent, trap, policy, depth,
+and the action taken at parent close) rides the child's
+queue entry — the durable record, so a parent that closes in
+a process that dies before applying the policy is reconciled
+by the next `queue run`, exactly once (`parentClosed` is the
+applied marker). A detached child held at a gate does not
+hold its parent. Owner/launcher/adapter inherit from the
+parent. Detached-child chains are depth-capped at 8, refused
+named. `agentts query <parent>` lists children with policy,
+status, and parent-close action; `query <child>` carries the
+provenance.
+
+**State.** Tested (`tests/test-child-policy.ts`, section
+`child-policy`: abandon same-pass + sync coexistence,
+terminate unstarted/held/parent-failed/superseded,
+request-cancel cleanup/uncaught/never-started, hostile
+policies, reconcile cross-shift, nested chain + depth cap,
+already-terminal, exactly-once, CLI cross-process with real
+exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

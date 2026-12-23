@@ -493,6 +493,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "child-policy",
+   "file": "tests/test-child-policy.ts",
+   "tier": 1,
+   "estSeconds": 300,
+   "label": "child workflows with parent-close policy suite (backlog slice 13)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

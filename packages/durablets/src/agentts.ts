@@ -989,13 +989,70 @@ export function decide<Output>(spec: DecideSpec): Output {
  * The arg is checked by toJsonValue() before trap() is called, as
  * for every wrapper. A Date anywhere in the input crosses as its
  * ISO string.
+ *
+ * Detached children + parent-close policy (backlog slice 13,
+ * Temporal's ParentClosePolicy): pass `parentClosePolicy` and the
+ * child starts as its OWN queued run instead of inline — the trap
+ * returns a ChildHandle immediately (so write
+ * `run<ChildInput, ChildHandle>({ workflow, input,
+ * parentClosePolicy: "abandon" })`), the parent continues and may
+ * close while the child is still live, and the policy says what
+ * the host does to the child at parent close (done, failed, or
+ * cancelled — however the parent ends):
+ *   - "terminate": the child is cancelled hard at parent close —
+ *     its queue entry flips to cancelled named, it never drives
+ *     again, no cleanup code runs.
+ *   - "request-cancel": cancellation is REQUESTED at parent close
+ *     and delivered into the child at its next drive as a
+ *     CancellationError at its suspended trap — catchable, so the
+ *     child can clean up (more traps) and return done; uncaught,
+ *     it ends cancelled. A child that never started is simply
+ *     cancelled (nothing to clean up).
+ *   - "abandon": the child is left alone — it drives to its own
+ *     outcome independently of the parent, cross-shift.
+ * The policy is required to detach on purpose: there is no silent
+ * orphan default — the author names the lifecycle. A detached
+ * child held at a gate does NOT hold the parent. The child runId
+ * is the same deterministic `<trapId>/child`, so a parent
+ * re-dispatch (crash/resume) reuses the one child run, never
+ * starts a second. Provenance (parent, policy, and the action
+ * taken at parent close) rides the child's queue entry and
+ * `agentts query` on either run.
  */
+export type ParentClosePolicy = "terminate" | "request-cancel" | "abandon";
+
+/** What a detached run() returns: the child's identity + policy. */
+export interface ChildHandle {
+  childRunId: string;
+  workflow: string;
+  parentClosePolicy: ParentClosePolicy;
+  /** The child's queue status when the handle was issued
+   * ("queued" on first start; the live status on a re-dispatch
+   * that found the child already started). */
+  status: string;
+}
+
 export interface RunSpec<Input> {
   workflow: string;
   input: Input;
+  /** Detach the child as its own queued run under this
+   * parent-close policy (slice 13). Absent = synchronous child,
+   * parent suspends until the child settles. */
+  parentClosePolicy?: ParentClosePolicy;
 }
 
 export function run<Input, Output>(spec: RunSpec<Input>): Output {
+  const policy = (spec as RunSpec<Input>)?.parentClosePolicy;
+  if (
+    policy !== undefined &&
+    policy !== "terminate" &&
+    policy !== "request-cancel" &&
+    policy !== "abandon"
+  ) {
+    throw new Error(
+      `run: parentClosePolicy must be "terminate", "request-cancel", or "abandon" (got ${JSON.stringify(policy)}) — nothing started`,
+    );
+  }
   return trap("run", withTrapSite(toJsonValue(spec, "run arg"), captureTrapSite())) as Output;
 }
 

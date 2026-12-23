@@ -453,6 +453,85 @@ export interface QueueEntry {
    * a re-check / re-backfill finds it and starts nothing twice.
    * Absent for hand-submitted runs. */
   asset?: AssetProvenance;
+  /** Detached-child provenance (backlog slice 13): present when
+   * this run was started by a parent workflow's detached run()
+   * (parentClosePolicy in the run spec). The parent, the trap
+   * that started it, the policy the author chose, the child-chain
+   * depth (cap MAX_CHILD_DEPTH), and — once the parent has closed
+   * and the policy has been applied — the action taken. This
+   * record on the queue entry is the durable source of truth for
+   * parent-close: it survives the parent process, so a parent
+   * that closes in one process and a driver that reconciles in
+   * the next still honor the policy exactly once (parentClosed
+   * is the applied marker). Absent for synchronous run() children
+   * (no queue entry — driven inline by the parent) and ordinary
+   * runs. */
+  child?: ChildProvenance;
+  /** Cooperative cancellation request (slice 13): present while a
+   * request-cancel parent-close (or any future requester) has
+   * asked this run to cancel but the CancellationError has not
+   * yet been delivered into the workflow. Delivery happens at
+   * the next queue drive (deliverCancelRequest): catchable, so
+   * cleanup traps run and the run may still finish done. Cleared
+   * on delivery. Distinct from status "cancelled" (the hard
+   * BRA-211 flag): a requested run is still live and queryable. */
+  cancelRequested?: CancelRequest;
+}
+
+/** Parent-close policy for a detached child workflow (slice 13,
+ * Temporal's ParentClosePolicy): what happens to the child when
+ * the parent closes (done / failed / cancelled) while the child
+ * is still live. See agentts.ts run() for the author contract. */
+export type ParentClosePolicy = "terminate" | "request-cancel" | "abandon";
+
+/** Detached-child provenance on a queue entry (slice 13). */
+export interface ChildProvenance {
+  parentRunId: string;
+  parentTrapId: string;
+  /** The workflow literal as written in the parent's run spec. */
+  workflow: string;
+  parentClosePolicy: ParentClosePolicy;
+  /** Child-chain depth: 1 for a top-level parent's child. */
+  depth: number;
+  /** Set when the parent closed and the policy was applied —
+   * the exactly-once marker. `action`: terminated /
+   * cancel-requested / abandoned / already-terminal. */
+  parentClosed?: {
+    parentStatus: string;
+    action: "terminated" | "cancel-requested" | "abandoned" | "already-terminal";
+    at: string;
+  };
+}
+
+/** A pending cooperative cancellation request (slice 13). */
+export interface CancelRequest {
+  reason: string;
+  trigger: string;
+  requestedBy?: string;
+  at: string;
+}
+
+/** Max detached-child chain depth (slice 13): a child starting a
+ * detached child starting… is capped like automation chains, so a
+ * self-spawning workflow fails named instead of forking forever. */
+export const MAX_CHILD_DEPTH = 8;
+
+/** Validate a parent-close policy value (slice 13). Returns the
+ * policy, or undefined when absent (synchronous child). A garbage
+ * policy is refused named before anything is started — silently
+ * treating it as synchronous (or as abandon) would orphan or
+ * block a child the author meant to govern. */
+export function validateParentClosePolicy(
+  policy: unknown,
+  trapId: string,
+): ParentClosePolicy | undefined {
+  if (policy === undefined) return undefined;
+  if (policy === "terminate" || policy === "request-cancel" || policy === "abandon") {
+    return policy;
+  }
+  throw new Error(
+    `run trap ${trapId}: parentClosePolicy must be "terminate", "request-cancel", or "abandon" (got ${JSON.stringify(policy)}) — nothing started`,
+  );
 }
 
 /** Validate an idempotency-key submit option (slice 9). Returns
@@ -717,6 +796,22 @@ export interface RunQuery {
   /** Asset provenance (slice 12) when an asset change/backfill
    * started this run, else null. */
   asset: AssetProvenance | null;
+  /** Detached-child provenance (slice 13) when a parent workflow
+   * started this run detached, else null — including the action
+   * taken when the parent closed. */
+  child: ChildProvenance | null;
+  /** Detached children THIS run started (slice 13), oldest first,
+   * with each child's live status and parent-close action. */
+  children: {
+    runId: string;
+    workflow: string;
+    parentClosePolicy: ParentClosePolicy;
+    status: string;
+    parentCloseAction: string | null;
+  }[];
+  /** Pending cooperative cancellation request (slice 13), else
+   * null. */
+  cancelRequested: CancelRequest | null;
 }
 
 /** One asset check/backfill outcome (slice 12): what happened
@@ -2853,7 +2948,7 @@ export class Host {
    * is a named conflict refusal. The check is first inside the
    * queue lock, so concurrent duplicates still create one run
    * and a retry cancels nothing. */
-  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean } = {}): QueueEntry {
+  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; child?: ChildProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean } = {}): QueueEntry {
     // Run-level cost budget (backlog slice 4): validate the cap
     // before anything is written — a garbage cap refused named at
     // submit, never silently dropped (a dropped cap is an
@@ -2898,6 +2993,7 @@ export class Host {
         chatWorkflow: opts.chatWorkflow ?? null,
         automation: opts.automation ?? null,
         asset: opts.asset ?? null,
+        child: opts.child ?? null,
       };
       try {
         // JSON-clean check first: stableStringify would recurse
@@ -3031,6 +3127,7 @@ export class Host {
       ...(opts.chatWorkflow ? { chatWorkflow: opts.chatWorkflow } : {}),
       ...(opts.automation ? { automation: opts.automation } : {}),
       ...(opts.asset ? { asset: opts.asset } : {}),
+      ...(opts.child ? { child: opts.child } : {}),
       ...(costBudget ? { costBudget } : {}),
       ...(budgetHold ? { budgetHold } : {}),
       ...(concurrencyGroup ? { concurrencyGroup } : {}),
@@ -3102,6 +3199,14 @@ export class Host {
         runId: s.entry.runId,
         detail: { reason: s.entry.cancelReason, trigger: "concurrency-cancel-in-progress", supersededBy: runId },
       });
+    }
+    // Slice 13: a superseded parent has closed — its detached
+    // children's parent-close policies apply in the same
+    // enqueue (queue lock is reentrant per-process), so no
+    // process observes the superseder queued beside a child
+    // that should have been terminated.
+    for (const s of superseded) {
+      this.applyParentClosePolicy(s.entry.runId, "cancelled");
     }
     return entry;
     });
@@ -4688,6 +4793,25 @@ export class Host {
           `asset check failed before drive: ${e instanceof Error ? e.message : String(e)} — driving the queue anyway`,
         );
       }
+      // Parent-close policies (slice 13): a parent that closed
+      // in a process that died before applying its children's
+      // policies gets them applied now, before driving — a
+      // terminated child never drives, a cancel-requested child
+      // is delivered below, an abandoned child drives on.
+      // Named on stderr like asset outcomes; a reconcile failure
+      // never breaks the drive (the markers did not advance;
+      // the next drive retries).
+      try {
+        for (const outcome of this.reconcileParentClosePolicies()) {
+          console.error(
+            `parent-close: child ${outcome.childRunId} policy "${outcome.policy}" -> ${outcome.action} (reconciled)`,
+          );
+        }
+      } catch (e) {
+        console.error(
+          `parent-close reconcile failed before drive: ${e instanceof Error ? e.message : String(e)} — driving the queue anyway`,
+        );
+      }
       // Automations (slice 11): a lifecycle event during this
       // drive starts the rule's run synchronously; that triggered
       // run is driven in a follow-up pass of THIS drive, so the
@@ -4697,10 +4821,17 @@ export class Host {
       // passes drive only automation-triggered entries not yet
       // driven. Bounded by the chain depth cap + 1 passes.
       const drivenThisDrive = new Set<string>();
-      for (let pass = 0; pass <= MAX_AUTOMATION_DEPTH + 1; pass++) {
+      // Slice 13: detached children enqueued mid-drive also
+      // drive in follow-up passes (an abandoned child completes
+      // in the same queue run; a terminated one is already
+      // cancelled and skipped; a cancel-requested one is
+      // delivered, not driven). The bound covers the deepest
+      // automation chain plus the deepest child chain; the
+      // depth caps make both finite.
+      for (let pass = 0; pass <= MAX_AUTOMATION_DEPTH + MAX_CHILD_DEPTH + 1; pass++) {
       const q = this.readQueue();
       const order = q
-        .filter((e) => pass === 0 || (e.automation !== undefined && !drivenThisDrive.has(e.runId)))
+        .filter((e) => pass === 0 || ((e.automation !== undefined || e.child !== undefined) && !drivenThisDrive.has(e.runId)))
         .map((e, i) => ({ e, i }))
         .sort((a, b) => {
           const pa = typeof a.e.priority === "number" ? a.e.priority : 3;
@@ -4710,8 +4841,18 @@ export class Host {
           return a.i - b.i;
         })
         .map((x) => x.e);
-      if (!order.some((e) => e.status === "queued")) break;
+      if (!order.some((e) => e.status === "queued" || (e.status === "held" && e.cancelRequested))) break;
       for (const entry of order) {
+        // Slice 13: a pending cooperative cancellation request
+        // is DELIVERED at this drive, never driven past — fresh
+        // read, because the parent may have closed earlier in
+        // this same pass after the snapshot was taken.
+        const fresh = this.latestQueueEntry(this.readQueue(), entry.runId);
+        if (fresh?.cancelRequested && (fresh.status === "queued" || fresh.status === "held")) {
+          drivenThisDrive.add(entry.runId);
+          await this.deliverCancelRequest(fresh);
+          continue;
+        }
         if (entry.status !== "queued") continue;
         drivenThisDrive.add(entry.runId);
         // BRA-82: the status flip re-reads the queue under the
@@ -4882,6 +5023,16 @@ export class Host {
             adapter: entry.adapter,
             ...(entry.error ? { error: entry.error } : {}),
           });
+        }
+        // Slice 13: the parent has closed — honor its detached
+        // children's parent-close policies now (terminate /
+        // request-cancel / abandon), named in both journals.
+        // A held parent has NOT closed: its children are
+        // untouched until it settles. If this process dies
+        // before this line, the next drive's reconcile applies
+        // the same policies from the queue record.
+        if (terminalStatus === "done" || terminalStatus === "failed" || terminalStatus === "cancelled") {
+          this.applyParentClosePolicy(entry.runId, terminalStatus);
         }
       }
       }
@@ -6330,6 +6481,9 @@ export class Host {
       /** Asset provenance (slice 12): set only by the asset
        * check/backfill paths, recorded on the queue entry. */
       asset?: AssetProvenance;
+      /** Detached-child provenance (slice 13): set only by the
+       * detached run() trap path, recorded on the queue entry. */
+      child?: ChildProvenance;
     } = {},
   ): { runId: string; supersededRunIds: string[]; idempotentDuplicate: boolean; status: string } {
     // Slice 8: validate the group before freezing anything — a
@@ -6369,6 +6523,7 @@ export class Host {
       idempotencyKey: opts.idempotencyKey,
       automation: opts.automation,
       asset: opts.asset,
+      child: opts.child,
       // Slice 9: an auto-generated runId must not conflict with
       // the existing keyed run — only an explicitly requested
       // runId that differs from it is a conflict (see enqueue).
@@ -7349,6 +7504,18 @@ export class Host {
       );
     }
     const childRunId = `${trapId}/child`;
+    // Slice 13: a parentClosePolicy in the spec detaches the
+    // child as its own queued run under that policy; the trap
+    // returns a ChildHandle at once and the parent may close
+    // while the child is live (applyParentClosePolicy honors the
+    // policy then). A garbage policy is refused named here too —
+    // a direct trap() call bypasses agentts.ts run()'s check.
+    const policy = validateParentClosePolicy(arg?.parentClosePolicy, trapId);
+    if (policy !== undefined) {
+      return {
+        value: this.startDetachedChild(parentRunId, trapId, workflow, childAbs, childRunId, arg.input, policy),
+      };
+    }
     // Re-freeze is content-addressed and idempotent: a re-dispatch
     // in a fresh process restores the child's frozen closure and
     // extraction (frozenCopies), so the child can be resumed from
@@ -7390,6 +7557,416 @@ export class Host {
       );
     }
     return HOLD;
+  }
+
+  /**
+   * Start a DETACHED child run (slice 13): enqueue the child as
+   * its own queued run under a parent-close policy and return
+   * the ChildHandle immediately — the parent continues and may
+   * close while the child is live. The child goes through the
+   * ordinary submit path (freeze from the parent's frozen
+   * closure copy, input validation against the child's entry
+   * contract, trap pin, budget check), inherits the parent's
+   * launchedBy/owner/adapter (the tree is owned by the same
+   * sessions, like a synchronous child), and carries its
+   * provenance on its queue entry — the durable record
+   * applyParentClosePolicy reads at parent close, in whatever
+   * process that happens.
+   *
+   * Exactly-once: the child runId is the deterministic
+   * `<trapId>/child`, so a parent re-dispatch (crash between
+   * enqueue and trap-result journal, resume, replay of the
+   * dispatch) finds the existing queue entry and returns its
+   * handle instead of starting a second child. An existing
+   * entry that is NOT this parent's detached child (runId
+   * collision with a hand-submitted run, or a different policy)
+   * is refused named — never silently adopted.
+   */
+  private startDetachedChild(
+    parentRunId: string,
+    trapId: string,
+    workflow: string,
+    childAbs: string,
+    childRunId: string,
+    input: unknown,
+    policy: ParentClosePolicy,
+  ): { childRunId: string; workflow: string; parentClosePolicy: ParentClosePolicy; status: string } {
+    const existing = this.latestQueueEntry(this.readQueue(), childRunId);
+    if (existing) {
+      const prov = existing.child;
+      if (!prov || prov.parentRunId !== parentRunId || prov.parentTrapId !== trapId) {
+        throw new Error(
+          `run trap ${trapId}: detached child runId ${childRunId} already exists and is not this parent's child (status ${existing.status}) — refusing to adopt it; nothing started`,
+        );
+      }
+      if (prov.parentClosePolicy !== policy) {
+        throw new Error(
+          `run trap ${trapId}: detached child ${childRunId} was already started with parentClosePolicy "${prov.parentClosePolicy}", not "${policy}" — the policy is fixed at start; nothing started`,
+        );
+      }
+      return { childRunId, workflow, parentClosePolicy: policy, status: existing.status };
+    }
+    // Depth cap: the parent's own child depth + 1. A top-level
+    // parent is depth 0. Checked before submit — a refused
+    // spawn starts nothing.
+    const parentEntry = this.latestQueueEntry(this.readQueue(), parentRunId);
+    const depth = (parentEntry?.child?.depth ?? 0) + 1;
+    if (depth > MAX_CHILD_DEPTH) {
+      throw new Error(
+        `run trap ${trapId}: detached child depth cap ${MAX_CHILD_DEPTH} reached (parent ${parentRunId} is depth ${depth - 1}) — nothing started; a workflow is spawning itself`,
+      );
+    }
+    const attribution = this.runAttribution(parentRunId);
+    const submitted = this.submit(childAbs, {
+      runId: childRunId,
+      input,
+      adapter: parentEntry?.adapter ?? this.adapter.name,
+      ...(attribution?.launchedBy ? { launchedBy: attribution.launchedBy } : {}),
+      ...(attribution?.owner ? { owner: attribution.owner } : {}),
+      child: {
+        parentRunId,
+        parentTrapId: trapId,
+        workflow,
+        parentClosePolicy: policy,
+        depth,
+      },
+    });
+    // A distinct event name on purpose: "run-child" is the
+    // synchronous-child record cancelTree / hasHeldChildRun /
+    // heldChildGate walk — a detached child must NOT be
+    // tree-cancelled or hold its parent. The queue provenance
+    // above is the source of truth; this is the parent-journal
+    // record.
+    this.journalEvent(parentRunId, {
+      event: "run-child-detached",
+      runId: parentRunId,
+      trapId,
+      childRunId,
+      workflow,
+      childPath: childAbs,
+      parentClosePolicy: policy,
+      depth,
+    });
+    return { childRunId, workflow, parentClosePolicy: policy, status: submitted.status };
+  }
+
+  /**
+   * Apply the parent-close policy to every detached child of a
+   * parent that just closed (slice 13). Called at every parent
+   * terminal transition: runQueue's done/failed/cancelled flip,
+   * cancelWorkflowRun, a concurrency-group supersede, and the
+   * runQueue reconcile pass (a parent that closed in a process
+   * that died before applying — the policy is still honored,
+   * cross-shift). Exactly-once per child: the action and the
+   * parentClosed marker land in the same queue write under the
+   * queue lock, so a second application (or a racing process)
+   * finds the marker and does nothing.
+   *
+   * Per policy, for a still-live child:
+   *   terminate — flip to cancelled hard (BRA-211 flag), named
+   *     reason, park records dropped, run-cancelled journal +
+   *     event; the child never drives again and no cleanup
+   *     runs. Its own detached children then get THEIR policies
+   *     applied (the child has now closed too), recursively.
+   *   request-cancel — record cancelRequested; delivery into
+   *     the workflow happens at the child's next queue drive
+   *     (deliverCancelRequest), catchable for cleanup. A child
+   *     that never started (queued, no registry entry) has
+   *     nothing to clean up and is cancelled outright, named.
+   *   abandon — untouched; it drives to its own outcome.
+   * A child already terminal is recorded already-terminal —
+   * a settled report is never rewritten.
+   * Returns one named outcome per child acted on.
+   */
+  applyParentClosePolicy(
+    parentRunId: string,
+    parentStatus: string,
+  ): { childRunId: string; policy: ParentClosePolicy; action: string }[] {
+    type Planned = {
+      entry: QueueEntry;
+      policy: ParentClosePolicy;
+      action: "terminated" | "cancel-requested" | "abandoned" | "already-terminal";
+      previousStatus: string;
+      reason: string;
+    };
+    const planned: Planned[] = this.withQueueLock(() => {
+      const q = this.readQueue();
+      const out: Planned[] = [];
+      const seen = new Set<string>();
+      // Latest entry per runId only (defect 25): scan backwards,
+      // first sighting of a runId is its live/latest entry.
+      for (let i = q.length - 1; i >= 0; i--) {
+        const e = q[i];
+        if (seen.has(e.runId)) continue;
+        seen.add(e.runId);
+        const prov = e.child;
+        if (!prov || prov.parentRunId !== parentRunId || prov.parentClosed) continue;
+        const policy = prov.parentClosePolicy;
+        const previousStatus = e.status;
+        let action: Planned["action"];
+        let reason: string;
+        if (e.status === "done" || e.status === "failed" || e.status === "cancelled") {
+          action = "already-terminal";
+          reason = `parent ${parentRunId} closed (${parentStatus}); child already ${e.status} — policy "${policy}" needed no action`;
+        } else if (policy === "abandon") {
+          action = "abandoned";
+          reason = `parent ${parentRunId} closed (${parentStatus}); child abandoned per parentClosePolicy — it drives to its own outcome`;
+        } else if (policy === "terminate") {
+          action = "terminated";
+          reason = `parent ${parentRunId} closed (${parentStatus}); child terminated per parentClosePolicy "terminate"`;
+          e.status = "cancelled";
+          e.cancelReason = reason;
+          delete e.costPark;
+          delete e.budgetHold;
+          delete e.cancelRequested;
+        } else {
+          // request-cancel
+          reason = `parent ${parentRunId} closed (${parentStatus}); cancellation requested per parentClosePolicy "request-cancel"`;
+          const started = this.registry.get(e.runId);
+          if (e.status === "queued" && (!started || (started.rc !== 2 && started.rc !== 3))) {
+            // Never started: no workflow code has run, nothing
+            // to clean up — cancel outright, named as such.
+            action = "terminated";
+            reason += " — child never started, cancelled outright (nothing to clean up)";
+            e.status = "cancelled";
+            e.cancelReason = reason;
+            delete e.costPark;
+            delete e.budgetHold;
+          } else {
+            action = "cancel-requested";
+            e.cancelRequested = {
+              reason,
+              trigger: "parent-close-request-cancel",
+              requestedBy: parentRunId,
+              at: new Date().toISOString(),
+            };
+          }
+        }
+        prov.parentClosed = { parentStatus, action, at: new Date().toISOString() };
+        out.push({ entry: e, policy, action, previousStatus, reason });
+      }
+      if (out.length) this.writeQueue(q);
+      return out.reverse();
+    });
+    // Journals + events after the queue write (the flag/marker
+    // is the contract; the journal is the named record), then
+    // recursion for children this application closed.
+    for (const p of planned) {
+      this.journalEvent(parentRunId, {
+        event: "parent-close-policy",
+        runId: parentRunId,
+        childRunId: p.entry.runId,
+        parentClosePolicy: p.policy,
+        action: p.action,
+        parentStatus,
+        childPreviousStatus: p.previousStatus,
+        reason: p.reason,
+      });
+      if (p.action === "terminated") {
+        this.journalEvent(p.entry.runId, {
+          event: "run-cancelled",
+          runId: p.entry.runId,
+          reason: p.reason,
+          trigger: p.policy === "terminate" ? "parent-close-terminate" : "parent-close-request-cancel",
+          parentRunId,
+          previousStatus: p.previousStatus,
+          ...(p.entry.launchedBy ? { launchedBy: p.entry.launchedBy } : {}),
+          ...(p.entry.owner ? { owner: p.entry.owner } : {}),
+        });
+        this.notifyEvent("run-cancelled", {
+          runId: p.entry.runId,
+          detail: { reason: p.reason, trigger: "parent-close", parentRunId },
+        });
+      } else if (p.action === "cancel-requested") {
+        this.journalEvent(p.entry.runId, {
+          event: "cancel-requested",
+          runId: p.entry.runId,
+          reason: p.reason,
+          trigger: "parent-close-request-cancel",
+          parentRunId,
+          previousStatus: p.previousStatus,
+        });
+      }
+    }
+    for (const p of planned) {
+      if (p.action === "terminated") {
+        // The child has closed too — its detached children get
+        // their policies now, not at some later reconcile.
+        this.applyParentClosePolicy(p.entry.runId, "cancelled");
+      }
+    }
+    return planned.map((p) => ({ childRunId: p.entry.runId, policy: p.policy, action: p.action }));
+  }
+
+  /**
+   * Reconcile parent-close policies (slice 13): any detached
+   * child whose parent is terminal but whose policy was never
+   * applied (the closing process died between the parent's
+   * terminal flip and the application, or the parent was
+   * cancelled by a path that predates the record) gets it
+   * applied now. runQueue calls this before driving, so the
+   * policy is honored cross-shift with no polling daemon.
+   * Idempotent — parentClosed markers make re-runs no-ops.
+   */
+  reconcileParentClosePolicies(): { childRunId: string; policy: ParentClosePolicy; action: string }[] {
+    const q = this.readQueue();
+    const latest = new Map<string, QueueEntry>();
+    for (const e of q) latest.set(e.runId, e);
+    const parents = new Map<string, string>();
+    for (const e of latest.values()) {
+      if (!e.child || e.child.parentClosed) continue;
+      const parent = latest.get(e.child.parentRunId);
+      if (parent && (parent.status === "done" || parent.status === "failed" || parent.status === "cancelled")) {
+        parents.set(parent.runId, parent.status);
+      }
+    }
+    const out: { childRunId: string; policy: ParentClosePolicy; action: string }[] = [];
+    for (const [parentRunId, status] of parents) {
+      out.push(...this.applyParentClosePolicy(parentRunId, status));
+    }
+    return out;
+  }
+
+  /**
+   * Deliver a pending cooperative cancellation request into a
+   * run (slice 13): the CancellationError lands at the run's
+   * suspended trap via cancelTree — catchable, so cleanup code
+   * (and its traps, driven to completion here) runs; a child
+   * that catches and returns finishes DONE, one that lets it
+   * propagate ends CANCELLED (not failed — it was asked to
+   * stop), one whose cleanup holds at a gate stays HELD with
+   * the request cleared (delivered once; answering the gate
+   * resumes the cleanup). A run with no suspended slice is
+   * cancelled outright. Terminal outcomes journal, notify,
+   * ledger, and apply the run's own children's parent-close
+   * policies, exactly like a runQueue terminal flip.
+   */
+  private async deliverCancelRequest(entry: QueueEntry): Promise<void> {
+    const runId = entry.runId;
+    const request = entry.cancelRequested;
+    if (!request) return;
+    const prevAdapter = this.adapter;
+    let finalStatus: "done" | "cancelled" | "held" | "failed";
+    let finalError: string | undefined;
+    try {
+      this.adapter = await this.adapterForEntry(entry);
+      const suspended = this.registry.get(runId);
+      if (!suspended || (suspended.rc !== 2 && suspended.rc !== 3)) {
+        finalStatus = "cancelled";
+        finalError = request.reason;
+      } else {
+        this.ensureExtraction(runId);
+        // A gate answer queued before the request must not be
+        // consumed by a cleanup gate later — cancellation wins
+        // over the pending answer, and the stale answer is
+        // dropped named, never delivered to the wrong trap.
+        const stale = this.readGateAnswers(runId);
+        if (stale.length) {
+          this.writeGateAnswers(runId, []);
+          this.journalEvent(runId, {
+            event: "cancel-requested",
+            runId,
+            reason: `dropped ${stale.length} queued gate answer(s) — cancellation delivery supersedes them`,
+            trigger: request.trigger,
+          });
+        }
+        this.pendingGate.delete(runId);
+        // Delivery shape matters: a trap-suspended run gets the
+        // CancellationError as a THROW at its suspended trap
+        // (deliverThrow), not the C host's sticky cancel — so
+        // cleanup code after the catch can still trap (exec /
+        // job / gate), Temporal's disconnected-context cleanup.
+        // The sticky cancelTree path would refuse every later
+        // trap with the same CancellationError and make cleanup
+        // impossible. A combinator-suspended run (rc 3) has no
+        // single trap to throw at: cancelTree delivers into the
+        // branches, sticky — cleanup there is non-trap code.
+        let rc: number;
+        if (suspended.rc === 2 && suspended.kind === "trap") {
+          rc = this.deliverThrow(runId, {
+            name: "CancellationError",
+            message: request.reason,
+          });
+          this.journalEvent(runId, {
+            event: "cancel-delivered",
+            runId,
+            reason: request.reason,
+            trigger: request.trigger,
+            delivery: "throw-at-trap",
+          });
+        } else {
+          const cancelled = this.cancelTree(runId, request.reason, request.trigger);
+          this.journalEvent(runId, {
+            event: "cancel-delivered",
+            runId,
+            reason: request.reason,
+            trigger: request.trigger,
+            delivery: "cancel-tree",
+            cancelled,
+          });
+          rc = this.registry.get(runId)?.rc ?? 1;
+        }
+        if (rc === 2 || rc === 3) {
+          // Cleanup suspended at a trap: drive it — cleanup
+          // traps dispatch normally until done/held.
+          rc = this.driveToCompletion(runId);
+        }
+        if (this.pendingGate.has(runId) || this.pendingCostPark.has(runId) || this.hasHeldChildRun(runId)) {
+          finalStatus = "held";
+        } else if (rc === 0) {
+          finalStatus = "done";
+        } else {
+          finalStatus = "cancelled";
+          finalError = request.reason;
+        }
+      }
+    } catch (e) {
+      finalStatus = "failed";
+      finalError = e instanceof Error ? e.message : String(e);
+    } finally {
+      this.adapter = prevAdapter;
+    }
+    this.updateQueueEntry(runId, (e) => {
+      delete e.cancelRequested;
+      if (e.status !== "cancelled" || finalStatus === "cancelled") {
+        e.status = finalStatus;
+      }
+      if (finalStatus === "cancelled") e.cancelReason = finalError ?? request.reason;
+      if (finalStatus === "failed" && finalError !== undefined) e.error = finalError;
+      if (finalStatus === "done" || finalStatus === "cancelled") {
+        delete e.costPark;
+        delete e.budgetHold;
+      }
+    });
+    if (finalStatus === "done") {
+      this.notifyEvent("workflow-completed", { runId });
+    } else if (finalStatus === "failed") {
+      this.notifyEvent("workflow-failed", { runId, detail: { error: finalError ?? null } });
+    } else if (finalStatus === "cancelled") {
+      this.journalEvent(runId, {
+        event: "run-cancelled",
+        runId,
+        reason: finalError ?? request.reason,
+        trigger: request.trigger,
+        ...(entry.child ? { parentRunId: entry.child.parentRunId } : {}),
+      });
+      this.notifyEvent("run-cancelled", {
+        runId,
+        detail: { reason: finalError ?? request.reason, trigger: request.trigger },
+      });
+    }
+    if (finalStatus === "done" || finalStatus === "failed") {
+      recordRunLedger(this.stateDir, {
+        runId,
+        workflow: entry.workflowPath,
+        status: finalStatus,
+        adapter: entry.adapter,
+        ...(finalError ? { error: finalError } : {}),
+      });
+    }
+    if (finalStatus !== "held") {
+      this.applyParentClosePolicy(runId, finalStatus);
+    }
   }
 
   /**
@@ -9342,6 +9919,20 @@ export class Host {
     }
     const traps = events.filter((e) => e.event === "trap");
     const last = traps.length ? traps[traps.length - 1] : null;
+    // Slice 13: detached children of this run, from the queue
+    // record (latest entry per child runId, enqueue order).
+    const queueNow = this.readQueue();
+    const latestByRun = new Map<string, QueueEntry>();
+    for (const e of queueNow) latestByRun.set(e.runId, e);
+    const children = [...latestByRun.values()]
+      .filter((e) => e.child?.parentRunId === runId)
+      .map((e) => ({
+        runId: e.runId,
+        workflow: e.child!.workflow,
+        parentClosePolicy: e.child!.parentClosePolicy,
+        status: e.status,
+        parentCloseAction: e.child!.parentClosed?.action ?? null,
+      }));
     return {
       runId,
       status,
@@ -9359,6 +9950,9 @@ export class Host {
       idempotencyKey: queueEntry?.idempotencyKey ?? null,
       automation: queueEntry?.automation ?? null,
       asset: queueEntry?.asset ?? null,
+      child: queueEntry?.child ?? null,
+      children,
+      cancelRequested: queueEntry?.cancelRequested ?? null,
     };
   }
 
@@ -10855,6 +11449,9 @@ export class Host {
       runId,
       detail: { reason, trigger: "cli-cancel" },
     });
+    // Slice 13: the cancelled parent has closed — honor its
+    // detached children's parent-close policies now.
+    this.applyParentClosePolicy(runId, "cancelled");
     return { runId, status: "cancelled", reason };
   }
 }

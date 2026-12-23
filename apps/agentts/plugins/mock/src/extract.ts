@@ -184,9 +184,17 @@ export function siteKeyFor(type: string, arg: any): string {
   // BRA-105: a run call's contract identity is the child workflow
   // path, like a job's spec — two run calls to different children
   // are different contracts; two to the same child with different
-  // types are the usual one-key-one-contract conflict.
+  // types are the usual one-key-one-contract conflict. Slice 13: a
+  // detached run (parentClosePolicy present) returns a ChildHandle,
+  // not the child's output — a different contract for the same
+  // child file, so it keys apart (`run-detached:<workflow>`); a
+  // parent may both await and detach the same child workflow.
   if (type === "run" && arg !== null && typeof arg === "object" && !Array.isArray(arg)) {
-    if (typeof arg.workflow === "string") return `run:${arg.workflow}`;
+    if (typeof arg.workflow === "string") {
+      return typeof arg.parentClosePolicy === "string"
+        ? `run-detached:${arg.workflow}`
+        : `run:${arg.workflow}`;
+    }
   }
   return type;
 }
@@ -1253,9 +1261,16 @@ export function extractWorkflow(
               }
               // BRA-105: a direct trap("run", ...) keys on the child
               // workflow literal, like a job keys on its spec.
+              // Slice 13: a parentClosePolicy literal makes it a
+              // detached child — keyed apart (see siteKeyFor).
               if (trapType === "run") {
                 const workflow = literalProp(argExpr, "workflow");
-                if (workflow !== null) key = `run:${workflow}`;
+                if (workflow !== null) {
+                  key =
+                    literalProp(argExpr, "parentClosePolicy") !== null
+                      ? `run-detached:${workflow}`
+                      : `run:${workflow}`;
+                }
               }
               pushSite(ctx, node, key, "trap", inputType, outputType, fileAbs, fileAbs, inputNode, outputNode);
             }
@@ -1319,7 +1334,14 @@ export function extractWorkflow(
               );
             }
             if (inputType && outputType && workflow !== null) {
-              pushSite(ctx, node, `run:${workflow}`, "run", inputType, outputType, fileAbs, fileAbs, args[0], args[1]);
+              // Slice 13: parentClosePolicy literal = detached
+              // child returning a ChildHandle — keyed apart from
+              // the synchronous contract (see siteKeyFor). A
+              // non-literal policy cannot be keyed statically and
+              // fails at dispatch (the runtime key will not match
+              // this site), never silently.
+              const detached = literalProp(node.arguments[0], "parentClosePolicy") !== null;
+              pushSite(ctx, node, detached ? `run-detached:${workflow}` : `run:${workflow}`, "run", inputType, outputType, fileAbs, fileAbs, args[0], args[1]);
             }
           } else {
             // Fixed-result wrappers: no type args, types from the module.
