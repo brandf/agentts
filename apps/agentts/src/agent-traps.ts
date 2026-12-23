@@ -2634,3 +2634,191 @@ export function resolveRetrieveTrap(
   }
   return finish(kept, false, 1, wallMs);
 }
+
+
+// ------------------------------------------------------------ memory-recall
+export interface MemoryRecord {
+  memoryId: string;
+  key: string | null;
+  text: string;
+  tags: string[];
+  runId: string;
+  trapId: string;
+  createdAt: string;
+}
+function memoriesPath(stateDir: string, namespace: string): string {
+  return path.join(stateDir, "memories", `${namespace}.json`);
+}
+export function readMemories(stateDir: string, namespace: string): MemoryRecord[] {
+  const p = memoriesPath(stateDir, namespace);
+  if (!fs.existsSync(p)) return [];
+  let parsed: any;
+  try {
+    parsed = JSON.parse(fs.readFileSync(p, "utf8"));
+  } catch (e) {
+    throw new AgentTrapRefusal(
+      `memory store ${p} is corrupt (${e instanceof Error ? e.message : String(e)}) — refusing to operate until it is repaired by hand; nothing stored`);
+  }
+  if (!parsed || parsed.v !== 1 || !Array.isArray(parsed.memories) ||
+      parsed.memories.some((m: any) => !m || typeof m.memoryId !== "string" ||
+        typeof m.text !== "string" || !Array.isArray(m.tags) ||
+        typeof m.runId !== "string" || typeof m.trapId !== "string")) {
+    throw new AgentTrapRefusal(
+      `memory store ${p} is malformed (expected {v:1, memories:[...]}) — refusing to operate until it is repaired by hand; nothing stored`);
+  }
+  return parsed.memories.map((m: any) => ({
+    memoryId: m.memoryId, key: typeof m.key === "string" ? m.key : null,
+    text: m.text, tags: m.tags.filter((t: unknown) => typeof t === "string"),
+    runId: m.runId, trapId: m.trapId,
+    createdAt: typeof m.createdAt === "string" ? m.createdAt : "",
+  }));
+}
+function writeMemories(stateDir: string, namespace: string, memories: MemoryRecord[]): void {
+  fs.mkdirSync(path.dirname(memoriesPath(stateDir, namespace)), { recursive: true });
+  atomicWriteFile(memoriesPath(stateDir, namespace),
+    JSON.stringify({ v: 1, memories }, null, 1) + "\n");
+}
+export const MAX_MEMORY_TEXT_CHARS = 8_192;
+export const MAX_MEMORIES_PER_NAMESPACE = 4_096;
+function memoryTokens(s: string): Set<string> {
+  return new Set(s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+}
+/** One memoryRecall trap (2026-12-23d slice 2) — see
+ * agentts.ts memoryRecall(). Namespace-scoped store;
+ * recall ranks by token overlap, provenance journaled;
+ * replayed remember/recall journal/store nothing twice. */
+export function resolveMemoryRecallTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "MemoryRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`memoryRecall trap ${trapId} for run ${runId} carries a non-object spec — memoryRecall is {op: "remember", key?, text, tags?} or {op: "recall", query, topK?, minScore?}; nothing stored`);
+  }
+  const allowed = ["op", "key", "text", "tags", "query", "topK", "minScore"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `memoryRecall trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a memory trap (they would persist); nothing stored`
+      : `memoryRecall trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing stored`);
+  }
+  if (arg.op !== "remember" && arg.op !== "recall") {
+    return refuse(`memoryRecall trap ${trapId} carries op ${JSON.stringify(arg.op)?.slice(0, 40)} — op must be "remember" or "recall"; nothing stored`);
+  }
+  const journal = host.journal(runId);
+  if (arg.op === "remember") {
+    if (arg.query !== undefined || arg.topK !== undefined || arg.minScore !== undefined) {
+      return refuse(`memoryRecall trap ${trapId} remember carries query/topK/minScore — remember is {op: "remember", key?, text, tags?}; nothing stored`);
+    }
+    if (arg.key !== undefined &&
+        (typeof arg.key !== "string" || arg.key.length > 128 || !TRACE_SPAN_ID_RE.test(arg.key))) {
+      return refuse(`memoryRecall trap ${trapId} key must match ${TRACE_SPAN_ID_RE} and be at most 128 chars; nothing stored`);
+    }
+    if (arg.key !== undefined && isSecretStateKey(arg.key)) {
+      return refuse(`memoryRecall trap ${trapId} key "${arg.key}" is secret-named — name the memory, never a credential; nothing stored`);
+    }
+    if (typeof arg.text !== "string" || !arg.text || arg.text.length > MAX_MEMORY_TEXT_CHARS) {
+      return refuse(`memoryRecall trap ${trapId} text must be a non-empty string of at most ${MAX_MEMORY_TEXT_CHARS} chars; nothing stored`);
+    }
+    const tags: string[] = arg.tags === undefined ? [] : arg.tags;
+    if (!Array.isArray(tags) || tags.length > 16 ||
+        tags.some((t) => typeof t !== "string" || t.length > 64 || !TRACE_SPAN_ID_RE.test(t))) {
+      return refuse(`memoryRecall trap ${trapId} tags must be an array of at most 16 tags matching ${TRACE_SPAN_ID_RE}, each at most 64 chars; nothing stored`);
+    }
+    const secretTag = tags.find((t) => isSecretStateKey(t));
+    if (secretTag) {
+      return refuse(`memoryRecall trap ${trapId} tag "${secretTag}" is secret-named — tag the memory, never a credential; nothing stored`);
+    }
+    let memories: MemoryRecord[];
+    try {
+      memories = readMemories(host.stateDir, host.namespace);
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    const replay = memories.find((m) => m.runId === runId && m.trapId === trapId);
+    if (replay) {
+      return { value: { op: "remember", memoryId: replay.memoryId, key: replay.key, tags: replay.tags } };
+    }
+    if (arg.key !== undefined && memories.some((m) => m.key === arg.key)) {
+      return refuse(`memoryRecall trap ${trapId} key "${arg.key}" already names a memory in namespace "${host.namespace}" — memory keys are unique per namespace; nothing stored`);
+    }
+    if (memories.length >= MAX_MEMORIES_PER_NAMESPACE) {
+      return refuse(`memoryRecall trap ${trapId} namespace "${host.namespace}" already holds ${MAX_MEMORIES_PER_NAMESPACE} memories (the cap); nothing stored`);
+    }
+    const record: MemoryRecord = {
+      memoryId: `mem-${sha256Hex(`${runId}\n${trapId}`).slice(0, 16)}`,
+      key: arg.key ?? null, text: arg.text, tags,
+      runId, trapId, createdAt: new Date().toISOString(),
+    };
+    memories.push(record);
+    writeMemories(host.stateDir, host.namespace, memories);
+    if (!journal.some((e) => e.event === "memory-remembered" && e.trapId === trapId)) {
+      host.journalEvent(runId, {
+        event: "memory-remembered", runId, trapId, memoryId: record.memoryId,
+        key: record.key, textHash: sha256Hex(arg.text), textChars: arg.text.length, tags,
+      });
+    }
+    return { value: { op: "remember", memoryId: record.memoryId, key: record.key, tags } };
+  }
+  // recall
+  if (arg.key !== undefined || arg.text !== undefined || arg.tags !== undefined) {
+    return refuse(`memoryRecall trap ${trapId} recall carries key/text/tags — recall is {op: "recall", query, topK?, minScore?}; nothing recalled`);
+  }
+  if (typeof arg.query !== "string" || !arg.query || arg.query.length > MAX_RETRIEVAL_QUERY_CHARS) {
+    return refuse(`memoryRecall trap ${trapId} query must be a non-empty string of at most ${MAX_RETRIEVAL_QUERY_CHARS} chars; nothing recalled`);
+  }
+  const topK = arg.topK === undefined ? 5 : arg.topK;
+  if (!Number.isInteger(topK) || topK < 1 || topK > 20) {
+    return refuse(`memoryRecall trap ${trapId} carries topK ${JSON.stringify(arg.topK)} — topK must be an integer in [1, 20]; nothing recalled`);
+  }
+  if (arg.minScore !== undefined &&
+      (typeof arg.minScore !== "number" || !Number.isFinite(arg.minScore) ||
+       arg.minScore < 0 || arg.minScore > 1)) {
+    return refuse(`memoryRecall trap ${trapId} carries minScore ${JSON.stringify(arg.minScore)} — minScore must be a number in [0, 1]; nothing recalled`);
+  }
+  if (journal.some((e) => e.event === "memory-recalled" && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "memory-recall", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`memoryRecall trap ${trapId} for run ${runId} journaled memory-recalled but its result store entry is missing — refusing to re-recall; nothing recalled`);
+  }
+  let memories: MemoryRecord[];
+  try {
+    memories = readMemories(host.stateDir, host.namespace);
+  } catch (e) {
+    return refuse(e instanceof Error ? e.message : String(e));
+  }
+  const queryTokens = memoryTokens(arg.query);
+  if (queryTokens.size === 0) {
+    return refuse(`memoryRecall trap ${trapId} query ${JSON.stringify(arg.query.slice(0, 40))} carries no searchable tokens; nothing recalled`);
+  }
+  const minScore = arg.minScore ?? 0;
+  const hits = memories
+    .map((m) => {
+      const tokens = memoryTokens(`${m.key ?? ""} ${m.text} ${m.tags.join(" ")}`);
+      let matched = 0;
+      for (const t of queryTokens) if (tokens.has(t)) matched++;
+      return { m, score: matched / queryTokens.size };
+    })
+    .filter((h) => h.score > 0 && h.score >= minScore)
+    .sort((a, b) => b.score - a.score ||
+      a.m.createdAt.localeCompare(b.m.createdAt) ||
+      a.m.memoryId.localeCompare(b.m.memoryId))
+    .slice(0, topK)
+    .map((h) => ({
+      memoryId: h.m.memoryId, key: h.m.key, text: h.m.text, tags: h.m.tags,
+      score: h.score, runId: h.m.runId, createdAt: h.m.createdAt,
+    }));
+  const value = { op: "recall", query: arg.query, hits };
+  writeTrapResult(host, "memory-recall", runId, trapId, value);
+  host.journalEvent(runId, {
+    event: "memory-recalled", runId, trapId,
+    queryHash: sha256Hex(arg.query), queryChars: arg.query.length, topK,
+    ...(arg.minScore !== undefined ? { minScore: arg.minScore } : {}),
+    hitCount: hits.length,
+    hits: hits.map((h) => ({ memoryId: h.memoryId, runId: h.runId, score: h.score })),
+  });
+  return { value };
+}

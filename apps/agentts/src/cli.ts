@@ -463,7 +463,7 @@ import { httpAsync } from "./worker-http";
 import { serverConfigFromArgs, WorkerServer } from "./agentts-worker";
 import { checkWatchdog, DEFAULT_WATCHDOG_STALE_MINUTES } from "./watchdog";
 import { namespaceExists, readNamespaces, requireNamespaceAuth, validateNamespaceName } from "./namespaces";
-import { addProvider, addTool, clearPinRegistry, listStoredContexts, readPinRegistry, readProviders, readStoredContext, readTools, removeProvider, removeTool, setPinRegistry, addRetriever, readRetrievers, removeRetriever } from "./agent-traps";
+import { addProvider, addTool, clearPinRegistry, listStoredContexts, readPinRegistry, readProviders, readStoredContext, readTools, removeProvider, removeTool, setPinRegistry, addRetriever, readRetrievers, removeRetriever, readMemories } from "./agent-traps";
 import { parsePoolWindow, validatePoolName } from "./pools";
 import { parseWebhookRequire } from "./webhooks";
 import { parseDeadlineDuration, validateRunDeadline, type RunDeadline } from "./deadlines";
@@ -523,6 +523,7 @@ function usage(): never {
   agentts retriever add <name> --cmd CMD [--arg A ...] [--namespace NAME] [--state-dir DIR] (retrieval trap, PM 2026-12-23d slice 1: register what a document retriever IS in this namespace — workflows retrieve({retriever, query, topK?, minScore?, cache?, timeoutMs?}) run it host-side with {query, topK, minScore?} JSON on stdin, stdout JSON {hits: [{id, score, text, title?, source?}]} is the result, hits journaled with source ids + scores, cache hits named; retriever list/remove manage the registry, corrupt registry fails closed)
   agentts retriever list [--json] [--namespace NAME] [--state-dir DIR]
   agentts retriever remove <name> [--namespace NAME] [--state-dir DIR]
+  agentts memory list [--json] [--namespace NAME] [--state-dir DIR] (memory-recall trap, PM 2026-12-23d slice 2: list this namespace's remembered memories with provenance — memoryId/key/tags/source run; workflows memoryRecall({op:"remember", key?, text, tags?}) store and memoryRecall({op:"recall", query, topK?, minScore?}) recall prior runs' memories ranked by token overlap, provenance journaled, no cross-namespace leak)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -2192,6 +2193,62 @@ async function cmdRetriever(args: string[]): Promise<number> {
     }
     const record = addRetriever(host.stateDir, ns, positional[0], flag(args, "--cmd")!, retrieverArgs);
     console.log(JSON.stringify({ ...record, namespace: ns }, null, 2));
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
+
+
+/** Memory list (PM 2026-12-23d slice 2): this namespace's
+ * remembered memories with provenance. Flag discipline
+ * matches retriever (unknown/duplicated flags refused
+ * named). Memory text lists only with --json. */
+async function cmdMemory(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`memory refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else return refuse(`list takes no name (got ${JSON.stringify(a)})`);
+  }
+  try {
+    const host = await makeHost(args);
+    const ns = (host as any).namespace as string;
+    const memories = readMemories(host.stateDir, ns);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({
+        namespace: ns,
+        memories: memories.map((m) => ({
+          memoryId: m.memoryId, key: m.key, text: m.text, tags: m.tags,
+          runId: m.runId, createdAt: m.createdAt,
+        })),
+      }, null, 2));
+    } else if (!memories.length) {
+      console.log(`no memories remembered in namespace "${ns}"`);
+    } else {
+      for (const m of memories) {
+        console.log(`${m.memoryId}${m.key ? ` "${m.key}"` : ""} — ${m.text.length} chars, from run ${m.runId}${m.tags.length ? `, tags: ${m.tags.join(", ")}` : ""} (${m.createdAt})`);
+      }
+    }
     return 0;
   } catch (e) {
     console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
@@ -4483,6 +4540,8 @@ async function main(): Promise<number> {
         return await cmdProvider(args);
       case "retriever":
         return await cmdRetriever(args);
+      case "memory":
+        return await cmdMemory(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

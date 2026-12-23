@@ -781,6 +781,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "memory-recall",
+   "file": "tests/test-memory-recall.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "memory-recall trap suite (PM 2026-12-23d slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

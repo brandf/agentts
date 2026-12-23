@@ -89,6 +89,7 @@ import {
   resolveTraceSpanTrap,
   resolveFeedbackTrap,
   resolveAgentPlanTrap,
+  resolveMemoryRecallTrap,
   resolveRetrieveTrap,
   validateFeedbackAnswer,
   type AgentTrapHost,
@@ -10777,6 +10778,12 @@ export class Host {
         // durable retrieval via operator-registered retriever
         // cmd per namespace (src/agent-traps.ts).
         return resolveRetrieveTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "memoryRecall": {
+        // Memory-recall trap (PM 2026-12-23d slice 2): host-owned
+        // namespace-scoped remember/recall, provenance journaled
+        // (src/agent-traps.ts).
+        return resolveMemoryRecallTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

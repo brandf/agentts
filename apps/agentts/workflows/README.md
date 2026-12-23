@@ -5501,6 +5501,38 @@ ids/scores + timeline, minScore, cache, hostile + direct
 refusals, garbage/failure named, SIGKILL cross-shift
 exactly-once, mock leg; CLI cross-process with real exec).
 
+
+### 1.81 memory-recall trap (PM sequence 2026-12-23d slice 2)
+
+**What.** `memoryRecall({ op: "remember", key?, text,
+tags? })` stores a memory in the namespace store
+(`memories/<namespace>.json`, corrupt fails closed),
+journaled `memory-remembered` (text hash + chars, never
+the text). `memoryRecall({ op: "recall", query, topK?,
+minScore? })` recalls prior runs' memories ranked by
+deterministic token-overlap score (matched distinct query
+tokens / query tokens, ties by age), returning hits with
+provenance `{memoryId, key, text, tags, score, runId,
+createdAt}`, journaled `memory-recalled` with hit ids +
+source run ids + scores. Memories are namespace-scoped —
+another namespace recalls and lists nothing
+(`agentts memory list [--json]`). A replayed remember
+stores nothing twice and a replayed recall returns the
+journaled hits, so SIGKILL cross-shift is exactly-once.
+Duplicate key, bad op, empty text/query, bad tags/topK/
+minScore, op-mismatched fields, secret-named or unknown
+fields, and direct-trap garbage refuse named
+`MemoryRefusal`, nothing stored. Caps: text 8192 chars,
+query 4096, key 128, 16 tags of 64 chars, topK 1–20
+(default 5), 4096 memories per namespace. Host-owned: the
+mock adapter records identically.
+
+**State.** Tested (`tests/test-memory-recall.ts`, section
+`memory-recall`: cross-run recall + provenance + timeline,
+namespace isolation, hostile + direct refusals, SIGKILL
+cross-shift exactly-once, mock leg; CLI cross-process
+with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

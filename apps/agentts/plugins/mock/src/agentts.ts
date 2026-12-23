@@ -145,6 +145,7 @@ const TRAP_FRAME_NAMES = new Set([
   "traceSpan",
   "feedback",
   "agentPlan",
+  "memoryRecall",
   "retrieve",
   "patched",
   "getVersion",
@@ -348,7 +349,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -2323,6 +2324,68 @@ export function retrieve(spec: RetrieveSpec): RetrieveResult {
     );
   }
   return trapAndRefreshBoundLocals("retrieve", withTrapSite(toJsonValue(spec, "retrieve arg"), captureTrapSite())) as RetrieveResult;
+}
+
+
+// ------------------------------------------------------------ memory-recall
+/**
+ * Memory-recall trap (PM sequence 2026-12-23d slice 2):
+ * an agent remembers facts and recalls prior runs'
+ * memories by query, namespace-scoped, provenance
+ * journaled, as one host-owned trap. `memoryRecall({
+ * op: "remember", key?, text, tags? })` stores a memory
+ * in the namespace store journaled `memory-remembered`
+ * (text hash + chars, never the text); `memoryRecall({
+ * op: "recall", query, topK?, minScore? })` ranks stored
+ * memories by deterministic token-overlap score and
+ * returns hits with provenance `{memoryId, key, text,
+ * tags, score, runId, createdAt}`, journaled
+ * `memory-recalled` with hit ids + source run ids +
+ * scores. Memories are namespace-scoped: another
+ * namespace recalls nothing and lists nothing
+ * (`agentts memory list [--json]`). A replayed remember
+ * stores nothing twice and a replayed recall returns the
+ * journaled hits, so SIGKILL cross-shift is exactly-once.
+ * Duplicate key, bad op, empty text/query, bad tags/topK,
+ * op-mismatched fields, secret-named or unknown fields,
+ * and direct-trap garbage refuse named `MemoryRefusal`,
+ * nothing stored. Caps: text 8192 chars, query 4096, key
+ * 128, 16 tags of 64 chars, topK 1-20 (default 5), 4096
+ * memories per namespace. Host-owned: mock identical.
+ */
+export interface MemoryRecallSpec {
+  op: "remember" | "recall";
+  key?: string;
+  text?: string;
+  tags?: string[];
+  query?: string;
+  topK?: number;
+  minScore?: number;
+}
+export interface MemoryHit {
+  memoryId: string;
+  key: string | null;
+  text: string;
+  tags: string[];
+  score: number;
+  runId: string;
+  createdAt: string;
+}
+export interface MemoryRecallResult {
+  op: "remember" | "recall";
+  memoryId?: string;
+  key?: string | null;
+  tags?: string[];
+  query?: string;
+  hits?: MemoryHit[];
+}
+export function memoryRecall(spec: MemoryRecallSpec): MemoryRecallResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `memoryRecall spec ${JSON.stringify(spec)} is invalid — write memoryRecall({ op: "remember", text }) or memoryRecall({ op: "recall", query })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("memoryRecall", withTrapSite(toJsonValue(spec, "memoryRecall arg"), captureTrapSite())) as MemoryRecallResult;
 }
 
 // --------------------------------------------------------------------- job

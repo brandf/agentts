@@ -928,6 +928,15 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+
+        if (kind === "memory-remembered" || kind === "memory-recalled") {
+          const hits = Array.isArray(ev.hits) ? ev.hits : [];
+          const line = kind === "memory-remembered"
+            ? `memory remembered${str(ev.key) ? ` "${clean(str(ev.key)!, 60)}"` : ""} (${num(ev.textChars) ?? "?"} chars${Array.isArray(ev.tags) && ev.tags.length ? `, tags: ${ev.tags.map((t: any) => clean(String(t), 40)).join(", ")}` : ""})`
+            : `memory recalled — ${hits.length} hit(s)${hits.length ? `: ${hits.map((h: any) => `${clean(String(h?.memoryId ?? "?"), 40)} from run ${clean(String(h?.runId ?? "?"), 40)} (${typeof h?.score === "number" ? h.score : "?"})`).join(", ")}` : ""}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`
