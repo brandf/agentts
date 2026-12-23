@@ -982,3 +982,131 @@ export function resolveRetrieveContextTrap(
   });
   return { value: { originalHash: hash, messages: stored.messages } };
 }
+
+// ---------------------------------------------------------- sandbox exec
+const SANDBOX_CMD_DIRS = ["/usr/bin", "/bin", "/usr/local/bin"];
+function realpathOr(p: string): string {
+  try { return fs.realpathSync(p); } catch { return path.resolve(p); }
+}
+function isInside(child: string, parent: string): boolean {
+  const rel = path.relative(parent, child);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+/** One sandboxExec trap (slice 7) — see agentts.ts. */
+export function resolveSandboxTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SandboxRefusal", message } });
+  const bad = unknownField(arg, ["cmd", "args", "cwd", "caps", "env", "allowPaths"]);
+  if (bad) return refuse(`sandboxExec trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are cmd, args, cwd, caps, env, allowPaths; nothing run`);
+  const cmd = arg?.cmd;
+  if (typeof cmd !== "string" || !cmd || cmd.length > 512 || /[\u0000-\u001f\u007f]/.test(cmd)) {
+    return refuse(`sandboxExec trap ${trapId} carries cmd ${JSON.stringify(cmd) ?? String(cmd)} — cmd must be a non-empty string; nothing run`);
+  }
+  if (cmd.includes("/")) {
+    const dir = path.dirname(cmd);
+    if (!path.isAbsolute(cmd) || !SANDBOX_CMD_DIRS.includes(dir)) {
+      return refuse(`sandboxExec trap ${trapId} cmd ${JSON.stringify(cmd)} escapes the sandbox command policy — a command is a bare PATH name or absolute under ${SANDBOX_CMD_DIRS.join(", ")}; nothing run`);
+    }
+  }
+  const args = arg.args === undefined ? [] : arg.args;
+  if (!Array.isArray(args) || args.length > 64 ||
+      args.some((a: unknown) => typeof a !== "string" || a.length > 4096)) {
+    return refuse(`sandboxExec trap ${trapId} args must be an array of at most 64 strings of at most 4096 chars; nothing run`);
+  }
+  const caps = arg.caps === undefined ? {} : arg.caps;
+  if (!caps || typeof caps !== "object" || Array.isArray(caps) ||
+      unknownField(caps, ["wallMs", "maxOutputBytes", "maxMemoryMb"])) {
+    return refuse(`sandboxExec trap ${trapId} caps must be {wallMs?, maxOutputBytes?, maxMemoryMb?}; nothing run`);
+  }
+  const wallMs = caps.wallMs === undefined ? 30_000 : caps.wallMs;
+  const maxOutputBytes = caps.maxOutputBytes === undefined ? 65_536 : caps.maxOutputBytes;
+  const maxMemoryMb = caps.maxMemoryMb === undefined ? 512 : caps.maxMemoryMb;
+  if (!Number.isInteger(wallMs) || wallMs < 1 || wallMs > 600_000 ||
+      !Number.isInteger(maxOutputBytes) || maxOutputBytes < 1024 || maxOutputBytes > 4 * 1024 * 1024 ||
+      !Number.isInteger(maxMemoryMb) || maxMemoryMb < 64 || maxMemoryMb > 8192) {
+    return refuse(`sandboxExec trap ${trapId} caps ${JSON.stringify(caps)} out of bounds — wallMs [1,600000], maxOutputBytes [1024,4194304], maxMemoryMb [64,8192]; nothing run`);
+  }
+  const envArg = arg.env === undefined ? {} : arg.env;
+  if (!envArg || typeof envArg !== "object" || Array.isArray(envArg) ||
+      Object.entries(envArg).some(([k, v]) => !/^[A-Z_][A-Z0-9_]*$/.test(k) || typeof v !== "string" || v.length > 4096)) {
+    return refuse(`sandboxExec trap ${trapId} env must be an object of UPPER_SNAKE names to string values; nothing run`);
+  }
+  const secretEnv = Object.keys(envArg).find((k) => isSecretStateKey(k));
+  if (secretEnv) {
+    return refuse(`sandboxExec trap ${trapId} env carries secret-named key "${secretEnv}" — secrets inject only via exec environments, never a sandbox env; nothing run`);
+  }
+  const allowPaths = arg.allowPaths === undefined ? [] : arg.allowPaths;
+  if (!Array.isArray(allowPaths) || allowPaths.length > 16 ||
+      allowPaths.some((p: unknown) => typeof p !== "string" || !path.isAbsolute(p as string))) {
+    return refuse(`sandboxExec trap ${trapId} allowPaths must be an array of at most 16 absolute directory paths; nothing run`);
+  }
+  const root = path.join(host.stateDir, "sandbox", host.namespace);
+  fs.mkdirSync(root, { recursive: true });
+  const rootReal = realpathOr(root);
+  const allowedRoots = [rootReal, ...allowPaths.map((p: string) => realpathOr(p))];
+  let cwd = rootReal;
+  if (arg.cwd !== undefined) {
+    if (typeof arg.cwd !== "string" || !arg.cwd || arg.cwd.length > 1024) {
+      return refuse(`sandboxExec trap ${trapId} cwd must be a non-empty string; nothing run`);
+    }
+    const resolved = path.isAbsolute(arg.cwd)
+      ? realpathOr(arg.cwd)
+      : realpathOr(path.join(rootReal, arg.cwd));
+    if (!allowedRoots.some((r) => isInside(resolved, r))) {
+      return refuse(`sandboxExec trap ${trapId} cwd ${JSON.stringify(arg.cwd)} escapes the sandbox (root ${rootReal}${allowPaths.length ? `, allowPaths ${allowPaths.join(", ")}` : ""}) — escape refused, nothing run`);
+    }
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+      return refuse(`sandboxExec trap ${trapId} cwd ${JSON.stringify(arg.cwd)} is not an existing directory inside the sandbox; nothing run`);
+    }
+    cwd = resolved;
+  }
+  const env: Record<string, string> = {
+    PATH: process.env.PATH ?? "/usr/bin:/bin",
+    HOME: rootReal, TMPDIR: rootReal,
+    AGENTTS_SANDBOX: host.namespace,
+    ...envArg,
+  };
+  const started = Date.now();
+  const r = spawnSync(
+    "sh",
+    ["-c", 'ulimit -v "$1" 2>/dev/null; shift; exec "$@"', "sh",
+     String(maxMemoryMb * 1024), cmd, ...args],
+    { cwd, env, encoding: "utf8", timeout: wallMs, maxBuffer: maxOutputBytes },
+  );
+  const wall = Date.now() - started;
+  const stdout = String(r.stdout ?? "");
+  const stderr = String(r.stderr ?? "");
+  const capTrip = (cap: string, detail: string): TrapAnswer => {
+    host.journalEvent(runId, {
+      event: "sandbox-cap", runId, trapId, cmd, cap, detail,
+      caps: { wallMs, maxOutputBytes, maxMemoryMb },
+    });
+    return {
+      throw: {
+        name: "SandboxCapExceeded",
+        message: `sandboxExec "${cmd}" trap ${trapId} for run ${runId} exceeded cap ${cap}: ${detail}`,
+      },
+    };
+  };
+  if (r.error) {
+    const code = (r.error as NodeJS.ErrnoException).code;
+    if (code === "ETIMEDOUT") return capTrip("wallMs", `ran over ${wallMs}ms and was killed`);
+    if (code === "ENOBUFS") return capTrip("maxOutputBytes", `output over ${maxOutputBytes} bytes`);
+    return refuse(`sandboxExec "${cmd}" trap ${trapId} spawn failed: ${r.error.message}; nothing run`);
+  }
+  if (r.status !== 0 && /Cannot allocate memory|MemoryError|OutOfMemory|allocation failed/i.test(stderr)) {
+    return capTrip("maxMemoryMb", `allocation failed under ${maxMemoryMb}MB virtual-memory cap`);
+  }
+  host.journalEvent(runId, {
+    event: "sandbox-exec", runId, trapId, cmd, argCount: args.length,
+    exitCode: r.status ?? -1, wallMs: wall,
+    outputBytes: Buffer.byteLength(stdout) + Buffer.byteLength(stderr),
+    caps: { wallMs, maxOutputBytes, maxMemoryMb },
+  });
+  return {
+    value: {
+      stdout, stderr, exitCode: r.status ?? -1, wallMs: wall, truncated: false,
+    },
+  };
+}

@@ -830,6 +830,14 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind === "sandbox-exec" || kind === "sandbox-cap") {
+          const line = kind === "sandbox-exec"
+            ? `sandbox exec "${clean(str(ev.cmd) ?? "?", 80)}" exit ${num(ev.exitCode) ?? "?"} in ${num(ev.wallMs) ?? "?"}ms`
+            : `sandbox cap TRIPPED (${clean(str(ev.cap) ?? "?", 40)}): ${clean(str(ev.detail) ?? "", 160)}`;
+          if (kind === "sandbox-cap") { failures++; lastFailure = line; }
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         att.entries.push({ kind: "line", text: `recorded an event of type "${clean(kind, 60)}" (not interpreted here)` });
         break;
       }

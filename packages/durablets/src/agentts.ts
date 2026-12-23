@@ -137,6 +137,7 @@ const TRAP_FRAME_NAMES = new Set([
   "structuredOutput",
   "compactContext",
   "retrieveContext",
+  "sandboxExec",
   "patched",
   "getVersion",
   "deprecatePatch",
@@ -339,7 +340,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -1728,6 +1729,67 @@ export function compactContext(spec: CompactSpec): CompactResult {
 }
 export function retrieveContext(spec: RetrieveContextSpec): RetrieveContextResult {
   return trapAndRefreshBoundLocals("retrieveContext", withTrapSite(toJsonValue(spec, "retrieveContext arg"), captureTrapSite())) as RetrieveContextResult;
+}
+
+
+// ------------------------------------------------------------- sandboxExec
+/**
+ * Agent sandbox exec (PM sequence 2026-12-23b slice 7):
+ * exec trap in an isolated sandbox with resource caps and
+ * named refusals, host-owned. `sandboxExec({ cmd, args?,
+ * cwd?, caps?, env?, allowPaths? })` runs `cmd` (bare name
+ * resolved on PATH, or absolute under /usr/bin, /bin,
+ * /usr/local/bin — a relative-path command refuses) with:
+ * cwd confined to the namespace sandbox root
+ * (`<stateDir>/sandbox/<namespace>/`, created on demand;
+ * a relative cwd resolves inside it) or an explicit
+ * `allowPaths` directory — a cwd escaping either (including
+ * via `..` or symlinks, realpath-checked) refuses named
+ * `SandboxRefusal` before anything runs; a scrubbed env
+ * (PATH, HOME/TMPDIR = sandbox root, plus declared `env`
+ * string vars — secret-named keys refuse); and caps
+ * `wallMs` (default 30000), `maxOutputBytes` (default
+ * 65536), `maxMemoryMb` (default 512, enforced with
+ * `ulimit -v`). A cap trip throws catchable
+ * `SandboxCapExceeded` naming the cap, journaled
+ * `sandbox-cap`; a normal exit (any code) returns
+ * `{ stdout, stderr, exitCode, wallMs, truncated: false }`
+ * journaled `sandbox-exec` (cmd + caps + exit + output
+ * bytes; args themselves never journal). Stated limit: this
+ * is process/cwd/env/resource isolation on the host, not a
+ * kernel sandbox (no namespaces/seccomp) — a command can
+ * still read world-readable files by absolute path; use
+ * allowPaths + caps as blast-radius bounds, not a security
+ * boundary against hostile code. Host-owned: mock included
+ * (the command really runs).
+ */
+export interface SandboxCaps {
+  wallMs?: number;
+  maxOutputBytes?: number;
+  maxMemoryMb?: number;
+}
+export interface SandboxSpec {
+  cmd: string;
+  args?: string[];
+  cwd?: string;
+  caps?: SandboxCaps;
+  env?: JsonObject;
+  allowPaths?: string[];
+}
+export interface SandboxResult {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+  wallMs: number;
+  truncated: boolean;
+}
+export function sandboxExec(spec: SandboxSpec): SandboxResult {
+  if (!spec || typeof spec.cmd !== "string" || !spec.cmd) {
+    throw new Error(
+      `sandboxExec cmd ${JSON.stringify(spec?.cmd)} is invalid — write sandboxExec({ cmd: "python3", args: [...] })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("sandboxExec", withTrapSite(toJsonValue(spec, "sandboxExec arg"), captureTrapSite())) as SandboxResult;
 }
 
 // --------------------------------------------------------------------- job

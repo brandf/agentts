@@ -700,6 +700,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "sandbox-exec",
+   "file": "tests/test-sandbox-exec.ts",
+   "tier": 1,
+   "estSeconds": 150,
+   "label": "agent sandbox exec suite (PM 2026-12-23b slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

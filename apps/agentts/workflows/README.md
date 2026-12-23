@@ -5161,6 +5161,37 @@ hash, namespace scope, hostile + traversal + corrupt
 refusals, SIGKILL cross-shift exact retrieval, mock leg;
 CLI cross-process with real exec).
 
+### 1.72 agent sandbox exec (PM sequence 2026-12-23b slice 7)
+
+**What.** `sandboxExec({ cmd, args?, cwd?, caps?, env?,
+allowPaths? })` — exec in an isolated sandbox with
+resource caps and named refusals, host-owned. `cmd` is a
+bare PATH name or absolute under `/usr/bin`, `/bin`,
+`/usr/local/bin` (relative-path commands refuse); cwd is
+confined to the namespace sandbox root
+(`<stateDir>/sandbox/<namespace>/`) or an explicit
+`allowPaths` directory, realpath-checked — `..`/symlink/
+absolute escapes refuse named `SandboxRefusal` before
+anything runs. Env is scrubbed (PATH, HOME/TMPDIR =
+sandbox root, declared string vars only; secret-named
+keys refuse). Caps: `wallMs` (default 30000),
+`maxOutputBytes` (default 65536), `maxMemoryMb` (default
+512 via `ulimit -v`); a trip throws catchable
+`SandboxCapExceeded` naming the cap, journaled
+`sandbox-cap`. Normal exits (any code) return
+`{ stdout, stderr, exitCode, wallMs, truncated }`
+journaled `sandbox-exec` (args never journal). Stated
+limit: process/cwd/env/resource isolation, not a kernel
+sandbox (no namespaces/seccomp) — blast-radius bounds,
+not a security boundary against hostile code. Mock
+included (the command really runs).
+
+**State.** Tested (`tests/test-sandbox-exec.ts`, section
+`sandbox-exec`: confinement + env + nonzero + journal +
+timeline, wall/output/memory cap trips named, escape +
+hostile refusals, SIGKILL cross-shift exactly once, mock
+leg; CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

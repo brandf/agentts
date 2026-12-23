@@ -78,6 +78,7 @@ import {
   resolvePinTrap,
   resolveCompactTrap,
   resolveRetrieveContextTrap,
+  resolveSandboxTrap,
   resolveStructuredTrap,
   resolveHandoffTrap,
   resolveToolCallTrap,
@@ -10682,6 +10683,10 @@ export class Host {
       }
       case "retrieveContext": {
         return resolveRetrieveContextTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "sandboxExec": {
+        // Agent sandbox exec (PM 2026-12-23b slice 7).
+        return resolveSandboxTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

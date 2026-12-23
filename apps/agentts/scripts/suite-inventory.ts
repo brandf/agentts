@@ -207,6 +207,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-version-pinning.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-structured-output.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-context-compaction.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-sandbox-exec.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],
