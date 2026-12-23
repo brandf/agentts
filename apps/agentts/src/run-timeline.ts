@@ -1137,6 +1137,18 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind === "diff-computed") {
+          const paths = Array.isArray(ev.changes)
+            ? ev.changes.map((c: any) =>
+                `${clean(str(c?.kind) ?? "?", 20)} ${clean(str(c?.path) ?? "?", 80)}`).join(", ")
+            : "?";
+          const line =
+            `diff "${clean(str(ev.name) ?? "?", 60)}" ${num(ev.total) ?? "?"} changes ` +
+            `(+${num(ev.added) ?? "?"} -${num(ev.removed) ?? "?"} ~${num(ev.changed) ?? "?"})` +
+            (ev.identical ? " identical" : `: ${paths}`);
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

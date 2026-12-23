@@ -6105,6 +6105,37 @@ determinism across calls/names, hostile + direct
 refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
+### 1.98 diff trap (PM sequence 2026-12-23f slice 5)
+
+**What.** `diff({ name?, before, after,
+maxChanges? })` computes the structured diff of two
+JSON values, host-owned and journaled
+(`diff-computed` per name per run; a SIGKILL replay
+returns the stored result, diff computed exactly
+once). Objects recurse over sorted keys, arrays
+compare index-wise, a type/scalar change is one
+`"changed"` entry, a one-sided key/index is
+`"added"`/`"removed"` with the whole subtree as
+its value; paths are `$.a.b` / `$.arr[0]`. Result:
+`{name, changes: [{path, kind, before, after}],
+added, removed, changed, total, identical}` (the
+absent side is null). Oversized refuses named:
+either input over 64KB canonical JSON, or more
+changes than `maxChanges` (default 256, 1..256) —
+nothing journaled. Secret-named keys anywhere in
+before/after refuse. Queryable with `agentts diff
+list <runId> [--name NAME] [--json]`; timeline
+plain words. Bad `maxChanges`, secret-named
+name/field/key, unknown fields, and direct-trap
+garbage refuse named `DiffRefusal`. Host-owned:
+the mock adapter diffs identically.
+
+**State.** Tested (`tests/test-diff.ts`, section
+`diff`: added/removed/changed paths exact incl.
+nested/array/type-change, identical, oversized
+hostile + direct refusals, SIGKILL cross-shift
+exactly-once, mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

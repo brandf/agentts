@@ -11,7 +11,8 @@
 // lease,
 // barrier,
 // priority-queue,
-// sampling. Each is a durable
+// sampling,
+// diff. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -5350,5 +5351,133 @@ export function resolveSamplingTrap(
   };
   writeTrapResult(host, "sampling", runId, trapId, value);
   host.journalEvent(runId, { event: "sampling-sampled", runId, trapId, ...value });
+  return { value };
+}
+
+// ------------------------------------------------------------------ diff
+export const MAX_DIFF_INPUT_BYTES = 64 * 1024;
+export const MAX_DIFF_CHANGES = 256;
+export interface DiffChangeRecord {
+  path: string; kind: string; before: unknown; after: unknown;
+}
+/** Structured JSON diff: objects recurse sorted
+ * keys, arrays index-wise, type/scalar change is
+ * one changed entry, one-sided key/index is
+ * added/removed with the whole subtree. */
+export function structuredDiff(before: unknown, after: unknown,
+  at = "$", out: DiffChangeRecord[] = []): DiffChangeRecord[] {
+  const bObj = before !== null && typeof before === "object" && !Array.isArray(before);
+  const aObj = after !== null && typeof after === "object" && !Array.isArray(after);
+  const bArr = Array.isArray(before);
+  const aArr = Array.isArray(after);
+  if (bObj && aObj) {
+    const keys = [...new Set([
+      ...Object.keys(before as object), ...Object.keys(after as object),
+    ])].sort();
+    for (const k of keys) {
+      const inB = k in (before as object);
+      const inA = k in (after as object);
+      const p = `${at}.${k}`;
+      if (inB && !inA) {
+        out.push({ path: p, kind: "removed",
+          before: (before as any)[k], after: null });
+      } else if (!inB && inA) {
+        out.push({ path: p, kind: "added",
+          before: null, after: (after as any)[k] });
+      } else {
+        structuredDiff((before as any)[k], (after as any)[k], p, out);
+      }
+    }
+    return out;
+  }
+  if (bArr && aArr) {
+    const n = Math.max((before as unknown[]).length, (after as unknown[]).length);
+    for (let i = 0; i < n; i++) {
+      const p = `${at}[${i}]`;
+      if (i >= (after as unknown[]).length) {
+        out.push({ path: p, kind: "removed",
+          before: (before as unknown[])[i], after: null });
+      } else if (i >= (before as unknown[]).length) {
+        out.push({ path: p, kind: "added",
+          before: null, after: (after as unknown[])[i] });
+      } else {
+        structuredDiff((before as unknown[])[i], (after as unknown[])[i], p, out);
+      }
+    }
+    return out;
+  }
+  if (canonicalJson(before) !== canonicalJson(after)) {
+    out.push({ path: at, kind: "changed", before, after });
+  }
+  return out;
+}
+/** One diff trap (2026-12-23f slice 5) — see
+ * agentts.ts diff(). Journal-derived per name per
+ * run: diff-computed carries the change list and
+ * counts; oversized input or a change list over
+ * maxChanges refuses named, nothing journaled;
+ * replay returns the stored result exactly once. */
+export function resolveDiffTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "DiffRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`diff trap ${trapId} for run ${runId} carries a non-object spec — diff is {name?, before, after, maxChanges?}; nothing journaled`);
+  }
+  const allowed = ["name", "before", "after", "maxChanges"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `diff trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a diff trap (they would journal); nothing journaled`
+      : `diff trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`diff trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`diff trap ${trapId} name "${name}" is secret-named — name the diff, never a credential; nothing journaled`);
+  }
+  if (!("before" in arg) || !("after" in arg)) {
+    return refuse(`diff "${name}" trap ${trapId} must carry both before and after — diff is {name?, before, after, maxChanges?}; nothing journaled`);
+  }
+  const maxChanges = arg.maxChanges === undefined ? MAX_DIFF_CHANGES : arg.maxChanges;
+  if (!Number.isInteger(maxChanges) || maxChanges < 1 || maxChanges > MAX_DIFF_CHANGES) {
+    return refuse(`diff "${name}" trap ${trapId} carries maxChanges ${JSON.stringify(arg.maxChanges)?.slice(0, 40)} — maxChanges must be an integer from 1 to ${MAX_DIFF_CHANGES}; nothing journaled`);
+  }
+  for (const side of ["before", "after"] as const) {
+    const bytes = Buffer.byteLength(canonicalJson(arg[side]), "utf8");
+    if (bytes > MAX_DIFF_INPUT_BYTES) {
+      return refuse(`diff "${name}" trap ${trapId} ${side} is ${bytes} bytes — oversized, the cap is ${MAX_DIFF_INPUT_BYTES} bytes per side; nothing journaled`);
+    }
+    const secret = secretKeyPath(arg[side]);
+    if (secret) {
+      return refuse(`diff "${name}" trap ${trapId} ${side} carries secret-named key "${secret}" — secrets never cross a diff trap (they would journal); nothing journaled`);
+    }
+  }
+  const journal = host.journal(runId);
+  if (journal.some((e) => e.event === "diff-computed" && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "diff", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`diff "${name}" trap ${trapId} for run ${runId} journaled diff-computed but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const changes = structuredDiff(arg.before, arg.after);
+  if (changes.length > maxChanges) {
+    return refuse(`diff "${name}" trap ${trapId} computed ${changes.length} changes — oversized, over maxChanges ${maxChanges}; narrow the values or raise maxChanges (cap ${MAX_DIFF_CHANGES}); nothing journaled`);
+  }
+  const value = {
+    name, changes,
+    added: changes.filter((c) => c.kind === "added").length,
+    removed: changes.filter((c) => c.kind === "removed").length,
+    changed: changes.filter((c) => c.kind === "changed").length,
+    total: changes.length,
+    identical: changes.length === 0,
+  };
+  writeTrapResult(host, "diff", runId, trapId, value);
+  host.journalEvent(runId, { event: "diff-computed", runId, trapId, ...value });
   return { value };
 }

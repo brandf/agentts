@@ -157,6 +157,7 @@ const TRAP_FRAME_NAMES = new Set([
   "barrier",
   "priorityQueue",
   "sampling",
+  "diff",
   "observe",
   "delegate",
   "checkpoint",
@@ -365,7 +366,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -3394,6 +3395,64 @@ export function sampling(spec: SamplingSpec): SamplingResult {
     );
   }
   return trapAndRefreshBoundLocals("sampling", withTrapSite(toJsonValue(spec, "sampling arg"), captureTrapSite())) as SamplingResult;
+}
+
+// -------------------------------------------------------------------- diff
+/**
+ * Diff trap (PM sequence 2026-12-23f slice 5):
+ * structured diff of two JSON values, host-owned
+ * and journaled. `diff({ name?, before, after,
+ * maxChanges? })` computes the exact change list:
+ * objects recurse over sorted keys, arrays compare
+ * index-wise, a type change (or scalar change) is
+ * one "changed" entry, a key/index present on one
+ * side only is "added"/"removed" with the whole
+ * subtree as its value. Paths are `$.a.b` /
+ * `$.arr[0]` (root `$`). Result: `{name, changes:
+ * [{path, kind, before, after}], added, removed,
+ * changed, total, identical}` where the absent side
+ * of an added/removed change is null. Journaled
+ * `diff-computed` per name per run; a SIGKILL
+ * replay returns the stored result, diff computed
+ * exactly once. Oversized refuses named: either
+ * input over 64KB canonical JSON, or more changes
+ * than `maxChanges` (default 256, 1..256) — the
+ * whole call refuses, nothing journaled. Secret-
+ * named keys anywhere in before/after refuse.
+ * Queryable outside the run: `agentts diff list
+ * <runId> [--name NAME] [--json]`. Bad maxChanges,
+ * secret-named name/field/key, unknown fields, and
+ * direct-trap garbage refuse named `DiffRefusal`.
+ * Host-owned: mock included, identical.
+ */
+export interface DiffSpec {
+  name?: string;
+  before: JsonValue | null;
+  after: JsonValue | null;
+  maxChanges?: number;
+}
+export interface DiffChange {
+  path: string;
+  kind: "added" | "removed" | "changed";
+  before: JsonValue | null;
+  after: JsonValue | null;
+}
+export interface DiffResult {
+  name: string;
+  changes: DiffChange[];
+  added: number;
+  removed: number;
+  changed: number;
+  total: number;
+  identical: boolean;
+}
+export function diff(spec: DiffSpec): DiffResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `diff spec ${JSON.stringify(spec)} is invalid — write diff({ before, after })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("diff", withTrapSite(toJsonValue(spec, "diff arg"), captureTrapSite())) as DiffResult;
 }
 
 // --------------------------------------------------------------------- job
