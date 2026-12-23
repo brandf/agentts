@@ -888,6 +888,21 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind === "trace-span-started" || kind === "trace-span-ended") {
+          const depth = Math.min(32, Math.max(0, num(ev.depth) ?? 0));
+          const indent = "  ".repeat(depth);
+          const spanName = clean(str(ev.name) ?? "?", 80);
+          const attrs = ev.attributes && typeof ev.attributes === "object"
+            ? Object.entries(ev.attributes as Record<string, unknown>)
+                .map(([k, v]) => `${clean(k, 40)}=${clean(String(v), 60)}`).join(" ")
+            : "";
+          const line = kind === "trace-span-started"
+            ? `${indent}span "${spanName}" started${attrs ? ` (${attrs})` : ""}`
+            : `${indent}span "${spanName}" ended ${clean(str(ev.status) ?? "ok", 20)} in ${num(ev.durationMs) ?? "?"}ms${attrs ? ` (${attrs})` : ""}`;
+          if (kind === "trace-span-ended" && ev.status === "error") { failures++; lastFailure = line; }
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

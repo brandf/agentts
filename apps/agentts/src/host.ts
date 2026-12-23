@@ -86,6 +86,7 @@ import {
   resolveGuardrailTrap,
   resolveGroundedAnswerTrap,
   resolveApprovalEscalationTrap,
+  resolveTraceSpanTrap,
   type AgentTrapHost,
 } from "./agent-traps";
 import {
@@ -10747,6 +10748,12 @@ export class Host {
         // host-owned timed approval — parks held, escalates
         // along the chain, expires named (src/agent-traps.ts).
         return resolveApprovalEscalationTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "traceSpan": {
+        // Trace-span trap (PM 2026-12-23c slice 5): host-owned
+        // durable named spans — journal-derived tree
+        // (src/agent-traps.ts).
+        return resolveTraceSpanTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

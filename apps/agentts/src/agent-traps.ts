@@ -2,8 +2,8 @@
 // 2026-12-23b): tool-call, multi-agent handoff, eval harness,
 // prompt/version pinning, structured-output validation,
 // context compaction, agent sandbox exec, model-call,
-// guardrail, grounded-answer, approval-escalation. Each
-// is a durable
+// guardrail, grounded-answer, approval-escalation,
+// trace-span. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -1856,4 +1856,175 @@ export function resolveApprovalEscalationTrap(
     return refuse(`approvalEscalation trap ${trapId} parked answer ${JSON.stringify(delivered.value)} is neither "approve" nor "reject" — answer with: agentts inbox resume ${runId} '{"answer":"approve"}'`);
   }
   return HOLD;
+}
+
+// ----------------------------------------------------------- trace-span
+export const MAX_TRACE_SPAN_NAME_CHARS = 128;
+export const MAX_TRACE_SPAN_DEPTH = 32;
+export const MAX_TRACE_SPAN_ATTRIBUTES = 32;
+export const MAX_TRACE_SPAN_ATTR_KEY_CHARS = 64;
+export const MAX_TRACE_SPAN_ATTR_VALUE_CHARS = 512;
+export const TRACE_SPAN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:\/-]*$/;
+export const TRACE_SPAN_ATTR_KEY_RE = /^[A-Za-z][A-Za-z0-9._-]*$/;
+/** One traceSpan trap (2026-12-23c slice 5) — see agentts.ts
+ * traceSpan(). Span state is derived from the run journal
+ * (trace-span-started/-ended), so open spans survive kills
+ * and depth/parent checks are exact. A start/end replayed
+ * for the same trapId returns the journaled outcome and
+ * journals nothing twice. */
+export function resolveTraceSpanTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "TraceSpanRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`traceSpan trap ${trapId} for run ${runId} carries a non-object spec — traceSpan is {op: "start"|"end", name?, spanId?, parentSpanId?, status?, attributes?}; nothing recorded`);
+  }
+  const allowed = ["op", "name", "spanId", "parentSpanId", "status", "attributes"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `traceSpan trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a traceSpan trap (they would journal); nothing recorded`
+      : `traceSpan trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing recorded`);
+  }
+  if (arg.op !== "start" && arg.op !== "end") {
+    return refuse(`traceSpan trap ${trapId} carries op ${JSON.stringify(arg.op)?.slice(0, 40)} — op must be "start" or "end"; nothing recorded`);
+  }
+  const attributes: Record<string, string | number | boolean> = {};
+  if (arg.attributes !== undefined) {
+    if (!arg.attributes || typeof arg.attributes !== "object" || Array.isArray(arg.attributes) ||
+        Object.keys(arg.attributes).length > MAX_TRACE_SPAN_ATTRIBUTES) {
+      return refuse(`traceSpan trap ${trapId} attributes must be a flat object of at most ${MAX_TRACE_SPAN_ATTRIBUTES} entries; nothing recorded`);
+    }
+    for (const [k, v] of Object.entries(arg.attributes)) {
+      if (isSecretStateKey(k)) {
+        return refuse(`traceSpan trap ${trapId} attribute "${k}" is secret-named — secrets never cross a traceSpan trap (they would journal); nothing recorded`);
+      }
+      if (k.length > MAX_TRACE_SPAN_ATTR_KEY_CHARS || !TRACE_SPAN_ATTR_KEY_RE.test(k)) {
+        return refuse(`traceSpan trap ${trapId} attribute key "${k.slice(0, 40)}" is invalid — a key must match ${TRACE_SPAN_ATTR_KEY_RE} and be at most ${MAX_TRACE_SPAN_ATTR_KEY_CHARS} chars; nothing recorded`);
+      }
+      if (typeof v === "string") {
+        if (v.length > MAX_TRACE_SPAN_ATTR_VALUE_CHARS) {
+          return refuse(`traceSpan trap ${trapId} attribute "${k}" string value exceeds ${MAX_TRACE_SPAN_ATTR_VALUE_CHARS} chars; nothing recorded`);
+        }
+      } else if (typeof v === "number") {
+        if (!Number.isFinite(v)) {
+          return refuse(`traceSpan trap ${trapId} attribute "${k}" number value must be finite; nothing recorded`);
+        }
+      } else if (typeof v !== "boolean") {
+        return refuse(`traceSpan trap ${trapId} attribute "${k}" value must be a string, number, or boolean; nothing recorded`);
+      }
+      attributes[k] = v as string | number | boolean;
+    }
+  }
+  const validId = (v: unknown): v is string =>
+    typeof v === "string" && v.length <= MAX_TRACE_SPAN_NAME_CHARS && TRACE_SPAN_ID_RE.test(v);
+  const journal = host.journal(runId);
+  const started = new Map<string, any>();
+  const ended = new Map<string, any>();
+  for (const e of journal) {
+    if (e.event === "trace-span-started") started.set(e.spanId, e);
+    else if (e.event === "trace-span-ended") ended.set(e.spanId, e);
+  }
+  const now = Date.now();
+  if (arg.op === "start") {
+    if (arg.status !== undefined) {
+      return refuse(`traceSpan trap ${trapId} start carries status — status belongs to op "end"; nothing recorded`);
+    }
+    const name = arg.name;
+    if (!validId(name)) {
+      return refuse(`traceSpan trap ${trapId} start name must match ${TRACE_SPAN_ID_RE} and be at most ${MAX_TRACE_SPAN_NAME_CHARS} chars; nothing recorded`);
+    }
+    if (isSecretStateKey(name)) {
+      return refuse(`traceSpan trap ${trapId} span name "${name}" is secret-named — name the span, never a credential; nothing recorded`);
+    }
+    if (arg.spanId !== undefined && !validId(arg.spanId)) {
+      return refuse(`traceSpan trap ${trapId} spanId must match ${TRACE_SPAN_ID_RE} and be at most ${MAX_TRACE_SPAN_NAME_CHARS} chars; nothing recorded`);
+    }
+    if (arg.spanId !== undefined && isSecretStateKey(arg.spanId)) {
+      return refuse(`traceSpan trap ${trapId} spanId "${arg.spanId}" is secret-named — name the span, never a credential; nothing recorded`);
+    }
+    if (arg.parentSpanId !== undefined && !validId(arg.parentSpanId)) {
+      return refuse(`traceSpan trap ${trapId} parentSpanId must match ${TRACE_SPAN_ID_RE} and be at most ${MAX_TRACE_SPAN_NAME_CHARS} chars; nothing recorded`);
+    }
+    const spanId = arg.spanId ?? `span-${sha256Hex(trapId).slice(0, 16)}`;
+    const replay = journal.find((e) => e.event === "trace-span-started" && e.trapId === trapId);
+    if (replay) {
+      return { value: {
+        spanId: replay.spanId, name: replay.name,
+        parentSpanId: replay.parentSpanId ?? null, depth: replay.depth,
+        status: "open", startedAt: new Date(replay.startedAtMs).toISOString(),
+        endedAt: null, durationMs: null, attributes: replay.attributes ?? {},
+      } };
+    }
+    if (started.has(spanId)) {
+      return refuse(`traceSpan trap ${trapId} spanId "${spanId}" already started in run ${runId} — span ids are unique per run; nothing recorded`);
+    }
+    let depth = 0;
+    const parentSpanId = arg.parentSpanId ?? null;
+    if (parentSpanId !== null) {
+      const parent = started.get(parentSpanId);
+      if (!parent) {
+        return refuse(`traceSpan trap ${trapId} parentSpanId "${parentSpanId}" names no started span in run ${runId} — start the parent first; nothing recorded`);
+      }
+      if (ended.has(parentSpanId)) {
+        return refuse(`traceSpan trap ${trapId} parent span "${parentSpanId}" already ended — a child starts inside its parent, not after it; nothing recorded`);
+      }
+      depth = (parent.depth ?? 0) + 1;
+      if (depth > MAX_TRACE_SPAN_DEPTH) {
+        return refuse(`traceSpan trap ${trapId} depth ${depth} exceeds the cap ${MAX_TRACE_SPAN_DEPTH}; nothing recorded`);
+      }
+    }
+    host.journalEvent(runId, {
+      event: "trace-span-started", runId, trapId, spanId, name,
+      parentSpanId, depth, attributes, startedAtMs: now,
+    });
+    return { value: {
+      spanId, name, parentSpanId, depth, status: "open",
+      startedAt: new Date(now).toISOString(), endedAt: null,
+      durationMs: null, attributes,
+    } };
+  }
+  // op === "end"
+  if (arg.name !== undefined || arg.parentSpanId !== undefined) {
+    return refuse(`traceSpan trap ${trapId} end carries name/parentSpanId — end is {op: "end", spanId, status?, attributes?}; nothing recorded`);
+  }
+  if (arg.status !== undefined && arg.status !== "ok" && arg.status !== "error") {
+    return refuse(`traceSpan trap ${trapId} carries status ${JSON.stringify(arg.status)?.slice(0, 40)} — status must be "ok" or "error"; nothing recorded`);
+  }
+  if (!validId(arg.spanId)) {
+    return refuse(`traceSpan trap ${trapId} end spanId must match ${TRACE_SPAN_ID_RE} and be at most ${MAX_TRACE_SPAN_NAME_CHARS} chars; nothing recorded`);
+  }
+  const spanId = arg.spanId;
+  const replay = journal.find((e) => e.event === "trace-span-ended" && e.trapId === trapId);
+  if (replay) {
+    return { value: {
+      spanId: replay.spanId, name: replay.name,
+      parentSpanId: replay.parentSpanId ?? null, depth: replay.depth,
+      status: replay.status, startedAt: new Date(replay.startedAtMs).toISOString(),
+      endedAt: new Date(replay.endedAtMs).toISOString(),
+      durationMs: replay.durationMs, attributes: replay.attributes ?? {},
+    } };
+  }
+  const start = started.get(spanId);
+  if (!start) {
+    return refuse(`traceSpan trap ${trapId} end spanId "${spanId}" names no started span in run ${runId}; nothing recorded`);
+  }
+  if (ended.has(spanId)) {
+    return refuse(`traceSpan trap ${trapId} span "${spanId}" already ended — a span ends exactly once; nothing recorded`);
+  }
+  const status = arg.status ?? "ok";
+  const merged = { ...(start.attributes ?? {}), ...attributes };
+  const durationMs = Math.max(0, now - start.startedAtMs);
+  host.journalEvent(runId, {
+    event: "trace-span-ended", runId, trapId, spanId, name: start.name,
+    parentSpanId: start.parentSpanId ?? null, depth: start.depth ?? 0,
+    status, attributes: merged, startedAtMs: start.startedAtMs,
+    endedAtMs: now, durationMs,
+  });
+  return { value: {
+    spanId, name: start.name, parentSpanId: start.parentSpanId ?? null,
+    depth: start.depth ?? 0, status,
+    startedAt: new Date(start.startedAtMs).toISOString(),
+    endedAt: new Date(now).toISOString(), durationMs, attributes: merged,
+  } };
 }

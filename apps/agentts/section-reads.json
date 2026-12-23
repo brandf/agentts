@@ -1041,6 +1041,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-tool-call.ts"
     ],
+    "trace-span": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-trace-span.ts"
+    ],
     "trap-cache": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-trap-cache.ts"
@@ -3571,6 +3575,18 @@
       "dynamic read arg: workflowPath",
       "unresolved const path: file = cost-actuals.jsonl",
       "unresolved const path: p = counter.txt",
+      "unresolved path segments: queue.json"
+    ],
+    "trace-span": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
       "unresolved path segments: queue.json"
     ],
     "trap-cache": [

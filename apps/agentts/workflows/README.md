@@ -5369,6 +5369,39 @@ throw + onExpire reject + late-answer discard, hostile +
 direct-trap refusals, SIGKILL cross-shift exactly-once,
 mock park leg; CLI cross-process with real exec).
 
+### 1.77 trace-span trap (PM sequence 2026-12-23c slice 5)
+
+**What.** `traceSpan({ op: "start", name, spanId?,
+parentSpanId?, attributes? })` opens a durable named span
+and returns `{ spanId, name, parentSpanId, depth, status:
+"open", startedAt, endedAt: null, durationMs: null,
+attributes }`, journaled `trace-span-started`;
+`traceSpan({ op: "end", spanId, status?, attributes? })`
+closes it (`status: "ok" | "error"`, real `durationMs`,
+end attributes merged over start attributes), journaled
+`trace-span-ended`. Without an explicit `spanId` the host
+mints a deterministic one from the trap, so a replayed
+start/end after a kill returns the same span and journals
+nothing twice; an open span survives SIGKILL in the journal
+and ends on the restarted drive. A parent must be a span
+already started and not yet ended in the same run — depth
+is derived host-side and the timeline renders the span tree
+indented by depth with attributes. Unknown parent, child
+of an ended span, duplicate spanId, ending an unknown or
+already-ended span, bad op/status, op-mismatched fields,
+secret-named or unknown fields (top or attribute key),
+non-flat attributes, oversize input, and direct-trap
+garbage refuse named `TraceSpanRefusal`, nothing recorded.
+Caps, all named refusals: name/spanId 128 chars, depth 32,
+32 attributes (key 64 chars, string value 512 chars).
+Host-owned: the mock adapter records identically.
+
+**State.** Tested (`tests/test-trace-span.ts`, section
+`trace-span`: nested tree + attributes + timeline
+indentation, error status + attribute merge, hostile +
+direct-trap refusals, SIGKILL with spans open cross-shift
+exactly-once, mock leg; CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

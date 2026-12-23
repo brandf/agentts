@@ -142,6 +142,7 @@ const TRAP_FRAME_NAMES = new Set([
   "guardrail",
   "groundedAnswer",
   "approvalEscalation",
+  "traceSpan",
   "patched",
   "getVersion",
   "deprecatePatch",
@@ -344,7 +345,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -2079,6 +2080,66 @@ export function approvalEscalation(spec: ApprovalEscalationSpec): ApprovalEscala
     );
   }
   return trapAndRefreshBoundLocals("approvalEscalation", withTrapSite(toJsonValue(spec, "approvalEscalation arg"), captureTrapSite())) as ApprovalEscalationResult;
+}
+
+// ---------------------------------------------------------- trace-span
+/**
+ * Trace-span trap (PM sequence 2026-12-23c slice 5):
+ * durable named spans with attributes for agent
+ * observability, as one host-owned trap.
+ * `traceSpan({ op: "start", name, spanId?, parentSpanId?,
+ * attributes? })` opens a span and returns `{ spanId, name,
+ * parentSpanId, depth, status: "open", startedAt,
+ * attributes }`, journaled `trace-span-started`;
+ * `traceSpan({ op: "end", spanId, status?, attributes? })`
+ * closes it and returns the same shape with `status:
+ * "ok" | "error"`, `durationMs`, and `endedAt`, journaled
+ * `trace-span-ended` (end attributes merge over start
+ * attributes). Without an explicit `spanId` the host mints a
+ * deterministic one from the trap, so a replayed start/end
+ * after a kill returns the same span and journals nothing
+ * twice; an open span survives SIGKILL in the journal and
+ * ends on the restarted drive with its real duration. A
+ * parent must be a span already started (and not yet ended)
+ * in the same run — depth is derived host-side and the
+ * timeline renders the span tree indented by depth.
+ * Attributes are a flat map of string/number/boolean.
+ * Unknown parent, child of an ended span, duplicate spanId,
+ * ending an unknown or already-ended span, bad op/status,
+ * op-mismatched fields (status on start, name/parent on
+ * end), secret-named or unknown fields (top or attribute
+ * key), oversize input, and direct-trap garbage refuse
+ * named `TraceSpanRefusal` and nothing is recorded. Caps,
+ * all named refusals: name/spanId 128 chars, depth 32, 32
+ * attributes (key 64 chars, string value 512 chars).
+ * Host-owned: mock included, identical checks.
+ */
+export interface TraceSpanSpec {
+  op: "start" | "end";
+  name?: string;
+  spanId?: string;
+  parentSpanId?: string;
+  status?: "ok" | "error";
+  attributes?: Record<string, string | number | boolean>;
+}
+export interface TraceSpanResult {
+  spanId: string;
+  name: string;
+  parentSpanId: string | null;
+  depth: number;
+  status: "open" | "ok" | "error";
+  startedAt: string;
+  endedAt: string | null;
+  durationMs: number | null;
+  attributes: Record<string, string | number | boolean>;
+}
+export function traceSpan(spec: TraceSpanSpec): TraceSpanResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `traceSpan spec ${JSON.stringify(spec)} is invalid — write traceSpan({ op: "start", name }) then traceSpan({ op: "end", spanId })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("traceSpan", withTrapSite(toJsonValue(spec, "traceSpan arg"), captureTrapSite())) as TraceSpanResult;
 }
 
 // --------------------------------------------------------------------- job
