@@ -97,6 +97,9 @@ export type WorkerStatus = "alive" | "idle" | "closed" | "dead";
  * pass its records straight in. */
 export interface RegistryWorkerRecord {
   id: string;
+  /** Namespace the worker serves; absent = default
+   * (next-slices slice 4). */
+  namespace?: string;
   ownerSession: string | null;
   /** First sight of this worker id, or null when unknown (records
    * written before BRA-213 carry none). */
@@ -118,6 +121,9 @@ export interface RegistryJobRecord {
 /** One registry entry: what a lead (or the PM, unfiltered) sees. */
 export interface RegistryEntry {
   workerId: string;
+  /** Present only when non-default (legacy entries stay
+   * byte-identical). */
+  namespace?: string;
   /** The lead session that owns this worker, or null for a legacy
    * worker that never presented an owner. */
   ownerSession: string | null;
@@ -167,6 +173,7 @@ export function buildRegistry(
       const runningJobId = runningByWorker.get(w.id) ?? null;
       return {
         workerId: w.id,
+        ...(w.namespace && w.namespace !== "default" ? { namespace: w.namespace } : {}),
         ownerSession: w.ownerSession,
         spawnedAt: w.spawnedAt,
         lastSeenAt: w.lastSeenAt,
@@ -236,6 +243,9 @@ export function validateRegistration(
  * (last presentation wins). */
 export interface NamedAgentRecord {
   name: string;
+  /** Namespace the name is bound in; absent = default
+   * (next-slices slice 4). Names stay globally unique. */
+  namespace?: string;
   workerId: string;
   /** The session the name resolves to — the bound worker's current
    * owner session, or the last session it presented. */
@@ -372,6 +382,7 @@ export function describeNamedAgent(
   opts: { deadAfterMs?: number } = {},
 ): {
   name: string;
+  namespace?: string;
   workerId: string;
   ownerSession: string;
   registeredAt: number;
@@ -381,6 +392,7 @@ export function describeNamedAgent(
 } {
   return {
     name: record.name,
+    ...(record.namespace && record.namespace !== "default" ? { namespace: record.namespace } : {}),
     workerId: record.workerId,
     ownerSession: record.ownerSession,
     registeredAt: record.registeredAt,

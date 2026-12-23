@@ -43,6 +43,20 @@
 // already-exists that names neither its status nor its
 // namespace.
 //
+// The worker server enforces the same boundary server-side
+// (next-slices slice 4): a request selects its namespace via
+// the X-AgentTS-Namespace header, ?namespace=, or a body
+// `namespace` field (absent = default, so legacy callers are
+// untouched; garbage/unregistered/conflicting selections
+// refuse named). Jobs, workers, named agents, gate notices,
+// tick events, driver endpoints (queue run/list, deliveries,
+// deliver-gate/result, escalate, reassign, webhook), and the
+// dispatch quotas are all scoped to the selected namespace —
+// a cross-namespace job/run answers exactly like an unknown
+// one. A job's namespace is stamped at enqueue and checked
+// against the run's recorded namespace, so a caller cannot
+// file another project's job under its own name.
+//
 // What namespaces are NOT: an authentication boundary.
 // Anyone with state-dir access can pass --namespace; this
 // stops projects stepping on each other by accident (the
@@ -191,4 +205,22 @@ export function writeNamespaces(stateDir: string, store: NamespacesStore): void 
 /** Does this namespace exist? Default always does. */
 export function namespaceExists(store: NamespacesStore, name: string): boolean {
   return name === DEFAULT_NAMESPACE || name in store.namespaces;
+}
+
+/** Validate a caller-selected namespace against the registry
+ * (next-slices slice 4: the worker server selects a namespace
+ * per request exactly as a Host does per process). Garbage
+ * syntax and an unregistered name refuse named
+ * NamespaceRefusal; a corrupt registry fails closed for every
+ * caller including default (readNamespaces). Absent selection
+ * is the caller's business — it resolves to default before
+ * this check, so legacy callers keep working byte-identical. */
+export function requireRegisteredNamespace(stateDir: string, name: unknown): string {
+  const valid = validateNamespaceName(name);
+  if (!namespaceExists(readNamespaces(stateDir), valid)) {
+    throw new NamespaceRefusal(
+      `namespace refused: no namespace ${JSON.stringify(valid)} in ${stateDir} — create it first: agentts namespace add ${valid} --state-dir ${stateDir}; nothing written`,
+    );
+  }
+  return valid;
 }

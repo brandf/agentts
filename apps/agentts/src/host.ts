@@ -185,6 +185,7 @@ import {
   namespaceExists,
   namespaceOf,
   readNamespaces,
+  requireRegisteredNamespace,
   validateNamespaceDescription,
   validateNamespaceName,
   writeNamespaces,
@@ -1471,7 +1472,7 @@ export interface HostConfig {
    * a throwing sink is swallowed, like a failed POST. */
   onEvent?: (
     type: SystemEventType,
-    detail: { runId?: string; jobId?: string; trapId?: string; detail?: unknown },
+    detail: { runId?: string; jobId?: string; trapId?: string; detail?: unknown; namespace?: string },
   ) => void;
   /** The namespace this Host operates in (backlog slice 20):
    * the per-project isolation boundary. Runs submitted
@@ -2014,6 +2015,73 @@ export function loadWorkersConfig(file: string): Record<string, string> {
   return out;
 }
 
+/** The namespace a run is recorded in, read straight from
+ * disk without constructing a Host (next-slices slice 4:
+ * the worker server's sync enqueue / gate-notify paths stamp
+ * and check a job's namespace against its run's — building
+ * a driver Host per enqueue would load every journal).
+ * Authority order mirrors Host.runNamespaceIfKnown: latest
+ * queue entry, then the run-entry file, then the journal's
+ * namespace stamp. Null = no record of the run in this
+ * state dir. A corrupt queue.json throws named (fail
+ * closed — guessing default could file a job cross-project). */
+export function recordedRunNamespace(stateDir: string, runId: string): string | null {
+  if (!runId) return null;
+  const queuePath = path.join(stateDir, "queue.json");
+  if (fs.existsSync(queuePath)) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(fs.readFileSync(queuePath, "utf8"));
+    } catch (e) {
+      throw new Error(
+        `queue.json is corrupt (${e instanceof Error ? e.message : String(e)}) — refusing to guess run ${runId}'s namespace`,
+      );
+    }
+    if (!Array.isArray(parsed)) {
+      throw new Error(`queue.json is corrupt (parsed value is not an array) — refusing to guess run ${runId}'s namespace`);
+    }
+    for (let i = parsed.length - 1; i >= 0; i--) {
+      const e = parsed[i] as { runId?: unknown; namespace?: unknown };
+      if (e && e.runId === runId) {
+        return typeof e.namespace === "string" ? e.namespace : DEFAULT_NAMESPACE;
+      }
+    }
+  }
+  const entryPath = path.join(stateDir, "runs", prefixFor(runId) + ".json");
+  if (fs.existsSync(entryPath)) {
+    try {
+      const entry = JSON.parse(fs.readFileSync(entryPath, "utf8")) as {
+        runId?: unknown;
+        namespace?: unknown;
+      };
+      if (entry && entry.runId === runId) {
+        return typeof entry.namespace === "string" ? entry.namespace : DEFAULT_NAMESPACE;
+      }
+    } catch {
+      /* a corrupt run entry is the Host loader's to report;
+         the journal below still names the namespace */
+    }
+  }
+  const journalPath = path.join(stateDir, "journals", prefixFor(runId) + ".journal");
+  if (fs.existsSync(journalPath)) {
+    let saw = false;
+    for (const line of fs.readFileSync(journalPath, "utf8").split("\n")) {
+      if (!line.trim()) continue;
+      let e: { namespace?: unknown; event?: unknown; lifecycle?: unknown };
+      try {
+        e = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      saw = true;
+      if (typeof e.namespace === "string") return e.namespace;
+      if (e.event === "lifecycle" && e.lifecycle === "started") break;
+    }
+    if (saw) return DEFAULT_NAMESPACE;
+  }
+  return null;
+}
+
 export async function makeDriverHost(
   stateDir: string,
   opts: { onEvent?: HostConfig["onEvent"]; workersConfigPath?: string; namespace?: string } = {},
@@ -2241,12 +2309,10 @@ export class Host {
     // every caller rather than orphaning the projects it
     // names. An unregistered non-default namespace refuses
     // named — create it first (agentts namespace add).
-    this.namespace = validateNamespaceName(config.namespace ?? DEFAULT_NAMESPACE);
-    if (!namespaceExists(readNamespaces(this.stateDir), this.namespace)) {
-      throw new NamespaceRefusal(
-        `namespace refused: no namespace ${JSON.stringify(this.namespace)} in ${this.stateDir} — create it first: agentts namespace add ${this.namespace} --state-dir ${this.stateDir}; nothing written`,
-      );
-    }
+    this.namespace = requireRegisteredNamespace(
+      this.stateDir,
+      config.namespace ?? DEFAULT_NAMESPACE,
+    );
     this.clockMode = config.clock ?? "virtual";
     this.onEvent = config.onEvent;
     this.adapter = config.adapter ?? new MockAdapter({ gates: config.gates ?? "auto" });
@@ -2305,15 +2371,31 @@ export class Host {
    * runId is indistinguishable from a cross-namespace one
    * by design, and both refuse with the unknown-run words. */
   private runNamespace(runId: string, q?: QueueEntry[]): string {
+    return this.runNamespaceIfKnown(runId, q) ?? DEFAULT_NAMESPACE;
+  }
+
+  /** The namespace a run belongs to, or null when this state
+   * dir has no record of the run at all (next-slices slice 4:
+   * the worker server stamps a job from the run's recorded
+   * namespace and refuses a caller selection that disagrees
+   * — it must tell "known run in another namespace" apart
+   * from "no such run", which runNamespace deliberately
+   * merges for visibility refusals). Registry entries are
+   * namespace-filtered at load, so a registry hit here is
+   * always this Host's namespace; queue + journal records
+   * are read raw. */
+  runNamespaceIfKnown(runId: string, q?: QueueEntry[]): string | null {
     const qe = this.latestQueueEntry(q ?? this.readQueue(), runId);
     if (qe) return namespaceOf(qe);
     const reg = this.registry.get(runId);
     if (reg) return namespaceOf(reg);
+    let sawJournal = false;
     for (const e of this.loadJournal(runId)) {
+      sawJournal = true;
       if (typeof e.namespace === "string") return e.namespace;
       if (e.event === "lifecycle" && e.lifecycle === "started") break;
     }
-    return DEFAULT_NAMESPACE;
+    return sawJournal ? DEFAULT_NAMESPACE : null;
   }
 
   /** Refuse (with the caller's unknown-run error) when the
@@ -4296,9 +4378,14 @@ export class Host {
     type: SystemEventType,
     detail: { runId?: string; jobId?: string; trapId?: string; detail?: unknown } = {},
   ): void {
+    // Slice 4: the event carries this Host's namespace so the
+    // worker server scopes it (tick drain + run existence).
+    // Default is omitted — legacy event bodies stay identical.
+    const stamped =
+      this.namespace !== DEFAULT_NAMESPACE ? { ...detail, namespace: this.namespace } : detail;
     if (this.onEvent) {
       try {
-        this.onEvent(type, detail);
+        this.onEvent(type, stamped);
       } catch {
         /* event delivery is best-effort */
       }
@@ -4306,7 +4393,7 @@ export class Host {
       const posted = fetch(`${workerServerUrl()}/event`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ type, at: new Date().toISOString(), ...detail } satisfies SystemEvent),
+        body: JSON.stringify({ type, at: new Date().toISOString(), ...stamped } satisfies SystemEvent),
         signal: AbortSignal.timeout(2000),
       });
       // BRA-96: track the in-flight POST so an explicit exit can
@@ -9052,6 +9139,7 @@ export class Host {
   ): TrapContext {
     return {
       runId,
+      namespace: this.namespace,
       trapId,
       ordinal,
       ...(env ? { env } : {}),
@@ -10384,7 +10472,7 @@ export class Host {
    * session — a name that cannot be read cannot be routed.
    */
   private resolveNamedAgentSession(runId: string, trapId: string, name: string): string {
-    const url = `${workerServerUrl()}/names/${encodeURIComponent(name)}`;
+    const url = `${workerServerUrl()}/names/${encodeURIComponent(name)}?namespace=${encodeURIComponent(this.namespace)}`;
     let res;
     try {
       res = httpGetSync(url);

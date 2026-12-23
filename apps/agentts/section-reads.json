@@ -1005,6 +1005,11 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-webhooks.ts"
     ],
+    "worker-namespaces": [
+      "apps/agentts/src/agentts-worker.ts",
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-worker-namespaces.ts"
+    ],
     "workerpool": [
       "apps/agentts/plugins/muse/worker-loop.ts",
       "apps/agentts/src/agentts-worker.ts",
@@ -3375,6 +3380,24 @@
       "unresolved const path: p = webhooks.json",
       "unresolved path segments: server.pid",
       "unresolved path segments: webhooks.json",
+      "unresolved read arg: this.tickStatePath()"
+    ],
+    "worker-namespaces": [
+      "dynamic read arg: c",
+      "dynamic read arg: dest",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: reportPath",
+      "dynamic read arg: snap",
+      "dynamic read arg: specPath",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved const path: p = queue.json",
+      "unresolved path segments: server.pid",
       "unresolved read arg: this.tickStatePath()"
     ],
     "workerpool": [

@@ -99,7 +99,8 @@
  *       --worker-id w1 --owner-session <lead-session-id> --workspace-root <dir> \
  *       --workers-config <spec->script.json> [--once] [--max-jobs N]
  *       [--poll-ms 500] [--idle-exit-ms N]
- * Env: AGENTTS_WORKER_SERVER, AGENTTS_WORKER_ID, AGENTTS_OWNER_SESSION.
+ * Env: AGENTTS_WORKER_SERVER, AGENTTS_WORKER_ID, AGENTTS_OWNER_SESSION,
+ * AGENTTS_NAMESPACE (the namespace this worker serves; absent = default).
  */
 
 import * as crypto from "node:crypto";
@@ -132,6 +133,7 @@ const WORKER_ID =
 // every get-job. Absent = legacy worker (untargeted jobs + steals,
 // never an owner-tagged decide).
 const OWNER_SESSION = flag(ARGS, "--owner-session") ?? process.env.AGENTTS_OWNER_SESSION ?? "";
+const NAMESPACE = flag(ARGS, "--namespace") ?? process.env.AGENTTS_NAMESPACE ?? "";
 const WORKSPACE_ROOT = path.resolve(
   flag(ARGS, "--workspace-root") ?? path.join(process.cwd(), "worker-workspaces"),
 );
@@ -170,7 +172,12 @@ console.log(`[worker ${WORKER_ID}] server=${SERVER} root=${WORKSPACE_ROOT} owner
 async function api(method: "GET" | "POST", p: string, body?: unknown, signal?: AbortSignal): Promise<{ status: number; body: any }> {
   const res = await fetch(`${SERVER}${p}`, {
     method,
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      // Slice 4: present the namespace this worker serves on
+      // every request; absent = the default namespace.
+      ...(NAMESPACE ? { "x-agentts-namespace": NAMESPACE } : {}),
+    },
     body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
     ...(signal ? { signal } : {}),
   });

@@ -59,6 +59,12 @@ export type TrapAnswer =
 /** What the host passes to the adapter for one trap. */
 export interface TrapContext {
   runId: string;
+  /** The run's namespace (next-slices slice 4): an adapter
+   * that talks to the worker server presents it on every
+   * request so the server scopes the job to this project.
+   * Absent only for contexts built outside the host (= the
+   * default namespace). */
+  namespace?: string;
   trapId: string;
   /** The trap's ordinal within the run (0-based). */
   ordinal: number;

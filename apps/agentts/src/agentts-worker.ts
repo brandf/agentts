@@ -40,6 +40,32 @@
 //                          + X-AgentTS-Signature headers; 201 started,
 //                          200 duplicate, 400 refused named)
 //
+// Namespaces (next-slices slice 4): every request selects its
+// namespace via the X-AgentTS-Namespace header, ?namespace=,
+// or a body `namespace` field (present selections must agree;
+// garbage/unregistered refuse 400 named NamespaceRefusal;
+// absent = default, so legacy callers are untouched). The
+// selection scopes everything the server holds: jobs (stamped
+// at enqueue, checked against the run's recorded namespace —
+// a caller cannot file another project's job under its own
+// name), workers, named agents, gate notices, tick events,
+// the driver endpoints above (a fresh driver Host in the
+// selected namespace per request; /queue/run's child drive
+// carries --namespace), webhooks, and the dispatch quotas
+// (one QuotaTracker per namespace — pool/CPU/decision/token
+// caps apply per project, live counts count only that
+// project's running jobs). A cross-namespace job/run/worker/
+// name answers exactly like an unknown one (404, no status,
+// owner, or namespace named); worker ids, named-agent names,
+// and trapIds stay globally unique and a cross-namespace
+// reuse refuses generic. Stated limits: the cost-model
+// estimates and jobspec prose stay global (spec names +
+// timings / shared library text, no run data), the tick
+// liveness file and driver lock stay per state dir, and —
+// as with slice 20 — this is accident isolation, not
+// authentication: anyone who can reach the loopback server
+// can present any registered namespace.
+//
 // Host lifecycle (decided BRA-116, see makeDriverHost in host.ts):
 // a fresh Host is constructed PER REQUEST, exactly like the CLI does
 // — a Host held by the server would go stale the moment another
@@ -131,7 +157,13 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
 import { atomicWriteFile, CorruptionLog, type CorruptionRecord } from "./corruption";
-import { Host, makeDriverHost } from "./host";
+import { Host, makeDriverHost, recordedRunNamespace } from "./host";
+import {
+  DEFAULT_NAMESPACE,
+  NamespaceRefusal,
+  namespaceOf,
+  requireRegisteredNamespace,
+} from "./namespaces";
 import { LocalTaskBackend, syncRunToTask } from "./task-backend";
 import { DEFAULT_DISPATCH_AGING_MS, DEFAULT_DEAD_OWNER_SILENCE_MS, DispatchScheduler } from "./scheduler";
 import { CostModel } from "./cost-model";
@@ -172,6 +204,7 @@ import {
   LEASE_P90_MULTIPLIER,
   MAX_FILE_EFFECT_BYTES,
   MAX_LONG_POLL_MS,
+  NAMESPACE_HEADER,
   NUDGE_FRACTION,
   SYSTEM_EVENT_TYPES,
   type FileEffect,
@@ -293,7 +326,13 @@ export class WorkerServer {
   private store: Store;
   private scheduler: DispatchScheduler;
   private costModel: CostModel;
-  private quotas: QuotaTracker;
+  /** Dispatch quotas, one tracker per namespace (slice 4):
+   * the configured caps apply per project and the windowed
+   * state (decision timestamps, token debits) never mixes
+   * projects. Default's tracker persists at the legacy
+   * top level of quotas.json; other namespaces nest under
+   * `namespaces` (absent in legacy files). */
+  private quotasByNamespace = new Map<string, QuotaTracker>();
   private server: ReturnType<typeof Bun.serve> | null = null;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
   /** The ONE blocking-wait primitive (BRA-65/66): get-job and tick
@@ -309,7 +348,7 @@ export class WorkerServer {
   /** At most one tick call may be pending at a time (a second is a
    * 409 — two tick agents is a real problem, and the 409 says so
    * loudly). */
-  private tickPending = false;
+  private tickPending = new Set<string>();
 
   constructor(config: WorkerServerConfig) {
     this.config = config;
@@ -322,11 +361,16 @@ export class WorkerServer {
       agingMs: config.dispatchAgingMs,
     });
     this.costModel = CostModel.loadFromFile(this.costModelPath());
-    this.quotas = QuotaTracker.fromJSON(this.loadQuotas());
-    this.quotas.maxDecisionsPerSec = config.maxDecisionsPerSec;
-    this.quotas.maxTokensPerHour = config.maxTokensPerHour;
-    this.quotas.maxCpuSlots = config.maxCpuSlots;
-    this.quotas.maxPoolSize = config.maxPoolSize;
+    const savedQuotas = this.loadQuotas() as
+      | { namespaces?: Record<string, unknown> }
+      | null;
+    this.quotasByNamespace.set(DEFAULT_NAMESPACE, QuotaTracker.fromJSON(savedQuotas));
+    if (savedQuotas && typeof savedQuotas === "object" && savedQuotas.namespaces) {
+      for (const [ns, data] of Object.entries(savedQuotas.namespaces)) {
+        if (ns !== DEFAULT_NAMESPACE) this.quotasByNamespace.set(ns, QuotaTracker.fromJSON(data));
+      }
+    }
+    for (const tracker of this.quotasByNamespace.values()) this.applyQuotaConfig(tracker);
     this.store = this.loadStore();
   }
 
@@ -345,24 +389,116 @@ export class WorkerServer {
       return null;
     }
   }
+  private applyQuotaConfig(tracker: QuotaTracker): void {
+    tracker.maxDecisionsPerSec = this.config.maxDecisionsPerSec;
+    tracker.maxTokensPerHour = this.config.maxTokensPerHour;
+    tracker.maxCpuSlots = this.config.maxCpuSlots;
+    tracker.maxPoolSize = this.config.maxPoolSize;
+  }
+  /** The quota tracker for one namespace, created with the
+   * server's configured caps on first use (slice 4). */
+  private quotaFor(ns: string): QuotaTracker {
+    let tracker = this.quotasByNamespace.get(ns);
+    if (!tracker) {
+      tracker = new QuotaTracker();
+      this.applyQuotaConfig(tracker);
+      this.quotasByNamespace.set(ns, tracker);
+    }
+    return tracker;
+  }
   private saveQuotas(): void {
     try {
-      fs.writeFileSync(this.quotasPath(), JSON.stringify(this.quotas.toJSON(), null, 2));
+      const namespaces: Record<string, unknown> = {};
+      for (const [ns, tracker] of this.quotasByNamespace) {
+        if (ns !== DEFAULT_NAMESPACE) namespaces[ns] = tracker.toJSON();
+      }
+      fs.writeFileSync(
+        this.quotasPath(),
+        JSON.stringify(
+          {
+            ...this.quotaFor(DEFAULT_NAMESPACE).toJSON(),
+            ...(Object.keys(namespaces).length ? { namespaces } : {}),
+          },
+          null,
+          2,
+        ),
+      );
     } catch {
       /* quota persistence is best-effort */
     }
   }
   /** Live counts for quota checks, from the store (the source of
    * truth for what is running right now). */
-  private liveCounts(): { running: number; cpuRunning: number } {
+  private liveCounts(ns: string = DEFAULT_NAMESPACE): { running: number; cpuRunning: number } {
     let running = 0;
     let cpuRunning = 0;
     for (const j of Object.values(this.store.jobs)) {
-      if (j.status !== "running") continue;
+      if (j.status !== "running" || namespaceOf(j) !== ns) continue;
       running += 1;
       if (j.cpuHeavy) cpuRunning += 1;
     }
     return { running, cpuRunning };
+  }
+
+  // ------------------------------------------------------------ namespaces (slice 4)
+  /** Resolve one request's namespace selection: the
+   * X-AgentTS-Namespace header, ?namespace=, and/or a body
+   * `namespace` field. Present selections must agree (a
+   * conflict refuses named — silently picking one could act
+   * on the wrong project); garbage/unregistered refuse
+   * named NamespaceRefusal via the registry check; absent
+   * is default (legacy callers untouched). Throws
+   * NamespaceRefusal — the route handler maps it to 400. */
+  private namespaceFor(req: Request, url: URL, body?: any): string {
+    const presented: unknown[] = [];
+    const header = req.headers.get(NAMESPACE_HEADER);
+    if (header !== null) presented.push(header);
+    for (const q of url.searchParams.getAll("namespace")) presented.push(q);
+    if (body !== null && typeof body === "object" && !Array.isArray(body) && "namespace" in body) {
+      presented.push(body.namespace);
+    }
+    if (!presented.length) {
+      // Even default fails closed on a corrupt registry.
+      return requireRegisteredNamespace(this.config.stateDir, DEFAULT_NAMESPACE);
+    }
+    const resolved = presented.map((v) => requireRegisteredNamespace(this.config.stateDir, v));
+    const first = resolved[0];
+    if (resolved.some((v) => v !== first)) {
+      throw new NamespaceRefusal(
+        `namespace refused: conflicting namespace selections ${resolved.map((v) => JSON.stringify(v)).join(" vs ")} — present one namespace (header, ?namespace=, or body field); nothing done`,
+      );
+    }
+    return first;
+  }
+  /** Conditional stamp: non-default only, so default records
+   * stay byte-identical to pre-slice-4 records. */
+  private nsStamp(ns: string): { namespace?: string } {
+    return ns !== DEFAULT_NAMESPACE ? { namespace: ns } : {};
+  }
+  /** A job visible to this namespace, or null — a
+   * cross-namespace jobId answers exactly like an unknown
+   * one, so callers return their usual 404 text. */
+  private jobInNamespace(jobId: string, ns: string): Job | null {
+    const job = this.store.jobs[jobId];
+    return job && namespaceOf(job) === ns ? job : null;
+  }
+  /** Refuse (404, the unknown-run words) when a run's
+   * recorded namespace disagrees with the caller's
+   * selection: enqueue/gate-notify cannot file another
+   * project's job or gate under the caller's name, and the
+   * refusal confirms nothing about the run. Unknown runs
+   * pass — the caller's selection stamps the record (fleet
+   * jobs name runs this state dir may not hold). */
+  private runNamespaceRefusal(
+    runId: string,
+    ns: string,
+  ): { status: number; body: unknown } | null {
+    if (!runId) return null;
+    const recorded = recordedRunNamespace(this.config.stateDir, runId);
+    if (recorded !== null && recorded !== ns) {
+      return { status: 404, body: { error: `no run ${runId} in ${this.config.stateDir}` } };
+    }
+    return null;
   }
 
   // ------------------------------------------------------------ tick + events (BRA-65)
@@ -385,7 +521,13 @@ export class WorkerServer {
    * hold may have expired). */
   emitEvent(
     type: SystemEventType,
-    detail: { runId?: string; jobId?: string; trapId?: string; detail?: unknown } = {},
+    detail: {
+      runId?: string;
+      jobId?: string;
+      trapId?: string;
+      detail?: unknown;
+      namespace?: string;
+    } = {},
   ): void {
     const ev: SystemEvent = { type, at: new Date().toISOString(), ...detail };
     this.events.push(ev);
@@ -400,11 +542,13 @@ export class WorkerServer {
   /** Take the pending events for one tick response (null when none
    * are pending — the tick waiter keeps waiting). Consumes them:
    * each event is delivered to exactly one tick call. */
-  private drainEvents(): SystemEvent[] | null {
-    if (!this.events.length) return null;
-    const evs = this.events;
-    this.events = [];
-    return evs;
+  private drainEvents(ns: string = DEFAULT_NAMESPACE): SystemEvent[] | null {
+    // Slice 4: a tick call drains only its namespace's
+    // events; other projects' events stay queued for theirs.
+    const mine = this.events.filter((e) => namespaceOf(e) === ns);
+    if (!mine.length) return null;
+    this.events = this.events.filter((e) => namespaceOf(e) !== ns);
+    return mine;
   }
 
   /** Tick liveness, for the watchdog (BRA-65): <stateDir>/tick/
@@ -699,11 +843,20 @@ export class WorkerServer {
    * owner alone (a worker that stops presenting its owner does not
    * silently lose it mid-life).
    */
-  private touchWorker(workerId: string, now: number, ownerSession?: string | null): WorkerInfo {
+  private touchWorker(
+    workerId: string,
+    now: number,
+    ownerSession?: string | null,
+    ns: string = DEFAULT_NAMESPACE,
+  ): WorkerInfo {
     let w = this.store.workers[workerId];
     if (!w) {
       w = {
         id: workerId,
+        // Slice 4: stamped at first presentation; absent =
+        // default. Callers refuse a presentation whose
+        // selection disagrees with an existing record.
+        ...this.nsStamp(ns),
         lastSpec: null,
         lastCompletedAt: null,
         completedBySpec: {},
@@ -725,7 +878,10 @@ export class WorkerServer {
     // every sight, and its session pointer moved when a new owner
     // is presented (last presentation wins). Presenting nothing
     // leaves the recorded session alone.
-    for (const u of presentedNameUpdates(this.store.names, workerId, ownerSession ?? null, now)) {
+    const ownNames = Object.fromEntries(
+      Object.entries(this.store.names).filter(([, r]) => namespaceOf(r) === namespaceOf(w)),
+    );
+    for (const u of presentedNameUpdates(ownNames, workerId, ownerSession ?? null, now)) {
       const record = this.store.names[u.name];
       if (!record) continue;
       record.ownerSession = u.ownerSession;
@@ -736,9 +892,10 @@ export class WorkerServer {
   /** The warm affinity worker for a spec: most recent completer
    * within the TTL, or null. Ties (same ms) break by higher count,
    * then by worker id for determinism. */
-  private affinityWorkerFor(spec: string, now: number): string | null {
+  private affinityWorkerFor(spec: string, now: number, ns: string = DEFAULT_NAMESPACE): string | null {
     let best: WorkerInfo | null = null;
     for (const w of Object.values(this.store.workers)) {
+      if (namespaceOf(w) !== ns) continue;
       const at = w.completedAtBySpec[spec];
       if (typeof at !== "number" || now - at > this.config.affinityTtlMs) continue;
       if (
@@ -783,6 +940,7 @@ export class WorkerServer {
     job.nudgeMessage = message;
     this.logJob("job-nudged", job, { silentMs, leaseMs: job.leaseMs, message });
     this.emitEvent("job-nudged", {
+      ...this.nsStamp(namespaceOf(job)),
       jobId: job.jobId,
       runId: job.runId,
       trapId: job.trapId,
@@ -819,6 +977,7 @@ export class WorkerServer {
         };
         this.logJob("job-failed", job, { reason: "lease-expired-non-idempotent", lastWorker: expiredWorker });
         this.emitEvent("job-failed", {
+          ...this.nsStamp(namespaceOf(job)),
           jobId: job.jobId,
           runId: job.runId,
           trapId: job.trapId,
@@ -840,6 +999,7 @@ export class WorkerServer {
       }
       changed = true;
       this.emitEvent("lease-expired", {
+        ...this.nsStamp(namespaceOf(job)),
         jobId: job.jobId,
         runId: job.runId,
         trapId: job.trapId,
@@ -853,11 +1013,20 @@ export class WorkerServer {
   }
 
   // ------------------------------------------------------------ handlers
-  private enqueue(body: any): { status: number; body: unknown } {
+  private enqueue(body: any, ns: string): { status: number; body: unknown } {
     const spec = body?.spec;
     if (typeof spec !== "string" || !spec) {
       return { status: 400, body: { error: "enqueue requires a string spec" } };
     }
+    // Slice 4: the job lands in the caller's namespace, and
+    // only there — a run recorded in another namespace
+    // refuses with the unknown-run words before anything is
+    // created or adopted.
+    const runRefusal = this.runNamespaceRefusal(
+      typeof body?.runId === "string" ? body.runId : "",
+      ns,
+    );
+    if (runRefusal) return runRefusal;
     // G3 (BRA-75): trapId-keyed enqueue idempotency. A trapId names
     // one trap execution (runId/trap-N, Q9). If a job already exists
     // for this trapId, the host crashed mid-dispatch and is
@@ -870,6 +1039,16 @@ export class WorkerServer {
     // rather than adopting the wrong work, and make it visible.
     if (typeof body?.trapId === "string" && body.trapId) {
       const existing = Object.values(this.store.jobs).find((j) => j.trapId === body.trapId);
+      if (existing && namespaceOf(existing) !== ns) {
+        // TrapIds stay globally unique: a cross-namespace
+        // reuse refuses generic — no jobId, status, or
+        // namespace of the existing job is named, and no
+        // second job is created under the same trapId.
+        return {
+          status: 409,
+          body: { error: "enqueue refused: trapId already in use — nothing enqueued" },
+        };
+      }
       if (existing && existing.spec === spec) {
         this.logJob("job-enqueue-deduped", existing);
         return { status: 200, body: { jobId: existing.jobId, status: existing.status, deduped: true } };
@@ -916,7 +1095,11 @@ export class WorkerServer {
         this.logEvent("slot-trap-refused", { targetSlot: slot, error });
         return { status: 400, body: { error } };
       }
-      const registry = buildRegistry(this.store.workers, this.store.jobs, Date.now());
+      const registry = buildRegistry(
+        Object.values(this.store.workers).filter((w) => namespaceOf(w) === ns),
+        Object.values(this.store.jobs).filter((j) => namespaceOf(j) === ns),
+        Date.now(),
+      );
       const live = liveSessionsFromRegistry(registry);
       const resolved = resolveSlotToSession(
         slot,
@@ -973,6 +1156,7 @@ export class WorkerServer {
     }
     const job: Job = {
       jobId,
+      ...this.nsStamp(ns),
       spec,
       specPath,
       specHash,
@@ -1056,7 +1240,7 @@ export class WorkerServer {
               role: slotResolution.role,
               targetSession: slotResolution.session,
             }
-          : { jobId, status: "queued" as JobStatus },
+          : { jobId, status: "queued" as JobStatus, ...this.nsStamp(ns) },
     };
   }
 
@@ -1070,7 +1254,7 @@ export class WorkerServer {
    * lastSeenAt is null). `leaseExpiredRequeues` counts the owner's
    * jobs whose requeueReason is "lease-expired".
    */
-  private listOwners(): { status: number; body: unknown } {
+  private listOwners(ns: string): { status: number; body: unknown } {
     const byOwner = new Map<string, OwnerLiveness>();
     const ensure = (owner: string): OwnerLiveness => {
       let o = byOwner.get(owner);
@@ -1081,13 +1265,13 @@ export class WorkerServer {
       return o;
     };
     for (const w of Object.values(this.store.workers)) {
-      if (!w.ownerSession) continue;
+      if (!w.ownerSession || namespaceOf(w) !== ns) continue;
       const o = ensure(w.ownerSession);
       o.workerIds.push(w.id);
       if (o.lastSeenAt === null || w.lastSeenAt > o.lastSeenAt) o.lastSeenAt = w.lastSeenAt;
     }
     for (const j of Object.values(this.store.jobs)) {
-      if (!j.targetSession) continue;
+      if (!j.targetSession || namespaceOf(j) !== ns) continue;
       const o = ensure(j.targetSession);
       if (j.status === "running") o.runningJobs += 1;
       if (j.requeueReason === "lease-expired") o.leaseExpiredRequeues += 1;
@@ -1123,7 +1307,7 @@ export class WorkerServer {
    * and parked get-job waiters are woken — the new owner's workers
    * are waiting for exactly these jobs.
    */
-  private async reassignRun(body: any): Promise<{ status: number; body: unknown }> {
+  private async reassignRun(body: any, ns: string): Promise<{ status: number; body: unknown }> {
     const runId = body?.runId;
     const newOwner = body?.newOwner;
     if (typeof runId !== "string" || !runId) {
@@ -1132,7 +1316,7 @@ export class WorkerServer {
     if (typeof newOwner !== "string" || !newOwner) {
       return { status: 400, body: { error: "reassign-run requires a newOwner string" } };
     }
-    const host = await this.driverHost();
+    const host = await this.driverHost(ns);
     let oldOwner: string | null;
     try {
       const r = host.reassignRunOwner(runId, newOwner);
@@ -1158,10 +1342,14 @@ export class WorkerServer {
     const namesUnresolved: string[] = [];
     let pendingDecideJobId: string | null = null;
     for (const job of Object.values(this.store.jobs)) {
-      if (job.runId !== runId) continue;
+      if (job.runId !== runId || namespaceOf(job) !== ns) continue;
       if (job.status !== "queued" && job.status !== "running") continue;
       const named = typeof job.targetName === "string" && job.targetName !== "";
-      const resolved = named ? resolveNamedAgent(this.store.names, job.targetName as string) : null;
+      const nameRecord = named ? this.store.names[job.targetName as string] : undefined;
+      const resolved =
+        named && nameRecord && namespaceOf(nameRecord) === ns
+          ? resolveNamedAgent(this.store.names, job.targetName as string)
+          : null;
       if (named && resolved) {
         if (job.targetSession !== resolved.ownerSession) {
           const oldSession = job.targetSession;
@@ -1190,6 +1378,7 @@ export class WorkerServer {
     }
     this.saveStore();
     this.emitEvent("run-reassigned", {
+      ...this.nsStamp(ns),
       runId,
       detail: { oldOwner, newOwner, retaggedQueued, retaggedRunning, reresolved, namesUnresolved },
     });
@@ -1247,7 +1436,7 @@ export class WorkerServer {
    * record as an additive `name` field (null when no name was
    * given).
    */
-  private registerWorker(body: any): { status: number; body: unknown } {
+  private registerWorker(body: any, ns: string): { status: number; body: unknown } {
     let v: { workerId: string; ownerSession: string };
     try {
       v = validateRegistration(body?.workerId, body?.ownerSession);
@@ -1255,6 +1444,30 @@ export class WorkerServer {
       return { status: 400, body: { error: e instanceof Error ? e.message : String(e) } };
     }
     const now = Date.now();
+    // Slice 4: worker ids and named-agent names stay
+    // globally unique — a cross-namespace reuse refuses
+    // generic (no namespace, owner, or status named) before
+    // anything is written.
+    const priorWorker = this.store.workers[v.workerId];
+    if (priorWorker && namespaceOf(priorWorker) !== ns) {
+      return {
+        status: 409,
+        body: {
+          error: `namespace refused: worker ${v.workerId} already exists — worker ids are globally unique, spawn a new worker id; nothing written`,
+        },
+      };
+    }
+    if (typeof body?.name === "string") {
+      const priorName = this.store.names[body.name];
+      if (priorName && namespaceOf(priorName) !== ns) {
+        return {
+          status: 409,
+          body: {
+            error: `namespace refused: named agent ${JSON.stringify(body.name)} already exists — names are globally unique, register a new name; nothing written`,
+          },
+        };
+      }
+    }
     // BRA-50: validate the name binding BEFORE anything is
     // written, so a refused binding never leaves a half-written
     // registration behind.
@@ -1275,10 +1488,17 @@ export class WorkerServer {
     if (existing?.closed) {
       return { status: 409, body: { error: `worker ${v.workerId} is closed — closed is terminal, spawn a new worker id` } };
     }
-    const w = this.touchWorker(v.workerId, now, v.ownerSession);
-    if (nameRecord) this.store.names[nameRecord.name] = nameRecord;
+    const w = this.touchWorker(v.workerId, now, v.ownerSession, ns);
+    if (nameRecord) {
+      if (ns !== DEFAULT_NAMESPACE) nameRecord.namespace = ns;
+      this.store.names[nameRecord.name] = nameRecord;
+    }
     this.saveStore();
-    const [entry] = buildRegistry({ [w.id]: w }, this.store.jobs, now);
+    const [entry] = buildRegistry(
+      { [w.id]: w },
+      Object.values(this.store.jobs).filter((j) => namespaceOf(j) === ns),
+      now,
+    );
     return {
       status: 200,
       body: {
@@ -1295,8 +1515,12 @@ export class WorkerServer {
    * with status "closed" — the record is history, not a live
    * name.
    */
-  private listNames(): { status: number; body: unknown } {
-    const names = buildNameRegistry(this.store.names, this.store.workers, Date.now());
+  private listNames(ns: string): { status: number; body: unknown } {
+    const names = buildNameRegistry(
+      Object.fromEntries(Object.entries(this.store.names).filter(([, r]) => namespaceOf(r) === ns)),
+      Object.values(this.store.workers).filter((w) => namespaceOf(w) === ns),
+      Date.now(),
+    );
     return { status: 200, body: { names } };
   }
 
@@ -1309,9 +1533,11 @@ export class WorkerServer {
    * closed — is a 404 (a closed name never resolves, so the host
    * refuses it loudly at enqueue on this 404).
    */
-  private getName(name: string): { status: number; body: unknown } {
+  private getName(name: string, ns: string): { status: number; body: unknown } {
     const record = this.store.names[name];
-    if (!record) return { status: 404, body: { error: `no named agent "${name}"` } };
+    if (!record || namespaceOf(record) !== ns) {
+      return { status: 404, body: { error: `no named agent "${name}"` } };
+    }
     if (record.closed) {
       return { status: 404, body: { error: `named agent "${name}" is closed — a closed name never resolves` } };
     }
@@ -1330,13 +1556,15 @@ export class WorkerServer {
    * session keep it, and the reassign rewrite lists the name as
    * unresolved rather than inventing a new session.
    */
-  private closeName(body: any): { status: number; body: unknown } {
+  private closeName(body: any, ns: string): { status: number; body: unknown } {
     const name = body?.name;
     if (typeof name !== "string" || !name) {
       return { status: 400, body: { error: "close-name requires a name string" } };
     }
     const record = this.store.names[name];
-    if (!record) return { status: 404, body: { error: `no named agent "${name}"` } };
+    if (!record || namespaceOf(record) !== ns) {
+      return { status: 404, body: { error: `no named agent "${name}"` } };
+    }
     const now = Date.now();
     const alreadyClosed = record.closed;
     if (!alreadyClosed) {
@@ -1356,8 +1584,12 @@ export class WorkerServer {
    * Closed workers stay listed with status "closed" — the record
    * is history, not a live worker.
    */
-  private listWorkers(ownerFilter: string | null): { status: number; body: unknown } {
-    const entries = buildRegistry(this.store.workers, this.store.jobs, Date.now());
+  private listWorkers(ownerFilter: string | null, ns: string): { status: number; body: unknown } {
+    const entries = buildRegistry(
+      Object.values(this.store.workers).filter((w) => namespaceOf(w) === ns),
+      Object.values(this.store.jobs).filter((j) => namespaceOf(j) === ns),
+      Date.now(),
+    );
     const workers = ownerFilter ? entries.filter((e) => e.ownerSession === ownerFilter) : entries;
     return { status: 200, body: { workers } };
   }
@@ -1374,13 +1606,13 @@ export class WorkerServer {
    * error). No system event is emitted: closing needs no tick
    * action, and the registry entry is the audit record.
    */
-  private closeWorker(body: any): { status: number; body: unknown } {
+  private closeWorker(body: any, ns: string): { status: number; body: unknown } {
     const workerId = body?.workerId;
     if (typeof workerId !== "string" || !workerId) {
       return { status: 400, body: { error: "close-worker requires a workerId string" } };
     }
     const w = this.store.workers[workerId];
-    if (!w) return { status: 404, body: { error: `no worker ${workerId}` } };
+    if (!w || namespaceOf(w) !== ns) return { status: 404, body: { error: `no worker ${workerId}` } };
     const now = Date.now();
     const alreadyClosed = w.closed;
     const runningJobId =
@@ -1421,8 +1653,12 @@ export class WorkerServer {
     }
     // Fresh estimates at selection time: actuals recorded since
     // enqueue may have changed the cost of a queued spec.
+    // Slice 4: a worker only ever claims its own
+    // namespace's jobs — selection, the serial-spec lock,
+    // affinity, and quotas are all scoped to it.
+    const ns = namespaceOf(this.store.workers[workerId]);
     const queued = Object.values(this.store.jobs)
-      .filter((j) => j.status === "queued")
+      .filter((j) => j.status === "queued" && namespaceOf(j) === ns)
       .map((j) => {
         const est = this.costModel.estimate(`job:${j.spec}`);
         return {
@@ -1448,13 +1684,13 @@ export class WorkerServer {
       // BRA-160: the session that owns this worker (null = legacy).
       ownerSession: worker.ownerSession ?? null,
     };
-    const affinityFor = (spec: string): string | null => this.affinityWorkerFor(spec, now);
+    const affinityFor = (spec: string): string | null => this.affinityWorkerFor(spec, now, ns);
     // Serial-commit lock (BRA-160): the specs with a job currently
     // running — a queued job of a serial spec is takeable only
     // while no job of that spec runs.
     const runningSpecs = new Set(
       Object.values(this.store.jobs)
-        .filter((j) => j.status === "running")
+        .filter((j) => j.status === "running" && namespaceOf(j) === ns)
         .map((j) => j.spec),
     );
     // Dispatch loop: the scheduler picks, quotas vet the pick. A
@@ -1472,9 +1708,9 @@ export class WorkerServer {
     );
     while (sel.job) {
       const job = this.store.jobs[sel.job.jobId];
-      const check = this.quotas.check(
+      const check = this.quotaFor(ns).check(
         { isDecision: job.isDecision, cpuHeavy: job.cpuHeavy, tokensEst: job.tokensEst },
-        this.liveCounts(),
+        this.liveCounts(ns),
         now,
       );
       if (check.allowed) break;
@@ -1500,7 +1736,7 @@ export class WorkerServer {
       return { assignment: null, decision: sel.decision, reason: sel.reason, blocked };
     }
     const job = this.store.jobs[sel.job.jobId];
-    this.quotas.recordDispatch(
+    this.quotaFor(ns).recordDispatch(
       { isDecision: job.isDecision, cpuHeavy: job.cpuHeavy, tokensEst: job.tokensEst },
       now,
     );
@@ -1529,6 +1765,7 @@ export class WorkerServer {
       runId: job.runId,
       trapId: job.trapId,
       workspace: job.workspace,
+      ...this.nsStamp(ns),
       attempt: job.attempts + 1,
       leaseMs: job.leaseMs,
       leaseUntil: job.leaseUntil,
@@ -1547,7 +1784,7 @@ export class WorkerServer {
    * the check: a parked wait re-checks every second, and logging
    * each re-check would spam scheduler.log.
    */
-  private async getJob(url: URL, signal?: AbortSignal): Promise<{ status: number; body: unknown }> {
+  private async getJob(url: URL, ns: string, signal?: AbortSignal): Promise<{ status: number; body: unknown }> {
     const workerId = url.searchParams.get("workerId") ?? "";
     if (!workerId) return { status: 400, body: { error: "get-job requires ?workerId=" } };
     const waitMs = WorkerServer.clampLongPoll(url.searchParams.get("waitMs"), DEFAULT_GET_JOB_WAIT_MS);
@@ -1558,6 +1795,18 @@ export class WorkerServer {
     const ownerSession = url.searchParams.get("ownerSession") ?? null;
     const now = Date.now();
     this.sweepLeases(now);
+    // Slice 4: an existing worker id presented from another
+    // namespace refuses generic — ids are globally unique
+    // and the record's namespace/owner/status stay unnamed.
+    const prior = this.store.workers[workerId];
+    if (prior && namespaceOf(prior) !== ns) {
+      return {
+        status: 409,
+        body: {
+          error: `namespace refused: worker ${workerId} already exists — worker ids are globally unique, spawn a new worker id; nothing done`,
+        },
+      };
+    }
     // BRA-213: a closed worker never claims another job. Answer
     // before touchWorker — a closed worker must not refresh its
     // liveness (it stays visibly closed) and must not park in a
@@ -1565,7 +1814,7 @@ export class WorkerServer {
     if (this.store.workers[workerId]?.closed) {
       return { status: 200, body: { job: null, closed: true } };
     }
-    this.touchWorker(workerId, now, ownerSession);
+    this.touchWorker(workerId, now, ownerSession, ns);
     this.saveStore();
     let last: { decision: string; reason: string; blocked: Array<{ jobId: string; detail: string }> } = {
       decision: "none-available",
@@ -1631,14 +1880,14 @@ export class WorkerServer {
     }
   }
 
-  private completeJob(body: any): { status: number; body: unknown } {
+  private completeJob(body: any, ns: string): { status: number; body: unknown } {
     const jobId = body?.jobId;
     const workerId = body?.workerId;
     if (typeof jobId !== "string" || typeof workerId !== "string") {
       return { status: 400, body: { error: "complete-job requires jobId and workerId" } };
     }
     const now = Date.now();
-    const job = this.store.jobs[jobId];
+    const job = this.jobInNamespace(jobId, ns);
     if (!job) return { status: 404, body: { error: `no job ${jobId}` } };
     if (job.status === "cancelled") {
       return { status: 409, body: { error: `job ${jobId} was cancelled`, status: job.status } };
@@ -1695,6 +1944,7 @@ export class WorkerServer {
         // completing/failing is a wake event — the run it belonged
         // to may now be drivable to completion or failure).
         this.emitEvent("job-failed", {
+          ...this.nsStamp(ns),
           jobId,
           runId: job.runId,
           trapId: job.trapId,
@@ -1732,7 +1982,7 @@ export class WorkerServer {
     this.logJob("job-completed", job, { files: job.files?.length ?? 0 });
     // A completed job wakes the tick agent (BRA-65) and may free a
     // quota slot for a parked get-job waiter.
-    this.emitEvent("job-completed", { jobId, runId: job.runId, trapId: job.trapId });
+    this.emitEvent("job-completed", { ...this.nsStamp(ns), jobId, runId: job.runId, trapId: job.trapId });
     return { status: 200, body: { ok: true, status: "completed" as JobStatus } };
   }
 
@@ -1744,14 +1994,14 @@ export class WorkerServer {
    * life: it updates lastHeartbeatAt, so a heartbeating worker is
    * never "silent" — only long-running, which the nudge already
    * named. */
-  private heartbeat(body: any): { status: number; body: unknown } {
+  private heartbeat(body: any, ns: string): { status: number; body: unknown } {
     const jobId = body?.jobId;
     const workerId = body?.workerId;
     if (typeof jobId !== "string" || typeof workerId !== "string") {
       return { status: 400, body: { error: "heartbeat requires jobId and workerId" } };
     }
     const now = Date.now();
-    const job = this.store.jobs[jobId];
+    const job = this.jobInNamespace(jobId, ns);
     if (!job) return { status: 404, body: { error: `no job ${jobId}` } };
     if (job.status === "cancelled") return { status: 200, body: { ok: true, cancelled: true } };
     if (job.status !== "running" || job.workerId !== workerId) {
@@ -1779,11 +2029,11 @@ export class WorkerServer {
     return { status: 200, body: { ok: true, cancelled: false, closed, leaseUntil: job.leaseUntil, ...(nudge ? { nudge } : {}) } };
   }
 
-  private cancelJob(body: any): { status: number; body: unknown } {
+  private cancelJob(body: any, ns: string): { status: number; body: unknown } {
     const jobId = body?.jobId;
     if (typeof jobId !== "string") return { status: 400, body: { error: "cancel-job requires jobId" } };
     const now = Date.now();
-    const job = this.store.jobs[jobId];
+    const job = this.jobInNamespace(jobId, ns);
     if (!job) return { status: 404, body: { error: `no job ${jobId}` } };
     if (job.status === "completed" || job.status === "failed" || job.status === "cancelled") {
       return { status: 200, body: { ok: true, status: job.status, note: "already terminal" } };
@@ -1799,10 +2049,11 @@ export class WorkerServer {
     return { status: 200, body: { ok: true, status: "cancelled" as JobStatus } };
   }
 
-  private jobStatus(url: URL): { status: number; body: unknown } {
+  private jobStatus(url: URL, ns: string): { status: number; body: unknown } {
     const jobId = url.searchParams.get("jobId") ?? "";
-    const job = this.store.jobs[jobId];
-    if (!job) return { status: 404, body: { error: `no job ${jobId}` } };
+    if (!this.jobInNamespace(jobId, ns)) {
+      return { status: 404, body: { error: `no job ${jobId}` } };
+    }
     this.sweepLeases();
     return { status: 200, body: this.store.jobs[jobId] };
   }
@@ -1811,7 +2062,7 @@ export class WorkerServer {
   /** One driver Host per request (see makeDriverHost in host.ts): a
    * fresh Host loads current disk state, exactly like the CLI's
    * `queue run` does. */
-  private driverHost(): Promise<Host> {
+  private driverHost(ns: string = DEFAULT_NAMESPACE): Promise<Host> {
     // The driver Host notifies in-process (BRA-116): its events
     // land in this server's own queue via emitEvent, instead of a
     // synchronous HTTP POST to itself that would block this
@@ -1820,7 +2071,13 @@ export class WorkerServer {
     // BRA-111: the driver also carries the server's workers-config
     // (see serverConfigFromArgs), so queue drives honor it.
     return makeDriverHost(this.config.stateDir, {
-      onEvent: (type, detail) => this.emitEvent(type, detail),
+      // Slice 4: the driver Host operates in the request's
+      // selected namespace, and its events are stamped with
+      // it (the Host stamps its own namespace on notifyEvent;
+      // the closure covers events the Host passes through).
+      namespace: ns,
+      onEvent: (type, detail) =>
+        this.emitEvent(type, { ...this.nsStamp(ns), ...detail }),
       workersConfigPath: this.config.workersConfigPath,
     });
   }
@@ -1855,13 +2112,15 @@ export class WorkerServer {
    * REFUSED: line on the child's stderr means the lock (409).
    * A missing repair file means the child died before runQueue
    * returned — the drive never completed (500). */
-  private async driveQueue(): Promise<{ status: number; body: unknown }> {
+  private async driveQueue(ns: string): Promise<{ status: number; body: unknown }> {
     const reportPath = path.join(
       process.env.TMPDIR ?? os.tmpdir(),
       `agentts-driver-repair-${process.pid}-${crypto.randomUUID()}.json`,
     );
     const cliPath = path.join(path.dirname(new URL(import.meta.url).pathname), "cli.ts");
     const args = [cliPath, "queue", "run", "--state-dir", this.config.stateDir, "--repair-report", reportPath];
+    // Slice 4: the child drives only the selected namespace.
+    if (ns !== DEFAULT_NAMESPACE) args.push("--namespace", ns);
     // BRA-111 (trial runner, Nov 19): the driver child needs a direct
     // adapter to CARRY the workers-config — makeHost refuses a
     // workers-config on any other adapter, and without --adapter the
@@ -1915,9 +2174,9 @@ export class WorkerServer {
     // Re-read the queue from disk: the child drove it, this process
     // only reads the result. A fresh driver Host loads current disk
     // state (its construction dispatches nothing).
-    const host = await this.driverHost();
-    // Slice 20: the server drives/reports its own namespace
-    // (default) only — other projects' entries are neither
+    const host = await this.driverHost(ns);
+    // Slice 20 + 4: the server drives/reports the selected
+    // namespace only — other projects' entries are neither
     // driven by the child queue run nor listed here.
     const q = host.visibleEntries();
     // --task sync, as cmdQueue "run" does it: a terminal run with a
@@ -1967,12 +2226,12 @@ export class WorkerServer {
    * deliver) — both loud, never a silent empty record. `deliveredBy`
    * is optional (default "tick-agent", as the CLI); the test
    * standin passes its own name so the record names the driver. */
-  private async deliverResult(body: any): Promise<{ status: number; body: unknown }> {
+  private async deliverResult(body: any, ns: string): Promise<{ status: number; body: unknown }> {
     const runId = body?.runId;
     if (typeof runId !== "string" || !runId) {
       return { status: 400, body: { error: "deliver-result requires a runId" } };
     }
-    const host = await this.driverHost();
+    const host = await this.driverHost(ns);
     if (!this.runExists(host, runId)) return { status: 404, body: { error: `no run ${runId} in ${host.stateDir}` } };
     try {
       const record = host.recordDelivery(
@@ -1988,19 +2247,19 @@ export class WorkerServer {
   /** Queue list / deliveries, mirroring `agentts queue list` and
    * `agentts deliveries --json`: the current queue entries and the
    * outbox records, as JSON. */
-  private async queueList(): Promise<{ status: number; body: unknown }> {
-    const host = await this.driverHost();
-    return { status: 200, body: { entries: host.visibleEntries() } };
+  private async queueList(ns: string): Promise<{ status: number; body: unknown }> {
+    const host = await this.driverHost(ns);
+    return { status: 200, body: { entries: host.visibleEntries(), ...this.nsStamp(ns) } };
   }
-  private async deliveries(): Promise<{ status: number; body: unknown }> {
-    const host = await this.driverHost();
-    return { status: 200, body: { deliveries: host.listDeliveries() } };
+  private async deliveries(ns: string): Promise<{ status: number; body: unknown }> {
+    const host = await this.driverHost(ns);
+    return { status: 200, body: { deliveries: host.listDeliveries(), ...this.nsStamp(ns) } };
   }
 
   /** Escalate, mirroring `agentts escalate '<json>'`: kind + a
    * non-empty reason are required (400 otherwise); the record lands
    * in <stateDir>/escalations/ and the watchdog surfaces it. */
-  private async escalate(body: any): Promise<{ status: number; body: unknown }> {
+  private async escalate(body: any, ns: string): Promise<{ status: number; body: unknown }> {
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return { status: 400, body: { error: `escalate: expected a JSON object {"kind","runId"?,"reason","detail"?}` } };
     }
@@ -2008,7 +2267,7 @@ export class WorkerServer {
     if (typeof rec.kind !== "string" || typeof rec.reason !== "string" || !rec.reason) {
       return { status: 400, body: { error: "escalate: requires a kind and a non-empty reason" } };
     }
-    const host = await this.driverHost();
+    const host = await this.driverHost(ns);
     try {
       const p = host.writeEscalation({
         kind: rec.kind as "gate-held" | "stuck-running" | "other",
@@ -2028,12 +2287,12 @@ export class WorkerServer {
    * is a 404 (the CLI's "no suspended run" refusal); no gate
    * pending is a 400. The answer is any JSON value — including null
    * — so presence is checked by key, not by truthiness. */
-  private async deliverGate(body: any): Promise<{ status: number; body: unknown }> {
+  private async deliverGate(body: any, ns: string): Promise<{ status: number; body: unknown }> {
     const runId = body?.runId;
     if (typeof runId !== "string" || !runId || !body || !("answer" in body)) {
       return { status: 400, body: { error: "deliver-gate requires a runId and an answer" } };
     }
-    const host = await this.driverHost();
+    const host = await this.driverHost(ns);
     if (!host.registryHas(runId)) {
       return { status: 404, body: { error: `no suspended run ${runId} in ${host.stateDir}` } };
     }
@@ -2053,17 +2312,21 @@ export class WorkerServer {
    * HMAC. Same Host.deliverWebhook as the CLI — validation,
    * dedup, and refusal semantics cannot drift. 201 started,
    * 200 duplicate (redelivery is normal), 400 refused named.
-   * Delivers into the default namespace (the worker server's
-   * stated namespace limit, slice 20). */
+   * Delivers into the request's selected namespace
+   * (slice 4; header/query only — the payload's own fields
+   * are data, never a selection). Webhooks are registered
+   * per namespace, so another project's webhook name
+   * answers exactly like an unknown one. */
   private async deliverWebhook(
     name: string,
     raw: string,
     headers: Headers,
+    ns: string,
   ): Promise<{ status: number; body: unknown }> {
     if (!name || name.includes("/")) {
       return { status: 400, body: { error: `webhook refused: POST /webhook/<name> needs one webhook name — nothing started` } };
     }
-    const host = await this.driverHost();
+    const host = await this.driverHost(ns);
     try {
       const result = host.deliverWebhook(name, raw, {
         eventId: headers.get("x-agentts-event-id") ?? undefined,
@@ -2088,9 +2351,9 @@ export class WorkerServer {
    * watchdog reads; a tick agent that stops calling is presumed
    * dead once the file goes stale.
    */
-  private async tick(url: URL, signal?: AbortSignal): Promise<{ status: number; body: unknown }> {
+  private async tick(url: URL, ns: string, signal?: AbortSignal): Promise<{ status: number; body: unknown }> {
     const timeoutMs = WorkerServer.clampLongPoll(url.searchParams.get("timeoutMs"), DEFAULT_TICK_TIMEOUT_MS);
-    if (this.tickPending) {
+    if (this.tickPending.has(ns)) {
       return {
         status: 409,
         body: {
@@ -2100,13 +2363,13 @@ export class WorkerServer {
       };
     }
     this.recordTick(0);
-    this.tickPending = true;
+    this.tickPending.add(ns);
     try {
       // The request signal aborts when the tick client disconnects:
       // the waiter is unregistered (BRA-81) and the slot is freed
       // by the finally, so a dead tick agent holds it for no longer
       // than the time its client was actually connected.
-      const events = await this.hub.waitFor(() => this.drainEvents(), timeoutMs, signal);
+      const events = await this.hub.waitFor(() => this.drainEvents(ns), timeoutMs, signal);
       const delivered = events ?? [];
       this.recordTick(delivered.length);
       return {
@@ -2114,7 +2377,7 @@ export class WorkerServer {
         body: { events: delivered, timedOut: events === null, at: new Date().toISOString() },
       };
     } finally {
-      this.tickPending = false;
+      this.tickPending.delete(ns);
     }
   }
 
@@ -2147,25 +2410,29 @@ export class WorkerServer {
    * no runId pass through as before. Best-effort by design: the
    * caller swallows failures, and the tick agent's timeout +
    * catch-up sweep bound the damage of a dropped event. */
-  private async ingestEvent(body: any): Promise<{ status: number; body: unknown }> {
+  private async ingestEvent(body: any, ns: string): Promise<{ status: number; body: unknown }> {
     const type = body?.type;
     if (typeof type !== "string" || !(SYSTEM_EVENT_TYPES as string[]).includes(type)) {
       return { status: 400, body: { error: `unknown event type ${JSON.stringify(type)} (expected one of ${SYSTEM_EVENT_TYPES.join(", ")})` } };
     }
     const runId = body?.runId;
     if (typeof runId === "string" && runId) {
-      const host = await this.driverHost();
+      const host = await this.driverHost(ns);
       if (!this.runExists(host, runId)) {
         return { status: 404, body: { error: `no run ${runId} in ${host.stateDir}` } };
       }
     }
     this.emitEvent(type as SystemEventType, {
+      ...this.nsStamp(ns),
       ...(typeof body?.runId === "string" ? { runId: body.runId } : {}),
       ...(typeof body?.jobId === "string" ? { jobId: body.jobId } : {}),
       ...(typeof body?.trapId === "string" ? { trapId: body.trapId } : {}),
       ...(body?.detail !== undefined ? { detail: body.detail } : {}),
     });
-    return { status: 200, body: { ok: true, pending: this.events.length } };
+    return {
+      status: 200,
+      body: { ok: true, pending: this.events.filter((e) => namespaceOf(e) === ns).length },
+    };
   }
 
   private readJson(req: Request): Promise<any> {
@@ -2191,13 +2458,15 @@ export class WorkerServer {
         new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
       try {
         if (req.method === "GET" && url.pathname === "/health") {
-          const live = this.liveCounts();
+          const ns = this.namespaceFor(req, url);
+          const live = this.liveCounts(ns);
           return json({
             ok: true,
+            ...this.nsStamp(ns),
             service: "agentts-worker-queue",
             port: this.config.port,
-            jobs: Object.keys(this.store.jobs).length,
-            workers: Object.keys(this.store.workers).length,
+            jobs: Object.values(this.store.jobs).filter((j) => namespaceOf(j) === ns).length,
+            workers: Object.values(this.store.workers).filter((w) => namespaceOf(w) === ns).length,
             leaseMs: this.config.leaseMs,
             maxAttempts: this.config.maxAttempts,
             affinityHoldMs: this.config.affinityHoldMs,
@@ -2207,8 +2476,8 @@ export class WorkerServer {
             scheduler: "dispatch-v1",
             serialSpecs: [...this.scheduler.serialSpecs],
             deadOwnerSilenceMs: DEFAULT_DEAD_OWNER_SILENCE_MS,
-            tickPending: this.tickPending,
-            pendingEvents: this.events.length,
+            tickPending: this.tickPending.has(ns),
+            pendingEvents: this.events.filter((e) => namespaceOf(e) === ns).length,
             droppedEvents: this.droppedEvents,
             waiters: this.hub.waiterCount(),
             quotas: {
@@ -2218,143 +2487,153 @@ export class WorkerServer {
               maxTokensPerHour: this.config.maxTokensPerHour,
               running: live.running,
               cpuRunning: live.cpuRunning,
-              tokensUsedThisHour: this.quotas.tokensUsedThisHour(Date.now()),
-              decisionsLastSecond: this.quotas.decisionsLastSecond(Date.now()),
+              tokensUsedThisHour: this.quotaFor(ns).tokensUsedThisHour(Date.now()),
+              decisionsLastSecond: this.quotaFor(ns).decisionsLastSecond(Date.now()),
             },
             costModelSites: this.costModel.sitesKnown().length,
           });
         }
         if (req.method === "GET" && url.pathname === "/cost-model") {
+          // Selection validated; estimates stay global
+          // (spec names + timings only — stated limit).
+          this.namespaceFor(req, url);
           return json({ estimates: this.costModel.allEstimates() });
         }
         if (req.method === "POST" && url.pathname === "/enqueue") {
           const body = await this.readJson(req);
           if (body === null) return json({ error: "enqueue body must be JSON" }, 400);
-          const r = this.enqueue(body);
+          const r = this.enqueue(body, this.namespaceFor(req, url, body));
           return json(r.body, r.status);
         }
         if (req.method === "GET" && url.pathname === "/owners") {
-          const r = this.listOwners();
+          const r = this.listOwners(this.namespaceFor(req, url));
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname === "/reassign-run") {
           const body = await this.readJson(req);
           if (body === null) return json({ error: "reassign-run body must be JSON" }, 400);
-          const r = await this.reassignRun(body);
+          const r = await this.reassignRun(body, this.namespaceFor(req, url, body));
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname === "/register-worker") {
           const body = await this.readJson(req);
           if (body === null) return json({ error: "register-worker body must be JSON" }, 400);
-          const r = this.registerWorker(body);
+          const r = this.registerWorker(body, this.namespaceFor(req, url, body));
           return json(r.body, r.status);
         }
         if (req.method === "GET" && url.pathname === "/workers") {
-          const r = this.listWorkers(url.searchParams.get("owner"));
+          const r = this.listWorkers(url.searchParams.get("owner"), this.namespaceFor(req, url));
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname === "/close-worker") {
           const body = await this.readJson(req);
           if (body === null) return json({ error: "close-worker body must be JSON" }, 400);
-          const r = this.closeWorker(body);
+          const r = this.closeWorker(body, this.namespaceFor(req, url, body));
           return json(r.body, r.status);
         }
         if (req.method === "GET" && url.pathname === "/names") {
-          const r = this.listNames();
+          const r = this.listNames(this.namespaceFor(req, url));
           return json(r.body, r.status);
         }
         if (req.method === "GET" && url.pathname.startsWith("/names/")) {
           const name = decodeURIComponent(url.pathname.slice("/names/".length));
-          const r = this.getName(name);
+          const r = this.getName(name, this.namespaceFor(req, url));
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname === "/close-name") {
           const body = await this.readJson(req);
           if (body === null) return json({ error: "close-name body must be JSON" }, 400);
-          const r = this.closeName(body);
+          const r = this.closeName(body, this.namespaceFor(req, url, body));
           return json(r.body, r.status);
         }
         if (req.method === "GET" && url.pathname === "/get-job") {
-          const r = await this.getJob(url, req.signal);
+          const r = await this.getJob(url, this.namespaceFor(req, url), req.signal);
           return json(r.body, r.status);
         }
         if (req.method === "GET" && url.pathname === "/tick") {
-          const r = await this.tick(url, req.signal);
+          const r = await this.tick(url, this.namespaceFor(req, url), req.signal);
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname === "/tick-beat") {
+          this.namespaceFor(req, url);
           const r = this.tickBeat();
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname === "/queue/run") {
-          const r = await this.driveQueue();
+          const body = await this.readJson(req);
+          const r = await this.driveQueue(this.namespaceFor(req, url, body));
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname === "/deliver-result") {
           const body = await this.readJson(req);
           if (body === null) return json({ error: "deliver-result body must be JSON" }, 400);
-          const r = await this.deliverResult(body);
+          const r = await this.deliverResult(body, this.namespaceFor(req, url, body));
           return json(r.body, r.status);
         }
         if (req.method === "GET" && url.pathname === "/queue/list") {
-          const r = await this.queueList();
+          const r = await this.queueList(this.namespaceFor(req, url));
           return json(r.body, r.status);
         }
         if (req.method === "GET" && url.pathname === "/deliveries") {
-          const r = await this.deliveries();
+          const r = await this.deliveries(this.namespaceFor(req, url));
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname === "/escalate") {
           const body = await this.readJson(req);
           if (body === null) return json({ error: "escalate body must be JSON" }, 400);
-          const r = await this.escalate(body);
+          const r = await this.escalate(body, this.namespaceFor(req, url, body));
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname === "/deliver-gate") {
           const body = await this.readJson(req);
           if (body === null) return json({ error: "deliver-gate body must be JSON" }, 400);
-          const r = await this.deliverGate(body);
+          const r = await this.deliverGate(body, this.namespaceFor(req, url, body));
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname.startsWith("/webhook/")) {
           const name = decodeURIComponent(url.pathname.slice("/webhook/".length));
           const raw = await req.text();
-          const r = await this.deliverWebhook(name, raw, req.headers);
+          const r = await this.deliverWebhook(name, raw, req.headers, this.namespaceFor(req, url));
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname === "/event") {
           const body = await this.readJson(req);
           if (body === null) return json({ error: "event body must be JSON" }, 400);
-          const r = await this.ingestEvent(body);
+          const r = await this.ingestEvent(body, this.namespaceFor(req, url, body));
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname === "/complete-job") {
           const body = await this.readJson(req);
           if (body === null) return json({ error: "complete-job body must be JSON" }, 400);
-          const r = this.completeJob(body);
+          const r = this.completeJob(body, this.namespaceFor(req, url, body));
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname === "/heartbeat") {
           const body = await this.readJson(req);
           if (body === null) return json({ error: "heartbeat body must be JSON" }, 400);
-          const r = this.heartbeat(body);
+          const r = this.heartbeat(body, this.namespaceFor(req, url, body));
           return json(r.body, r.status);
         }
         if (req.method === "GET" && url.pathname === "/job-status") {
-          const r = this.jobStatus(url);
+          const r = this.jobStatus(url, this.namespaceFor(req, url));
           return json(r.body, r.status);
         }
         if (req.method === "GET" && url.pathname === "/jobs") {
+          const ns = this.namespaceFor(req, url);
           this.sweepLeases();
-          return json({ jobs: Object.values(this.store.jobs) });
+          return json({
+            jobs: Object.values(this.store.jobs).filter((j) => namespaceOf(j) === ns),
+            ...this.nsStamp(ns),
+          });
         }
         if (req.method === "POST" && url.pathname === "/cancel-job") {
           const body = await this.readJson(req);
           if (body === null) return json({ error: "cancel-job body must be JSON" }, 400);
-          const r = this.cancelJob(body);
+          const r = this.cancelJob(body, this.namespaceFor(req, url, body));
           return json(r.body, r.status);
         }
         if (req.method === "GET" && url.pathname === "/jobspec") {
+          this.namespaceFor(req, url);
           const spec = url.searchParams.get("spec") ?? "";
           // BRA-89: a ?hash= names the enqueue-time prose — serve
           // the content-addressed snapshot when one exists, so a
@@ -2377,8 +2656,9 @@ export class WorkerServer {
           return json({ spec, hash: shaFile(p), text: fs.readFileSync(p, "utf8") });
         }
         if (req.method === "GET" && url.pathname === "/notes") {
+          const ns = this.namespaceFor(req, url);
           const spec = url.searchParams.get("spec") ?? "";
-          const p = path.join(this.dir, "notes", `${spec}.md`);
+          const p = path.join(this.dir, "notes", ...(ns === DEFAULT_NAMESPACE ? [] : [ns]), `${spec}.md`);
           return json({ spec, notes: fs.existsSync(p) ? fs.readFileSync(p, "utf8") : "" });
         }
         if (req.method === "POST" && url.pathname === "/note") {
@@ -2386,7 +2666,10 @@ export class WorkerServer {
           if (body === null || typeof body?.spec !== "string" || typeof body?.text !== "string") {
             return json({ error: "note requires spec and text" }, 400);
           }
-          const p = path.join(this.dir, "notes", `${body.spec}.md`);
+          const ns = this.namespaceFor(req, url, body);
+          const notesDir = path.join(this.dir, "notes", ...(ns === DEFAULT_NAMESPACE ? [] : [ns]));
+          fs.mkdirSync(notesDir, { recursive: true });
+          const p = path.join(notesDir, `${body.spec}.md`);
           const line = `- ${new Date().toISOString()} [${typeof body?.workerId === "string" ? body.workerId : "unknown"}] ${body.text}\n`;
           fs.appendFileSync(p, line);
           return json({ ok: true });
@@ -2394,8 +2677,15 @@ export class WorkerServer {
         if (req.method === "POST" && url.pathname === "/gate-notify") {
           const body = await this.readJson(req);
           if (body === null) return json({ error: "gate-notify body must be JSON" }, 400);
+          const ns = this.namespaceFor(req, url, body);
+          const refusal = this.runNamespaceRefusal(
+            typeof body?.runId === "string" ? body.runId : "",
+            ns,
+          );
+          if (refusal) return json(refusal.body, refusal.status);
           this.store.gates.push({
             runId: typeof body?.runId === "string" ? body.runId : "",
+            ...this.nsStamp(ns),
             trapId: typeof body?.trapId === "string" ? body.trapId : "",
             question: typeof body?.question === "string" ? body.question : "",
             notifiedAt: Date.now(),
@@ -2404,10 +2694,14 @@ export class WorkerServer {
           return json({ ok: true });
         }
         if (req.method === "GET" && url.pathname === "/gates") {
-          return json({ gates: this.store.gates });
+          const ns = this.namespaceFor(req, url);
+          return json({ gates: this.store.gates.filter((g) => namespaceOf(g) === ns) });
         }
         return json({ error: `unknown route ${req.method} ${url.pathname}` }, 404);
       } catch (e) {
+        // A refused namespace selection is the caller's
+        // error, named — never a 500.
+        if (e instanceof NamespaceRefusal) return json({ error: e.message }, 400);
         return json({ error: e instanceof Error ? e.message : String(e) }, 500);
       }
     };

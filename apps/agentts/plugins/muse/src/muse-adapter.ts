@@ -96,6 +96,8 @@ export interface JobHandle {
   /** Run/trap the job belongs to (for the host's journal callback). */
   runId?: string;
   trapId?: string;
+  /** The job's namespace (next-slices slice 4); absent = default. */
+  namespace?: string;
 }
 /** BRA-174: Bun/Node spawnSync caps captured stdout at ~1MB by
  * default (maxBuffer); anything larger fails the spawn with ENOBUFS.
@@ -129,6 +131,10 @@ export interface JobSpec {
   spec: unknown;
   trapId: string;
   runId: string;
+  /** The run's namespace (next-slices slice 4); absent =
+   * default. Presented to the worker server on enqueue /
+   * job-status / cancel so the job is scoped to its project. */
+  namespace?: string;
 }
 export interface JobResult {
   value?: unknown;
@@ -452,6 +458,7 @@ export class MuseAdapter implements Adapter {
       input,
       runId: ctx.runId,
       trapId: ctx.trapId,
+      ...(ctx.namespace ? { namespace: ctx.namespace } : {}),
       ...(workspace ? { workspace } : {}),
       ...(typeof jobArg?.target === "string" ? { target: jobArg.target } : {}),
       ...(typeof jobArg?.targetSession === "string" ? { targetSession: jobArg.targetSession } : {}),
@@ -475,7 +482,9 @@ export class MuseAdapter implements Adapter {
     const deadline = Date.now() + timeoutMs;
     let seen: { attempts: number; status: string; workerId: string | null; nudgeCount: number; requeues: number; runningKey: string | null } | null = null;
     for (;;) {
-      const r = httpGetSync(`${this.serverUrl}/job-status?jobId=${encodeURIComponent(jobId)}`);
+      const r = httpGetSync(
+        `${this.serverUrl}/job-status?jobId=${encodeURIComponent(jobId)}${ctx.namespace ? `&namespace=${encodeURIComponent(ctx.namespace)}` : ""}`,
+      );
       if (r.status === 200 && r.body) {
         seen = this.observeJob(ctx, r.body, seen);
         const status = r.body.status as string;
@@ -514,9 +523,13 @@ export class MuseAdapter implements Adapter {
 
   /** Cancel a job by id (sync, for the host path). The run resumes
    * by throwing at the call site via the wait loop. */
-  cancelJobById(jobId: string, reason = "cancelled via adapter"): void {
+  cancelJobById(jobId: string, reason = "cancelled via adapter", namespace?: string): void {
     this.ensureServer();
-    const r = httpPostSync(`${this.serverUrl}/cancel-job`, { jobId, reason });
+    const r = httpPostSync(`${this.serverUrl}/cancel-job`, {
+      jobId,
+      reason,
+      ...(namespace ? { namespace } : {}),
+    });
     if (r.status !== 200) {
       throw new Error(`muse adapter: cancel-job ${jobId} failed: HTTP ${r.status} ${JSON.stringify(r.body).slice(0, 300)}`);
     }
@@ -596,6 +609,7 @@ export class MuseAdapter implements Adapter {
           this.ensureServer();
           httpPostSync(`${this.serverUrl}/gate-notify`, {
             runId: ctx.runId,
+            ...(ctx.namespace ? { namespace: ctx.namespace } : {}),
             trapId: ctx.trapId,
             question: typeof arg?.question === "string" ? arg.question : "",
           });
@@ -624,12 +638,18 @@ export class MuseAdapter implements Adapter {
       input,
       runId: spec.runId,
       trapId: spec.trapId,
+      ...(spec.namespace ? { namespace: spec.namespace } : {}),
       workspace,
     });
     if (r.status !== 200 || typeof r.body?.jobId !== "string") {
       throw new Error(`muse adapter: spawnJob failed: HTTP ${r.status} ${JSON.stringify(r.body).slice(0, 300)}`);
     }
-    return { id: r.body.jobId as string, runId: spec.runId, trapId: spec.trapId };
+    return {
+      id: r.body.jobId as string,
+      runId: spec.runId,
+      trapId: spec.trapId,
+      ...(spec.namespace ? { namespace: spec.namespace } : {}),
+    };
   }
 
   async collectJob(handle: JobHandle): Promise<JobResult> {
@@ -644,7 +664,10 @@ export class MuseAdapter implements Adapter {
     };
     let seen: { attempts: number; status: string; workerId: string | null; nudgeCount: number; requeues: number; runningKey: string | null } | null = null;
     for (;;) {
-      const r = await httpAsync("GET", `${this.serverUrl}/job-status?jobId=${encodeURIComponent(handle.id)}`);
+      const r = await httpAsync(
+        "GET",
+        `${this.serverUrl}/job-status?jobId=${encodeURIComponent(handle.id)}${handle.namespace ? `&namespace=${encodeURIComponent(handle.namespace)}` : ""}`,
+      );
       if (r.status === 200 && r.body) {
         seen = this.observeJob(ctx, r.body, seen);
         const status = r.body.status as string;
@@ -672,7 +695,11 @@ export class MuseAdapter implements Adapter {
 
   async cancelJob(handle: JobHandle, reason: string): Promise<void> {
     this.ensureServer();
-    const r = await httpAsync("POST", `${this.serverUrl}/cancel-job`, { jobId: handle.id, reason });
+    const r = await httpAsync("POST", `${this.serverUrl}/cancel-job`, {
+      jobId: handle.id,
+      reason,
+      ...(handle.namespace ? { namespace: handle.namespace } : {}),
+    });
     if (r.status !== 200) {
       throw new Error(`muse adapter: cancelJob ${handle.id} failed: HTTP ${r.status}`);
     }
@@ -684,10 +711,15 @@ export class MuseAdapter implements Adapter {
     return { stdout: r.stdout ?? "", stderr: r.stderr ?? "", exitCode: r.status ?? 1 };
   }
 
-  async deliverGate(trapId: string, runId: string, question: string): Promise<void> {
+  async deliverGate(trapId: string, runId: string, question: string, namespace?: string): Promise<void> {
     try {
       this.ensureServer();
-      await httpAsync("POST", `${this.serverUrl}/gate-notify`, { runId, trapId, question });
+      await httpAsync("POST", `${this.serverUrl}/gate-notify`, {
+        runId,
+        trapId,
+        question,
+        ...(namespace ? { namespace } : {}),
+      });
     } catch {
       /* notification is informational */
     }

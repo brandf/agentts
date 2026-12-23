@@ -342,9 +342,9 @@
  *           [--max-pool-size N] [--max-cpu-slots N]
  *           [--max-decisions-per-sec N] [--max-tokens-per-hour N]
  *           [--dispatch-aging-ms N]
- *   agentts worker status [--server URL]
- *   agentts worker cancel <jobId> [--reason R] [--server URL]
- *   agentts worker get-job --worker-id W [--server URL]
+ *   agentts worker status [--namespace NAME] [--server URL]
+ *   agentts worker cancel <jobId> [--reason R] [--namespace NAME] [--server URL]
+ *   agentts worker get-job --worker-id W [--namespace NAME] [--server URL]
  *   agentts worker complete-job --job-id J --worker-id W
  *           (--result JSON | --result-file F | --error MSG)
  *           [--files-dir D] [--server URL]
@@ -508,9 +508,9 @@ function usage(): never {
   agentts profile <runId> [--state-dir DIR] [--format text|html] [--journal FILE] [--out FILE]
   agentts worker serve [--port N] [--state-dir DIR] [--lease-ms N] [--max-attempts N] [--affinity-hold-ms N] [--affinity-ttl-ms N] [--max-pool-size N] [--max-cpu-slots N] [--max-decisions-per-sec N] [--max-tokens-per-hour N] [--dispatch-aging-ms N] [--workers-config FILE]
   (BRA-111: --workers-config / AGENTTS_WORKERS_CONFIG on the server registers worker scripts on the driver Host's DirectAdapters, so runs submitted with --adapter direct + a workers-config keep their workers through the queue drive; a missing/bad file fails the drive loudly with 500.)
-  agentts worker status [--server URL]
-  agentts worker cancel <jobId> [--reason R] [--server URL]
-  agentts worker get-job --worker-id W [--server URL]
+  agentts worker status [--namespace NAME] [--server URL]
+  agentts worker cancel <jobId> [--reason R] [--namespace NAME] [--server URL]
+  agentts worker get-job --worker-id W [--namespace NAME] [--server URL]
   agentts worker complete-job --job-id J --worker-id W (--result JSON | --result-file F | --error MSG) [--files-dir D] [--server URL]
   agentts version
   agentts snapshot convert --state-dir DIR --run-id ID --dquickts TREE --new-sig-snap SNAP [--durablets-c PATH]
@@ -2059,12 +2059,19 @@ async function cmdCancel(args: string[]): Promise<number> {
   const serverUrl = (flag(args, "--server") ?? workerServerUrl()).replace(/\/$/, "");
   let jobsCancelled = 0;
   try {
-    const jobsRes = await httpAsync("GET", `${serverUrl}/jobs`);
+    const jobsRes = await httpAsync(
+      "GET",
+      `${serverUrl}/jobs?namespace=${encodeURIComponent(host.namespace)}`,
+    );
     if (jobsRes.status !== 200) throw new Error(`GET /jobs returned HTTP ${jobsRes.status}`);
     const list: any[] = Array.isArray(jobsRes.body?.jobs) ? jobsRes.body.jobs : [];
     const mine = list.filter((j) => j.runId === runId && (j.status === "queued" || j.status === "running"));
     for (const j of mine) {
-      const r = await httpAsync("POST", `${serverUrl}/cancel-job`, { jobId: j.jobId, reason });
+      const r = await httpAsync("POST", `${serverUrl}/cancel-job`, {
+        jobId: j.jobId,
+        reason,
+        namespace: host.namespace,
+      });
       if (r.status === 200) jobsCancelled += 1;
     }
   } catch (e) {
@@ -2199,13 +2206,20 @@ async function cmdWorker(args: string[]): Promise<number> {
     await new Promise(() => {});
     return 0;
   }
+  const workerNs = namespaceArg(args) ?? "default";
   if (sub === "status") {
-    const health = await httpAsync("GET", `${serverUrl}/health`);
+    const health = await httpAsync(
+      "GET",
+      `${serverUrl}/health?namespace=${encodeURIComponent(workerNs)}`,
+    );
     if (health.status !== 200) {
       console.error(`worker server ${serverUrl} is not answering (HTTP ${health.status})`);
       return 1;
     }
-    const jobs = await httpAsync("GET", `${serverUrl}/jobs`);
+    const jobs = await httpAsync(
+      "GET",
+      `${serverUrl}/jobs?namespace=${encodeURIComponent(workerNs)}`,
+    );
     const list: any[] = Array.isArray(jobs.body?.jobs) ? jobs.body.jobs : [];
     const counts: Record<string, number> = {};
     for (const j of list) counts[j.status] = (counts[j.status] ?? 0) + 1;
@@ -2222,6 +2236,7 @@ async function cmdWorker(args: string[]): Promise<number> {
     const r = await httpAsync("POST", `${serverUrl}/cancel-job`, {
       jobId,
       reason: flag(args, "--reason") ?? "cancelled via CLI",
+      namespace: workerNs,
     });
     console.log(JSON.stringify(r.body));
     return r.status === 200 ? 0 : 1;

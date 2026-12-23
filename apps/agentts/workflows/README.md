@@ -3770,7 +3770,8 @@ agentts cancel <runId> --namespace camwise
   authentication boundary — anyone with state-dir access
   can pass `--namespace`. The driver lock stays per state
   dir, so two namespaces' queue runs serialize. The
-  worker server operates in `default`.
+  worker server enforces namespaces server-side since
+  next-slices slice 4 (§1.53).
 
 **State.** Tested (`tests/test-namespaces.ts`, section
 `namespaces`: registry add/list/remove + unregistered
@@ -3998,6 +3999,71 @@ agentts forecast check --state-dir ./.agentts-state   # exit 2 while at risk
 pre-miss with automation notification, at-risk/on-track/
 settled, unknown-ETA honesty, hostile flags, drive-time
 check, SIGKILL cross-shift, mock leg).
+
+### 1.53 worker-server namespaces (next-slices slice 4)
+
+**What it does.** The worker server enforces the §1.48
+namespace boundary server-side: runs, job queues, and
+dispatch quotas are scoped to the namespace each request
+selects, so one project's tick agent / pool workers can
+neither see nor cancel another project's server-side work.
+
+```sh
+curl -H 'X-AgentTS-Namespace: camwise' localhost:18741/queue/list
+curl 'localhost:18741/jobs?namespace=camwise'
+curl -X POST localhost:18741/queue/run -d '{"namespace":"camwise"}'
+agentts worker status --namespace camwise
+agentts worker cancel <jobId> --namespace camwise
+```
+
+**Contract.**
+
+- **Selection.** Header `X-AgentTS-Namespace`, `?namespace=`,
+  or a body `namespace` field (webhook delivery: header/query
+  only — payload fields are data). Present selections must
+  agree; garbage/unregistered/conflicting refuse 400 named
+  `NamespaceRefusal`; absent = `default`, so legacy callers
+  are untouched. A corrupt registry fails closed for every
+  caller, default included.
+- **Jobs/workers/names/gates/events.** A job is stamped at
+  enqueue with the selected namespace and checked against
+  its run's recorded namespace (enqueue/gate-notify for
+  another project's run refuse with the unknown-run words).
+  `/jobs`, job-status, cancel, heartbeat, complete,
+  register/list/close worker, names, owners, gates, and
+  tick event drain are scoped; cross-namespace answers
+  exactly like unknown (404, no status/owner/namespace
+  named). `get-job` claims only its namespace's jobs.
+  Worker ids, named-agent names, and trapIds stay globally
+  unique — cross-namespace reuse refuses generic 409.
+- **Driver endpoints.** Queue list/run (the child drive
+  carries `--namespace`), deliver-result, deliveries,
+  deliver-gate, escalate, reassign-run, webhook delivery,
+  and event ingest all operate in the selected namespace
+  via a per-request driver Host. Tick pending is
+  per-namespace. The muse adapter presents the run's
+  namespace (TrapContext) on enqueue/job-status/cancel/
+  gate-notify; CLI worker verbs and the worker scripts
+  take `--namespace` / `$AGENTTS_NAMESPACE`.
+- **Quotas per namespace.** Pool size, CPU slots, decision
+  rate, and token budget apply per project: one
+  QuotaTracker per namespace, live counts count only that
+  project's running jobs, windows persist per namespace
+  in `quotas.json` (default at the legacy top level), and
+  `/health` reports the selected namespace's counts.
+- **Limits, stated plainly.** Cost-model estimates and
+  jobspec prose stay global (spec names + timings / shared
+  library text, no run data); the tick liveness file and
+  driver lock stay per state dir. Accident isolation, not
+  authentication — anyone who can reach the loopback
+  server can present any registered namespace.
+
+**State.** Tested (`tests/test-worker-namespaces.ts`,
+section `worker-namespaces`: selection validation, job
+see/cancel matrix, workers/names/owners/gates, driver
+endpoints incl. webhook/event/tick, per-namespace quotas
++ persistence, corrupt registry, server SIGKILL/restart,
+driver SIGKILL cross-shift, mock leg).
 
 ## 2. Versioning and pinning
 

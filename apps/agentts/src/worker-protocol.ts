@@ -7,6 +7,18 @@
 // is an id + affinity history. The protocol is the get-job /
 // complete-job loop; the transport is HTTP (Bun.serve) on loopback.
 //
+// Namespace selection (next-slices slice 4): every endpoint
+// accepts the caller's namespace via the X-AgentTS-Namespace
+// header, a ?namespace= query param, or a body `namespace`
+// field — present selections must agree, garbage or
+// unregistered names refuse 400 named NamespaceRefusal, and
+// an absent selection is the default namespace (legacy
+// callers unchanged). Jobs/workers/names/gates/events,
+// driver endpoints, and dispatch quotas are scoped to the
+// selected namespace; a cross-namespace job or run answers
+// exactly like an unknown one (404, no status/owner/
+// namespace named).
+//
 // Endpoints (all JSON; server is the sole writer of the store):
 //   GET  /health                          { ok: true, ... }
 //   POST /enqueue   { spec, input, runId, trapId, workspace?, leaseMs?, maxAttempts?,
@@ -95,6 +107,10 @@
 //   GET  /health                          { ok: true, ... }
 
 export const DEFAULT_WORKER_PORT = 18741;
+/** Header carrying the caller's namespace selection
+ * (next-slices slice 4); ?namespace= and a body `namespace`
+ * field are the other two forms. Absent = default. */
+export const NAMESPACE_HEADER = "x-agentts-namespace";
 export const DEFAULT_LEASE_MS = 300_000;
 export const DEFAULT_MAX_ATTEMPTS = 3;
 /** Cost-derived lease (BRA-61): a lease is the cost-model p90 for
@@ -149,6 +165,14 @@ export interface FileEffect {
 
 export interface Job {
   jobId: string;
+  /** Owning namespace (next-slices slice 4), stamped at
+   * enqueue from the caller's selection and checked against
+   * the run's recorded namespace. Absent = default (every
+   * job enqueued before this slice, and default-namespace
+   * jobs — the field is only written when non-default, so
+   * legacy records stay byte-identical). A caller in another
+   * namespace cannot see, cancel, complete, or claim it. */
+  namespace?: string;
   spec: string;
   /** Filesystem path of the jobspec prose file, when the server
    * could resolve one (same-VM workers read it directly). */
@@ -264,6 +288,8 @@ export interface JobAssignment {
   runId: string;
   trapId: string;
   workspace: string | null;
+  /** The job's namespace; absent = default (see Job). */
+  namespace?: string;
   attempt: number;
   leaseMs: number;
   leaseUntil: number;
@@ -271,6 +297,13 @@ export interface JobAssignment {
 
 export interface WorkerInfo {
   id: string;
+  /** The namespace this worker serves (next-slices slice 4),
+   * stamped at first presentation (register-worker / get-job
+   * selection). Absent = default. A worker only claims jobs
+   * in its namespace and is invisible outside it; worker ids
+   * stay globally unique (a cross-namespace reuse refuses
+   * generic, naming no namespace). */
+  namespace?: string;
   /** Spec of the worker's most recently completed job. */
   lastSpec: string | null;
   lastCompletedAt: number | null;
@@ -318,6 +351,8 @@ export interface OwnerLiveness {
 
 export interface GateNotice {
   runId: string;
+  /** The held run's namespace; absent = default. */
+  namespace?: string;
   trapId: string;
   question: string;
   notifiedAt: number;
@@ -361,6 +396,9 @@ export const SYSTEM_EVENT_TYPES: SystemEventType[] = [
 ];
 export interface SystemEvent {
   type: SystemEventType;
+  /** The emitting namespace; absent = default. A tick call
+   * only drains its own namespace's events. */
+  namespace?: string;
   /** ISO wall time the event was emitted. */
   at: string;
   runId?: string;

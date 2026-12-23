@@ -601,6 +601,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "worker-namespaces",
+   "file": "tests/test-worker-namespaces.ts",
+   "tier": 1,
+   "estSeconds": 180,
+   "label": "worker-server namespace support suite (next-slices slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

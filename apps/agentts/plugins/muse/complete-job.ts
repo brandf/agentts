@@ -22,7 +22,8 @@
  * re-queued, or already completed): STOP — do not retry the
  * completion, do not re-do the work. Exit code is 0 on 200, 3 on
  * 409, 1 otherwise.
- * Env: AGENTTS_WORKER_SERVER, AGENTTS_WORKER_ID.
+ * Env: AGENTTS_WORKER_SERVER, AGENTTS_WORKER_ID, AGENTTS_NAMESPACE
+ * (the job's namespace; absent = default).
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -40,6 +41,7 @@ const RESULT_FILE = flag(ARGS, "--result-file");
 const ERROR = flag(ARGS, "--error");
 const ERROR_NAME = flag(ARGS, "--error-name") ?? "JobError";
 const FILES_DIR = flag(ARGS, "--files-dir");
+const NAMESPACE = flag(ARGS, "--namespace") ?? process.env.AGENTTS_NAMESPACE ?? "";
 
 if (!JOB_ID || !WORKER_ID) {
   console.error("complete-job: --job-id and --worker-id are required");
@@ -50,7 +52,7 @@ if (!RESULT && !RESULT_FILE && !ERROR) {
   process.exit(2);
 }
 
-let body: any = { jobId: JOB_ID, workerId: WORKER_ID };
+let body: any = { jobId: JOB_ID, workerId: WORKER_ID, ...(NAMESPACE ? { namespace: NAMESPACE } : {}) };
 if (ERROR) {
   body.error = { name: ERROR_NAME, message: ERROR };
 } else {
