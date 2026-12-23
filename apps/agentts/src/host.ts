@@ -75,6 +75,7 @@ import { httpGetSync } from "./worker-http";
 import { atomicWriteFile, CorruptionLog, type CorruptionRecord } from "./corruption";
 import {
   resolveEvalTrap,
+  resolvePinTrap,
   resolveHandoffTrap,
   resolveToolCallTrap,
   type AgentTrapHost,
@@ -10660,6 +10661,11 @@ export class Host {
         // host-owned deterministic rubric scoring; below
         // threshold parks held (HOLD + eval-parked journal).
         return resolveEvalTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "pinVersions": {
+        // Prompt/version pinning (PM 2026-12-23b slice 4):
+        // host-owned pin + drift refusal at resume.
+        return resolvePinTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

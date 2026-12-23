@@ -799,6 +799,14 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind === "version-pinned" || kind === "version-drift") {
+          const line = kind === "version-pinned"
+            ? `pinned prompt "${clean(str(ev.promptName) ?? "?", 80)}@${clean(str(ev.promptVersion) ?? "?", 40)}" + model "${clean(str(ev.modelName) ?? "?", 80)}@${clean(str(ev.modelVersion) ?? "?", 40)}"${ev.registryChecked === true ? " (registry checked)" : " (no registry)"}`
+            : `version DRIFT refused — ${clean(str(ev.source) ?? "pin", 120)} pins ${clean(str(ev.expected) ?? "?", 160)}, presented ${clean(str(ev.presented) ?? "?", 160)}`;
+          if (kind === "version-drift") { failures++; lastFailure = line; }
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         att.entries.push({ kind: "line", text: `recorded an event of type "${clean(kind, 60)}" (not interpreted here)` });
         break;
       }

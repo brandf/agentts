@@ -523,3 +523,144 @@ export function resolveEvalTrap(
   }
   return HOLD;
 }
+
+// -------------------------------------------------------- version pinning
+export interface PinRegistry {
+  prompt: { name: string; version: string; hash?: string };
+  model: { name: string; version: string };
+  updatedAt: string;
+}
+const PIN_NAME_RE = /^[A-Za-z][A-Za-z0-9._/-]*$/;
+const PIN_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
+function pinsPath(stateDir: string, namespace: string): string {
+  return path.join(stateDir, "pins", `${namespace}.json`);
+}
+export function readPinRegistry(stateDir: string, namespace: string): PinRegistry | null {
+  const p = pinsPath(stateDir, namespace);
+  if (!fs.existsSync(p)) return null;
+  let parsed: any;
+  try {
+    parsed = JSON.parse(fs.readFileSync(p, "utf8"));
+  } catch (e) {
+    throw new AgentTrapRefusal(
+      `pin registry ${p} is corrupt (${e instanceof Error ? e.message : String(e)}) — refusing to operate until it is repaired by hand; nothing pinned`,
+    );
+  }
+  const okSide = (x: any) => x && typeof x.name === "string" && typeof x.version === "string";
+  if (!parsed || parsed.v !== 1 || !okSide(parsed.prompt) || !okSide(parsed.model) ||
+      (parsed.prompt.hash !== undefined && typeof parsed.prompt.hash !== "string")) {
+    throw new AgentTrapRefusal(
+      `pin registry ${p} is malformed (expected {v:1, prompt:{name,version}, model:{name,version}}) — refusing to operate until it is repaired by hand; nothing pinned`,
+    );
+  }
+  return {
+    prompt: { name: parsed.prompt.name, version: parsed.prompt.version,
+      ...(parsed.prompt.hash ? { hash: parsed.prompt.hash } : {}) },
+    model: { name: parsed.model.name, version: parsed.model.version },
+    updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : "",
+  };
+}
+export function setPinRegistry(
+  stateDir: string, namespace: string,
+  prompt: { name: string; version: string; hash?: string },
+  model: { name: string; version: string },
+): PinRegistry {
+  for (const [what, side] of [["prompt", prompt], ["model", model]] as const) {
+    if (!PIN_NAME_RE.test(side.name) || side.name.length > 128 ||
+        !PIN_VERSION_RE.test(side.version) || side.version.length > 64) {
+      throw new AgentTrapRefusal(
+        `pin refused: ${what} ${JSON.stringify(`${side.name}@${side.version}`)} is invalid — name must match ${PIN_NAME_RE}, version ${PIN_VERSION_RE}; nothing written`);
+    }
+  }
+  if (prompt.hash !== undefined && !/^[0-9a-f]{64}$/.test(prompt.hash)) {
+    throw new AgentTrapRefusal(`pin refused: --prompt-hash must be a sha256 hex digest (64 chars); nothing written`);
+  }
+  const reg: PinRegistry = { prompt, model, updatedAt: new Date().toISOString() };
+  fs.mkdirSync(path.dirname(pinsPath(stateDir, namespace)), { recursive: true });
+  atomicWriteFile(pinsPath(stateDir, namespace), JSON.stringify({ v: 1, ...reg }, null, 1) + "\n");
+  return reg;
+}
+export function clearPinRegistry(stateDir: string, namespace: string): boolean {
+  const p = pinsPath(stateDir, namespace);
+  if (!fs.existsSync(p)) return false;
+  fs.unlinkSync(p);
+  return true;
+}
+/** One pinVersions trap (slice 4) — see agentts.ts. */
+export function resolvePinTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "PinRefusal", message } });
+  const bad = unknownField(arg, ["promptName", "promptVersion", "promptHash", "modelName", "modelVersion"]);
+  if (bad) return refuse(`pinVersions trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are promptName, promptVersion, promptHash, modelName, modelVersion; nothing pinned`);
+  for (const [field, re, max] of [
+    ["promptName", PIN_NAME_RE, 128], ["modelName", PIN_NAME_RE, 128],
+    ["promptVersion", PIN_VERSION_RE, 64], ["modelVersion", PIN_VERSION_RE, 64],
+  ] as const) {
+    const v = arg?.[field];
+    if (typeof v !== "string" || v.length > max || !re.test(v)) {
+      return refuse(`pinVersions trap ${trapId} carries ${field} ${JSON.stringify(v) ?? String(v)} — it must match ${re} and be at most ${max} chars; nothing pinned`);
+    }
+  }
+  if (arg.promptHash !== undefined && (typeof arg.promptHash !== "string" || !/^[0-9a-f]{64}$/.test(arg.promptHash))) {
+    return refuse(`pinVersions trap ${trapId} carries promptHash ${JSON.stringify(arg.promptHash)} — a prompt hash is a sha256 hex digest (64 chars); nothing pinned`);
+  }
+  const presented = {
+    promptName: arg.promptName, promptVersion: arg.promptVersion,
+    ...(arg.promptHash ? { promptHash: arg.promptHash } : {}),
+    modelName: arg.modelName, modelVersion: arg.modelVersion,
+  };
+  const drift = (source: string, expected: string): TrapAnswer => {
+    host.journalEvent(runId, {
+      event: "version-drift", runId, trapId, source, expected,
+      presented: `${presented.promptName}@${presented.promptVersion} + ${presented.modelName}@${presented.modelVersion}`,
+    });
+    return {
+      throw: {
+        name: "VersionDriftRefusal",
+        message: `version drift at pinVersions trap ${trapId} for run ${runId}: ${source} pins ${expected}, workflow presented ${presented.promptName}@${presented.promptVersion} + ${presented.modelName}@${presented.modelVersion} — refusing to resume against drifted prompt/model versions`,
+      },
+    };
+  };
+  // (1) same-run drift: an earlier pin in this run.
+  for (const e of host.journal(runId)) {
+    if (e.event !== "version-pinned") continue;
+    if (e.promptName !== presented.promptName || e.promptVersion !== presented.promptVersion ||
+        e.modelName !== presented.modelName || e.modelVersion !== presented.modelVersion ||
+        (e.promptHash ?? undefined) !== (presented.promptHash ?? undefined)) {
+      return drift("this run", `${e.promptName}@${e.promptVersion} + ${e.modelName}@${e.modelVersion}`);
+    }
+    break;
+  }
+  // (2) operator registry drift.
+  let registry: PinRegistry | null;
+  try {
+    registry = readPinRegistry(host.stateDir, host.namespace);
+  } catch (e) {
+    return refuse(e instanceof Error ? e.message : String(e));
+  }
+  if (registry) {
+    if (registry.prompt.name !== presented.promptName ||
+        registry.prompt.version !== presented.promptVersion ||
+        registry.model.name !== presented.modelName ||
+        registry.model.version !== presented.modelVersion ||
+        (registry.prompt.hash ?? undefined) !== (presented.promptHash ?? undefined)) {
+      return drift(`the pin registry for namespace "${host.namespace}"`,
+        `${registry.prompt.name}@${registry.prompt.version} + ${registry.model.name}@${registry.model.version}`);
+    }
+  }
+  if (!host.journal(runId).some((e) => e.event === "version-pinned" && e.trapId === trapId)) {
+    host.journalEvent(runId, {
+      event: "version-pinned", runId, trapId, ...presented,
+      registryChecked: registry !== null,
+    });
+  }
+  return {
+    value: {
+      pinned: true,
+      promptName: presented.promptName, promptVersion: presented.promptVersion,
+      modelName: presented.modelName, modelVersion: presented.modelVersion,
+      registryChecked: registry !== null,
+    },
+  };
+}

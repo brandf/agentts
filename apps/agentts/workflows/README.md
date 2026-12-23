@@ -5066,6 +5066,37 @@ onFail throw, hostile + direct refusals, park/override
 then SIGKILL cross-shift exactly once, mock leg; CLI
 cross-process with real exec).
 
+### 1.69 prompt/version pinning (PM sequence 2026-12-23b slice 4)
+
+**What.** `pinVersions({ promptName, promptVersion,
+promptHash?, modelName, modelVersion })` — a workflow pins
+its prompt + model versions as a durable host-owned trap;
+drift is named at resume, never silently absorbed. Every
+pin trap journals `version-pinned` and runs two drift
+checks (so a pin after a gate/sleep/kill resume
+re-checks): same-run (an earlier pin in this run with
+different prompt/model/hash) and operator registry
+(`agentts pin set --prompt name@version [--prompt-hash
+HEX] --model name@version`, `pin list`, `pin clear` over
+`<stateDir>/pins/<namespace>.json`). Either mismatch throws
+catchable `VersionDriftRefusal` naming pinned vs presented,
+journaled `version-drift` — moving the registry while a
+run is held makes the resumed pin refuse instead of running
+against a prompt/model it did not start with. No registry
+returns `registryChecked: false` (the journal pin is the
+record, named not silent); a corrupt registry fails
+closed. Malformed names/versions/hash refuse named
+`PinRefusal` before anything journals. Host-owned: mock
+included.
+
+**State.** Tested (`tests/test-version-pinning.ts`,
+section `version-pinning`: registry CLI + namespace scope
++ corrupt fail-closed, pin with/without registry +
+timeline, drift-at-resume refused + matching resumes,
+same-run drift, hostile + direct refusals, SIGKILL
+cross-shift re-pin exactly once, mock leg; CLI
+cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

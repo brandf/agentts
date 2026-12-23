@@ -463,7 +463,7 @@ import { httpAsync } from "./worker-http";
 import { serverConfigFromArgs, WorkerServer } from "./agentts-worker";
 import { checkWatchdog, DEFAULT_WATCHDOG_STALE_MINUTES } from "./watchdog";
 import { namespaceExists, readNamespaces, requireNamespaceAuth, validateNamespaceName } from "./namespaces";
-import { addTool, readTools, removeTool } from "./agent-traps";
+import { addTool, clearPinRegistry, readPinRegistry, readTools, removeTool, setPinRegistry } from "./agent-traps";
 import { parsePoolWindow, validatePoolName } from "./pools";
 import { parseWebhookRequire } from "./webhooks";
 import { parseDeadlineDuration, validateRunDeadline, type RunDeadline } from "./deadlines";
@@ -512,6 +512,9 @@ function usage(): never {
   agentts tool add <name> --cmd CMD [--arg A ...] [--namespace NAME] [--state-dir DIR] (tool-call trap, PM 2026-12-23b slice 1: register what a tool IS in this namespace — workflows toolCall({tool, input, retry?, cache?, timeoutMs?}) run it host-side with input JSON on stdin, stdout JSON is the output, attempts/cache-hit journaled; tool list/remove manage the registry, corrupt registry fails closed)
   agentts tool list [--json] [--namespace NAME] [--state-dir DIR]
   agentts tool remove <name> [--namespace NAME] [--state-dir DIR]
+  agentts pin set --prompt name@version [--prompt-hash HEX] --model name@version [--namespace NAME] [--state-dir DIR] (version pinning, PM 2026-12-23b slice 4: operator pin registry per namespace — workflow pinVersions() traps refuse named VersionDriftRefusal when the presented prompt/model differs from the registry or an earlier pin in the run, incl. drift while held)
+  agentts pin list [--json] [--namespace NAME] [--state-dir DIR]
+  agentts pin clear [--namespace NAME] [--state-dir DIR]
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
   agentts inbox [--json] [--state-dir DIR] (parked-decision inbox: held runs waiting on a decision, oldest first with age + context + resume verb; exit 2 while parked, 0 empty)
   agentts inbox resume <runId> [answer-json] [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (resume one parked decision via its validated path — gate/signal answer, cost-cap raise, token-budget release, heartbeat-timeout park re-queued for a fresh attempt; then queue run)
@@ -2053,6 +2056,76 @@ async function cmdTool(args: string[]): Promise<number> {
     }
     const record = addTool(host.stateDir, ns, positional[0], flag(args, "--cmd")!, toolArgs);
     console.log(JSON.stringify({ ...record, namespace: ns }, null, 2));
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
+
+/** Pin registry (PM 2026-12-23b slice 4): operator prompt/
+ * model pins per namespace for the pinVersions trap. */
+async function cmdPin(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`pin refused: ${msg} — nothing written`);
+    return 1;
+  };
+  if (sub !== "set" && sub !== "list" && sub !== "clear") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use set|list|clear`);
+  }
+  const known = new Set(["--prompt", "--prompt-hash", "--model", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Map<string, number>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --prompt/--prompt-hash/--model/--json/--namespace/--state-dir`);
+      seen.set(a, (seen.get(a) ?? 0) + 1);
+      if (seen.get(a)! > 1) return refuse(`${a} given ${seen.get(a)} times — give it once`);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined || rest[i + 1].startsWith("--")) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length) return refuse(`${sub} takes no positional arguments (got ${JSON.stringify(positional[0])})`);
+  if (sub === "set" && (!seen.has("--prompt") || !seen.has("--model"))) {
+    return refuse(`set needs --prompt name@version and --model name@version`);
+  }
+  if (sub !== "set" && (seen.has("--prompt") || seen.has("--model") || seen.has("--prompt-hash"))) {
+    return refuse(`${sub} takes no --prompt/--model/--prompt-hash`);
+  }
+  const parseSide = (raw: string): { name: string; version: string } | null => {
+    const at = raw.lastIndexOf("@");
+    if (at <= 0 || at === raw.length - 1) return null;
+    return { name: raw.slice(0, at), version: raw.slice(at + 1) };
+  };
+  try {
+    const host = await makeHost(args);
+    const ns = (host as any).namespace as string;
+    if (sub === "list") {
+      const reg = readPinRegistry(host.stateDir, ns);
+      if (seen.has("--json")) console.log(JSON.stringify({ namespace: ns, pin: reg }, null, 2));
+      else if (!reg) console.log(`no pin registry in namespace "${ns}" (pinVersions traps journal their pin, registryChecked: false)`);
+      else console.log(`${ns}: prompt ${reg.prompt.name}@${reg.prompt.version}${reg.prompt.hash ? ` sha256:${reg.prompt.hash.slice(0, 12)}…` : ""} + model ${reg.model.name}@${reg.model.version} (set ${reg.updatedAt})`);
+      return 0;
+    }
+    if (sub === "clear") {
+      const cleared = clearPinRegistry(host.stateDir, ns);
+      console.log(JSON.stringify({ cleared, namespace: ns }, null, 2));
+      return 0;
+    }
+    const prompt = parseSide(flag(args, "--prompt")!);
+    const model = parseSide(flag(args, "--model")!);
+    if (!prompt) return refuse(`--prompt must be name@version (got ${JSON.stringify(flag(args, "--prompt"))})`);
+    if (!model) return refuse(`--model must be name@version (got ${JSON.stringify(flag(args, "--model"))})`);
+    const hash = flag(args, "--prompt-hash");
+    const reg = setPinRegistry(host.stateDir, ns,
+      { ...prompt, ...(hash ? { hash } : {}) }, model);
+    console.log(JSON.stringify({ namespace: ns, pin: reg }, null, 2));
     return 0;
   } catch (e) {
     console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
@@ -4139,6 +4212,8 @@ async function main(): Promise<number> {
         return await cmdNamespace(args);
       case "tool":
         return await cmdTool(args);
+      case "pin":
+        return await cmdPin(args);
       case "fork":
         return await cmdFork(args);
       case "replay":

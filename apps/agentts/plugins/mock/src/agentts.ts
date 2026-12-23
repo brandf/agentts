@@ -133,6 +133,7 @@ const TRAP_FRAME_NAMES = new Set([
   "toolCall",
   "handoff",
   "evalHarness",
+  "pinVersions",
   "patched",
   "getVersion",
   "deprecatePatch",
@@ -335,7 +336,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -1550,6 +1551,57 @@ export function evalHarness(spec: EvalSpec): EvalResult {
     );
   }
   return trapAndRefreshBoundLocals("evalHarness", withTrapSite(toJsonValue(spec, "evalHarness arg"), captureTrapSite())) as EvalResult;
+}
+
+
+// ------------------------------------------------------------- pinVersions
+/**
+ * Prompt/version pinning (PM sequence 2026-12-23b slice 4):
+ * a workflow pins its prompt + model versions as a durable
+ * host-owned trap; drift is named at resume, never silently
+ * absorbed. `pinVersions({ promptName, promptVersion,
+ * promptHash?, modelName, modelVersion })` journals
+ * `version-pinned` and returns the pin with
+ * `registryChecked`. Two drift checks run on every pin trap
+ * (so a pin after a gate/sleep/kill resume re-checks):
+ * (1) same-run: an earlier pin in this run with a different
+ * prompt/model name, version, or hash throws catchable
+ * `VersionDriftRefusal` naming pinned vs presented, journaled
+ * `version-drift`; (2) operator registry: when the namespace
+ * has a pin registry (`agentts pin set --prompt name@version
+ * [--prompt-hash HEX] --model name@version`, `pin list`,
+ * `pin clear` over `<stateDir>/pins/<namespace>.json`), a
+ * pin that differs from the registry refuses the same way —
+ * the operator moving the registry while a run is held makes
+ * the resumed pin drift-refuse instead of running against a
+ * prompt/model it did not start with. No registry =
+ * `registryChecked: false`, the journal pin is the record
+ * (named, not silent). A corrupt registry fails closed.
+ * Malformed names/versions/hash refuse named `PinRefusal`
+ * before anything journals. Host-owned: mock included.
+ */
+export interface PinSpec {
+  promptName: string;
+  promptVersion: string;
+  promptHash?: string;
+  modelName: string;
+  modelVersion: string;
+}
+export interface PinResult {
+  pinned: boolean;
+  promptName: string;
+  promptVersion: string;
+  modelName: string;
+  modelVersion: string;
+  registryChecked: boolean;
+}
+export function pinVersions(spec: PinSpec): PinResult {
+  if (!spec || typeof spec.promptName !== "string" || typeof spec.modelName !== "string") {
+    throw new Error(
+      `pinVersions needs { promptName, promptVersion, modelName, modelVersion } (got ${JSON.stringify(spec)})`,
+    );
+  }
+  return trapAndRefreshBoundLocals("pinVersions", withTrapSite(toJsonValue(spec, "pinVersions arg"), captureTrapSite())) as PinResult;
 }
 
 // --------------------------------------------------------------------- job

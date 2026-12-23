@@ -673,6 +673,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "version-pinning",
+   "file": "tests/test-version-pinning.ts",
+   "tier": 1,
+   "estSeconds": 180,
+   "label": "prompt/version pinning suite (PM 2026-12-23b slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

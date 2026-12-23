@@ -204,6 +204,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-handoff-child.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-handoff-nonliteral.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-eval-harness.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-version-pinning.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],
