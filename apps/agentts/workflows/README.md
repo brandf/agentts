@@ -5733,6 +5733,40 @@ refusal + half-open probe close/re-open, hostile +
 direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process with real exec).
 
+### 1.88 fallback-chain trap (PM sequence 2026-12-23e slice 2)
+
+**What.** `fallbackChain({ name?, chain, candidate,
+outcome: "failed" | "succeeded", error? })` attempts
+ordered named fallbacks durably. The workflow tries each
+candidate in the declared order and reports its outcome;
+a "failed" candidate journals `fallback-attempt` with
+its error and returns `next` naming the following
+candidate to try, the first "succeeded" candidate wins
+(`won: true`, journaled `fallback-won`) and no later
+candidate is attempted, and the last candidate failing
+is exhaustion named (`exhausted: true`, reason
+"exhausted", journaled `fallback-exhausted`). Every
+attempt is queryable with `agentts fallback list <runId>
+[--name NAME] [--json]` and renders in the timeline in
+plain words. The declared chain is fixed per name per
+run and candidates must arrive in declared order —
+drift, skips, repeats, a candidate outside the chain, a
+call after the chain settled, duplicate/empty/oversized
+chain, bad outcome, error on a succeeded outcome,
+secret-named name/candidate/field, unknown fields, and
+direct-trap garbage refuse named `FallbackRefusal`,
+nothing journaled. A replayed attempt returns its
+journaled decision, so SIGKILL cross-shift is
+exactly-once per attempt. Caps: chain 1–16 distinct
+candidates, error 512 chars. Host-owned: the mock
+adapter records identically.
+
+**State.** Tested (`tests/test-fallback-chain.ts`,
+section `fallback-chain`: first-success-wins + settled
+refusal, exhaustion named, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI
+cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

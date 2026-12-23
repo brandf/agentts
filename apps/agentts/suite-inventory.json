@@ -844,6 +844,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "fallback-chain",
+   "file": "tests/test-fallback-chain.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "fallback-chain trap suite (PM 2026-12-23e slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

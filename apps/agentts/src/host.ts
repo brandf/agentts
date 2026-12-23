@@ -91,6 +91,7 @@ import {
   resolveAgentPlanTrap,
   resolveRetryPolicyTrap,
   resolveCircuitBreakerTrap,
+  resolveFallbackChainTrap,
   resolveObserveTrap,
   resolveDelegateTrap,
   resolveCheckpointTrap,
@@ -10828,6 +10829,12 @@ export class Host {
         // threshold + cooldown journaled (src/agent-traps.ts).
         return resolveCircuitBreakerTrap(this.agentTrapHost(), runId, trapId, arg);
       }
+      case "fallbackChain": {
+        // Fallback-chain trap (PM 2026-12-23e slice 2):
+        // host-owned ordered named fallbacks, each failure
+        // journaled, first success wins (src/agent-traps.ts).
+        return resolveFallbackChainTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
         // direct adapter holds every gate, so without this the run
@@ -15735,6 +15742,42 @@ export class Host {
           failureThreshold: e.failureThreshold ?? null,
           cooldownMs: e.cooldownMs ?? null,
           retryAfterMs: e.retryAfterMs ?? null, reason: e.reason ?? null,
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Queryable fallback-chain attempts (PM 2026-12-23e
+   * slice 2): journaled attempts + wins + exhaustions for
+   * a run, optionally filtered by name. */
+  listFallbacks(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`fallback refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`fallback refused: no run ${runId} — nothing to list`);
+    }
+    const out: any[] = [];
+    for (const e of events) {
+      if (name !== undefined && e.name !== name) continue;
+      if (e.event === "fallback-attempt") {
+        out.push({
+          status: "attempt", name: e.name, runId, candidate: e.candidate,
+          index: e.index, total: e.total, attempts: e.attempts,
+          outcome: e.outcome, won: e.won, exhausted: e.exhausted,
+          next: e.next ?? null, reason: e.reason, error: e.error ?? null,
+        });
+      } else if (e.event === "fallback-won") {
+        out.push({
+          status: "won", name: e.name, runId, candidate: e.candidate,
+          index: e.index, attempts: e.attempts,
+        });
+      } else if (e.event === "fallback-exhausted") {
+        out.push({
+          status: "exhausted", name: e.name, runId, candidate: e.candidate,
+          attempts: e.attempts, total: e.total,
         });
       }
     }

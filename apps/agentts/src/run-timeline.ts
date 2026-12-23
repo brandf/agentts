@@ -1007,6 +1007,20 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind === "fallback-attempt" || kind === "fallback-won" ||
+            kind === "fallback-exhausted") {
+          const line = kind === "fallback-won"
+            ? `fallback chain "${clean(str(ev.name) ?? "?", 60)}" won by "${clean(str(ev.candidate) ?? "?", 60)}" after ${num(ev.attempts) ?? "?"} attempt(s)`
+            : kind === "fallback-exhausted"
+              ? `fallback chain "${clean(str(ev.name) ?? "?", 60)}" exhausted — all ${num(ev.total) ?? "?"} candidate(s) failed`
+              : ev.outcome === "succeeded"
+                ? `fallback chain "${clean(str(ev.name) ?? "?", 60)}" candidate "${clean(str(ev.candidate) ?? "?", 60)}" succeeded`
+                : str(ev.next)
+                  ? `fallback chain "${clean(str(ev.name) ?? "?", 60)}" candidate "${clean(str(ev.candidate) ?? "?", 60)}" failed — trying next fallback "${clean(str(ev.next)!, 60)}"${str(ev.error) ? ` (${clean(str(ev.error)!, 100)})` : ""}`
+                  : `fallback chain "${clean(str(ev.name) ?? "?", 60)}" candidate "${clean(str(ev.candidate) ?? "?", 60)}" failed — no fallbacks left${str(ev.error) ? ` (${clean(str(ev.error)!, 100)})` : ""}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

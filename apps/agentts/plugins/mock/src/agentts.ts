@@ -147,6 +147,7 @@ const TRAP_FRAME_NAMES = new Set([
   "agentPlan",
   "retryPolicy",
   "circuitBreaker",
+  "fallbackChain",
   "observe",
   "delegate",
   "checkpoint",
@@ -355,7 +356,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -2727,6 +2728,64 @@ export function circuitBreaker(spec: CircuitBreakerSpec): CircuitBreakerResult {
     );
   }
   return trapAndRefreshBoundLocals("circuitBreaker", withTrapSite(toJsonValue(spec, "circuitBreaker arg"), captureTrapSite())) as CircuitBreakerResult;
+}
+
+// ----------------------------------------------------------- fallback-chain
+/**
+ * Fallback-chain trap (PM sequence 2026-12-23e slice 2):
+ * ordered named fallbacks attempted durably, as one
+ * host-owned trap. The workflow tries each candidate in
+ * the declared order and reports its outcome:
+ * `fallbackChain({ name?, chain, candidate, outcome:
+ * "failed" | "succeeded", error? })` returns `{name,
+ * chain, candidate, index, attempts, won, exhausted,
+ * next, reason}`. A "failed" candidate journals
+ * `fallback-attempt` with its error and returns
+ * `next` naming the following candidate for the workflow
+ * to try; the first "succeeded" candidate wins
+ * (`won: true`, journaled `fallback-won`) and no later
+ * candidate is attempted; the last candidate failing is
+ * exhaustion named (`exhausted: true`, reason
+ * "exhausted", journaled `fallback-exhausted`). The
+ * declared chain is fixed per name per run and candidates
+ * must arrive in declared order — drift, skips, repeats,
+ * a candidate outside the chain, a call after the chain
+ * settled (won/exhausted), duplicate/empty/oversized
+ * chain, bad outcome, error on a succeeded outcome,
+ * secret-named name/candidate/field, unknown fields, and
+ * direct-trap garbage refuse named `FallbackRefusal`,
+ * nothing journaled. Every attempt is queryable:
+ * `agentts fallback list <runId> [--name NAME] [--json]`.
+ * A replayed attempt returns its journaled decision, so
+ * SIGKILL cross-shift is exactly-once per attempt. Caps:
+ * chain 1-16 distinct candidates, error 512 chars.
+ * Host-owned: mock included, identical checks.
+ */
+export interface FallbackChainSpec {
+  name?: string;
+  chain: string[];
+  candidate: string;
+  outcome: "failed" | "succeeded";
+  error?: string;
+}
+export interface FallbackChainResult {
+  name: string;
+  chain: string[];
+  candidate: string;
+  index: number;
+  attempts: number;
+  won: boolean;
+  exhausted: boolean;
+  next: string | null;
+  reason: "succeeded" | "fallback" | "exhausted";
+}
+export function fallbackChain(spec: FallbackChainSpec): FallbackChainResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `fallbackChain spec ${JSON.stringify(spec)} is invalid — write fallbackChain({ chain, candidate, outcome })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("fallbackChain", withTrapSite(toJsonValue(spec, "fallbackChain arg"), captureTrapSite())) as FallbackChainResult;
 }
 
 // --------------------------------------------------------------------- job

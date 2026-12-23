@@ -5,7 +5,7 @@
 // guardrail, grounded-answer, approval-escalation,
 // trace-span, feedback, agent-plan, retrieval, memory-recall,
 // budget-alert, checkpoint, delegation, observation,
-// retry-policy, circuit-breaker. Each is a durable
+// retry-policy, circuit-breaker, fallback-chain. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -3854,5 +3854,125 @@ export function resolveCircuitBreakerTrap(
     declared: declaredNow,
   });
   for (const t of transitions) host.journalEvent(runId, t);
+  return { value };
+}
+
+// ----------------------------------------------------------- fallback-chain
+export const MAX_FALLBACK_CHAIN = 16;
+/** One fallbackChain trap (2026-12-23e slice 2) — see
+ * agentts.ts fallbackChain(). Journal-derived per name
+ * per run: fallback-attempt carries the declared chain,
+ * candidate, index, outcome, won/exhausted/next; the
+ * first success journals fallback-won, the last failure
+ * fallback-exhausted; replay returns the stored decision
+ * exactly once per attempt. */
+export function resolveFallbackChainTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "FallbackRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`fallbackChain trap ${trapId} for run ${runId} carries a non-object spec — fallbackChain is {name?, chain, candidate, outcome, error?}; nothing journaled`);
+  }
+  const allowed = ["name", "chain", "candidate", "outcome", "error"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `fallbackChain trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a fallback-chain trap (they would journal); nothing journaled`
+      : `fallbackChain trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`fallbackChain trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`fallbackChain trap ${trapId} name "${name}" is secret-named — name the chain, never a credential; nothing journaled`);
+  }
+  const chain = arg.chain;
+  if (!Array.isArray(chain) || chain.length < 1 || chain.length > MAX_FALLBACK_CHAIN) {
+    return refuse(`fallbackChain "${name}" trap ${trapId} carries chain ${JSON.stringify(arg.chain)?.slice(0, 60)} — chain must be an array of 1 to ${MAX_FALLBACK_CHAIN} candidate names; nothing journaled`);
+  }
+  for (const c of chain) {
+    if (typeof c !== "string" || c.length > 64 || !AGENT_NAME_RE.test(c)) {
+      return refuse(`fallbackChain "${name}" trap ${trapId} candidate ${JSON.stringify(c)?.slice(0, 40)} is invalid — a candidate must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+    }
+    if (isSecretStateKey(c)) {
+      return refuse(`fallbackChain "${name}" trap ${trapId} candidate "${c}" is secret-named — name the fallback, never a credential; nothing journaled`);
+    }
+  }
+  if (new Set(chain).size !== chain.length) {
+    return refuse(`fallbackChain "${name}" trap ${trapId} chain ${JSON.stringify(chain)} repeats a candidate — fallbacks are distinct, each attempted at most once; nothing journaled`);
+  }
+  const candidate = arg.candidate;
+  if (typeof candidate !== "string" || !chain.includes(candidate)) {
+    return refuse(`fallbackChain "${name}" trap ${trapId} candidate ${JSON.stringify(arg.candidate)?.slice(0, 40)} is not in the declared chain ${JSON.stringify(chain)}; nothing journaled`);
+  }
+  if (arg.outcome !== "failed" && arg.outcome !== "succeeded") {
+    return refuse(`fallbackChain "${name}" trap ${trapId} carries outcome ${JSON.stringify(arg.outcome)?.slice(0, 40)} — outcome must be "failed" or "succeeded"; nothing journaled`);
+  }
+  if (arg.error !== undefined &&
+      (typeof arg.error !== "string" || arg.error.length > 512)) {
+    return refuse(`fallbackChain "${name}" trap ${trapId} error must be a string of at most 512 chars; nothing journaled`);
+  }
+  if (arg.error !== undefined && arg.outcome !== "failed") {
+    return refuse(`fallbackChain "${name}" trap ${trapId} carries error with outcome "${arg.outcome}" — error belongs to a failed outcome only; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  if (journal.some((e) => e.event === "fallback-attempt" && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "fallback-chain", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`fallbackChain "${name}" trap ${trapId} for run ${runId} journaled fallback-attempt but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  let declared: string[] | null = null;
+  let attempts = 0;
+  let settled: string | null = null;
+  for (const e of journal) {
+    if (e.event !== "fallback-attempt" || e.name !== name) continue;
+    if (!declared && Array.isArray(e.chain)) declared = e.chain;
+    attempts += 1;
+    if (e.won) settled = `won by "${e.candidate}"`;
+    else if (e.exhausted) settled = "exhausted";
+  }
+  if (declared && canonicalJson(declared) !== canonicalJson(chain)) {
+    return refuse(`fallbackChain "${name}" trap ${trapId} chain drifts from the declared chain ${JSON.stringify(declared)} — the chain is fixed per name per run; nothing journaled`);
+  }
+  if (settled) {
+    return refuse(`fallbackChain "${name}" trap ${trapId} chain is already settled (${settled}) — the first success wins and exhaustion is final, no further candidate is attempted; nothing journaled`);
+  }
+  const index = attempts;
+  const expected = chain[index];
+  if (candidate !== expected) {
+    return refuse(`fallbackChain "${name}" trap ${trapId} candidate "${candidate}" is out of order — the next fallback is "${expected}" (position ${index + 1} of ${chain.length}); fallbacks are attempted in declared order, no skip or repeat; nothing journaled`);
+  }
+  const won = arg.outcome === "succeeded";
+  const exhausted = !won && index === chain.length - 1;
+  const next = !won && !exhausted ? chain[index + 1] : null;
+  const reason = won ? "succeeded" : exhausted ? "exhausted" : "fallback";
+  const value = {
+    name, chain, candidate, index, attempts: index + 1,
+    won, exhausted, next, reason,
+  };
+  writeTrapResult(host, "fallback-chain", runId, trapId, value);
+  host.journalEvent(runId, {
+    event: "fallback-attempt", runId, trapId, name, chain, candidate,
+    index, total: chain.length, attempts: index + 1, outcome: arg.outcome,
+    won, exhausted, next, reason,
+    ...(arg.error !== undefined ? { error: arg.error } : {}),
+  });
+  if (won) {
+    host.journalEvent(runId, {
+      event: "fallback-won", runId, trapId, name, candidate,
+      index, attempts: index + 1,
+    });
+  }
+  if (exhausted) {
+    host.journalEvent(runId, {
+      event: "fallback-exhausted", runId, trapId, name, candidate,
+      attempts: index + 1, total: chain.length,
+    });
+  }
   return { value };
 }
