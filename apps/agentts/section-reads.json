@@ -2656,9 +2656,11 @@
       "dynamic read arg: mapFile",
       "dynamic read arg: payloadFile",
       "dynamic read arg: workflowPath",
+      "unresolved const path: dir = journals",
       "unresolved const path: file = cost-actuals.jsonl",
       "unresolved const path: p = counter.txt",
-      "unresolved path segments: queue.json"
+      "unresolved path segments: queue.json",
+      "unresolved read arg: path.join(dir, f)"
     ],
     "fork-trap": [
       "dynamic read arg: c",
