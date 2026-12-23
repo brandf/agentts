@@ -134,6 +134,13 @@ export type { Asset, AssetProvenance } from "./assets";
 export { AssetRefusal } from "./assets";
 export type { Schedule, ScheduleProvenance } from "./schedules";
 export { ScheduleRefusal } from "./schedules";
+import {
+  MAX_PROGRESS_LINE_CHARS,
+  readProgress,
+  type ProgressEvent,
+  type ProgressRead,
+} from "./progress";
+export type { ProgressEvent, ProgressRead } from "./progress";
 
 /** The host refuses to start a workflow when the TypeScript compiler
  * is unavailable (or the pinned version is not the one loaded): the
@@ -851,6 +858,19 @@ export interface RunQuery {
     deadline: string;
     overdue: boolean;
   } | null;
+  /** Streaming trap output (slice 15), journal-derived: how
+   * many trap-progress events the run has emitted, the last
+   * seq (the subscribe resume cursor), total dropped past the
+   * per-trap cap, and the latest progress event. Live while a
+   * streaming trap runs — query reads the journal file, so a
+   * fresh process sees progress a blocked driver has not
+   * ingested yet. */
+  progress: {
+    count: number;
+    lastSeq: number;
+    dropped: number;
+    last: ProgressEvent | null;
+  };
 }
 
 /** One schedule check outcome (slice 14): what happened to
@@ -7641,6 +7661,141 @@ export class Host {
    * other four types go to the Layer 3 adapter. The adapter never
    * sees a sleep/cron/clock trap.
    */
+  /** TrapContext for one adapter dispatch (slice 15): carries
+   * the journal path a streaming trap's runner appends
+   * trap-progress events to live, plus a synchronous progress
+   * emitter for in-process adapters. The emitter validates and
+   * caps exactly like the runner (line cap named truncated,
+   * seq = next in the run's progress stream). */
+  private trapContext(runId: string, trapId: string, ordinal: number, type: string): TrapContext {
+    return {
+      runId,
+      trapId,
+      ordinal,
+      journalPath: this.journalPath(runId),
+      progress: (stream, line, data) => {
+        if (stream !== "stdout" && stream !== "stderr" && stream !== "progress") {
+          throw new Error(
+            `progress refused: stream ${JSON.stringify(stream)} for trap ${trapId} is not stdout|stderr|progress — nothing journaled`,
+          );
+        }
+        const seq = readProgress(this.journalPath(runId), runId).lastSeq + 1;
+        const base = {
+          event: "trap-progress",
+          runId,
+          trapId,
+          ordinal,
+          type,
+          seq,
+          stream,
+        };
+        if (data !== undefined) {
+          const serialized = JSON.stringify(toJsonValue(data, "progress data")) ?? "null";
+          if (serialized.length <= MAX_PROGRESS_LINE_CHARS) {
+            this.journalEvent(runId, { ...base, data: JSON.parse(serialized) });
+            return;
+          }
+          this.journalEvent(runId, {
+            ...base,
+            line: serialized.slice(0, MAX_PROGRESS_LINE_CHARS),
+            truncated: true,
+            lineChars: serialized.length,
+          });
+          return;
+        }
+        const text = String(line);
+        this.journalEvent(runId, {
+          ...base,
+          line: text.slice(0, MAX_PROGRESS_LINE_CHARS),
+          ...(text.length > MAX_PROGRESS_LINE_CHARS
+            ? { truncated: true, lineChars: text.length }
+            : {}),
+        });
+      },
+    };
+  }
+
+  /** Re-read a run's journal from disk into the cache (slice
+   * 15): a streaming trap's runner appends trap-progress
+   * events to the journal file while the driver is blocked in
+   * the adapter, so the in-memory list is stale the moment the
+   * adapter returns. Refresh before anything else reads the
+   * journal — trap-dispatched, cost usage, repair — so the
+   * progress events are part of the record in-process too,
+   * not only for fresh readers. */
+  private refreshJournal(runId: string): void {
+    const jf = this.journalPath(runId);
+    if (!fs.existsSync(jf)) return;
+    this.journals.set(runId, this.parseJournalLines(jf, runId));
+  }
+
+  /** Progress summary for query (slice 15): read from the
+   * journal FILE, not the cache — a streaming trap in another
+   * (blocked) driver process has already appended its events
+   * there, and query must see them live, cross-process. */
+  progressSummary(runId: string): RunQuery["progress"] {
+    const read = readProgress(this.journalPath(runId), runId);
+    const dropped = read.events.reduce(
+      (n, e) => n + (e.event === "trap-progress-dropped" ? e.dropped : 0),
+      0,
+    );
+    return {
+      count: read.events.filter((e) => e.event === "trap-progress").length,
+      lastSeq: read.lastSeq,
+      dropped,
+      last: read.events.length ? read.events[read.events.length - 1] : null,
+    };
+  }
+
+  /** One subscribe read (slice 15): the run's progress events
+   * after `after`, straight from the journal file, plus the
+   * run's terminal status when it has settled (queue status,
+   * or journal lifecycle when no queue entry — the same
+   * derivation queryRun uses). Unknown run refused named.
+   * Drives nothing, writes nothing. */
+  subscribeRead(
+    runId: string,
+    after = 0,
+  ): { read: ProgressRead; status: string; terminal: boolean } {
+    const queueEntry = this.latestQueueEntry(this.readQueue(), runId);
+    if (!queueEntry && !this.registry.has(runId)) {
+      // No queue entry and no registry record: only a journal
+      // with a terminal lifecycle is a known (settled) run.
+      // A journal file alone — forged, torn, or left by a
+      // collected run — must refuse named, never hang the
+      // subscriber waiting for a terminal that cannot come.
+      this.refreshJournal(runId);
+      const events = this.journal(runId);
+      const settled = events.some(
+        (e) =>
+          (e.event === "lifecycle" &&
+            (e.lifecycle === "completed" || e.lifecycle === "failed")) ||
+          e.event === "run-cancelled",
+      );
+      if (!settled) {
+        throw new HostRefusalError(
+          `subscribe refused: no run ${runId} in ${this.stateDir} — submit it first, then subscribe`,
+        );
+      }
+    }
+    const read = readProgress(this.journalPath(runId), runId, after);
+    let status = queueEntry?.status as string | undefined;
+    if (!status || !["done", "failed", "cancelled"].includes(status)) {
+      // The queue entry can lag the journal (driver killed
+      // after the lifecycle event, before the queue flip) —
+      // a terminal lifecycle in the journal settles it.
+      // Refresh first: a subscribe loop reuses one Host while
+      // another process appends to the journal file.
+      this.refreshJournal(runId);
+      const events = this.journal(runId);
+      if (events.some((e) => e.event === "lifecycle" && e.lifecycle === "completed")) status = "done";
+      else if (events.some((e) => e.event === "lifecycle" && e.lifecycle === "failed")) status = "failed";
+      else if (events.some((e) => e.event === "run-cancelled")) status = "cancelled";
+      else status = status ?? "running";
+    }
+    return { read, status, terminal: ["done", "failed", "cancelled"].includes(status) };
+  }
+
   private resolveAnswer(
     type: string,
     arg: any,
@@ -7648,6 +7803,22 @@ export class Host {
     trapId: string,
     ordinal: number,
   ): TrapAnswer | typeof HOLD {
+    // Streaming trap output (slice 15): `stream` is opt-in on
+    // exec/job only. A non-boolean stream, or stream: true on
+    // a trap type with no output to stream, refuses named
+    // before anything dispatches — never coerced, never
+    // silently batch (a direct trap() call bypasses the
+    // agentts.ts wrapper check, so the host checks again).
+    if (arg?.stream !== undefined && typeof arg.stream !== "boolean") {
+      throw new Error(
+        `${type} trap ${trapId} for run ${runId} carries stream ${JSON.stringify(arg.stream) ?? String(arg.stream)} — stream must be a boolean (stream: true opts into live trap-progress events), nothing dispatched`,
+      );
+    }
+    if (arg?.stream === true && type !== "exec" && type !== "job") {
+      throw new Error(
+        `${type} trap ${trapId} for run ${runId} asked stream: true — only exec and job traps stream output; nothing dispatched`,
+      );
+    }
     switch (type) {
       case "sleep": {
         // Durable timer (slice 14): a garbage duration refuses
@@ -7781,7 +7952,7 @@ export class Host {
           }
           return HOLD;
         }
-        return this.adapter.answer(type, arg, { runId, trapId, ordinal });
+        return this.adapter.answer(type, arg, this.trapContext(runId, trapId, ordinal, type));
       }
       default: {
         // BRA-211 + BRA-50: resolve a targeted job trap before the
@@ -7792,7 +7963,22 @@ export class Host {
         // `targetSession` so the enqueueing adapter can stamp it
         // on the Job record.
         const jobArg = type === "job" ? this.resolveJobTarget(runId, trapId, arg) : arg;
-        return this.adapter.answer(type, jobArg, { runId, trapId, ordinal });
+        try {
+          return this.adapter.answer(
+            type,
+            jobArg,
+            this.trapContext(runId, trapId, ordinal, type),
+          );
+        } finally {
+          // Slice 15: a streaming trap's runner appended
+          // trap-progress events to the journal file while
+          // this driver was blocked — refresh the cache so
+          // every later journal read in this process (cost,
+          // trap-dispatched, repair, query) sees them. Runs
+          // on throw/HOLD too: partial progress from a failed
+          // or held trap is still the record.
+          if (jobArg?.stream === true) this.refreshJournal(runId);
+        }
       }
     }
   }
@@ -10477,6 +10663,7 @@ export class Host {
       cancelRequested: queueEntry?.cancelRequested ?? null,
       schedule: queueEntry?.schedule ?? null,
       pendingTimer: this.pendingTimer(runId),
+      progress: this.progressSummary(runId),
     };
   }
 

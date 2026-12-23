@@ -511,6 +511,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "streaming",
+   "file": "tests/test-streaming.ts",
+   "tier": 1,
+   "estSeconds": 180,
+   "label": "streaming trap output + subscribe suite (backlog slice 15)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

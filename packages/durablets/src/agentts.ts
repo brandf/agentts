@@ -794,9 +794,24 @@ export interface JobSpec<Input> {
    * together with `target` — one dispatch target per job. Absent
    * = untargeted. */
   targetName?: string;
+  /** Streaming trap output (slice 15): with `stream: true` the
+   * job's progress is journaled live as `trap-progress` events
+   * while it runs — a direct-adapter worker streams by writing
+   * `agentts-progress: <text-or-JSON>` lines (or any stderr
+   * lines) to stderr; a pool job's mid-flight transitions are
+   * already journaled. `agentts subscribe <runId>` tails /
+   * replays / resumes (`--after <seq>`) the stream. The
+   * terminal result is unchanged. Absent/false = today's
+   * batch behavior, nothing streamed. */
+  stream?: boolean;
 }
 
 export function job<Input, Output>(spec: JobSpec<Input>): Output {
+  if (spec.stream !== undefined && typeof spec.stream !== "boolean") {
+    throw new Error(
+      `job stream must be a boolean when present, got ${JSON.stringify(spec.stream) ?? String(spec.stream)} — streaming is opt-in with stream: true, never coerced`,
+    );
+  }
   return trap("job", withTrapSite(toJsonValue(spec, "job arg"), captureTrapSite())) as Output;
 }
 
@@ -823,6 +838,17 @@ export interface ExecSpec {
   args?: string[];
   cwd?: string;
   cache?: boolean;
+  /** Streaming trap output (slice 15): with `stream: true` the
+   * command's stdout/stderr lines are journaled live as
+   * `trap-progress` events while it runs (capped per trap,
+   * over-cap lines counted in a `trap-progress-dropped`
+   * event); `agentts subscribe <runId>` tails / replays /
+   * resumes (`--after <seq>`) the stream. The terminal
+   * ExecResult is byte-identical to the non-streaming path.
+   * Absent/false = today's batch behavior. With `cache: true`
+   * a cache hit emits no progress (nothing ran; the hit is
+   * named on the journal as before). */
+  stream?: boolean;
 }
 
 export interface ExecResult {
@@ -832,6 +858,11 @@ export interface ExecResult {
 }
 
 export function exec(spec: ExecSpec): ExecResult {
+  if (spec.stream !== undefined && typeof spec.stream !== "boolean") {
+    throw new Error(
+      `exec stream must be a boolean when present, got ${JSON.stringify(spec.stream) ?? String(spec.stream)} — streaming is opt-in with stream: true, never coerced`,
+    );
+  }
   return trap("exec", withTrapSite(toJsonValue(spec, "exec arg"), captureTrapSite())) as ExecResult;
 }
 

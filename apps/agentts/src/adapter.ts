@@ -62,6 +62,20 @@ export interface TrapContext {
   trapId: string;
   /** The trap's ordinal within the run (0-based). */
   ordinal: number;
+  /** Streaming trap output (slice 15): the run's journal file.
+   * An adapter answering a `stream: true` exec/job trap runs the
+   * command through the stream runner (src/progress.ts), which
+   * appends `trap-progress` events to this journal live while
+   * the trap runs. Absent only for contexts built outside the
+   * host (tests, async collect paths) — a streaming trap there
+   * must refuse named, never silently not stream. */
+  journalPath?: string;
+  /** Emit one progress event synchronously (in-process
+   * adapters): the host journals it as `trap-progress` with the
+   * next seq. `data` (JSON) wins over `line` when both given.
+   * Best-effort reporting only — progress never changes the
+   * trap's terminal answer. */
+  progress?: (stream: "stdout" | "stderr" | "progress", line: string, data?: unknown) => void;
 }
 
 export interface Adapter {

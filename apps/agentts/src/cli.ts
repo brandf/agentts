@@ -36,6 +36,18 @@
  *           workflow, pendingSignal {name,question,options,
  *           trapId,delivered}; with a name, refused named when
  *           the run is not waiting for that exact signal)
+ *   agentts subscribe <runId> [--after SEQ] [--timeout-ms N]
+ *           [--poll-ms N] [--state-dir DIR]
+ *           (streaming trap output, slice 15: tail a run's
+ *           trap-progress events as JSONL — live while a
+ *           stream:true exec/job trap runs, replayed from the
+ *           journal after it settles, resumed with --after
+ *           <last seq seen> across processes with no loss or
+ *           duplication; ends with a subscribe-terminal event
+ *           naming the run's status, exit 0. --timeout-ms
+ *           bounds the wait: a subscribe-timeout event naming
+ *           lastSeq, exit 2, resume with --after lastSeq.
+ *           Unknown run / garbage flags refused named)
  *   agentts run <workflow> --max-tokens N --max-wall-ms N [...]
  *           (run-level cost budget: per-run token/time cap; a
  *           dispatch that would cross it is refused named and the
@@ -333,6 +345,7 @@ function usage(): never {
   agentts deliver-gate <runId> <answer-json> [--state-dir DIR]
   agentts signal <runId> <name> <answer-json> [--state-dir DIR] (named signal gate: validated name + {"answer":"..."} payload, wrong name/duplicate refused named; then queue run)
   agentts query <runId> [name] [--state-dir DIR] (run state as JSON incl. pendingSignal; a named query is refused named when not waiting for that signal)
+  agentts subscribe <runId> [--after SEQ] [--timeout-ms N] [--poll-ms N] [--state-dir DIR] (streaming trap output: tail trap-progress events as JSONL live/replay, --after SEQ resumes with no loss/duplication, subscribe-terminal at settle exit 0, --timeout-ms exit 2 with lastSeq to resume from)
   agentts inbox [--json] [--state-dir DIR] (parked-decision inbox: held runs waiting on a decision, oldest first with age + context + resume verb; exit 2 while parked, 0 empty)
   agentts inbox resume <runId> [answer-json] [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (resume one parked decision via its validated path; then queue run)
   agentts inbox cancel <runId> [--reason R] [--launched-by SESSION | --owner SESSION] [--state-dir DIR] (cancel a parked run only)
@@ -907,6 +920,103 @@ async function cmdQuery(args: string[]): Promise<number> {
   const host = await makeHost(args);
   console.log(JSON.stringify(host.queryRun(runId, name), null, 2));
   return 0;
+}
+
+/** Streaming trap output subscribe (slice 15): tail the run's
+ * trap-progress journal events as JSONL. Live while the trap
+ * runs (the runner appends to the journal file; this process
+ * polls it — no daemon, no socket), replay after terminal,
+ * resume with --after <seq>. Flag discipline matches the
+ * other slices: duplicated flags and missing/garbage values
+ * refused named, nothing streamed. */
+async function cmdSubscribe(args: string[]): Promise<number> {
+  const runId = args[0];
+  if (!runId || runId.startsWith("--")) {
+    console.error(`subscribe refused: needs a runId — agentts subscribe <runId> [--after SEQ] [--timeout-ms N] [--state-dir DIR]`);
+    return 1;
+  }
+  const rest = args.slice(1);
+  const numFlag = (name: string, min: number): number | undefined | null => {
+    const idxs = rest.map((a, i) => (a === name ? i : -1)).filter((i) => i >= 0);
+    if (idxs.length > 1) {
+      console.error(`subscribe refused: ${name} given ${idxs.length} times — one value, nothing streamed`);
+      return null;
+    }
+    if (idxs.length === 0) return undefined;
+    const v = rest[idxs[0] + 1];
+    if (v === undefined || v.startsWith("--") || !/^\d+$/.test(v) || Number(v) < min) {
+      console.error(
+        `subscribe refused: ${name} needs an integer >= ${min}, got ${JSON.stringify(v ?? "")} — nothing streamed`,
+      );
+      return null;
+    }
+    return Number(v);
+  };
+  const after = numFlag("--after", 0);
+  const timeoutMs = numFlag("--timeout-ms", 1);
+  const pollMs = numFlag("--poll-ms", 10);
+  if (after === null || timeoutMs === null || pollMs === null) return 1;
+  const known = new Set(["--after", "--timeout-ms", "--poll-ms", "--state-dir", "--adapter"]);
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i].startsWith("--") && !known.has(rest[i])) {
+      console.error(`subscribe refused: unknown flag ${JSON.stringify(rest[i])} — use --after/--timeout-ms/--poll-ms/--state-dir, nothing streamed`);
+      return 1;
+    }
+    if (known.has(rest[i])) i++; // skip its value
+  }
+  const host = await makeHost(args);
+  let cursor = after ?? 0;
+  let problemsEmitted = 0;
+  const deadline = timeoutMs === undefined ? null : Date.now() + timeoutMs;
+  for (;;) {
+    const { read, status, terminal } = host.subscribeRead(runId, cursor);
+    for (const ev of read.events) {
+      console.log(JSON.stringify(ev));
+      cursor = ev.seq;
+    }
+    // Corrupt-line problems are re-derived on every read;
+    // emit each once per subscribe session.
+    for (const problem of read.problems.slice(problemsEmitted)) {
+      console.log(JSON.stringify(problem));
+    }
+    problemsEmitted = Math.max(problemsEmitted, read.problems.length);
+    if (terminal) {
+      // One last drain: progress appends precede the terminal
+      // flip, but a writer racing the flip must not lose its
+      // final events to the terminal line.
+      const last = host.subscribeRead(runId, cursor);
+      for (const ev of last.read.events) {
+        console.log(JSON.stringify(ev));
+        cursor = ev.seq;
+      }
+      if (last.read.partial) {
+        console.log(JSON.stringify({
+          event: "subscribe-corrupt",
+          runId,
+          detail: "journal ends in a partial line (torn write) — not emitted as progress; the stream above is complete to lastSeq",
+        }));
+      }
+      console.log(JSON.stringify({
+        event: "subscribe-terminal",
+        runId,
+        status,
+        progressCount: last.read.total,
+        lastSeq: last.read.lastSeq,
+      }));
+      return 0;
+    }
+    if (deadline !== null && Date.now() >= deadline) {
+      console.log(JSON.stringify({
+        event: "subscribe-timeout",
+        runId,
+        status,
+        lastSeq: cursor,
+        detail: `no terminal state within ${timeoutMs}ms — resume with agentts subscribe ${runId} --after ${cursor}`,
+      }));
+      return 2;
+    }
+    await Bun.sleep(pollMs ?? 100);
+  }
 }
 
 /** Show/set/raise a run's cost cap (backlog slice 4): no cap
@@ -2257,6 +2367,8 @@ async function main(): Promise<number> {
         return await cmdSignal(args);
       case "query":
         return await cmdQuery(args);
+      case "subscribe":
+        return await cmdSubscribe(args);
       case "fork":
         return await cmdFork(args);
       case "replay":

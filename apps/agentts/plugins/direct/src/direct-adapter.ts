@@ -29,6 +29,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { HOLD, type Adapter, type TrapAnswer, type TrapContext } from "../../../src/adapter";
 import { decideLocal } from "../../../src/decision-model";
+import { runStreaming } from "../../../src/progress";
 
 export interface DirectAdapterConfig {
   /** spec -> worker script path. Defaults to the bundled
@@ -174,7 +175,7 @@ export class DirectAdapter implements Adapter {
     };
   }
 
-  private runJob(spec: string, input: unknown, ctx: TrapContext): TrapAnswer {
+  private runJob(spec: string, input: unknown, ctx: TrapContext, stream = false): TrapAnswer {
     const script = this.workers[spec];
     if (!script) {
       throw new Error(
@@ -185,6 +186,59 @@ export class DirectAdapter implements Adapter {
       throw new Error(`direct adapter: worker script not found for jobspec "${spec}": ${script}`);
     }
     const { arg, cleanup } = this.jobPayloadArg(JSON.stringify({ spec, input }));
+    if (stream) {
+      // Streaming job (slice 15): the worker runs through the
+      // stream runner — its stderr protocol lines
+      // (`agentts-progress: ...`) and other stderr lines are
+      // journaled live as trap-progress; stdout (the result
+      // channel) is not streamed and the terminal answer is
+      // parsed exactly as the batch path parses it.
+      if (!ctx.journalPath) {
+        cleanup();
+        throw new Error(
+          `direct adapter: job trap ${ctx.trapId} asked stream: true but the host gave no journal path — streaming refused named, never silently batch`,
+        );
+      }
+      let streamed;
+      try {
+        streamed = runStreaming({
+          cmd: "/opt/hatch-image/bin/bun",
+          args: [script, arg],
+          cwd: this.cwd,
+          mode: "job",
+          journalPath: ctx.journalPath,
+          runId: ctx.runId,
+          trapId: ctx.trapId,
+          ordinal: ctx.ordinal,
+          type: "job",
+          timeoutMs: this.workerTimeoutMs,
+          maxBufferBytes: SPAWN_STDOUT_MAX_BYTES,
+        });
+      } finally {
+        cleanup();
+      }
+      if (streamed.timedOut) {
+        throw new Error(
+          `direct adapter: worker for "${spec}" timed out after ${this.workerTimeoutMs}ms (streaming trap ${ctx.trapId})`,
+        );
+      }
+      if (streamed.error && streamed.exitCode !== 0 && !streamed.stdout) {
+        throw new Error(`direct adapter: worker for "${spec}" failed to spawn: ${streamed.error}`);
+      }
+      if (streamed.exitCode !== 0) {
+        const err = streamed.stderr.trim() || `worker exited ${streamed.exitCode}`;
+        throw new Error(`direct adapter: worker for "${spec}" exited ${streamed.exitCode}: ${err.slice(0, 500)}`);
+      }
+      const out = streamed.stdout.trim();
+      if (!out) throw new Error(`direct adapter: worker for "${spec}" printed nothing`);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(out.split("\n").pop()!);
+      } catch {
+        throw new Error(`direct adapter: worker for "${spec}" did not print JSON: ${out.slice(0, 200)}`);
+      }
+      return { value: parsed };
+    }
     let r: SpawnSyncReturns<string>;
     try {
       r = spawnSync(
@@ -222,7 +276,7 @@ export class DirectAdapter implements Adapter {
             `direct adapter: job trap ${ctx.trapId} has no string spec — the direct adapter routes jobs by spec`,
           );
         }
-        return this.runJob(spec, arg?.input ?? null, ctx);
+        return this.runJob(spec, arg?.input ?? null, ctx, arg?.stream === true);
       }
       case "exec": {
         const cmd: string = arg?.cmd;
@@ -231,6 +285,39 @@ export class DirectAdapter implements Adapter {
         }
         const args: string[] = Array.isArray(arg?.args) ? arg.args : [];
         const cwd = typeof arg?.cwd === "string" ? arg.cwd : this.cwd;
+        if (arg?.stream === true) {
+          // Streaming exec (slice 15): stdout/stderr lines are
+          // journaled live as trap-progress by the stream
+          // runner; the terminal ExecResult is byte-identical
+          // to the spawnSync path below.
+          if (!ctx.journalPath) {
+            throw new Error(
+              `direct adapter: exec trap ${ctx.trapId} asked stream: true but the host gave no journal path — streaming refused named, never silently batch`,
+            );
+          }
+          const streamed = runStreaming({
+            cmd,
+            args,
+            cwd,
+            mode: "exec",
+            journalPath: ctx.journalPath,
+            runId: ctx.runId,
+            trapId: ctx.trapId,
+            ordinal: ctx.ordinal,
+            type: "exec",
+            maxBufferBytes: SPAWN_STDOUT_MAX_BYTES,
+          });
+          if (streamed.error && !streamed.stdout && !streamed.stderr) {
+            return { value: { stdout: "", stderr: streamed.error, exitCode: 1 } };
+          }
+          return {
+            value: {
+              stdout: streamed.stdout,
+              stderr: streamed.stderr,
+              exitCode: streamed.exitCode,
+            },
+          };
+        }
         const r = spawnSync(cmd, args, { encoding: "utf8", cwd, shell: false, maxBuffer: SPAWN_STDOUT_MAX_BYTES });
         if (r.error) {
           return { value: { stdout: "", stderr: String(r.error), exitCode: 1 } };

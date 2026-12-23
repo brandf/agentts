@@ -73,6 +73,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { HOLD, type Adapter, type TrapAnswer, type TrapContext } from "../../../src/adapter";
 import { decideLocal } from "../../../src/decision-model";
+import { runStreaming } from "../../../src/progress";
 import { httpAsync, httpGetSync, httpPostSync, serverHealthy } from "../../../src/worker-http";
 import {
   DEFAULT_LEASE_MS,
@@ -539,6 +540,40 @@ export class MuseAdapter implements Adapter {
         }
         const args: string[] = Array.isArray(arg?.args) ? arg.args : [];
         const cwd = typeof arg?.cwd === "string" ? arg.cwd : this.cwd;
+        if (arg?.stream === true) {
+          // Streaming exec (slice 15): same stream runner as
+          // the direct adapter — progress journaled live,
+          // terminal ExecResult byte-identical. (Pool jobs
+          // stream their mid-flight transitions as job-*
+          // journal events already, BRA-61.)
+          if (!ctx.journalPath) {
+            throw new Error(
+              `muse adapter: exec trap ${ctx.trapId} asked stream: true but the host gave no journal path — streaming refused named, never silently batch`,
+            );
+          }
+          const streamed = runStreaming({
+            cmd,
+            args,
+            cwd,
+            mode: "exec",
+            journalPath: ctx.journalPath,
+            runId: ctx.runId,
+            trapId: ctx.trapId,
+            ordinal: ctx.ordinal,
+            type: "exec",
+            maxBufferBytes: SPAWN_STDOUT_MAX_BYTES,
+          });
+          if (streamed.error && !streamed.stdout && !streamed.stderr) {
+            return { value: { stdout: "", stderr: streamed.error, exitCode: 1 } };
+          }
+          return {
+            value: {
+              stdout: streamed.stdout,
+              stderr: streamed.stderr,
+              exitCode: streamed.exitCode,
+            },
+          };
+        }
         const r = spawnSync(cmd, args, { encoding: "utf8", cwd, shell: false, maxBuffer: SPAWN_STDOUT_MAX_BYTES });
         if (r.error) {
           return { value: { stdout: "", stderr: String(r.error), exitCode: 1 } };

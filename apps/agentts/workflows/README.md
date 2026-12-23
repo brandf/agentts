@@ -3412,6 +3412,71 @@ failure isolation, collision, corrupt store, concurrent
 checks, sleep + cron SIGKILL wake-once with automation,
 hostile timer args, CLI cross-process with real exec).
 
+### 1.43 streaming trap output + `subscribe` (backlog slice 15)
+
+**What it does.** A trap that opts in with `stream: true`
+(exec or job) emits its output while it runs, not only at
+terminal: `trap-progress` events are appended live to the
+run's journal, and `agentts subscribe <runId>` tails them as
+JSONL — live mid-trap, replayed after the run settles, or
+resumed with `--after <seq>` from the last seq seen. The
+journal file is the stream, so a subscriber (or driver)
+that dies loses nothing already emitted and a resume
+duplicates nothing. `agentts query` carries the progress
+summary (`count` / `lastSeq` / `dropped` / `last`), read
+from the journal file so it is live cross-process while
+the driver is still blocked in the trap.
+
+**Contract.**
+
+- Exec: stdout lines stream as `stream: "stdout"`, stderr
+  lines as `stream: "stderr"`, a partial final line as a
+  last event. Job (direct worker): stderr lines prefixed
+  `agentts-progress: ` are consumed as progress
+  (`stream: "progress"`, `data` when the payload is JSON,
+  else `line`) and removed from the terminal stderr; other
+  stderr lines stream as `stream: "stderr"` and stay in
+  the capture; stdout is the result channel and is never
+  streamed. Pool jobs already journal mid-flight
+  transitions (`job-nudged` / `job-requeued` /
+  `job-attempt`). Mock/canned answers stream nothing.
+- The terminal result is byte-identical to the batch path
+  (stdout/stderr/exitCode, job value, partial tail,
+  failing exec) — progress is a side channel, never part
+  of the result. The command never sees the journal path,
+  so it cannot forge progress or lifecycle events; a
+  forged/corrupt/partial journal line is named
+  `subscribe-corrupt` by the subscriber, never emitted,
+  and the stream continues.
+- Caps keep hostile output from bloating the journal: at
+  most 512 progress events per trap, each line truncated
+  to 4096 chars (`truncated: true` + `lineChars` named),
+  lines past the cap counted in one
+  `trap-progress-dropped` event. Terminal capture keeps
+  its existing bound, exact.
+- `stream` is opt-in and boolean-only: a non-boolean, or
+  `stream: true` on a gate/decide/sleep/cron/run trap,
+  refuses named before dispatch — never coerced, never
+  silently batch. With `cache: true` a cache hit emits no
+  progress (nothing ran; the hit is named as before).
+  Subscribe ends with `subscribe-terminal` naming the
+  run's status (exit 0); `--timeout-ms` bounds the wait
+  with `subscribe-timeout` naming `lastSeq` to resume
+  from (exit 2); unknown run and garbage flags refuse
+  named (exit 1).
+- A driver killed mid-stream leaves the emitted progress
+  in the journal; the next drive re-dispatches the trap
+  (at-least-once, as exec/job already are) and seq
+  continues monotonic — never renumbered.
+
+**State.** Tested (`tests/test-streaming.ts`, section
+`streaming`: live exec + job progress seen while the
+driver is blocked, batch-twin terminal identity,
+replay/resume/query, flood caps, failing exec, hostile
+subscribe flags and stream args, corrupt journal,
+SIGKILL cross-shift + restart, mock zero-progress, CLI
+cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
