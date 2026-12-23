@@ -135,6 +135,17 @@ export { AssetRefusal } from "./assets";
 export type { Schedule, ScheduleProvenance } from "./schedules";
 export { ScheduleRefusal } from "./schedules";
 import {
+  ArtifactRefusal,
+  canonicalArtifactJson,
+  getArtifactVersion,
+  listArtifacts,
+  putArtifact as storePutArtifact,
+  validateArtifactName,
+  type ArtifactRef,
+} from "./artifacts";
+export type { ArtifactRef } from "./artifacts";
+export { ArtifactRefusal } from "./artifacts";
+import {
   MAX_PROGRESS_LINE_CHARS,
   readProgress,
   type ProgressEvent,
@@ -871,6 +882,18 @@ export interface RunQuery {
     dropped: number;
     last: ProgressEvent | null;
   };
+  /** Artifacts this run put/got (slice 16), journal-derived
+   * from artifact-put / artifact-get events, oldest first —
+   * the typed outputs this run passed by name, with version
+   * + hash. Empty when the run touched no artifact. */
+  artifacts: {
+    op: "put" | "get";
+    name: string;
+    version: number;
+    hash: string;
+    typeName: string | null;
+    trapId: string;
+  }[];
 }
 
 /** One schedule check outcome (slice 14): what happened to
@@ -7802,6 +7825,7 @@ export class Host {
     runId: string,
     trapId: string,
     ordinal: number,
+    site?: SiteEntry,
   ): TrapAnswer | typeof HOLD {
     // Streaming trap output (slice 15): `stream` is opt-in on
     // exec/job only. A non-boolean stream, or stream: true on
@@ -7931,6 +7955,20 @@ export class Host {
         // trap result; a held child (gate) holds the parent.
         return this.resolveRunTrap(runId, trapId, arg);
       }
+      case "artifact": {
+        // Typed outputs by name (slice 16): host-owned like
+        // sleep/run — the adapter never sees an artifact trap,
+        // so every adapter (mock included) passes real values
+        // through the one store. Validation is two-sided:
+        // put checks the value against the producer's
+        // extracted type (site.inputSchema), get checks the
+        // stored value against the consumer's (site.
+        // outputSchema) — a mismatch throws catchable
+        // ArtifactTypeMismatch naming both types, and a
+        // missing/corrupt/pruned artifact throws catchable
+        // ArtifactRefusal. Nothing is written on a refusal.
+        return this.resolveArtifactTrap(runId, trapId, arg, site);
+      }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
         // direct adapter holds every gate, so without this the run
@@ -7981,6 +8019,168 @@ export class Host {
         }
       }
     }
+  }
+
+  /** One artifact trap (slice 16) — see the resolveAnswer
+   * case. `site` is the extracted contract for
+   * artifact-put:<name> / artifact-get:<name>; a direct
+   * trap("artifact", ...) whose arg names a different
+   * artifact than its site key refuses named (the contract
+   * extracted is not the artifact touched). */
+  private resolveArtifactTrap(
+    runId: string,
+    trapId: string,
+    arg: any,
+    site?: SiteEntry,
+  ): TrapAnswer {
+    const refuse = (name: string, message: string): TrapAnswer => ({
+      throw: { name, message },
+    });
+    const op = arg?.op;
+    if (op !== "put" && op !== "get") {
+      return refuse(
+        "ArtifactRefusal",
+        `artifact trap ${trapId} for run ${runId} carries op ${JSON.stringify(op) ?? String(op)} — op must be "put" or "get" (use putArtifact/getArtifact); nothing written or read`,
+      );
+    }
+    let name: string;
+    try {
+      name = validateArtifactName(arg?.name);
+    } catch (e) {
+      return refuse("ArtifactRefusal", e instanceof Error ? e.message : String(e));
+    }
+    const expectedKey = `artifact-${op}:${name}`;
+    if (!site || site.key !== expectedKey) {
+      return refuse(
+        "ArtifactRefusal",
+        `artifact trap ${trapId} for run ${runId} touches "${name}" (${op}) but its extracted contract is ${site ? site.key : "none"} — the artifact name must be a string literal at the call site so the typed contract matches the artifact passed; nothing written or read`,
+      );
+    }
+    for (const k of Object.keys(arg ?? {})) {
+      const allowed = op === "put" ? ["op", "name", "value"] : ["op", "name", "version"];
+      if (!allowed.includes(k)) {
+        return refuse(
+          "ArtifactRefusal",
+          `artifact ${op} "${name}" trap ${trapId} carries unknown field "${k}" — allowed fields are ${allowed.join(", ")}; nothing written or read`,
+        );
+      }
+    }
+    if (op === "put") {
+      if (!("value" in arg)) {
+        return refuse(
+          "ArtifactRefusal",
+          `artifact put "${name}" trap ${trapId} carries no value — putArtifact({ name, value }) needs the typed value; nothing written`,
+        );
+      }
+      let value: unknown;
+      try {
+        value = toJsonValue(arg.value, `artifact "${name}" value`);
+      } catch (e) {
+        return refuse(
+          "ArtifactRefusal",
+          `artifact put "${name}" refused: value is not JSON-clean (${e instanceof Error ? e.message : String(e)}) — nothing written`,
+        );
+      }
+      const issues = site.inputSchema ? this.validator.validate(value, site.inputSchema) : [];
+      if (issues.length) {
+        return refuse(
+          "ArtifactTypeMismatch",
+          `artifact put "${name}" refused: value does not satisfy the producer type ${site.inputType ?? "?"} — ${formatSchemaIssues(issues)}; nothing written`,
+        );
+      }
+      try {
+        const ref = this.withQueueLock(() =>
+          storePutArtifact(this.stateDir, name, value, {
+            typeName: site.inputType,
+            schemaHash: site.inputSchema
+              ? crypto.createHash("sha256").update(canonicalArtifactJson(site.inputSchema)).digest("hex")
+              : null,
+            producerRunId: runId,
+            producerTrapId: trapId,
+          }),
+        );
+        this.journalEvent(runId, {
+          event: "artifact-put",
+          runId,
+          trapId,
+          name,
+          version: ref.version,
+          hash: ref.hash,
+          typeName: ref.typeName,
+          ...(ref.idempotent ? { idempotent: true } : {}),
+        });
+        const { idempotent: _idempotent, ...artifactRef } = ref;
+        return { value: artifactRef };
+      } catch (e) {
+        if (e instanceof ArtifactRefusal) return refuse("ArtifactRefusal", e.message);
+        throw e;
+      }
+    }
+    // get
+    try {
+      const { version } = getArtifactVersion(this.stateDir, name, arg.version);
+      const issues = this.validator.validate(version.value, site.outputSchema);
+      if (issues.length) {
+        return refuse(
+          "ArtifactTypeMismatch",
+          `artifact get "${name}" version ${version.version} refused: stored value (put as ${version.typeName ?? "untyped JSON"} by ${version.producerRunId ?? "the CLI"}) does not satisfy the consumer type ${site.outputType} — ${formatSchemaIssues(issues)}; nothing delivered`,
+        );
+      }
+      this.journalEvent(runId, {
+        event: "artifact-get",
+        runId,
+        trapId,
+        name,
+        version: version.version,
+        hash: version.hash,
+        typeName: site.outputType,
+        producerTypeName: version.typeName,
+        producerRunId: version.producerRunId,
+      });
+      return { value: toJsonValue(version.value, `artifact "${name}" value`) };
+    } catch (e) {
+      if (e instanceof ArtifactRefusal) return refuse("ArtifactRefusal", e.message);
+      throw e;
+    }
+  }
+
+  /** CLI artifact verbs (slice 16): list every artifact's
+   * latest ref (corrupt files named, never hidden), read one
+   * by name (latest or pinned version, with provenance), and
+   * put untyped JSON by name (producer typeName null — a
+   * workflow get still enforces its extracted type). */
+  listArtifacts(): ReturnType<typeof listArtifacts> {
+    return listArtifacts(this.stateDir);
+  }
+
+  getArtifact(name: string, version?: number): {
+    name: string;
+    version: number;
+    hash: string;
+    typeName: string | null;
+    producerRunId: string | null;
+    putAt: string;
+    value: unknown;
+  } {
+    const { version: v } = getArtifactVersion(this.stateDir, name, version);
+    return {
+      name,
+      version: v.version,
+      hash: v.hash,
+      typeName: v.typeName,
+      producerRunId: v.producerRunId,
+      putAt: v.putAt,
+      value: v.value,
+    };
+  }
+
+  putArtifact(name: string, value: unknown): ArtifactRef {
+    const clean = toJsonValue(value, `artifact "${name}" value`);
+    const ref = this.withQueueLock(() =>
+      storePutArtifact(this.stateDir, name, clean, {}),
+    );
+    const { idempotent: _idempotent, ...artifactRef } = ref;
+    return artifactRef;
   }
 
   /**
@@ -9050,7 +9250,7 @@ export class Host {
     let answer: TrapAnswer | typeof HOLD =
       cachedValue !== null
         ? { value: cachedValue, cacheHit: true, cacheKey: cacheKey! }
-        : this.resolveAnswer(type, arg, runId, trapId, ordinal);
+        : this.resolveAnswer(type, arg, runId, trapId, ordinal, site);
     if (answer === HOLD) {
       if (type === "gate") {
         this.pendingGate.add(runId);
@@ -10664,6 +10864,16 @@ export class Host {
       schedule: queueEntry?.schedule ?? null,
       pendingTimer: this.pendingTimer(runId),
       progress: this.progressSummary(runId),
+      artifacts: events
+        .filter((e) => e.event === "artifact-put" || e.event === "artifact-get")
+        .map((e) => ({
+          op: e.event === "artifact-put" ? ("put" as const) : ("get" as const),
+          name: e.name,
+          version: e.version,
+          hash: e.hash,
+          typeName: e.typeName ?? null,
+          trapId: e.trapId,
+        })),
     };
   }
 

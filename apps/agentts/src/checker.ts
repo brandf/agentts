@@ -169,7 +169,7 @@ export interface CheckerExtraction {
   >;
 }
 
-const WRAPPER_NAMES = new Set(["job", "decide", "exec", "gate", "sleep", "cron", "run"]);
+const WRAPPER_NAMES = new Set(["job", "decide", "exec", "gate", "sleep", "cron", "run", "putArtifact", "getArtifact"]);
 const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   exec: ["ExecSpec", "ExecResult"],
   gate: ["GateSpec", "GateResult"],
@@ -398,6 +398,11 @@ function collectTrapSites(program: ts.Program, files: string[]): TrapSiteRecord[
               // workflow literal, like a job keys on its spec.
               // Slice 13: a parentClosePolicy literal = detached
               // child, keyed apart (see siteKeyFor in extract.ts).
+              if (trapType === "artifact") {
+                const op = literalProp(node.arguments[1], "op");
+                const artName = literalProp(node.arguments[1], "name");
+                if ((op === "put" || op === "get") && artName !== null) key = `artifact-${op}:${artName}`;
+              }
               if (trapType === "run") {
                 const workflow = literalProp(node.arguments[1], "workflow");
                 key =
@@ -443,6 +448,27 @@ function collectTrapSites(program: ts.Program, files: string[]): TrapSiteRecord[
                   args[0],
                   args[1],
                 );
+              }
+            } else if (resolved === "putArtifact" || resolved === "getArtifact") {
+              // Slice 16: one type arg (the value type), keyed
+              // by the literal artifact name + direction. put's
+              // input value is the arg's `value` property; get's
+              // output is the type arg.
+              if (args.length === 1) {
+                const artName = literalProp(node.arguments[0], "name");
+                if (resolved === "putArtifact") {
+                  let valueExpr: ts.Expression | undefined = node.arguments[0];
+                  const arg0 = node.arguments[0];
+                  if (arg0 && ts.isObjectLiteralExpression(arg0)) {
+                    for (const prop of arg0.properties) {
+                      if (ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === "value") valueExpr = prop.initializer;
+                      if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === "value") valueExpr = prop.name;
+                    }
+                  }
+                  push(artName !== null ? `artifact-put:${artName}` : "artifact", "putArtifact", valueExpr, args[0], undefined);
+                } else {
+                  push(artName !== null ? `artifact-get:${artName}` : "artifact", "getArtifact", node.arguments[0], undefined, args[0]);
+                }
               }
             } else if (resolved === "decide") {
               if (args.length === 1) push("decide", "decide", node.arguments[0], undefined, args[0]);

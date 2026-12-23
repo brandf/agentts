@@ -169,7 +169,7 @@ export interface CheckerExtraction {
   >;
 }
 
-const WRAPPER_NAMES = new Set(["job", "decide", "exec", "gate", "sleep", "cron"]);
+const WRAPPER_NAMES = new Set(["job", "decide", "exec", "gate", "sleep", "cron", "putArtifact", "getArtifact"]);
 const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   exec: ["ExecSpec", "ExecResult"],
   gate: ["GateSpec", "GateResult"],
@@ -403,6 +403,23 @@ function collectTrapSites(program: ts.Program, files: string[]): TrapSiteRecord[
               if (args.length === 2) {
                 const spec = literalProp(node.arguments[0], "spec");
                 push(spec !== null ? `job:${spec}` : "job", "job", jobInputValue(node.arguments[0]), args[0], args[1]);
+              }
+            } else if (name === "putArtifact" || name === "getArtifact") {
+              if (args.length === 1) {
+                const artName = literalProp(node.arguments[0], "name");
+                if (name === "putArtifact") {
+                  let valueExpr: ts.Expression | undefined = node.arguments[0];
+                  const arg0 = node.arguments[0];
+                  if (arg0 && ts.isObjectLiteralExpression(arg0)) {
+                    for (const prop of arg0.properties) {
+                      if (ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === "value") valueExpr = prop.initializer;
+                      if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === "value") valueExpr = prop.name;
+                    }
+                  }
+                  push(artName !== null ? `artifact-put:${artName}` : "artifact", "putArtifact", valueExpr, args[0], undefined);
+                } else {
+                  push(artName !== null ? `artifact-get:${artName}` : "artifact", "getArtifact", node.arguments[0], undefined, args[0]);
+                }
               }
             } else if (name === "decide") {
               if (args.length === 1) push("decide", "decide", node.arguments[0], undefined, args[0]);

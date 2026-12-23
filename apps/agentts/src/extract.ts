@@ -80,6 +80,8 @@ export const WRAPPER_NAMES = new Set([
   "sleep",
   "cron",
   "run",
+  "putArtifact",
+  "getArtifact",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -194,6 +196,15 @@ export function siteKeyFor(type: string, arg: any): string {
       return typeof arg.parentClosePolicy === "string"
         ? `run-detached:${arg.workflow}`
         : `run:${arg.workflow}`;
+    }
+  }
+  // Slice 16: an artifact trap's contract identity is the
+  // artifact NAME + direction — put and get of one name are
+  // different contracts (put: T -> ArtifactRef, get: spec ->
+  // T), and two names are different artifacts entirely.
+  if (type === "artifact" && arg !== null && typeof arg === "object" && !Array.isArray(arg)) {
+    if ((arg.op === "put" || arg.op === "get") && typeof arg.name === "string") {
+      return `artifact-${arg.op}:${arg.name}`;
     }
   }
   return type;
@@ -1272,6 +1283,11 @@ export function extractWorkflow(
                       : `run:${workflow}`;
                 }
               }
+              if (trapType === "artifact") {
+                const op = literalProp(argExpr, "op");
+                const artName = literalProp(argExpr, "name");
+                if ((op === "put" || op === "get") && artName !== null) key = `artifact-${op}:${artName}`;
+              }
               pushSite(ctx, node, key, "trap", inputType, outputType, fileAbs, fileAbs, inputNode, outputNode);
             }
           }
@@ -1342,6 +1358,31 @@ export function extractWorkflow(
               // this site), never silently.
               const detached = literalProp(node.arguments[0], "parentClosePolicy") !== null;
               pushSite(ctx, node, detached ? `run-detached:${workflow}` : `run:${workflow}`, "run", inputType, outputType, fileAbs, fileAbs, args[0], args[1]);
+            }
+          } else if (resolved === "putArtifact" || resolved === "getArtifact") {
+            // Slice 16: one type argument (the artifact value
+            // type) and a literal name — the contract identity,
+            // like a job's spec. put: input is T (workflow),
+            // output ArtifactRef (module). get: input is
+            // ArtifactGetSpec (module), output is T (workflow).
+            if (args.length !== 1) {
+              problems.push(
+                `${where}: ${resolved}(...) has ${args.length} type argument(s) — it must carry exactly one, <T>, the artifact value type, a concrete, named type`,
+              );
+            }
+            const valueType = readTypeArg(args[0], resolved === "putArtifact" ? "input" : "output", where, problems);
+            const artName = literalProp(node.arguments[0], "name");
+            if (artName === null) {
+              problems.push(
+                `${where}: ${resolved} name must be a string literal so the host can map the trap to its contract (artifact-${resolved === "putArtifact" ? "put" : "get"}:<name>) — write ${resolved}<...>({ name: "report", ... })`,
+              );
+            }
+            if (valueType && artName !== null) {
+              if (resolved === "putArtifact") {
+                pushSite(ctx, node, `artifact-put:${artName}`, "putArtifact", valueType, "ArtifactRef", fileAbs, modulePath, args[0], undefined);
+              } else {
+                pushSite(ctx, node, `artifact-get:${artName}`, "getArtifact", "ArtifactGetSpec", valueType, modulePath, fileAbs, undefined, args[0]);
+              }
             }
           } else {
             // Fixed-result wrappers: no type args, types from the module.

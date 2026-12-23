@@ -520,6 +520,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "artifacts",
+   "file": "tests/test-artifacts.ts",
+   "tier": 1,
+   "estSeconds": 180,
+   "label": "typed artifacts by name suite (backlog slice 16)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
@@ -1211,6 +1220,5 @@
    "area": "drive-watcher",
    "alwaysRun": false
   }
-
  ]
 }

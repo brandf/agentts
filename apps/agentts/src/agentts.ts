@@ -124,6 +124,8 @@ const TRAP_FRAME_NAMES = new Set([
   "decide",
   "run",
   "decisionCascade",
+  "putArtifact",
+  "getArtifact",
   "captureTrapSite",
   "toJsonValue",
 ]);
@@ -220,8 +222,8 @@ export const all: AllFn = (globalThis as unknown as { all: AllFn }).all;
 export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
-/** The seven trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run";
+/** The trap types, by the string the core routes on. */
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact";
 
 /**
  * Any clean JSON value — the type of "arbitrary data that may cross a
@@ -1085,6 +1087,101 @@ export function run<Input, Output>(spec: RunSpec<Input>): Output {
     );
   }
   return trap("run", withTrapSite(toJsonValue(spec, "run arg"), captureTrapSite())) as Output;
+}
+
+
+// ---------------------------------------------------------------- artifact
+/**
+ * Typed outputs passed by name (backlog slice 16).
+ *
+ *   const ref = putArtifact<Report>({ name: "report", value: report });
+ *   const report = getArtifact<Report>({ name: "report" });
+ *
+ * putArtifact publishes a typed value under a name in the
+ * host's artifact store (<stateDir>/artifacts/); getArtifact
+ * consumes it by that name — from a later run, another
+ * process, after a restart — instead of threading the value
+ * through run inputs or hand-managed files. The host
+ * validates the value against the producer's extracted type
+ * at put and against the consumer's extracted type at get:
+ * a value that does not satisfy the consumer's type throws
+ * ArtifactTypeMismatch at the get call site (catchable),
+ * naming the producer type, the consumer type, and the
+ * schema issues — a typed pass, never an unvalidated blob.
+ *
+ * Every put appends a version (monotonic per name, content
+ * hash chained to the previous version); putArtifact returns
+ * the ArtifactRef { name, version, hash, ... }. getArtifact
+ * reads the latest version by default; { version: N } pins
+ * one (a pruned/absent version refuses named, never silently
+ * serves the latest). A missing artifact throws
+ * ArtifactRefusal named — get never returns a silent null.
+ * Names match /^[A-Za-z][A-Za-z0-9_-]*([./][A-Za-z0-9][A-Za-z0-9_-]*)*$/
+ * (e.g. "report", "judge/verdict") and MUST be string
+ * literals: the name is the contract identity the host keys
+ * extraction on (artifact-put:<name> / artifact-get:<name>),
+ * like a job's spec. Supply the type argument explicitly, as
+ * a concrete named type, on both sides.
+ */
+export interface ArtifactPutSpec<T> {
+  name: string;
+  value: T;
+}
+
+export interface ArtifactGetSpec {
+  name: string;
+  /** Pin a version; absent = latest. */
+  version?: number;
+}
+
+/** What putArtifact returns: the stored version's identity. */
+export interface ArtifactRef {
+  name: string;
+  version: number;
+  hash: string;
+  typeName: string | null;
+  producerRunId: string | null;
+  putAt: string;
+}
+
+const ARTIFACT_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]*([./][A-Za-z0-9][A-Za-z0-9_-]*)*$/;
+
+function checkArtifactName(name: unknown, verb: string): void {
+  if (typeof name !== "string" || name.length > 128 || !ARTIFACT_NAME_RE.test(name)) {
+    throw new Error(
+      `${verb} name ${JSON.stringify(name) ?? String(name)} is invalid — an artifact name must match ${ARTIFACT_NAME_RE} and be at most 128 chars (e.g. "report", "judge/verdict") — nothing dispatched`,
+    );
+  }
+}
+
+export function putArtifact<T>(spec: ArtifactPutSpec<T>): ArtifactRef {
+  checkArtifactName(spec?.name, "putArtifact");
+  return trap(
+    "artifact",
+    withTrapSite(
+      toJsonValue({ op: "put", name: spec.name, value: spec.value }, "putArtifact arg"),
+      captureTrapSite(),
+    ),
+  ) as ArtifactRef;
+}
+
+export function getArtifact<T>(spec: ArtifactGetSpec): T {
+  checkArtifactName(spec?.name, "getArtifact");
+  if (spec.version !== undefined && (!Number.isInteger(spec.version) || spec.version < 1)) {
+    throw new Error(
+      `getArtifact version must be an integer >= 1, got ${JSON.stringify(spec.version) ?? String(spec.version)} — nothing dispatched`,
+    );
+  }
+  return trap(
+    "artifact",
+    withTrapSite(
+      toJsonValue(
+        { op: "get", name: spec.name, ...(spec.version !== undefined ? { version: spec.version } : {}) },
+        "getArtifact arg",
+      ),
+      captureTrapSite(),
+    ),
+  ) as T;
 }
 
 // ------------------------------------------------------- decision cascade (BRA-47)

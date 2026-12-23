@@ -48,6 +48,17 @@
  *           bounds the wait: a subscribe-timeout event naming
  *           lastSeq, exit 2, resume with --after lastSeq.
  *           Unknown run / garbage flags refused named)
+ *   agentts artifact list [--json] [--state-dir DIR]
+ *   agentts artifact get <name> [--version N] [--state-dir DIR]
+ *   agentts artifact put <name> <value-json> [--state-dir DIR]
+ *           (typed outputs by name, slice 16: workflows
+ *           putArtifact<T>/getArtifact<T> pass typed values by
+ *           name through <state-dir>/artifacts/, validated
+ *           against the producer type at put and the consumer
+ *           type at get, versioned + hash-chained, surviving
+ *           restarts; the CLI lists/reads them and can put
+ *           untyped JSON a workflow get still type-checks.
+ *           Missing/corrupt/pruned/garbage refused named)
  *   agentts run <workflow> --max-tokens N --max-wall-ms N [...]
  *           (run-level cost budget: per-run token/time cap; a
  *           dispatch that would cross it is refused named and the
@@ -346,6 +357,9 @@ function usage(): never {
   agentts signal <runId> <name> <answer-json> [--state-dir DIR] (named signal gate: validated name + {"answer":"..."} payload, wrong name/duplicate refused named; then queue run)
   agentts query <runId> [name] [--state-dir DIR] (run state as JSON incl. pendingSignal; a named query is refused named when not waiting for that signal)
   agentts subscribe <runId> [--after SEQ] [--timeout-ms N] [--poll-ms N] [--state-dir DIR] (streaming trap output: tail trap-progress events as JSONL live/replay, --after SEQ resumes with no loss/duplication, subscribe-terminal at settle exit 0, --timeout-ms exit 2 with lastSeq to resume from)
+  agentts artifact list [--json] [--state-dir DIR] (typed outputs by name: every artifact's latest version/hash/producer type; corrupt files named)
+  agentts artifact get <name> [--version N] [--state-dir DIR] (read one artifact + provenance as JSON; missing/corrupt/pruned refused named)
+  agentts artifact put <name> <value-json> [--state-dir DIR] (put untyped JSON by name; a workflow getArtifact<T> still enforces T)
   agentts inbox [--json] [--state-dir DIR] (parked-decision inbox: held runs waiting on a decision, oldest first with age + context + resume verb; exit 2 while parked, 0 empty)
   agentts inbox resume <runId> [answer-json] [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (resume one parked decision via its validated path; then queue run)
   agentts inbox cancel <runId> [--reason R] [--launched-by SESSION | --owner SESSION] [--state-dir DIR] (cancel a parked run only)
@@ -1016,6 +1030,86 @@ async function cmdSubscribe(args: string[]): Promise<number> {
       return 2;
     }
     await Bun.sleep(pollMs ?? 100);
+  }
+}
+
+
+/** Typed outputs by name (slice 16): list/get/put over the
+ * host artifact store. Flag discipline matches the other
+ * slices: duplicated flags, missing/garbage values, and
+ * unknown flags/subcommands refused named, nothing written. */
+async function cmdArtifact(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`artifact refused: ${msg} — nothing written or read`);
+    return 1;
+  };
+  if (sub !== "list" && sub !== "get" && sub !== "put") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list|get|put`);
+  }
+  const known = new Set(["--json", "--version", "--state-dir", "--adapter"]);
+  const seen = new Map<string, number>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --json/--version/--state-dir`);
+      seen.set(a, (seen.get(a) ?? 0) + 1);
+      if (seen.get(a)! > 1) return refuse(`${a} given ${seen.get(a)} times — give it once`);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined || rest[i + 1].startsWith("--")) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else {
+      positional.push(a);
+    }
+  }
+  const host = await makeHost(args);
+  try {
+    if (sub === "list") {
+      if (positional.length) return refuse(`list takes no name (got ${JSON.stringify(positional[0])})`);
+      const { artifacts, corrupt } = host.listArtifacts();
+      if (seen.has("--json")) {
+        console.log(JSON.stringify({ artifacts, corrupt }, null, 2));
+      } else {
+        if (!artifacts.length && !corrupt.length) console.log(`no artifacts in ${host.stateDir}`);
+        for (const a of artifacts) {
+          console.log(
+            `${a.name} v${a.version} hash=${a.hash.slice(0, 12)} type=${a.typeName ?? "untyped"} producer=${a.producerRunId ?? "cli"} versions=${a.versions}${a.prunedThrough ? ` prunedThrough=${a.prunedThrough}` : ""} putAt=${a.putAt}`,
+          );
+        }
+        for (const c of corrupt) console.log(`CORRUPT ${c.file}: ${c.detail}`);
+      }
+      return corrupt.length ? 1 : 0;
+    }
+    if (sub === "get") {
+      if (positional.length !== 1) return refuse(`get needs exactly one artifact name`);
+      let version: number | undefined;
+      const vi = rest.indexOf("--version");
+      if (vi >= 0) {
+        const raw = rest[vi + 1];
+        if (!/^\d+$/.test(raw) || Number(raw) < 1) {
+          return refuse(`--version needs an integer >= 1, got ${JSON.stringify(raw)}`);
+        }
+        version = Number(raw);
+      }
+      console.log(JSON.stringify(host.getArtifact(positional[0], version), null, 2));
+      return 0;
+    }
+    // put
+    if (positional.length !== 2) return refuse(`put needs a name and a value-json`);
+    let value: unknown;
+    try {
+      value = JSON.parse(positional[1]);
+    } catch {
+      return refuse(`value is not valid JSON: ${positional[1].slice(0, 120)}`);
+    }
+    console.log(JSON.stringify(host.putArtifact(positional[0], value), null, 2));
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
   }
 }
 
@@ -2369,6 +2463,8 @@ async function main(): Promise<number> {
         return await cmdQuery(args);
       case "subscribe":
         return await cmdSubscribe(args);
+      case "artifact":
+        return await cmdArtifact(args);
       case "fork":
         return await cmdFork(args);
       case "replay":

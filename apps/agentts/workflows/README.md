@@ -3477,6 +3477,62 @@ subscribe flags and stream args, corrupt journal,
 SIGKILL cross-shift + restart, mock zero-progress, CLI
 cross-process with real exec).
 
+### 1.44 typed artifacts by name (backlog slice 16)
+
+**What it does.** A workflow publishes a typed output under
+a name — `putArtifact<Report>({ name: "report", value })` —
+and another workflow consumes it by that name —
+`getArtifact<Report>({ name: "report" })` — from a later
+run, another process, or after a restart, instead of
+threading the value through run inputs or hand-managed
+files. The host owns the store (`<stateDir>/artifacts/`,
+one JSON file per name); the trap is host-owned like
+sleep/run, so every adapter (mock included) passes real
+values through the one store. `agentts artifact
+list|get|put` reads and writes the same store from the
+CLI, and `agentts query` names the artifacts a run
+put/got.
+
+**Contract.**
+
+- Two-sided typing: the host validates the value against
+  the producer's extracted type at put and against the
+  consumer's extracted type at get. A consumer whose type
+  drifted gets a catchable `ArtifactTypeMismatch` naming
+  both types and the schema issues — the value is never
+  delivered unvalidated. A CLI put is untyped JSON
+  (`typeName: null`); a workflow get still enforces its
+  type. The name must be a string literal: it is the
+  contract identity (`artifact-put:<name>` /
+  `artifact-get:<name>`), like a job's spec. Names match
+  `/^[A-Za-z][A-Za-z0-9_-]*([./][A-Za-z0-9][A-Za-z0-9_-]*)*$/`.
+- Every put appends a version (monotonic per name, content
+  hash chained to the previous version, producer run/trap
+  + type + schema hash recorded) and returns the
+  `ArtifactRef`. Get reads the latest by default;
+  `{ version: N }` pins one. Retention keeps the last 32
+  versions; a pruned/absent pin refuses named, never
+  silently serves the latest. Values cap at 1 MiB of JSON
+  (put a file reference instead).
+- A missing, corrupt, or tampered artifact refuses named
+  (`ArtifactRefusal`, catchable) on get, list, and put —
+  the history is never silently reset or served as a
+  guess. A put re-dispatched after a crash (same trap,
+  same value) is idempotent: it returns the version it
+  already wrote, so a driver killed between the store
+  write and the resume does not fork the history.
+- Both sides journal (`artifact-put` / `artifact-get`
+  with name, version, hash, type), so the pass is
+  provenance in the run record, not a side channel.
+
+**State.** Tested (`tests/test-artifacts.ts`, section
+`artifacts`: round-trip cross-process, versions + pinned
+get + hash chain, drifted-consumer mismatch, hostile
+put/get/name/direct-trap, CLI put/get/list + hostile
+flags, corrupt store, SIGKILL cross-shift + restart with
+exactly one version, mock round-trip, retention/oversize
+units).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
