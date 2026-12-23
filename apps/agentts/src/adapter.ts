@@ -67,6 +67,13 @@ export interface TrapContext {
    * Absent only for contexts built outside the host (= the
    * default namespace). */
   namespace?: string;
+  /** The namespace's auth token (namespace-auth slice),
+   * when the Host was authenticated with one. An adapter
+   * that talks to the worker server presents it ONLY as
+   * the X-AgentTS-Namespace-Token header — never in a job
+   * body/input (job records are persisted and logged) and
+   * never in a journal. Absent for tokenless namespaces. */
+  namespaceToken?: string;
   trapId: string;
   /** The trap's ordinal within the run (0-based). */
   ordinal: number;

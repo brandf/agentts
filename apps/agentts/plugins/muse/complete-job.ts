@@ -23,7 +23,8 @@
  * completion, do not re-do the work. Exit code is 0 on 200, 3 on
  * 409, 1 otherwise.
  * Env: AGENTTS_WORKER_SERVER, AGENTTS_WORKER_ID, AGENTTS_NAMESPACE
- * (the job's namespace; absent = default).
+ * (the job's namespace; absent = default), AGENTTS_NAMESPACE_TOKEN
+ * (its auth token, when it has one; header only, never body).
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -42,6 +43,7 @@ const ERROR = flag(ARGS, "--error");
 const ERROR_NAME = flag(ARGS, "--error-name") ?? "JobError";
 const FILES_DIR = flag(ARGS, "--files-dir");
 const NAMESPACE = flag(ARGS, "--namespace") ?? process.env.AGENTTS_NAMESPACE ?? "";
+const NAMESPACE_TOKEN = process.env.AGENTTS_NAMESPACE_TOKEN ?? "";
 
 if (!JOB_ID || !WORKER_ID) {
   console.error("complete-job: --job-id and --worker-id are required");
@@ -91,7 +93,7 @@ if (FILES_DIR) {
 
 const res = await fetch(`${SERVER}/complete-job`, {
   method: "POST",
-  headers: { "content-type": "application/json" },
+  headers: { "content-type": "application/json", ...(NAMESPACE_TOKEN ? { "x-agentts-namespace-token": NAMESPACE_TOKEN } : {}) },
   body: JSON.stringify(body),
 });
 const text = await res.text();

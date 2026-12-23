@@ -58,13 +58,23 @@
 // name answers exactly like an unknown one (404, no status,
 // owner, or namespace named); worker ids, named-agent names,
 // and trapIds stay globally unique and a cross-namespace
-// reuse refuses generic. Stated limits: the cost-model
+// reuse refuses generic. Authentication (namespace-auth
+// slice): a namespace registered with a token requires
+// the X-AgentTS-Namespace-Token header on every request
+// selecting it — missing/wrong refuses 401 named, another
+// namespace's token is simply wrong, and the token is
+// header-only (never query/body, which get logged and
+// persisted). Tokenless namespaces keep the slice-4
+// behavior exactly (back-compat, named). The presented
+// token threads into driver Hosts and the /queue/run
+// child (via its env, never argv) so authenticated drives
+// work end to end. Stated limits: the cost-model
 // estimates and jobspec prose stay global (spec names +
 // timings / shared library text, no run data), the tick
-// liveness file and driver lock stay per state dir, and —
-// as with slice 20 — this is accident isolation, not
-// authentication: anyone who can reach the loopback server
-// can present any registered namespace.
+// liveness file and driver lock stay per state dir, and
+// a tokenless namespace is still accident isolation, not
+// authentication: anyone who can reach the loopback
+// server can present it.
 //
 // Host lifecycle (decided BRA-116, see makeDriverHost in host.ts):
 // a fresh Host is constructed PER REQUEST, exactly like the CLI does
@@ -160,8 +170,10 @@ import { atomicWriteFile, CorruptionLog, type CorruptionRecord } from "./corrupt
 import { Host, makeDriverHost, recordedRunNamespace } from "./host";
 import {
   DEFAULT_NAMESPACE,
+  NamespaceAuthRefusal,
   NamespaceRefusal,
   namespaceOf,
+  requireNamespaceAuth,
   requireRegisteredNamespace,
 } from "./namespaces";
 import { LocalTaskBackend, syncRunToTask } from "./task-backend";
@@ -205,6 +217,7 @@ import {
   MAX_FILE_EFFECT_BYTES,
   MAX_LONG_POLL_MS,
   NAMESPACE_HEADER,
+  NAMESPACE_TOKEN_HEADER,
   NUDGE_FRACTION,
   SYSTEM_EVENT_TYPES,
   type FileEffect,
@@ -459,6 +472,7 @@ export class WorkerServer {
     }
     if (!presented.length) {
       // Even default fails closed on a corrupt registry.
+      // Default never requires a token (implicit, named).
       return requireRegisteredNamespace(this.config.stateDir, DEFAULT_NAMESPACE);
     }
     const resolved = presented.map((v) => requireRegisteredNamespace(this.config.stateDir, v));
@@ -468,7 +482,22 @@ export class WorkerServer {
         `namespace refused: conflicting namespace selections ${resolved.map((v) => JSON.stringify(v)).join(" vs ")} — present one namespace (header, ?namespace=, or body field); nothing done`,
       );
     }
+    // Namespace-auth: selection is not authentication. A
+    // token namespace requires the matching token header
+    // on EVERY request selecting it; missing/wrong throws
+    // NamespaceAuthRefusal (401). Tokenless namespaces
+    // pass untouched. The token is read from the header
+    // only — a query/body token is ignored, never accepted
+    // (and therefore never logged or persisted by us).
+    requireNamespaceAuth(this.config.stateDir, first, this.tokenFor(req));
     return first;
+  }
+  /** The presented namespace token (namespace-auth slice):
+   * header only. Threaded into driver Hosts / the drive
+   * child so an authenticated request's drive is itself
+   * authenticated; never logged or persisted. */
+  private tokenFor(req: Request): string | undefined {
+    return req.headers.get(NAMESPACE_TOKEN_HEADER) ?? undefined;
   }
   /** Conditional stamp: non-default only, so default records
    * stay byte-identical to pre-slice-4 records. */
@@ -1307,7 +1336,7 @@ export class WorkerServer {
    * and parked get-job waiters are woken — the new owner's workers
    * are waiting for exactly these jobs.
    */
-  private async reassignRun(body: any, ns: string = DEFAULT_NAMESPACE): Promise<{ status: number; body: unknown }> {
+  private async reassignRun(body: any, ns: string = DEFAULT_NAMESPACE, token?: string): Promise<{ status: number; body: unknown }> {
     const runId = body?.runId;
     const newOwner = body?.newOwner;
     if (typeof runId !== "string" || !runId) {
@@ -1316,7 +1345,7 @@ export class WorkerServer {
     if (typeof newOwner !== "string" || !newOwner) {
       return { status: 400, body: { error: "reassign-run requires a newOwner string" } };
     }
-    const host = await this.driverHost(ns);
+    const host = await this.driverHost(ns, token);
     let oldOwner: string | null;
     try {
       const r = host.reassignRunOwner(runId, newOwner);
@@ -2062,7 +2091,7 @@ export class WorkerServer {
   /** One driver Host per request (see makeDriverHost in host.ts): a
    * fresh Host loads current disk state, exactly like the CLI's
    * `queue run` does. */
-  private driverHost(ns: string = DEFAULT_NAMESPACE): Promise<Host> {
+  private driverHost(ns: string = DEFAULT_NAMESPACE, token?: string): Promise<Host> {
     // The driver Host notifies in-process (BRA-116): its events
     // land in this server's own queue via emitEvent, instead of a
     // synchronous HTTP POST to itself that would block this
@@ -2076,6 +2105,7 @@ export class WorkerServer {
       // it (the Host stamps its own namespace on notifyEvent;
       // the closure covers events the Host passes through).
       namespace: ns,
+      namespaceToken: token,
       onEvent: (type, detail) =>
         this.emitEvent(type, { ...this.nsStamp(ns), ...detail }),
       workersConfigPath: this.config.workersConfigPath,
@@ -2112,7 +2142,7 @@ export class WorkerServer {
    * REFUSED: line on the child's stderr means the lock (409).
    * A missing repair file means the child died before runQueue
    * returned — the drive never completed (500). */
-  private async driveQueue(ns: string = DEFAULT_NAMESPACE): Promise<{ status: number; body: unknown }> {
+  private async driveQueue(ns: string = DEFAULT_NAMESPACE, token?: string): Promise<{ status: number; body: unknown }> {
     const reportPath = path.join(
       process.env.TMPDIR ?? os.tmpdir(),
       `agentts-driver-repair-${process.pid}-${crypto.randomUUID()}.json`,
@@ -2136,7 +2166,14 @@ export class WorkerServer {
     const proc = Bun.spawn([BUN, ...args], {
       stdout: "pipe",
       stderr: "pipe",
-      env: { ...process.env },
+      // Namespace-auth: the presented token reaches the
+      // drive child via env (never argv — argv is visible
+      // in ps and in crash reports). The child's own trap
+      // children never inherit it (childEnv strips it).
+      env: {
+        ...process.env,
+        ...(token ? { AGENTTS_NAMESPACE_TOKEN: token } : {}),
+      },
     });
     // Drain both pipes while the child runs: an unread pipe can
     // block the child once it fills (its per-entry lines are small,
@@ -2174,7 +2211,7 @@ export class WorkerServer {
     // Re-read the queue from disk: the child drove it, this process
     // only reads the result. A fresh driver Host loads current disk
     // state (its construction dispatches nothing).
-    const host = await this.driverHost(ns);
+    const host = await this.driverHost(ns, token);
     // Slice 20 + 4: the server drives/reports the selected
     // namespace only — other projects' entries are neither
     // driven by the child queue run nor listed here.
@@ -2226,12 +2263,12 @@ export class WorkerServer {
    * deliver) — both loud, never a silent empty record. `deliveredBy`
    * is optional (default "tick-agent", as the CLI); the test
    * standin passes its own name so the record names the driver. */
-  private async deliverResult(body: any, ns: string = DEFAULT_NAMESPACE): Promise<{ status: number; body: unknown }> {
+  private async deliverResult(body: any, ns: string = DEFAULT_NAMESPACE, token?: string): Promise<{ status: number; body: unknown }> {
     const runId = body?.runId;
     if (typeof runId !== "string" || !runId) {
       return { status: 400, body: { error: "deliver-result requires a runId" } };
     }
-    const host = await this.driverHost(ns);
+    const host = await this.driverHost(ns, token);
     if (!this.runExists(host, runId)) return { status: 404, body: { error: `no run ${runId} in ${host.stateDir}` } };
     try {
       const record = host.recordDelivery(
@@ -2247,19 +2284,19 @@ export class WorkerServer {
   /** Queue list / deliveries, mirroring `agentts queue list` and
    * `agentts deliveries --json`: the current queue entries and the
    * outbox records, as JSON. */
-  private async queueList(ns: string = DEFAULT_NAMESPACE): Promise<{ status: number; body: unknown }> {
-    const host = await this.driverHost(ns);
+  private async queueList(ns: string = DEFAULT_NAMESPACE, token?: string): Promise<{ status: number; body: unknown }> {
+    const host = await this.driverHost(ns, token);
     return { status: 200, body: { entries: host.visibleEntries(), ...this.nsStamp(ns) } };
   }
-  private async deliveries(ns: string = DEFAULT_NAMESPACE): Promise<{ status: number; body: unknown }> {
-    const host = await this.driverHost(ns);
+  private async deliveries(ns: string = DEFAULT_NAMESPACE, token?: string): Promise<{ status: number; body: unknown }> {
+    const host = await this.driverHost(ns, token);
     return { status: 200, body: { deliveries: host.listDeliveries(), ...this.nsStamp(ns) } };
   }
 
   /** Escalate, mirroring `agentts escalate '<json>'`: kind + a
    * non-empty reason are required (400 otherwise); the record lands
    * in <stateDir>/escalations/ and the watchdog surfaces it. */
-  private async escalate(body: any, ns: string = DEFAULT_NAMESPACE): Promise<{ status: number; body: unknown }> {
+  private async escalate(body: any, ns: string = DEFAULT_NAMESPACE, token?: string): Promise<{ status: number; body: unknown }> {
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return { status: 400, body: { error: `escalate: expected a JSON object {"kind","runId"?,"reason","detail"?}` } };
     }
@@ -2267,7 +2304,7 @@ export class WorkerServer {
     if (typeof rec.kind !== "string" || typeof rec.reason !== "string" || !rec.reason) {
       return { status: 400, body: { error: "escalate: requires a kind and a non-empty reason" } };
     }
-    const host = await this.driverHost(ns);
+    const host = await this.driverHost(ns, token);
     try {
       const p = host.writeEscalation({
         kind: rec.kind as "gate-held" | "stuck-running" | "other",
@@ -2287,12 +2324,12 @@ export class WorkerServer {
    * is a 404 (the CLI's "no suspended run" refusal); no gate
    * pending is a 400. The answer is any JSON value — including null
    * — so presence is checked by key, not by truthiness. */
-  private async deliverGate(body: any, ns: string = DEFAULT_NAMESPACE): Promise<{ status: number; body: unknown }> {
+  private async deliverGate(body: any, ns: string = DEFAULT_NAMESPACE, token?: string): Promise<{ status: number; body: unknown }> {
     const runId = body?.runId;
     if (typeof runId !== "string" || !runId || !body || !("answer" in body)) {
       return { status: 400, body: { error: "deliver-gate requires a runId and an answer" } };
     }
-    const host = await this.driverHost(ns);
+    const host = await this.driverHost(ns, token);
     if (!host.registryHas(runId)) {
       return { status: 404, body: { error: `no suspended run ${runId} in ${host.stateDir}` } };
     }
@@ -2321,12 +2358,13 @@ export class WorkerServer {
     name: string,
     raw: string,
     headers: Headers,
-    ns: string = DEFAULT_NAMESPACE,
+    ns: string,
+    token?: string,
   ): Promise<{ status: number; body: unknown }> {
     if (!name || name.includes("/")) {
       return { status: 400, body: { error: `webhook refused: POST /webhook/<name> needs one webhook name — nothing started` } };
     }
-    const host = await this.driverHost(ns);
+    const host = await this.driverHost(ns, token);
     try {
       const result = host.deliverWebhook(name, raw, {
         eventId: headers.get("x-agentts-event-id") ?? undefined,
@@ -2410,14 +2448,14 @@ export class WorkerServer {
    * no runId pass through as before. Best-effort by design: the
    * caller swallows failures, and the tick agent's timeout +
    * catch-up sweep bound the damage of a dropped event. */
-  private async ingestEvent(body: any, ns: string = DEFAULT_NAMESPACE): Promise<{ status: number; body: unknown }> {
+  private async ingestEvent(body: any, ns: string = DEFAULT_NAMESPACE, token?: string): Promise<{ status: number; body: unknown }> {
     const type = body?.type;
     if (typeof type !== "string" || !(SYSTEM_EVENT_TYPES as string[]).includes(type)) {
       return { status: 400, body: { error: `unknown event type ${JSON.stringify(type)} (expected one of ${SYSTEM_EVENT_TYPES.join(", ")})` } };
     }
     const runId = body?.runId;
     if (typeof runId === "string" && runId) {
-      const host = await this.driverHost(ns);
+      const host = await this.driverHost(ns, token);
       if (!this.runExists(host, runId)) {
         return { status: 404, body: { error: `no run ${runId} in ${host.stateDir}` } };
       }
@@ -2512,7 +2550,7 @@ export class WorkerServer {
         if (req.method === "POST" && url.pathname === "/reassign-run") {
           const body = await this.readJson(req);
           if (body === null) return json({ error: "reassign-run body must be JSON" }, 400);
-          const r = await this.reassignRun(body, this.namespaceFor(req, url, body));
+          const r = await this.reassignRun(body, this.namespaceFor(req, url, body), this.tokenFor(req));
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname === "/register-worker") {
@@ -2561,45 +2599,45 @@ export class WorkerServer {
         }
         if (req.method === "POST" && url.pathname === "/queue/run") {
           const body = await this.readJson(req);
-          const r = await this.driveQueue(this.namespaceFor(req, url, body));
+          const r = await this.driveQueue(this.namespaceFor(req, url, body), this.tokenFor(req));
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname === "/deliver-result") {
           const body = await this.readJson(req);
           if (body === null) return json({ error: "deliver-result body must be JSON" }, 400);
-          const r = await this.deliverResult(body, this.namespaceFor(req, url, body));
+          const r = await this.deliverResult(body, this.namespaceFor(req, url, body), this.tokenFor(req));
           return json(r.body, r.status);
         }
         if (req.method === "GET" && url.pathname === "/queue/list") {
-          const r = await this.queueList(this.namespaceFor(req, url));
+          const r = await this.queueList(this.namespaceFor(req, url), this.tokenFor(req));
           return json(r.body, r.status);
         }
         if (req.method === "GET" && url.pathname === "/deliveries") {
-          const r = await this.deliveries(this.namespaceFor(req, url));
+          const r = await this.deliveries(this.namespaceFor(req, url), this.tokenFor(req));
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname === "/escalate") {
           const body = await this.readJson(req);
           if (body === null) return json({ error: "escalate body must be JSON" }, 400);
-          const r = await this.escalate(body, this.namespaceFor(req, url, body));
+          const r = await this.escalate(body, this.namespaceFor(req, url, body), this.tokenFor(req));
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname === "/deliver-gate") {
           const body = await this.readJson(req);
           if (body === null) return json({ error: "deliver-gate body must be JSON" }, 400);
-          const r = await this.deliverGate(body, this.namespaceFor(req, url, body));
+          const r = await this.deliverGate(body, this.namespaceFor(req, url, body), this.tokenFor(req));
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname.startsWith("/webhook/")) {
           const name = decodeURIComponent(url.pathname.slice("/webhook/".length));
           const raw = await req.text();
-          const r = await this.deliverWebhook(name, raw, req.headers, this.namespaceFor(req, url));
+          const r = await this.deliverWebhook(name, raw, req.headers, this.namespaceFor(req, url), this.tokenFor(req));
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname === "/event") {
           const body = await this.readJson(req);
           if (body === null) return json({ error: "event body must be JSON" }, 400);
-          const r = await this.ingestEvent(body, this.namespaceFor(req, url, body));
+          const r = await this.ingestEvent(body, this.namespaceFor(req, url, body), this.tokenFor(req));
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname === "/complete-job") {
@@ -2700,7 +2738,10 @@ export class WorkerServer {
         return json({ error: `unknown route ${req.method} ${url.pathname}` }, 404);
       } catch (e) {
         // A refused namespace selection is the caller's
-        // error, named — never a 500.
+        // error, named — never a 500. Authentication
+        // refusals are 401 (namespace-auth slice), checked
+        // first: NamespaceAuthRefusal is a NamespaceRefusal.
+        if (e instanceof NamespaceAuthRefusal) return json({ error: e.message }, 401);
         if (e instanceof NamespaceRefusal) return json({ error: e.message }, 400);
         return json({ error: e instanceof Error ? e.message : String(e) }, 500);
       }

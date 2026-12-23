@@ -100,7 +100,9 @@
  *       --workers-config <spec->script.json> [--once] [--max-jobs N]
  *       [--poll-ms 500] [--idle-exit-ms N]
  * Env: AGENTTS_WORKER_SERVER, AGENTTS_WORKER_ID, AGENTTS_OWNER_SESSION,
- * AGENTTS_NAMESPACE (the namespace this worker serves; absent = default).
+ * AGENTTS_NAMESPACE (the namespace this worker serves; absent = default),
+ * AGENTTS_NAMESPACE_TOKEN (its auth token, when it has one; header only —
+ * stripped from job worker child env below).
  */
 
 import * as crypto from "node:crypto";
@@ -134,6 +136,7 @@ const WORKER_ID =
 // never an owner-tagged decide).
 const OWNER_SESSION = flag(ARGS, "--owner-session") ?? process.env.AGENTTS_OWNER_SESSION ?? "";
 const NAMESPACE = flag(ARGS, "--namespace") ?? process.env.AGENTTS_NAMESPACE ?? "";
+const NAMESPACE_TOKEN = process.env.AGENTTS_NAMESPACE_TOKEN ?? "";
 const WORKSPACE_ROOT = path.resolve(
   flag(ARGS, "--workspace-root") ?? path.join(process.cwd(), "worker-workspaces"),
 );
@@ -177,6 +180,7 @@ async function api(method: "GET" | "POST", p: string, body?: unknown, signal?: A
       // Slice 4: present the namespace this worker serves on
       // every request; absent = the default namespace.
       ...(NAMESPACE ? { "x-agentts-namespace": NAMESPACE } : {}),
+      ...(NAMESPACE_TOKEN ? { "x-agentts-namespace-token": NAMESPACE_TOKEN } : {}),
     },
     body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
     ...(signal ? { signal } : {}),
@@ -326,10 +330,15 @@ async function runOneJob(job: any): Promise<boolean> {
         }
       };
     }
+    // Namespace-auth: job worker code never inherits the
+    // namespace token that authenticated this loop.
+    const childEnv = { ...process.env };
+    delete childEnv.AGENTTS_NAMESPACE_TOKEN;
     const proc = Bun.spawn([BUN, script, payloadArg], {
       cwd: workspace,
       stdout: "pipe",
       stderr: "pipe",
+      env: childEnv,
     });
     procRef = proc;
     const [stdout, stderr, exitCode] = await Promise.all([

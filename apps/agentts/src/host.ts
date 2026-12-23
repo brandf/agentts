@@ -220,17 +220,22 @@ import {
   DEFAULT_NAMESPACE,
   MAX_NAMESPACES,
   NamespaceRefusal,
+  hashNamespaceToken,
   namespaceExists,
   namespaceOf,
+  namespaceTokenMatches,
+  publicNamespaceRecord,
   readNamespaces,
+  requireNamespaceAuth,
   requireRegisteredNamespace,
   validateNamespaceDescription,
   validateNamespaceName,
+  validateNamespaceToken,
   writeNamespaces,
   type NamespaceRecord,
 } from "./namespaces";
 export type { NamespaceRecord } from "./namespaces";
-export { NamespaceRefusal } from "./namespaces";
+export { NamespaceAuthRefusal, NamespaceRefusal } from "./namespaces";
 import {
   MAX_POOLS,
   MAX_POOL_STARTS_KEPT,
@@ -1878,6 +1883,15 @@ export interface HostConfig {
    * unregistered name refuses named at construction, so a
    * typo cannot silently open a fresh silo. */
   namespace?: string;
+  /** The namespace's auth token (namespace-auth slice),
+   * required at construction when the namespace was
+   * registered with one — missing/wrong refuses named
+   * NamespaceAuthRefusal before any state is read for the
+   * caller. A namespace without a token ignores it
+   * (back-compat). Held in memory only: presented to the
+   * worker server as a header on notify/enqueue paths,
+   * masked out of journals, never persisted. */
+  namespaceToken?: string;
   /** Shared workflow registry dir (next-slices 2026-12-23
    * slice 7): where published name@version refs live, so
    * another repo/state dir resolves the same refs.
@@ -2484,7 +2498,7 @@ export function recordedRunNamespace(stateDir: string, runId: string): string | 
 
 export async function makeDriverHost(
   stateDir: string,
-  opts: { onEvent?: HostConfig["onEvent"]; workersConfigPath?: string; namespace?: string } = {},
+  opts: { onEvent?: HostConfig["onEvent"]; workersConfigPath?: string; namespace?: string; namespaceToken?: string } = {},
 ): Promise<Host> {
   const name = defaultAdapterName(stateDir);
   const adapter = await Host.loadAdapter(name);
@@ -2497,7 +2511,7 @@ export async function makeDriverHost(
   const workersConfig = opts.workersConfigPath
     ? loadWorkersConfig(opts.workersConfigPath)
     : undefined;
-  const host = new Host({ stateDir, adapter, clock: "virtual", onEvent: opts.onEvent, workersConfig, namespace: opts.namespace });
+  const host = new Host({ stateDir, adapter, clock: "virtual", onEvent: opts.onEvent, workersConfig, namespace: opts.namespace, namespaceToken: opts.namespaceToken });
   if (name === "mock" && adapter instanceof MockAdapter) {
     adapter.setCanned("decide", (_type, arg) => ({ value: decideLocal(arg.question, arg.options) }));
   }
@@ -2565,6 +2579,11 @@ export class Host {
   readonly stateDir: string;
   /** The namespace this Host operates in (slice 20). */
   readonly namespace: string;
+  /** The presented namespace token (namespace-auth slice),
+   * verified at construction when the namespace requires
+   * one. In-memory only — header presentation + journal
+   * masking; never persisted or journaled. */
+  private readonly namespaceToken?: string;
   /** Explicit shared workflow registry dir (slice 7), when
    * configured; resolution falls back to the env var, then
    * <stateDir>/workflow-refs (workflowRegistryDir()). */
@@ -2760,6 +2779,13 @@ export class Host {
       this.stateDir,
       config.namespace ?? DEFAULT_NAMESPACE,
     );
+    // Namespace-auth: a token namespace refuses construction
+    // without the matching token — every Host surface (CLI
+    // verbs, server driver endpoints, library callers) is
+    // authenticated at this one choke point. A tokenless
+    // namespace passes untouched (back-compat, named).
+    requireNamespaceAuth(this.stateDir, this.namespace, config.namespaceToken);
+    this.namespaceToken = config.namespaceToken;
     // Slice 7: validate an explicit registry dir at
     // construction (a garbage dir refuses named, not at
     // first publish/resolve).
@@ -2897,21 +2923,30 @@ export class Host {
   }
 
   /** Every registered namespace, default first, then
-   * name-sorted. Default is implicit (createdAt ""). */
+   * name-sorted. Default is implicit (createdAt "") and
+   * never token-protected. Records are the public
+   * projection: tokenRequired named, tokenHash never
+   * returned (a leaked hash is a guessing oracle). */
   listNamespaces(): NamespaceRecord[] {
     const store = readNamespaces(this.stateDir);
     return [
-      { name: DEFAULT_NAMESPACE, createdAt: "" },
-      ...Object.values(store.namespaces).sort((a, b) => a.name.localeCompare(b.name)),
+      { name: DEFAULT_NAMESPACE, createdAt: "", tokenRequired: false },
+      ...Object.values(store.namespaces)
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map(publicNamespaceRecord),
     ];
   }
 
-  /** Create a namespace. Duplicate (incl. "default") and
-   * garbage names refuse named, nothing written. The write
-   * is under the queue lock so it cannot race a remove. */
-  addNamespace(name: string, description?: string): NamespaceRecord {
+  /** Create a namespace, optionally with an auth token
+   * (namespace-auth slice: only the salted hash is stored;
+   * the returned record is the public projection).
+   * Duplicate (incl. "default") and garbage names/tokens
+   * refuse named, nothing written. The write is under the
+   * queue lock so it cannot race a remove. */
+  addNamespace(name: string, description?: string, token?: string): NamespaceRecord {
     const valid = validateNamespaceName(name);
     const desc = validateNamespaceDescription(description);
+    const tokenHash = token !== undefined ? hashNamespaceToken(validateNamespaceToken(token)) : undefined;
     if (valid === DEFAULT_NAMESPACE) {
       throw new NamespaceRefusal(
         `namespace refused: "default" already exists (it is the implicit namespace holding pre-slice-20 work) — pick another name; nothing written`,
@@ -2933,10 +2968,51 @@ export class Host {
         name: valid,
         ...(desc ? { description: desc } : {}),
         createdAt: new Date().toISOString(),
+        ...(tokenHash ? { tokenHash } : {}),
       };
       store.namespaces[valid] = record;
       writeNamespaces(this.stateDir, store);
-      return record;
+      return publicNamespaceRecord(record);
+    });
+  }
+
+  /** Set or rotate a namespace's auth token (namespace-auth
+   * slice): the path for a namespace registered before
+   * tokens existed, and for rotation. When a token is
+   * already set, the CURRENT token must be presented —
+   * rotation without it would let any caller lock the
+   * project out of its own namespace. Setting the first
+   * token on a tokenless namespace is an operator action
+   * like registration itself (state-dir access, named).
+   * There is deliberately no clear-token: dropping auth is
+   * a downgrade done by hand-editing the registry or
+   * remove+re-add while empty, never a casual verb.
+   * Returns the public projection; plaintext never stored. */
+  setNamespaceToken(name: string, token: string, currentToken?: string): NamespaceRecord {
+    const valid = validateNamespaceName(name);
+    const tokenHash = hashNamespaceToken(validateNamespaceToken(token));
+    if (valid === DEFAULT_NAMESPACE) {
+      throw new NamespaceRefusal(
+        `namespace refused: "default" is the implicit namespace and cannot take a token (legacy work stays reachable) — register a named namespace with a token instead; nothing written`,
+      );
+    }
+    return this.withQueueLock(() => {
+      const store = readNamespaces(this.stateDir);
+      const record = store.namespaces[valid];
+      if (!record) {
+        throw new NamespaceRefusal(
+          `namespace refused: no namespace ${JSON.stringify(valid)} in ${this.stateDir} — create it first: agentts namespace add ${valid} --state-dir ${this.stateDir}; nothing written`,
+        );
+      }
+      if (record.tokenHash &&
+          !(currentToken && namespaceTokenMatches(record.tokenHash, currentToken))) {
+        throw new NamespaceRefusal(
+          `namespace auth refused: rotating the token for namespace ${JSON.stringify(valid)} requires the current token (--namespace-token / $AGENTTS_NAMESPACE_TOKEN) — nothing written`,
+        );
+      }
+      record.tokenHash = tokenHash;
+      writeNamespaces(this.stateDir, store);
+      return publicNamespaceRecord(record);
     });
   }
 
@@ -2946,7 +3022,7 @@ export class Host {
    * The history is the record; deleting the boundary must
    * not strand it. Counts are named so the operator knows
    * what to clear. */
-  removeNamespace(name: string): NamespaceRecord {
+  removeNamespace(name: string, presentedToken?: string): NamespaceRecord {
     const valid = validateNamespaceName(name);
     if (valid === DEFAULT_NAMESPACE) {
       throw new NamespaceRefusal(
@@ -2961,6 +3037,11 @@ export class Host {
           `namespace refused: no namespace ${JSON.stringify(valid)} in ${this.stateDir} — nothing written`,
         );
       }
+      // Namespace-auth: deleting a token namespace's
+      // boundary requires its token, exactly like operating
+      // in it — otherwise the token could be stripped by
+      // removing and re-adding the empty namespace.
+      requireNamespaceAuth(this.stateDir, valid, presentedToken);
       const held: string[] = [];
       const runs = this.readQueue().filter((e) => namespaceOf(e) === valid).length;
       if (runs) held.push(`${runs} run(s)`);
@@ -2987,7 +3068,7 @@ export class Host {
       }
       delete store.namespaces[valid];
       writeNamespaces(this.stateDir, store);
-      return record;
+      return publicNamespaceRecord(record);
     });
   }
 
@@ -4888,7 +4969,15 @@ export class Host {
     } else try {
       const posted = fetch(`${workerServerUrl()}/event`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          // Namespace-auth: the event POST authenticates as
+          // this Host's namespace (header only, never body —
+          // the body is journaled server-side as an event).
+          ...(this.namespaceToken
+            ? { "x-agentts-namespace-token": this.namespaceToken }
+            : {}),
+        },
         body: JSON.stringify({ type, at: new Date().toISOString(), ...stamped } satisfies SystemEvent),
         signal: AbortSignal.timeout(2000),
       });
@@ -7669,6 +7758,11 @@ export class Host {
     // error message). Masked to "***" before the write.
     const secrets = this.runSecrets.get(runId);
     if (secrets?.size) event = maskSecrets(event, secrets);
+    // Namespace-auth: the namespace token is masked out of
+    // every journal event this Host writes, whatever surface
+    // produced it (a workflow input echoing it, an error
+    // naming it) — the plaintext never lands in a journal.
+    if (this.namespaceToken) event = maskSecrets(event, [this.namespaceToken]);
     const clean = toJsonValue(event, "journal event"); // throws JsonBoundaryError on a bad event
     if (clean !== null && typeof clean === "object" && !("wallTs" in (clean as Record<string, unknown>))) {
       (clean as Record<string, unknown>).wallTs = new Date().toISOString();
@@ -8764,6 +8858,11 @@ export class Host {
     envExtra: Record<string, string>,
   ): number {
     const env = { ...process.env, ...envExtra } as Record<string, string>;
+    // Namespace-auth: the token never reaches the C host /
+    // workflow process env — workflow code is the caller's,
+    // not the operator's, and must not read the credential
+    // that authenticated its own namespace.
+    delete env.AGENTTS_NAMESPACE_TOKEN;
     fs.appendFileSync(outPath, "");
     fs.appendFileSync(logPath, "");
     const r = spawnSync(this.hostPath, args, { env, encoding: "utf8", maxBuffer: Host.SPAWN_STDOUT_MAX_BYTES });
@@ -10005,6 +10104,10 @@ export class Host {
     return {
       runId,
       namespace: this.namespace,
+      // Namespace-auth: an adapter that talks to the worker
+      // server presents this as a header; it never enters a
+      // job body or journal (see TrapContext).
+      ...(this.namespaceToken ? { namespaceToken: this.namespaceToken } : {}),
       trapId,
       ordinal,
       ...(env ? { env } : {}),

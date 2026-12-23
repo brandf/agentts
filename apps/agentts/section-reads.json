@@ -828,6 +828,11 @@
       "apps/agentts/plugins/mock/tests/run-mock-suite.ts",
       "apps/agentts/tests/workflows/workflow-clock.ts"
     ],
+    "namespace-auth": [
+      "apps/agentts/src/agentts-worker.ts",
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-namespace-auth.ts"
+    ],
     "namespaces": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-namespaces.ts"
@@ -2907,6 +2912,25 @@
       "unresolved read arg: path.join(WORKDIR, prefixFor(\"run-gate-agent\") + \".snap\")",
       "unresolved read arg: path.join(WORKDIR, prefixFor(runId) + \".snap\")",
       "unresolved read arg: plugin.snapPath(runId)!"
+    ],
+    "namespace-auth": [
+      "dynamic read arg: c",
+      "dynamic read arg: dest",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: reportPath",
+      "dynamic read arg: snap",
+      "dynamic read arg: specPath",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved const path: p = queue.json",
+      "unresolved path segments: namespaces.json",
+      "unresolved path segments: server.pid",
+      "unresolved read arg: this.tickStatePath()"
     ],
     "namespaces": [
       "dynamic read arg: c",

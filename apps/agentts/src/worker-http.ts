@@ -68,8 +68,12 @@ const HTTP_BODY_INLINE_MAX_BYTES = 64 * 1024;
 const HTTP_SYNC_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
 /** Synchronous POST/GET over curl. Throws on transport failure. */
-export function httpSync(method: "GET" | "POST", url: string, body?: unknown, timeoutMs = 10_000): HttpResult {
+export function httpSync(method: "GET" | "POST", url: string, body?: unknown, timeoutMs = 10_000, headers?: Record<string, string>): HttpResult {
   const args = ["-sS", "--max-time", String(Math.max(1, Math.ceil(timeoutMs / 1000))), "-w", "\n%{http_code}"];
+  // Extra headers (namespace-auth token): passed to curl as
+  // -H argv — visible in this process's child argv only,
+  // never written to a body file or log by this client.
+  for (const [k, v] of Object.entries(headers ?? {})) args.push("-H", `${k}: ${v}`);
   let bodyFile: string | null = null;
   if (method === "POST") {
     const data = JSON.stringify(body ?? {});
@@ -110,19 +114,19 @@ export function httpSync(method: "GET" | "POST", url: string, body?: unknown, ti
   return { status, body: parseBody(text) };
 }
 
-export function httpGetSync(url: string, timeoutMs = 10_000): HttpResult {
-  return httpSync("GET", url, undefined, timeoutMs);
+export function httpGetSync(url: string, timeoutMs = 10_000, headers?: Record<string, string>): HttpResult {
+  return httpSync("GET", url, undefined, timeoutMs, headers);
 }
 
-export function httpPostSync(url: string, body: unknown, timeoutMs = 10_000): HttpResult {
-  return httpSync("POST", url, body, timeoutMs);
+export function httpPostSync(url: string, body: unknown, timeoutMs = 10_000, headers?: Record<string, string>): HttpResult {
+  return httpSync("POST", url, body, timeoutMs, headers);
 }
 
 /** Async fetch client (CLI + async adapter methods). */
-export async function httpAsync(method: "GET" | "POST", url: string, body?: unknown): Promise<HttpResult> {
+export async function httpAsync(method: "GET" | "POST", url: string, body?: unknown, headers?: Record<string, string>): Promise<HttpResult> {
   const res = await fetch(url, {
     method,
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...(headers ?? {}) },
     body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
   });
   const text = await res.text();
