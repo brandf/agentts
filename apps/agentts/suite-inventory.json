@@ -1006,6 +1006,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "window-counter",
+   "file": "tests/test-window-counter.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "window-counter trap suite (PM 2026-12-23g slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

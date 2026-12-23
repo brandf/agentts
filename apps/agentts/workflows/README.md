@@ -6350,6 +6350,40 @@ identically.
 hostile + direct refusals, SIGKILL cross-shift
 exactly-once, mock leg; CLI cross-process).
 
+### 1.106 window-counter trap (PM sequence 2026-12-23g slice 6)
+
+**What.** `windowCounter({ name?, op?, limit,
+windowMs, mode?, amount? })` keeps a durable named
+window count per name per run, host-owned and
+journaled (`window-counter-hit` /
+`window-counter-refused` / `window-counter-status`;
+a SIGKILL replay returns the stored result exactly
+once). Config (`limit` 1..10000, `windowMs`
+50..3600000, `mode` `"fixed"` default or
+`"sliding"`) is fixed per name — drift refuses.
+Fixed mode anchors the window at the first hit
+after expiry; sliding mode counts hits with
+`atMs > now - windowMs` (boundary hit expired).
+Time is the run's host clock (virtual jumps on
+sleep/cron; real starts at wall time). A
+hit exceeding `limit` returns `allowed: false,
+reason: "over-limit"` named, count unchanged.
+Result: `{name, op, mode, limit, windowMs, amount,
+count, remaining, allowed, reason, windowStartMs,
+resetsAtMs}`. Queryable with `agentts
+window-counter list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/mode/
+limit/windowMs/amount, config drift, secret-named
+name/field, unknown fields, and direct-trap
+garbage refuse named `WindowCounterRefusal`.
+Host-owned: the mock adapter counts identically.
+
+**State.** Tested (`tests/test-window-counter.ts`,
+section `window-counter`: fixed/sliding counts and
+expiry exact, over-limit named, hostile + direct
+refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

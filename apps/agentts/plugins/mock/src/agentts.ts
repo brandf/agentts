@@ -165,6 +165,7 @@ const TRAP_FRAME_NAMES = new Set([
   "aggregation",
   "ranking",
   "joinPairs",
+  "windowCounter",
   "observe",
   "delegate",
   "checkpoint",
@@ -373,7 +374,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -3869,6 +3870,71 @@ export function joinPairs(spec: JoinPairsSpec): JoinPairsResult {
     );
   }
   return trapAndRefreshBoundLocals("joinPairs", withTrapSite(toJsonValue(spec, "joinPairs arg"), captureTrapSite())) as JoinPairsResult;
+}
+
+// --------------------------------------------------------- window-counter
+/**
+ * Window-counter trap (PM sequence 2026-12-23g
+ * slice 6): durable named window counts with
+ * expiry, host-owned and journaled.
+ * `windowCounter({ name?, op?, limit, windowMs,
+ * mode?, amount? })` with op "hit" (default) |
+ * "status", mode "fixed" (default) | "sliding",
+ * limit 1..10000, windowMs 50..3600000, amount
+ * 1..limit (default 1). Config is fixed per name
+ * per run (drift refuses). Fixed mode anchors the
+ * window at the first hit after expiry — a hit at
+ * or after `resetsAtMs` opens a new window.
+ * Sliding mode counts hits with `atMs > now -
+ * windowMs` — a hit exactly at the boundary is
+ * expired. Time is the run's host clock: virtual
+ * mode jumps on sleep/cron, real mode starts at
+ * wall time and sleep actually waits. A hit that would exceed `limit` returns
+ * `allowed: false, reason: "over-limit"` named,
+ * journaled `window-counter-refused`, count
+ * unchanged; allowed hits journal
+ * `window-counter-hit`. State is journal-derived,
+ * exact across SIGKILL replay, which returns the
+ * stored result exactly once per call. Result:
+ * `{name, op, mode, limit, windowMs, amount, count,
+ * remaining, allowed, reason, windowStartMs,
+ * resetsAtMs}`. Queryable outside the run:
+ * `agentts window-counter list <runId> [--name
+ * NAME] [--json]`. Bad op/mode/limit/windowMs/
+ * amount, config drift, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `WindowCounterRefusal`, nothing journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface WindowCounterSpec {
+  name?: string;
+  op?: "hit" | "status";
+  limit: number;
+  windowMs: number;
+  mode?: "fixed" | "sliding";
+  amount?: number;
+}
+export interface WindowCounterResult {
+  name: string;
+  op: "hit" | "status";
+  mode: "fixed" | "sliding";
+  limit: number;
+  windowMs: number;
+  amount: number;
+  count: number;
+  remaining: number;
+  allowed: boolean;
+  reason: "hit" | "over-limit" | "status";
+  windowStartMs: number | null;
+  resetsAtMs: number | null;
+}
+export function windowCounter(spec: WindowCounterSpec): WindowCounterResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `windowCounter spec ${JSON.stringify(spec)} is invalid — write windowCounter({ limit, windowMs })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("windowCounter", withTrapSite(toJsonValue(spec, "windowCounter arg"), captureTrapSite())) as WindowCounterResult;
 }
 
 // --------------------------------------------------------------------- job

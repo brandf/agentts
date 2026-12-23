@@ -19,7 +19,8 @@
 // batching,
 // aggregation,
 // ranking,
-// join. Each is a durable
+// join,
+// window-counter. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -55,6 +56,10 @@ export interface AgentTrapHost {
    * cancelled, or null when no such run is visible here
    * (unknown and another namespace's run alike). */
   dependencyRunState(runId: string): string | null;
+  /** The run's host clock (window-counter): virtual
+   * mode jumps on sleep/cron, real mode starts at
+   * wall time and sleep actually waits. */
+  nowMs(runId: string): number;
 }
 
 export const AGENT_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
@@ -6475,5 +6480,155 @@ export function resolveJoinTrap(
       matchedCount: joinedKeys.size,
     });
   }
+  return { value };
+}
+
+// --------------------------------------------------------- window-counter
+export const MAX_WINDOW_COUNTER_LIMIT = 10_000;
+export const MIN_WINDOW_COUNTER_MS = 50;
+export const MAX_WINDOW_COUNTER_MS = 3_600_000;
+/** One window-counter trap (2026-12-23g slice 6) —
+ * see agentts.ts windowCounter(). Journal-derived
+ * per name per run: window-counter-hit/-refused/
+ * -status carry mode/limit/windowMs/amount/count/
+ * atMs/windowStartMs/resetsAtMs, so counts and
+ * expiry are exact across SIGKILL. Fixed mode
+ * anchors the window at the first hit after
+ * expiry (a hit at or after resetsAtMs opens a
+ * new window); sliding mode counts hits with
+ * atMs > now - windowMs (a hit exactly at the
+ * boundary is expired). Over-limit hits return
+ * allowed:false named over-limit, journaled
+ * window-counter-refused, count unchanged. Config
+ * is fixed per name (drift refuses); replay
+ * returns the stored result exactly once. */
+export function resolveWindowCounterTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "WindowCounterRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`window-counter trap ${trapId} for run ${runId} carries a non-object spec — windowCounter is {name?, op?, limit, windowMs, mode?, amount?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "limit", "windowMs", "mode", "amount"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `window-counter trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a window-counter trap (they would journal); nothing journaled`
+      : `window-counter trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`window-counter trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`window-counter trap ${trapId} name "${name}" is secret-named — name the counter, never a credential; nothing journaled`);
+  }
+  const op = arg.op === undefined ? "hit" : arg.op;
+  if (op !== "hit" && op !== "status") {
+    return refuse(`window-counter "${name}" trap ${trapId} carries op ${JSON.stringify(arg.op)?.slice(0, 40)} — op must be "hit" or "status"; nothing journaled`);
+  }
+  const mode = arg.mode === undefined ? "fixed" : arg.mode;
+  if (mode !== "fixed" && mode !== "sliding") {
+    return refuse(`window-counter "${name}" trap ${trapId} carries mode ${JSON.stringify(arg.mode)?.slice(0, 40)} — mode must be "fixed" or "sliding"; nothing journaled`);
+  }
+  if (!Number.isInteger(arg.limit) || arg.limit < 1 ||
+      arg.limit > MAX_WINDOW_COUNTER_LIMIT) {
+    return refuse(`window-counter "${name}" trap ${trapId} carries limit ${JSON.stringify(arg.limit)?.slice(0, 40)} — limit must be an integer from 1 to ${MAX_WINDOW_COUNTER_LIMIT}; nothing journaled`);
+  }
+  if (!Number.isInteger(arg.windowMs) ||
+      arg.windowMs < MIN_WINDOW_COUNTER_MS ||
+      arg.windowMs > MAX_WINDOW_COUNTER_MS) {
+    return refuse(`window-counter "${name}" trap ${trapId} carries windowMs ${JSON.stringify(arg.windowMs)?.slice(0, 40)} — windowMs must be an integer from ${MIN_WINDOW_COUNTER_MS} to ${MAX_WINDOW_COUNTER_MS}; nothing journaled`);
+  }
+  const amount = arg.amount === undefined ? 1 : arg.amount;
+  if (!Number.isInteger(amount) || amount < 1 || amount > arg.limit) {
+    return refuse(`window-counter "${name}" trap ${trapId} carries amount ${JSON.stringify(arg.amount)?.slice(0, 40)} — amount must be an integer from 1 to ${arg.limit} (the limit); nothing journaled`);
+  }
+  if (op === "status" && arg.amount !== undefined) {
+    return refuse(`window-counter "${name}" trap ${trapId} op "status" carries amount — amount belongs to hit only; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const events = ["window-counter-hit", "window-counter-refused",
+    "window-counter-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "window-counter", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`window-counter "${name}" trap ${trapId} for run ${runId} journaled a window-counter transition but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  let declared: { limit: number; windowMs: number; mode: string } | null = null;
+  const hits: { atMs: number; amount: number }[] = [];
+  let fixedStartMs: number | null = null;
+  let fixedCount = 0;
+  for (const e of journal) {
+    if (e.name !== name || !events.includes(e.event)) continue;
+    if (!declared) {
+      declared = { limit: e.limit, windowMs: e.windowMs, mode: e.mode };
+    }
+    if (e.event === "window-counter-hit" && typeof e.atMs === "number") {
+      hits.push({ atMs: e.atMs, amount: e.amount ?? 1 });
+      if (typeof e.windowStartMs === "number" &&
+          e.windowStartMs !== fixedStartMs) {
+        fixedStartMs = e.windowStartMs;
+        fixedCount = 0;
+      }
+      fixedCount += e.amount ?? 1;
+    }
+  }
+  if (declared && (declared.limit !== arg.limit ||
+      declared.windowMs !== arg.windowMs || declared.mode !== mode)) {
+    return refuse(`window-counter "${name}" trap ${trapId} config limit=${arg.limit}/windowMs=${arg.windowMs}/mode=${mode} drifts from the declared limit=${declared.limit}/windowMs=${declared.windowMs}/mode=${declared.mode} — the config is fixed per name per run; nothing journaled`);
+  }
+  const now = host.nowMs(runId);
+  let count: number;
+  let windowStartMs: number | null;
+  let resetsAtMs: number | null;
+  if (mode === "fixed") {
+    if (fixedStartMs === null || now >= fixedStartMs + arg.windowMs) {
+      windowStartMs = op === "hit" ? now : fixedStartMs;
+      count = 0;
+    } else {
+      windowStartMs = fixedStartMs;
+      count = fixedCount;
+    }
+    resetsAtMs = windowStartMs === null ? null : windowStartMs + arg.windowMs;
+  } else {
+    const live = hits.filter((h) => h.atMs > now - arg.windowMs);
+    count = live.reduce((a, h) => a + h.amount, 0);
+    windowStartMs = live.length ? live[0].atMs : (op === "hit" ? now : null);
+    resetsAtMs = live.length ? live[0].atMs + arg.windowMs : null;
+  }
+  if (op === "status") {
+    const value = {
+      name, op, mode, limit: arg.limit, windowMs: arg.windowMs,
+      amount: 0, count, remaining: arg.limit - count,
+      allowed: count < arg.limit, reason: "status",
+      windowStartMs, resetsAtMs,
+    };
+    writeTrapResult(host, "window-counter", runId, trapId, value);
+    host.journalEvent(runId, {
+      event: "window-counter-status", runId, trapId, ...value, atMs: now,
+    });
+    return { value };
+  }
+  const allowedHit = count + amount <= arg.limit;
+  const nextCount = allowedHit ? count + amount : count;
+  if (mode === "sliding" && allowedHit && resetsAtMs === null) {
+    resetsAtMs = now + arg.windowMs;
+  }
+  const value = {
+    name, op, mode, limit: arg.limit, windowMs: arg.windowMs,
+    amount, count: nextCount, remaining: arg.limit - nextCount,
+    allowed: allowedHit, reason: allowedHit ? "hit" : "over-limit",
+    windowStartMs, resetsAtMs,
+  };
+  writeTrapResult(host, "window-counter", runId, trapId, value);
+  host.journalEvent(runId, {
+    event: allowedHit ? "window-counter-hit" : "window-counter-refused",
+    runId, trapId, ...value, atMs: now,
+  });
   return { value };
 }

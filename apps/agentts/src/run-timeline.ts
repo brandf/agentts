@@ -1229,6 +1229,15 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind.startsWith("window-counter-")) {
+          const line =
+            `window-counter "${clean(str(ev.name) ?? "?", 60)}" ` +
+            `${clean(str(ev.mode) ?? "?", 20)} count=${num(ev.count) ?? "?"}/${num(ev.limit) ?? "?"} ` +
+            (kind === "window-counter-refused" ? "over-limit refused"
+              : kind === "window-counter-status" ? "status" : "hit allowed");
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

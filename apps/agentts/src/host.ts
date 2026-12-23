@@ -109,6 +109,7 @@ import {
   resolveAggregationTrap,
   resolveRankingTrap,
   resolveJoinTrap,
+  resolveWindowCounterTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -8348,6 +8349,34 @@ export class Host {
       }));
   }
 
+  /** Queryable window-counter (PM 2026-12-23g slice 6):
+   * journaled window-counter-hit, window-counter-refused, window-counter-status records, optionally filtered by name. */
+  listWindowCounter(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`window-counter refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`window-counter refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["window-counter-hit", "window-counter-refused", "window-counter-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        mode: e.mode ?? null,
+        limit: e.limit ?? null,
+        windowMs: e.windowMs ?? null,
+        amount: e.amount ?? null,
+        count: e.count ?? null,
+        remaining: e.remaining ?? null,
+        allowed: e.allowed ?? null,
+        reason: e.reason ?? null,
+        resetsAtMs: e.resetsAtMs ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -11040,6 +11069,7 @@ export class Host {
       takeGateAnswer: (runId) => this.takeGateAnswer(runId),
       runChild: (parentRunId, trapId, arg) => this.resolveRunTrap(parentRunId, trapId, arg),
       dependencyRunState: (runId) => this.dependencyRunState(runId),
+      nowMs: (runId) => this.nowMs(runId),
     };
   }
 
@@ -11503,6 +11533,11 @@ export class Host {
         // Join trap (PM 2026-12-23g slice 5):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveJoinTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "windowCounter": {
+        // WindowCounter trap (PM 2026-12-23g slice 6):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveWindowCounterTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
