@@ -695,6 +695,7 @@
       "apps/agentts/src/gate.ts",
       "apps/agentts/src/heartbeat-interval.ts",
       "apps/agentts/src/host.ts",
+      "apps/agentts/src/memory-store.ts",
       "apps/agentts/src/microarchitecture-loop.ts",
       "apps/agentts/src/microarchitecture.ts",
       "apps/agentts/src/namespaces.ts",
@@ -797,6 +798,10 @@
     "matrix": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-matrix.ts"
+    ],
+    "memory-store": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-memory-store.ts"
     ],
     "message-queue": [
       "apps/agentts/run.sh",
@@ -2780,6 +2785,21 @@
       "dynamic read arg: workflowPath",
       "unresolved const path: file = cost-actuals.jsonl",
       "unresolved const path: p = counter.txt"
+    ],
+    "memory-store": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved const path: file = store/default.json",
+      "unresolved const path: file2 = store/default.json",
+      "unresolved const path: p = counter.txt",
+      "unresolved path segments: queue.json",
+      "unresolved path segments: store/default.json"
     ],
     "message-queue": [
       "dynamic read arg: c",

@@ -1433,14 +1433,15 @@ export function extractWorkflow(
       }
       // Slice 19: a patched / getVersion / deprecatePatch /
       // continueAsNew / upsertSearchAttributes call (slice 5:
-      // getRunState / setRunState too) synthesizes the
+      // getRunState / setRunState, slice 6: the store*
+      // cross-thread memory helpers too) synthesizes the
       // host-owned lifecycle site (key "lifecycle",
       // LifecycleSpec -> LifecycleResult from the module) for
       // the same reason: the trap() call inside each helper
-      // never extracts on its own. One site serves all seven
-      // ops; the host validates the op shape exactly at
-      // dispatch. A helper that is NOT imported from the
-      // agentts module synthesizes nothing.
+      // never extracts on its own. One site serves all ops;
+      // the host validates the op shape exactly at dispatch.
+      // A helper that is NOT imported from the agentts module
+      // synthesizes nothing.
       if (
         name !== null &&
         importedWrappers.has(name) &&
@@ -1450,7 +1451,12 @@ export function extractWorkflow(
           resolved === "continueAsNew" ||
           resolved === "upsertSearchAttributes" ||
           resolved === "getRunState" ||
-          resolved === "setRunState")
+          resolved === "setRunState" ||
+          resolved === "storePut" ||
+          resolved === "storeGet" ||
+          resolved === "storeDelete" ||
+          resolved === "storeList" ||
+          resolved === "storeSearch")
       ) {
         pushSite(ctx, node, "lifecycle", "lifecycle", "LifecycleSpec", "LifecycleResult", modulePath, modulePath);
       }

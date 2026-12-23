@@ -4137,6 +4137,79 @@ edit accumulates, hostile patches + status refusals +
 cross-namespace unknown, in-workflow hostile set,
 SIGKILL cross-shift, mock leg).
 
+
+### 1.55 cross-thread store (next-slices slice 6)
+
+**What it does.** Queryable long-term memory across runs:
+a workflow puts a fact under a key, a later run — another
+thread, another process, after a restart — retrieves it by
+key or finds it by text/tag/prefix search. The CLI mirrors
+the verbs so a human or agent outside a run can seed and
+inspect the memory.
+
+```ts
+storePut({ key: "thread/42/summary",
+           value: { text: "prefers jatoba for boxes" },
+           tags: ["wood", "prefs"] });
+const hit = storeGet("thread/42/summary"); // entry | null
+const found = storeSearch({ query: "jatoba boxes" });
+```
+
+```sh
+agentts store put thread/42/summary '{"text":"prefers jatoba"}' --tag wood --state-dir ./.agentts-state
+agentts store search jatoba --tag wood --state-dir ./.agentts-state
+agentts store get thread/42/summary --state-dir ./.agentts-state
+agentts store list --prefix thread/ --json --state-dir ./.agentts-state
+agentts store delete thread/42/summary --state-dir ./.agentts-state
+```
+
+**Contract.**
+
+- **Memory, not artifacts or run state.** Artifacts (1.44)
+  are typed, versioned producer/consumer contracts; run
+  state (1.54) is one run's working document. The store is
+  untyped JSON memory keyed for retrieval: latest put wins,
+  `revision` counts puts, every entry carries provenance
+  (which run put it — null for a CLI put — created/updated
+  when, content hash). Keys are runtime data
+  (`thread/42/summary`, `project.decision-7`), no
+  string-literal requirement. One host-owned lifecycle
+  trap, every adapter, mock included; put/delete journal
+  `store-put`/`store-delete` (key + revision + tags, never
+  values), and `agentts query`/timeline name them keys-only.
+- **Search.** `storeSearch({query, tag, prefix, limit})`:
+  text terms ALL match (case-insensitive substring over
+  key, tags, and the value's JSON), exact tag, key prefix,
+  ANDed; at least one filter required (else `storeList`).
+  Results key-sorted, capped at `limit` (default 50, max
+  200) with `total` counting every match. `storeGet` of a
+  missing key returns null — a memory miss is ordinary;
+  `storeDelete` of a missing key refuses named.
+- **Namespace-scoped.** One file per namespace
+  (`<stateDir>/store/<namespace>.json`): the same key in
+  two projects is two entries, and cross-namespace
+  get/search/list/delete see nothing (get reads exactly
+  like a missing key). Namespace-remove refuses while
+  entries remain, naming the count.
+- **Validation, fail closed.** Bad/traversal keys, oversize
+  values (64KiB JSON cap, 4096 entries/namespace), garbage
+  tags/query/limit, and secret-named keys — the store key
+  itself or any key inside the value, at any depth — refuse
+  named `StoreRefusal` with nothing written: memory is
+  plaintext, never a secret store. A corrupt or
+  hash-tampered store file refuses named on every verb and
+  is never silently reset. Writes are atomic and serialized
+  under the queue lock (parallel puts lose nothing); a put
+  re-dispatched after a crash is idempotent per trap, so a
+  driver SIGKILL does not duplicate a revision.
+
+**State.** Tested (`tests/test-memory-store.ts`, section
+`memory-store`: CLI put/get/search/list/delete, cross-run
+read + provenance, namespace isolation + remove counts,
+hostile CLI/workflow/direct-trap, corrupt + tampered fail
+closed, parallel-put concurrency, SIGKILL cross-shift,
+mock leg).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

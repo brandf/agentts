@@ -72,6 +72,18 @@
  *           restarts; the CLI lists/reads them and can put
  *           untyped JSON a workflow get still type-checks.
  *           Missing/corrupt/pruned/garbage refused named)
+ *   agentts store put <key> <value-json> [--tag T ...]
+ *   agentts store get|delete <key> [--state-dir DIR]
+ *   agentts store list [--prefix P] [--tag T] [--limit N] [--json]
+ *   agentts store search <text...> [--tag T] [--prefix P] [--json]
+ *           (cross-thread store, next-slices slice 6:
+ *           queryable long-term memory across runs —
+ *           workflows storePut/storeGet/storeDelete/
+ *           storeList/storeSearch over
+ *           <state-dir>/store/<namespace>.json, latest put
+ *           wins with revision + provenance, text/tag/prefix
+ *           search, namespace-scoped. Bad key / oversize /
+ *           secret-named / corrupt refused named)
  *   agentts run <workflow> --max-tokens N --max-wall-ms N [...]
  *           (run-level cost budget: per-run token/time cap; a
  *           dispatch that would cross it is refused named and the
@@ -465,6 +477,11 @@ function usage(): never {
   agentts artifact list [--json] [--state-dir DIR] (typed outputs by name: every artifact's latest version/hash/producer type; corrupt files named)
   agentts artifact get <name> [--version N] [--state-dir DIR] (read one artifact + provenance as JSON; missing/corrupt/pruned refused named)
   agentts artifact put <name> <value-json> [--state-dir DIR] (put untyped JSON by name; a workflow getArtifact<T> still enforces T)
+  agentts store put <key> <value-json> [--tag T ...] [--state-dir DIR] (cross-thread store, next-slices slice 6: queryable long-term memory across runs — workflows storePut/storeGet/storeDelete/storeList/storeSearch, namespace-scoped, latest put wins with revision + provenance; bad key/oversize/secret-named/corrupt refused named, nothing written)
+  agentts store get <key> [--state-dir DIR] (one entry + provenance as JSON; missing — incl. another namespace's key — refused named)
+  agentts store delete <key> [--state-dir DIR] (delete one entry; missing refused named)
+  agentts store list [--prefix P] [--tag T] [--limit N] [--json] [--state-dir DIR]
+  agentts store search <text...> [--tag T] [--prefix P] [--limit N] [--json] [--state-dir DIR] (all text terms must match key/tags/value, case-insensitive)
   (saga compensation hooks: saga(name, (s) => { s.step({name, do, compensate}); s.onCompensate(name, fn); ... }) in a workflow — any throw rolls back every registered compensation in reverse order, then rethrows the original; a failing compensation never stops the rest and surfaces as SagaError; query <runId> lists saga transitions)
   agentts env add <name> [--protected] [--secret INJECTED=HOST_VAR ...] [--state-dir DIR] (secrets + environments, slice 18: define a target; secrets map injected name -> host env var NAME, values never accepted/stored; exec({environment:"<name>",secrets:["INJECTED"]}) injects env-only into the exec child, masked in journal/result; a protected target holds at a host gate on first use per run until deliver-gate/inbox answers yes/no)
   agentts env list [--json] [--state-dir DIR] (defined environments: protected flag + secret references, never values)
@@ -472,7 +489,7 @@ function usage(): never {
   agentts namespace add <name> [--description TEXT] [--state-dir DIR] (namespaces, slice 20: per-project isolation over one state dir — create a project boundary; "default" always exists and holds pre-slice-20 work)
   agentts namespace list [--json] [--state-dir DIR]
   agentts namespace remove <name> [--state-dir DIR] (refused named while the namespace still holds runs/rules/schedules/assets/environments/artifacts)
-  (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique)
+  (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique)
   agentts inbox [--json] [--state-dir DIR] (parked-decision inbox: held runs waiting on a decision, oldest first with age + context + resume verb; exit 2 while parked, 0 empty)
   agentts inbox resume <runId> [answer-json] [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (resume one parked decision via its validated path; then queue run)
   agentts inbox cancel <runId> [--reason R] [--launched-by SESSION | --owner SESSION] [--state-dir DIR] (cancel a parked run only)
@@ -1453,6 +1470,112 @@ async function cmdArtifact(args: string[]): Promise<number> {
       return refuse(`value is not valid JSON: ${positional[1].slice(0, 120)}`);
     }
     console.log(JSON.stringify(host.putArtifact(positional[0], value), null, 2));
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
+/** Cross-thread store (next-slices slice 6): put/get/delete/
+ * list/search over the host memory store — the same entries
+ * workflows reach with storePut/storeGet/storeSearch, scoped
+ * to the selected namespace. Flag discipline matches
+ * artifact: duplicated flags (except repeatable --tag on
+ * put), missing/garbage values, and unknown flags/subcommands
+ * refused named, nothing written. */
+async function cmdStore(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`store refused: ${msg} — nothing written or read`);
+    return 1;
+  };
+  if (sub !== "put" && sub !== "get" && sub !== "delete" && sub !== "list" && sub !== "search") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use put|get|delete|list|search`);
+  }
+  const known = new Set(["--json", "--tag", "--prefix", "--limit", "--state-dir", "--adapter", "--namespace"]);
+  const seen = new Map<string, number>();
+  const tags: string[] = [];
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --json/--tag/--prefix/--limit/--state-dir`);
+      seen.set(a, (seen.get(a) ?? 0) + 1);
+      if (seen.get(a)! > 1 && !(a === "--tag" && sub === "put")) {
+        return refuse(`${a} given ${seen.get(a)} times — give it once`);
+      }
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined || rest[i + 1].startsWith("--")) return refuse(`${a} needs a value`);
+        if (a === "--tag") tags.push(rest[i + 1]);
+        i++;
+      }
+    } else {
+      positional.push(a);
+    }
+  }
+  const flagValue = (name: string): string | undefined => {
+    const i = rest.indexOf(name);
+    return i >= 0 ? rest[i + 1] : undefined;
+  };
+  let limit: number | undefined;
+  const rawLimit = flagValue("--limit");
+  if (rawLimit !== undefined) {
+    if (!/^\d+$/.test(rawLimit) || Number(rawLimit) < 1 || Number(rawLimit) > 200) {
+      return refuse(`--limit needs an integer in [1, 200], got ${JSON.stringify(rawLimit)}`);
+    }
+    limit = Number(rawLimit);
+  }
+  const host = await makeHost(args);
+  try {
+    if (sub === "put") {
+      if (positional.length !== 2) return refuse(`put needs a key and a value-json`);
+      let value: unknown;
+      try {
+        value = JSON.parse(positional[1]);
+      } catch {
+        return refuse(`value is not valid JSON: ${positional[1].slice(0, 120)}`);
+      }
+      console.log(JSON.stringify(host.storePut(positional[0], value, tags.length ? tags : undefined), null, 2));
+      return 0;
+    }
+    if (sub === "get") {
+      if (positional.length !== 1) return refuse(`get needs exactly one key`);
+      const entry = host.storeGet(positional[0]);
+      if (!entry) {
+        return refuse(`no entry ${JSON.stringify(positional[0])} in namespace ${JSON.stringify(host.namespace)}`);
+      }
+      console.log(JSON.stringify(entry, null, 2));
+      return 0;
+    }
+    if (sub === "delete") {
+      if (positional.length !== 1) return refuse(`delete needs exactly one key`);
+      console.log(JSON.stringify(host.storeDelete(positional[0]), null, 2));
+      return 0;
+    }
+    // list | search
+    if (sub === "list" && positional.length) {
+      return refuse(`list takes no query (got ${JSON.stringify(positional[0])}) — use search for text`);
+    }
+    const opts = {
+      ...(sub === "search" && positional.length ? { query: positional.join(" ") } : {}),
+      ...(tags.length ? { tag: tags[0] } : {}),
+      ...(flagValue("--prefix") !== undefined ? { prefix: flagValue("--prefix") } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+    };
+    const { entries, total } = sub === "search" ? host.storeSearch(opts) : host.storeList(opts);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ entries, total }, null, 2));
+    } else {
+      if (!entries.length) console.log(`no store entries in namespace ${JSON.stringify(host.namespace)}`);
+      for (const e of entries) {
+        console.log(
+          `${e.key} rev=${e.revision} tags=${e.tags.join(",") || "-"} putBy=${e.putByRunId ?? "cli"} updatedAt=${e.updatedAt} value=${JSON.stringify(e.value).slice(0, 120)}`,
+        );
+      }
+      if (total > entries.length) console.log(`... ${total - entries.length} more (total ${total}; raise --limit)`);
+    }
     return 0;
   } catch (e) {
     console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
@@ -3538,6 +3661,8 @@ async function main(): Promise<number> {
         return await cmdSubscribe(args);
       case "artifact":
         return await cmdArtifact(args);
+      case "store":
+        return await cmdStore(args);
       case "env":
         return await cmdEnv(args);
       case "namespace":

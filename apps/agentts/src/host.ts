@@ -188,6 +188,19 @@ import {
 } from "./run-state";
 export type { RunState, RunStateDiff, RunStatePatch, RunStateValue } from "./run-state";
 export { StateEditRefusal } from "./run-state";
+import {
+  StoreRefusal,
+  countStoreEntries,
+  deleteStoreEntry,
+  getStoreEntry,
+  listStoreEntries,
+  putStoreEntry,
+  searchStoreEntries,
+  type StoreEntry,
+  type StoreSearchOptions,
+} from "./memory-store";
+export type { StoreEntry } from "./memory-store";
+export { StoreRefusal } from "./memory-store";
 export { EnvironmentRefusal } from "./environments";
 import {
   DEFAULT_NAMESPACE,
@@ -1149,6 +1162,17 @@ export interface RunQuery {
     editedBy: string | null;
     keys: string[];
     wallTs: string | null;
+  }[];
+  /** Cross-thread store touches (next-slices slice 6),
+   * journal-derived from store-put / store-delete events,
+   * oldest first — key + revision + tags, never values.
+   * Empty when the run put/deleted no memory. */
+  store: {
+    op: "put" | "delete";
+    key: string;
+    revision: number;
+    tags: string[];
+    trapId: string;
   }[];
 }
 
@@ -2574,6 +2598,8 @@ export class Host {
       if (pools) held.push(`${pools} pool(s)`);
       const webhooks = readWebhooks(this.stateDir).filter((r) => namespaceOf(r) === valid).length;
       if (webhooks) held.push(`${webhooks} webhook(s)`);
+      const storeEntries = countStoreEntries(this.stateDir, valid);
+      if (storeEntries) held.push(`${storeEntries} store entr${storeEntries === 1 ? "y" : "ies"}`);
       if (held.length) {
         throw new NamespaceRefusal(
           `namespace refused: namespace ${JSON.stringify(valid)} still holds ${held.join(", ")} — clear them first (the history is the record; removing the boundary must not strand it); nothing written`,
@@ -10034,12 +10060,12 @@ export class Host {
     const refuse = (name: string, message: string): TrapAnswer => ({
       throw: { name, message },
     });
-    const ops = ["patched", "getVersion", "deprecatePatch", "continueAsNew", "upsertSearchAttributes", "getRunState", "setRunState"];
+    const ops = ["patched", "getVersion", "deprecatePatch", "continueAsNew", "upsertSearchAttributes", "getRunState", "setRunState", "storePut", "storeGet", "storeDelete", "storeList", "storeSearch"];
     const op = arg?.op;
     if (typeof op !== "string" || !ops.includes(op)) {
       return refuse(
         "VersionRefusal",
-        `lifecycle trap ${trapId} for run ${runId} carries op ${JSON.stringify(op) ?? String(op)} — op must be one of ${ops.join("|")} (use patched/getVersion/deprecatePatch/continueAsNew/upsertSearchAttributes/getRunState/setRunState from the agentts module); nothing journaled or enqueued`,
+        `lifecycle trap ${trapId} for run ${runId} carries op ${JSON.stringify(op) ?? String(op)} — op must be one of ${ops.join("|")} (use patched/getVersion/deprecatePatch/continueAsNew/upsertSearchAttributes/getRunState/setRunState/storePut/storeGet/storeDelete/storeList/storeSearch from the agentts module); nothing journaled or enqueued`,
       );
     }
     const allowed: Record<string, string[]> = {
@@ -10050,6 +10076,11 @@ export class Host {
       upsertSearchAttributes: ["op", "searchAttributes"],
       getRunState: ["op"],
       setRunState: ["op", "state"],
+      storePut: ["op", "key", "value", "tags"],
+      storeGet: ["op", "key"],
+      storeDelete: ["op", "key"],
+      storeList: ["op", "query", "tag", "prefix", "limit"],
+      storeSearch: ["op", "query", "tag", "prefix", "limit"],
     };
     for (const k of Object.keys(arg ?? {})) {
       if (!allowed[op].includes(k)) {
@@ -10060,7 +10091,9 @@ export class Host {
               ? "SearchAttributeRefusal"
               : op === "getRunState" || op === "setRunState"
                 ? "StateEditRefusal"
-                : "VersionRefusal",
+                : op.startsWith("store")
+                  ? "StoreRefusal"
+                  : "VersionRefusal",
           `lifecycle ${op} trap ${trapId} for run ${runId} carries unknown field "${k}" — allowed fields are ${allowed[op].join(", ")}; nothing journaled or enqueued`,
         );
       }
@@ -10075,6 +10108,9 @@ export class Host {
       if (op === "setRunState") {
         return { value: this.setRunStateTrap(runId, trapId, arg.state) };
       }
+      if (op.startsWith("store")) {
+        return { value: this.resolveStoreTrap(runId, trapId, op, arg) };
+      }
       if (op === "continueAsNew") {
         return { value: this.startContinueAsNew(runId, trapId, arg) };
       }
@@ -10084,7 +10120,8 @@ export class Host {
         e instanceof VersionRefusal ||
         e instanceof SearchAttributeRefusal ||
         e instanceof ContinueAsNewRefusal ||
-        e instanceof StateEditRefusal
+        e instanceof StateEditRefusal ||
+        e instanceof StoreRefusal
       ) {
         return refuse(e.name, e.message);
       }
@@ -10313,6 +10350,119 @@ export class Host {
       state,
     });
     return { op: "setRunState", state };
+  }
+
+  // --------------------------------- cross-thread store (slice 6)
+  //
+  // Queryable long-term memory across runs (memory-store.ts):
+  // storePut/storeGet/storeDelete/storeList/storeSearch ride
+  // the host-owned lifecycle trap, scoped to this Host's
+  // namespace — the namespace the run was submitted/driven in,
+  // exactly like artifacts. Mutations run under the queue
+  // lock so concurrent CLI puts and driver puts serialize
+  // their read-modify-write; the store file itself is written
+  // atomically. Put/delete journal store-put/store-delete
+  // with key + revision + tags (never the value — the trap
+  // arg already carries it, and query/timeline name keys).
+
+  private resolveStoreTrap(
+    runId: string,
+    trapId: string,
+    op: string,
+    arg: any,
+  ): Record<string, unknown> {
+    if (op === "storePut") {
+      if (!("value" in arg)) {
+        throw new StoreRefusal(
+          `store put refused: trap ${trapId} for run ${runId} carries no value — storePut({ key, value, tags? }) needs the value; nothing written`,
+        );
+      }
+      const entry = this.withQueueLock(() =>
+        putStoreEntry(
+          this.stateDir,
+          arg.key,
+          arg.value,
+          { tags: arg.tags, putByRunId: runId, putTrapId: trapId },
+          this.namespace,
+        ),
+      );
+      const { idempotent, ...stored } = entry;
+      if (!idempotent) {
+        this.journalEvent(runId, {
+          event: "store-put",
+          runId,
+          trapId,
+          key: stored.key,
+          revision: stored.revision,
+          tags: stored.tags,
+          hash: stored.hash,
+        });
+      }
+      return { op, entry: toJsonValue(stored, "store entry") };
+    }
+    if (op === "storeGet") {
+      const entry = getStoreEntry(this.stateDir, arg.key, this.namespace);
+      return { op, entry: entry ? toJsonValue(entry, "store entry") : null };
+    }
+    if (op === "storeDelete") {
+      const deleted = this.withQueueLock(() =>
+        deleteStoreEntry(this.stateDir, arg.key, this.namespace),
+      );
+      this.journalEvent(runId, {
+        event: "store-delete",
+        runId,
+        trapId,
+        key: deleted.key,
+        revision: deleted.revision,
+        tags: deleted.tags,
+      });
+      return { op, entry: toJsonValue(deleted, "store entry") };
+    }
+    const opts: StoreSearchOptions = {
+      ...(arg.query !== undefined ? { query: arg.query } : {}),
+      ...(arg.tag !== undefined ? { tag: arg.tag } : {}),
+      ...(arg.prefix !== undefined ? { prefix: arg.prefix } : {}),
+      ...(arg.limit !== undefined ? { limit: arg.limit } : {}),
+    };
+    const result =
+      op === "storeSearch"
+        ? searchStoreEntries(this.stateDir, opts, this.namespace)
+        : listStoreEntries(this.stateDir, opts, this.namespace);
+    return {
+      op,
+      entries: toJsonValue(result.entries, "store entries"),
+      total: result.total,
+    };
+  }
+
+  /** CLI store verbs (next-slices slice 6): the same memory
+   * workflows reach with storePut/storeGet/..., scoped to
+   * this Host's namespace. CLI puts carry putByRunId null.
+   * Mutations hold the queue lock (see resolveStoreTrap). */
+  storePut(key: string, value: unknown, tags?: string[]): StoreEntry {
+    const entry = this.withQueueLock(() =>
+      putStoreEntry(this.stateDir, key, value, { tags }, this.namespace),
+    );
+    const { idempotent: _idempotent, ...stored } = entry;
+    return stored;
+  }
+
+  storeGet(key: string): StoreEntry | null {
+    return getStoreEntry(this.stateDir, key, this.namespace);
+  }
+
+  storeDelete(key: string): StoreEntry {
+    return this.withQueueLock(() =>
+      deleteStoreEntry(this.stateDir, key, this.namespace),
+    );
+  }
+
+  storeList(opts: StoreSearchOptions = {}): { entries: StoreEntry[]; total: number } {
+    return listStoreEntries(this.stateDir, opts, this.namespace);
+  }
+
+  storeSearch(opts: StoreSearchOptions): { entries: StoreEntry[]; total: number } {
+    return searchStoreEntries(this.stateDir, opts, this.namespace);
   }
 
   /** Is this run editable right now, and what status words
@@ -13516,6 +13666,15 @@ export class Host {
       continuedFrom: queueEntry?.continuedFrom ?? null,
       runState: this.runStateFor(runId),
       stateEdits: this.stateEditsFor(runId),
+      store: events
+        .filter((e) => e.event === "store-put" || e.event === "store-delete")
+        .map((e) => ({
+          op: e.event === "store-put" ? ("put" as const) : ("delete" as const),
+          key: e.key,
+          revision: e.revision,
+          tags: Array.isArray(e.tags) ? e.tags : [],
+          trapId: e.trapId,
+        })),
     };
   }
 

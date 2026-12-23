@@ -619,6 +619,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "memory-store",
+   "file": "tests/test-memory-store.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "cross-thread store suite (next-slices slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

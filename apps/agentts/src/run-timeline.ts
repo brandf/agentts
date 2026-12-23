@@ -547,6 +547,17 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
         if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
         break;
       }
+      case "store-put":
+      case "store-delete": {
+        // Key + revision only, never the value (slice 6).
+        const key = str(ev.key);
+        const revision = num(ev.revision);
+        const line = kind === "store-put"
+          ? `remembered${key ? ` "${clean(key, 120)}"` : " a memory"} in the cross-thread store${revision !== undefined ? ` (revision ${revision})` : ""} — later runs can retrieve it`
+          : `forgot${key ? ` "${clean(key, 120)}"` : " a memory"} from the cross-thread store`;
+        if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+        break;
+      }
       case "continued-as-new": {
         const successor = str(ev.successorRunId);
         const generation = num(ev.generation);

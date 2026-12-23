@@ -132,6 +132,11 @@ const TRAP_FRAME_NAMES = new Set([
   "deprecatePatch",
   "continueAsNew",
   "upsertSearchAttributes",
+  "storePut",
+  "storeGet",
+  "storeDelete",
+  "storeList",
+  "storeSearch",
   "captureTrapSite",
   "toJsonValue",
 ]);
@@ -1701,6 +1706,22 @@ export function saga<T>(name: string, body: (s: SagaContext) => T): T {
  * mock included, decides/journals identically and
  * `agentts query` lists version markers, search
  * attributes, the run state, and the continue-as-new link.
+ *
+ * Cross-thread store (next-slices slice 6) rides the same
+ * trap: storePut/storeGet/storeDelete/storeList/storeSearch
+ * are queryable long-term memory across runs — a fact one
+ * thread learns, a later run (another process, after a
+ * restart) retrieves by key or finds by text/tag/prefix
+ * search. Entries are namespace-scoped (another namespace's
+ * key reads exactly like a missing key), latest put wins
+ * with a monotonic revision and put provenance (run + when),
+ * and the CLI mirrors the verbs (`agentts store
+ * put|get|delete|list|search`). Not artifacts (typed,
+ * versioned producer/consumer contracts) and not run state
+ * (one run's document): untyped JSON memory, 64KiB per
+ * value, plaintext — secret-named keys refuse named
+ * StoreRefusal, as do bad keys/tags, oversize values, and a
+ * corrupt store (fail closed, never silently reset).
  */
 
 /** The pre-patch default version getVersion returns for
@@ -1756,6 +1777,47 @@ export interface RunState {
   [key: string]: RunStateValue;
 }
 
+/** One cross-thread store entry (next-slices slice 6):
+ * queryable long-term memory that outlives the run that put
+ * it. See storePut below. */
+export interface StoreEntry {
+  key: string;
+  value: JsonValue;
+  tags: string[];
+  namespace: string;
+  /** Puts to this key so far (1-based, monotonic). */
+  revision: number;
+  hash: string;
+  /** Run that last put it, or null for a CLI put. */
+  putByRunId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StorePutSpec {
+  key: string;
+  value: JsonValue;
+  tags?: string[];
+}
+
+export interface StoreSearchSpec {
+  /** Free text: whitespace-separated terms, ALL must match
+   * (case-insensitive substring over key, tags, value JSON). */
+  query?: string;
+  /** Exact tag match. */
+  tag?: string;
+  /** Key prefix match. */
+  prefix?: string;
+  /** Max entries returned (1..200, default 50); the result's
+   * total counts every match. */
+  limit?: number;
+}
+
+export interface StoreSearchResult {
+  entries: StoreEntry[];
+  total: number;
+}
+
 /** The host-owned lifecycle trap's arg (see above). */
 export interface LifecycleSpec {
   op:
@@ -1765,7 +1827,12 @@ export interface LifecycleSpec {
     | "continueAsNew"
     | "upsertSearchAttributes"
     | "getRunState"
-    | "setRunState";
+    | "setRunState"
+    | "storePut"
+    | "storeGet"
+    | "storeDelete"
+    | "storeList"
+    | "storeSearch";
   changeId?: string;
   minSupported?: number;
   maxSupported?: number;
@@ -1773,6 +1840,13 @@ export interface LifecycleSpec {
   workflow?: string;
   searchAttributes?: SearchAttributeUpsert;
   state?: RunState;
+  key?: string;
+  value?: JsonValue;
+  tags?: string[];
+  query?: string;
+  tag?: string;
+  prefix?: string;
+  limit?: number;
 }
 
 /** What the host returns for a lifecycle trap. */
@@ -1787,6 +1861,9 @@ export interface LifecycleResult {
   workflow?: string;
   searchAttributes?: SearchAttributes;
   state?: RunState;
+  entry?: StoreEntry | null;
+  entries?: StoreEntry[];
+  total?: number;
 }
 
 const CHANGE_ID_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
@@ -1981,6 +2058,183 @@ export function setRunState(state: RunState): RunState {
  * edit made while the run was held. {} when never set. */
 export function getRunState(): RunState {
   return lifecycleTrap({ op: "getRunState" }).state ?? {};
+}
+
+// ------------------------------------------------- cross-thread store
+const STORE_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*([./][A-Za-z0-9][A-Za-z0-9_-]*)*$/;
+const STORE_TAG_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+
+/** Mirror of the host's store validation (memory-store.ts):
+ * the host re-checks at dispatch — this copy only fails
+ * faster, in-workflow, with the same named refusal. */
+function checkStoreKey(key: unknown, verb: string): string {
+  if (typeof key !== "string" || key.length > 256 || !STORE_KEY_RE.test(key)) {
+    throw lifecycleRefusal(
+      "StoreRefusal",
+      `${verb} key ${JSON.stringify(key) ?? String(key)} is invalid — a key must match ${STORE_KEY_RE} and be at most 256 chars (e.g. "thread/42/summary"); nothing written or read`,
+    );
+  }
+  const last = key.split(/[./]/).pop() ?? key;
+  if (isSecretStateKey(last)) {
+    throw lifecycleRefusal(
+      "StoreRefusal",
+      `${verb} key ${JSON.stringify(key)} names a secret — the store is plaintext long-term memory and is never a secret store; nothing written or read`,
+    );
+  }
+  return key;
+}
+
+function checkStoreSearch(spec: StoreSearchSpec, verb: string): StoreSearchSpec {
+  if (spec === null || typeof spec !== "object" || Array.isArray(spec)) {
+    throw lifecycleRefusal(
+      "StoreRefusal",
+      `${verb} needs a spec object { query?, tag?, prefix?, limit? }, got ${JSON.stringify(spec) ?? String(spec)}; nothing read`,
+    );
+  }
+  if (
+    spec.query !== undefined &&
+    (typeof spec.query !== "string" || !spec.query.trim() || spec.query.length > 256)
+  ) {
+    throw lifecycleRefusal(
+      "StoreRefusal",
+      `${verb} query must be non-empty text of at most 256 chars; nothing read`,
+    );
+  }
+  if (
+    spec.tag !== undefined &&
+    (typeof spec.tag !== "string" || spec.tag.length > 64 || !STORE_TAG_RE.test(spec.tag))
+  ) {
+    throw lifecycleRefusal(
+      "StoreRefusal",
+      `${verb} tag ${JSON.stringify(spec.tag)} is invalid — a tag must match ${STORE_TAG_RE} and be at most 64 chars; nothing read`,
+    );
+  }
+  if (
+    spec.prefix !== undefined &&
+    (typeof spec.prefix !== "string" ||
+      !spec.prefix ||
+      spec.prefix.length > 256 ||
+      /[^A-Za-z0-9_./-]/.test(spec.prefix))
+  ) {
+    throw lifecycleRefusal(
+      "StoreRefusal",
+      `${verb} prefix ${JSON.stringify(spec.prefix)} is invalid — a key prefix of at most 256 chars from [A-Za-z0-9_./-]; nothing read`,
+    );
+  }
+  if (
+    spec.limit !== undefined &&
+    (!Number.isInteger(spec.limit) || spec.limit < 1 || spec.limit > 200)
+  ) {
+    throw lifecycleRefusal(
+      "StoreRefusal",
+      `${verb} limit must be an integer in [1, 200], got ${JSON.stringify(spec.limit)}; nothing read`,
+    );
+  }
+  return spec;
+}
+
+/** Deep secret/prototype key scan of a put value (mirror of
+ * the host's check; runs before the JSON boundary so the
+ * refusal is StoreRefusal named, not a boundary error). */
+function checkStoreValueKeys(value: unknown, depth: number): void {
+  if (value === null || typeof value !== "object" || depth > 16) return;
+  if (Array.isArray(value)) {
+    for (const item of value) checkStoreValueKeys(item, depth + 1);
+    return;
+  }
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (k === "__proto__" || k === "constructor" || k === "prototype") {
+      throw lifecycleRefusal(
+        "StoreRefusal",
+        `storePut value key ${JSON.stringify(k)} is a prototype key — never stored; nothing written`,
+      );
+    }
+    if (isSecretStateKey(k)) {
+      throw lifecycleRefusal(
+        "StoreRefusal",
+        `storePut value key ${JSON.stringify(k)} names a secret — the store is plaintext long-term memory and is never a secret store; nothing written`,
+      );
+    }
+    checkStoreValueKeys(v, depth + 1);
+  }
+}
+
+/** Put a memory entry under `key` (create or replace; latest
+ * wins, revision counts puts). Tags make it findable by
+ * storeSearch. Returns the stored entry with provenance.
+ * A crash re-dispatch of the same put is idempotent. */
+export function storePut(spec: StorePutSpec): StoreEntry {
+  if (spec === null || typeof spec !== "object" || Array.isArray(spec)) {
+    throw lifecycleRefusal(
+      "StoreRefusal",
+      `storePut needs a spec object { key, value, tags? }, got ${JSON.stringify(spec) ?? String(spec)}; nothing written`,
+    );
+  }
+  const key = checkStoreKey(spec.key, "storePut");
+  if (
+    spec.tags !== undefined &&
+    (!Array.isArray(spec.tags) ||
+      spec.tags.length > 16 ||
+      spec.tags.some(
+        (t) => typeof t !== "string" || t.length > 64 || !STORE_TAG_RE.test(t),
+      ))
+  ) {
+    throw lifecycleRefusal(
+      "StoreRefusal",
+      `storePut tags must be at most 16 tags matching ${STORE_TAG_RE} (<= 64 chars each); nothing written`,
+    );
+  }
+  checkStoreValueKeys(spec.value, 1);
+  const result = lifecycleTrap({
+    op: "storePut",
+    key,
+    value: toJsonValue(spec.value, "storePut value") as JsonValue,
+    ...(spec.tags !== undefined ? { tags: spec.tags } : {}),
+  });
+  return result.entry as StoreEntry;
+}
+
+/** Get the entry under `key`, or null when absent — a memory
+ * miss (including another namespace's key, indistinguishable
+ * by design) is ordinary, not an error. */
+export function storeGet(key: string): StoreEntry | null {
+  const checked = checkStoreKey(key, "storeGet");
+  return lifecycleTrap({ op: "storeGet", key: checked }).entry ?? null;
+}
+
+/** Delete the entry under `key`; returns what was deleted.
+ * A missing key refuses named StoreRefusal. */
+export function storeDelete(key: string): StoreEntry {
+  const checked = checkStoreKey(key, "storeDelete");
+  return lifecycleTrap({ op: "storeDelete", key: checked }).entry as StoreEntry;
+}
+
+/** List this namespace's entries (optionally prefix/tag
+ * filtered), key-sorted, capped at limit (default 50) with
+ * the full match count in `total`. */
+export function storeList(spec: StoreSearchSpec = {}): StoreSearchResult {
+  const checked = checkStoreSearch(spec, "storeList");
+  const result = lifecycleTrap({ op: "storeList", ...checked });
+  return { entries: result.entries ?? [], total: result.total ?? 0 };
+}
+
+/** Search this namespace's memory: text terms (ALL must
+ * match, case-insensitive, over key/tags/value), exact tag,
+ * and/or key prefix — at least one filter required. */
+export function storeSearch(spec: StoreSearchSpec): StoreSearchResult {
+  const checked = checkStoreSearch(spec, "storeSearch");
+  if (
+    checked.query === undefined &&
+    checked.tag === undefined &&
+    checked.prefix === undefined
+  ) {
+    throw lifecycleRefusal(
+      "StoreRefusal",
+      `storeSearch needs a query, a tag, or a key prefix — use storeList() to see everything; nothing read`,
+    );
+  }
+  const result = lifecycleTrap({ op: "storeSearch", ...checked });
+  return { entries: result.entries ?? [], total: result.total ?? 0 };
 }
 
 /** End this run and start its successor with fresh history
