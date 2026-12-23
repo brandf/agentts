@@ -5402,6 +5402,39 @@ indentation, error status + attribute merge, hostile +
 direct-trap refusals, SIGKILL with spans open cross-shift
 exactly-once, mock leg; CLI cross-process with real exec).
 
+### 1.78 feedback trap (PM sequence 2026-12-23c slice 6)
+
+**What.** `feedback({ output, prompt?, minRating?,
+maxRating? })` — a human rating/comment journaled against a
+run output, as one durable host-owned trap. It parks held
+named: `feedback-parked` journals the output hash + char
+count + rating scale (the raw output never enters a
+feedback event). A human answers with `agentts feedback
+give <runId> --rating N [--comment C] [--by NAME]`,
+validated host-side against the declared scale (default
+1-5) before anything queues — a wrong rating refuses named
+and the run stays held. The answer resumes the trap with
+`{ feedbackId, rating, comment, by, outputHash, minRating,
+maxRating }`, journaled `feedback-recorded` against the
+output hash. Feedback is queryable after the fact:
+`agentts feedback list <runId> [--json]` reads pending +
+recorded feedback from the run journal; give on a
+non-parked run and list on an unknown run refuse named.
+Bad scale, empty/oversize output or prompt, secret-named
+or unknown fields, a queued garbage answer, and direct-trap
+garbage refuse named `FeedbackRefusal`, nothing recorded.
+Caps, all named refusals: output 32768 chars, prompt 1024,
+comment 4096, by-name 64, scale integers
+0 <= min < max <= 100. Host-owned: the mock adapter parks
+identically.
+
+**State.** Tested (`tests/test-feedback.ts`, section
+`feedback`: rating/comment round-trip + list query, wrong
+rating refused still held, custom scale, garbage queued
+answer, hostile + direct-trap refusals, SIGKILL cross-shift
+exactly-once, mock park leg; CLI cross-process with real
+exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

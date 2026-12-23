@@ -520,6 +520,8 @@ function usage(): never {
   agentts provider add <name> --cmd CMD [--arg A ...] [--namespace NAME] [--state-dir DIR] (model-call trap, PM 2026-12-23c slice 1: register what a model provider IS in this namespace — workflows modelCall({provider, model, prompt, system?, temperature?, maxTokens?, retry?, cache?, timeoutMs?}) run it host-side with {model, prompt, system?, temperature?, maxTokens?} JSON on stdin, stdout JSON {text, usage?{inputTokens, outputTokens}} is the result, attempts/usage/cache-hit journaled; provider list/remove manage the registry, corrupt registry fails closed)
   agentts provider list [--json] [--namespace NAME] [--state-dir DIR]
   agentts provider remove <name> [--namespace NAME] [--state-dir DIR]
+  agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
+  agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
   agentts inbox [--json] [--state-dir DIR] (parked-decision inbox: held runs waiting on a decision, oldest first with age + context + resume verb; exit 2 while parked, 0 empty)
   agentts inbox resume <runId> [answer-json] [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (resume one parked decision via its validated path — gate/signal answer, cost-cap raise, token-budget release, heartbeat-timeout park re-queued for a fresh attempt; then queue run)
@@ -2124,6 +2126,75 @@ async function cmdProvider(args: string[]): Promise<number> {
     }
     const record = addProvider(host.stateDir, ns, positional[0], flag(args, "--cmd")!, providerArgs);
     console.log(JSON.stringify({ ...record, namespace: ns }, null, 2));
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
+
+/** Feedback trap verbs (PM 2026-12-23c slice 6): give a
+ * human rating/comment to a run parked at feedback(), list
+ * pending + recorded feedback from the run journal. Flag
+ * discipline matches provider (unknown/duplicated flags
+ * refused named, nothing queued). */
+async function cmdFeedback(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`feedback refused: ${msg} — nothing queued`);
+    return 1;
+  };
+  if (sub !== "give" && sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use give|list`);
+  }
+  const known = new Set(["--rating", "--comment", "--by", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --rating/--comment/--by/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`${sub} needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    if (sub === "list") {
+      if (seen.has("--rating") || seen.has("--comment") || seen.has("--by")) {
+        return refuse(`list takes no --rating/--comment/--by`);
+      }
+      const feedback = host.listFeedback(runId);
+      if (seen.has("--json")) console.log(JSON.stringify({ runId, feedback }, null, 2));
+      else if (!feedback.length) console.log(`no feedback for run ${runId}`);
+      else for (const f of feedback) {
+        console.log(f.status === "pending"
+          ? `${f.feedbackId} pending — rating ${f.minRating}-${f.maxRating} on output ${String(f.outputHash).slice(0, 12)}… (${f.outputChars} chars)`
+          : `${f.feedbackId} recorded — rating ${f.rating}/${f.maxRating} by ${f.by}${f.comment ? `: ${f.comment}` : ""} (output ${String(f.outputHash).slice(0, 12)}…)`);
+      }
+      return 0;
+    }
+    if (seen.has("--json")) return refuse(`--json is list-only`);
+    if (!seen.has("--rating")) return refuse(`give needs --rating N`);
+    const ratingRaw = flag(args, "--rating")!;
+    const rating = Number(ratingRaw);
+    const answer = host.deliverFeedback(runId, {
+      rating: Number.isInteger(rating) && String(rating) === ratingRaw.trim() ? rating : ratingRaw,
+      ...(seen.has("--comment") ? { comment: flag(args, "--comment")! } : {}),
+      ...(seen.has("--by") ? { by: flag(args, "--by")! } : {}),
+    });
+    console.log(JSON.stringify({
+      runId, ...answer,
+      next: `agentts queue run --state-dir ${host.stateDir}`,
+    }, null, 2));
     return 0;
   } catch (e) {
     console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
@@ -4344,6 +4415,8 @@ async function main(): Promise<number> {
         return await cmdContext(args);
       case "provider":
         return await cmdProvider(args);
+      case "feedback":
+        return await cmdFeedback(args);
       case "fork":
         return await cmdFork(args);
       case "replay":

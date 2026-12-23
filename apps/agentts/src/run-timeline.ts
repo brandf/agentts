@@ -903,6 +903,14 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind === "feedback-parked" || kind === "feedback-recorded") {
+          const scale = `${num(ev.minRating) ?? 1}-${num(ev.maxRating) ?? 5}`;
+          const line = kind === "feedback-parked"
+            ? `feedback requested on output (${num(ev.outputChars) ?? "?"} chars, rating ${scale}) — waiting for a human`
+            : `feedback recorded — rating ${num(ev.rating) ?? "?"}/${num(ev.maxRating) ?? 5} by ${clean(str(ev.by) ?? "operator", 80)}${str(ev.comment) ? `: "${clean(str(ev.comment)!, 120)}"` : ""}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

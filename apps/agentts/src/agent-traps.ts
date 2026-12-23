@@ -3,7 +3,7 @@
 // prompt/version pinning, structured-output validation,
 // context compaction, agent sandbox exec, model-call,
 // guardrail, grounded-answer, approval-escalation,
-// trace-span. Each is a durable
+// trace-span, feedback. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -2027,4 +2027,122 @@ export function resolveTraceSpanTrap(
     startedAt: new Date(start.startedAtMs).toISOString(),
     endedAt: new Date(now).toISOString(), durationMs, attributes: merged,
   } };
+}
+
+// ------------------------------------------------------------- feedback
+export const MAX_FEEDBACK_OUTPUT_CHARS = 32_768;
+export const MAX_FEEDBACK_PROMPT_CHARS = 1_024;
+export const MAX_FEEDBACK_COMMENT_CHARS = 4_096;
+export const MAX_FEEDBACK_BY_CHARS = 64;
+/** Validate a human feedback answer against the declared
+ * scale — shared by the resolver (queued answers) and
+ * Host.deliverFeedback (the `feedback give` verb, validated
+ * before anything queues). Throws AgentTrapRefusal named. */
+export function validateFeedbackAnswer(
+  input: any, minRating: number, maxRating: number,
+): { rating: number; comment: string; by: string } {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new AgentTrapRefusal(
+      `feedback answer must be {rating, comment?, by?} — give it with: agentts feedback give <runId> --rating N`,
+    );
+  }
+  const bad = unknownField(input, ["answer", "rating", "comment", "by"]);
+  if (bad) {
+    throw new AgentTrapRefusal(isSecretStateKey(bad)
+      ? `feedback answer carries secret-named field "${bad}" — secrets never cross a feedback trap (they would journal)`
+      : `feedback answer carries unknown field "${bad}" — allowed fields are rating, comment, by`);
+  }
+  const rating = input.rating;
+  if (!Number.isInteger(rating) || rating < minRating || rating > maxRating) {
+    throw new AgentTrapRefusal(
+      `feedback rating ${JSON.stringify(rating)?.slice(0, 40)} is outside the declared scale [${minRating}, ${maxRating}] (integer) — nothing recorded`,
+    );
+  }
+  const comment = input.comment === undefined ? "" : input.comment;
+  if (typeof comment !== "string" || comment.length > MAX_FEEDBACK_COMMENT_CHARS) {
+    throw new AgentTrapRefusal(
+      `feedback comment must be a string of at most ${MAX_FEEDBACK_COMMENT_CHARS} chars — nothing recorded`,
+    );
+  }
+  const by = input.by === undefined ? "operator" : input.by;
+  if (typeof by !== "string" || by.length > MAX_FEEDBACK_BY_CHARS || !AGENT_NAME_RE.test(by)) {
+    throw new AgentTrapRefusal(
+      `feedback by-name must match ${AGENT_NAME_RE} and be at most ${MAX_FEEDBACK_BY_CHARS} chars — nothing recorded`,
+    );
+  }
+  if (isSecretStateKey(by)) {
+    throw new AgentTrapRefusal(
+      `feedback by-name "${by}" is secret-named — name the human, never a credential; nothing recorded`,
+    );
+  }
+  return { rating, comment, by };
+}
+/** One feedback trap (2026-12-23c slice 6) — see agentts.ts
+ * feedback(). Parks held (feedback-parked, output hash
+ * only); a validated human answer journals
+ * feedback-recorded against that hash and resumes. A
+ * recorded event replayed after a kill returns the same
+ * result and journals nothing twice. */
+export function resolveFeedbackTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer | typeof HOLD {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "FeedbackRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`feedback trap ${trapId} for run ${runId} carries a non-object spec — feedback is {output, prompt?, minRating?, maxRating?}; nothing recorded`);
+  }
+  const allowed = ["output", "prompt", "minRating", "maxRating"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `feedback trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a feedback trap (they would journal); nothing recorded`
+      : `feedback trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing recorded`);
+  }
+  const output = arg.output;
+  if (typeof output !== "string" || output.length === 0 ||
+      output.length > MAX_FEEDBACK_OUTPUT_CHARS) {
+    return refuse(`feedback trap ${trapId} output must be a non-empty string of at most ${MAX_FEEDBACK_OUTPUT_CHARS} chars; nothing recorded`);
+  }
+  if (arg.prompt !== undefined &&
+      (typeof arg.prompt !== "string" || arg.prompt.length > MAX_FEEDBACK_PROMPT_CHARS)) {
+    return refuse(`feedback trap ${trapId} prompt must be a string of at most ${MAX_FEEDBACK_PROMPT_CHARS} chars; nothing recorded`);
+  }
+  const minRating = arg.minRating === undefined ? 1 : arg.minRating;
+  const maxRating = arg.maxRating === undefined ? 5 : arg.maxRating;
+  if (!Number.isInteger(minRating) || !Number.isInteger(maxRating) ||
+      minRating < 0 || maxRating > 100 || minRating >= maxRating) {
+    return refuse(`feedback trap ${trapId} scale [${JSON.stringify(arg.minRating)?.slice(0, 20)}, ${JSON.stringify(arg.maxRating)?.slice(0, 20)}] is invalid — minRating/maxRating are integers with 0 <= min < max <= 100; nothing recorded`);
+  }
+  const outputHash = sha256Hex(output);
+  const feedbackId = `feedback-${sha256Hex(trapId).slice(0, 16)}`;
+  const journal = host.journal(runId);
+  const recorded = journal.find((e) => e.event === "feedback-recorded" && e.trapId === trapId);
+  if (recorded) {
+    return { value: {
+      feedbackId, rating: recorded.rating, comment: recorded.comment ?? "",
+      by: recorded.by ?? "operator", outputHash, minRating, maxRating,
+    } };
+  }
+  const parked = journal.find((e) => e.event === "feedback-parked" && e.trapId === trapId);
+  if (!parked) {
+    host.journalEvent(runId, {
+      event: "feedback-parked", runId, trapId, feedbackId,
+      outputHash, outputChars: output.length, minRating, maxRating,
+      question: `${arg.prompt ?? "Rate this output"} (rating ${minRating}-${maxRating}, output sha256 ${outputHash.slice(0, 12)}…) — answer with: agentts feedback give ${runId} --rating N [--comment C] [--by NAME]`,
+      options: ["feedback"],
+    });
+    return HOLD;
+  }
+  const delivered = host.takeGateAnswer(runId);
+  if (!delivered.found) return HOLD;
+  let answer: { rating: number; comment: string; by: string };
+  try {
+    answer = validateFeedbackAnswer(delivered.value, minRating, maxRating);
+  } catch (e) {
+    return refuse(`feedback trap ${trapId} for run ${runId}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  host.journalEvent(runId, {
+    event: "feedback-recorded", runId, trapId, feedbackId,
+    outputHash, outputChars: output.length, minRating, maxRating, ...answer,
+  });
+  return { value: { feedbackId, ...answer, outputHash, minRating, maxRating } };
 }

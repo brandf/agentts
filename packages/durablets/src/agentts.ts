@@ -143,6 +143,7 @@ const TRAP_FRAME_NAMES = new Set([
   "groundedAnswer",
   "approvalEscalation",
   "traceSpan",
+  "feedback",
   "patched",
   "getVersion",
   "deprecatePatch",
@@ -345,7 +346,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -2140,6 +2141,56 @@ export function traceSpan(spec: TraceSpanSpec): TraceSpanResult {
     );
   }
   return trapAndRefreshBoundLocals("traceSpan", withTrapSite(toJsonValue(spec, "traceSpan arg"), captureTrapSite())) as TraceSpanResult;
+}
+
+// ------------------------------------------------------------ feedback
+/**
+ * Feedback trap (PM sequence 2026-12-23c slice 6): a human
+ * rating/comment journaled against a run output, as one
+ * durable host-owned trap. `feedback({ output, prompt?,
+ * minRating?, maxRating? })` parks held named
+ * (`feedback-parked` journaled with the output hash + char
+ * count + rating scale; the raw output never enters a
+ * feedback event) until a human answers with
+ * `agentts feedback give <runId> --rating N [--comment C]
+ * [--by NAME]` — validated host-side against the declared
+ * scale (default 1-5) before anything queues, so a wrong
+ * rating refuses named and the run stays held. The answer
+ * resumes the trap with `{ feedbackId, rating, comment, by,
+ * outputHash, minRating, maxRating }`, journaled
+ * `feedback-recorded` against the output hash. Feedback is
+ * queryable after the fact: `agentts feedback list <runId>
+ * [--json]` reads pending + recorded feedback from the run
+ * journal. Bad scale, empty/oversize output or prompt,
+ * secret-named or unknown fields, a queued garbage answer,
+ * and direct-trap garbage refuse named `FeedbackRefusal`
+ * and nothing is recorded. Caps, all named refusals: output
+ * 32768 chars, prompt 1024, comment 4096, by-name 64, scale
+ * integers 0 <= min < max <= 100. Host-owned: mock
+ * included, identical checks.
+ */
+export interface FeedbackSpec {
+  output: string;
+  prompt?: string;
+  minRating?: number;
+  maxRating?: number;
+}
+export interface FeedbackResult {
+  feedbackId: string;
+  rating: number;
+  comment: string;
+  by: string;
+  outputHash: string;
+  minRating: number;
+  maxRating: number;
+}
+export function feedback(spec: FeedbackSpec): FeedbackResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `feedback spec ${JSON.stringify(spec)} is invalid — write feedback({ output, prompt?, minRating?, maxRating? })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("feedback", withTrapSite(toJsonValue(spec, "feedback arg"), captureTrapSite())) as FeedbackResult;
 }
 
 // --------------------------------------------------------------------- job

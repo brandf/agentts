@@ -87,6 +87,8 @@ import {
   resolveGroundedAnswerTrap,
   resolveApprovalEscalationTrap,
   resolveTraceSpanTrap,
+  resolveFeedbackTrap,
+  validateFeedbackAnswer,
   type AgentTrapHost,
 } from "./agent-traps";
 import {
@@ -10755,6 +10757,13 @@ export class Host {
         // (src/agent-traps.ts).
         return resolveTraceSpanTrap(this.agentTrapHost(), runId, trapId, arg);
       }
+      case "feedback": {
+        // Feedback trap (PM 2026-12-23c slice 6): host-owned
+        // human rating/comment — parks held, feedback give
+        // validates + queues, feedback list queries the
+        // journal (src/agent-traps.ts).
+        return resolveFeedbackTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
         // direct adapter holds every gate, so without this the run
@@ -13458,7 +13467,7 @@ export class Host {
         ? { value: cachedValue, cacheHit: true, cacheKey: cacheKey! }
         : this.resolveAnswer(type, arg, runId, trapId, ordinal, site);
     if (answer === HOLD) {
-      if (type === "evalHarness" || type === "structuredOutput" || type === "groundedAnswer" || type === "approvalEscalation") {
+      if (type === "evalHarness" || type === "structuredOutput" || type === "groundedAnswer" || type === "approvalEscalation" || type === "feedback") {
         // Agent-trap park (eval below threshold / structured
         // output exhausted / grounded answer uncited): the
         // resolver journaled the park record (eval-parked /
@@ -15258,7 +15267,8 @@ export class Host {
         envGate = null;
       } else if (
         (e.event === "eval-parked" || e.event === "structured-parked" || e.event === "grounded-answer-parked" ||
-          e.event === "approval-parked" || e.event === "approval-escalated") &&
+          e.event === "approval-parked" || e.event === "approval-escalated" ||
+          e.event === "feedback-parked") &&
         lastTrap !== null &&
         e.trapId === lastTrap.trapId
       ) {
@@ -15274,7 +15284,7 @@ export class Host {
           e.event === "structured-accepted" || e.event === "structured-failed" ||
           e.event === "grounded-answer-overridden" || e.event === "grounded-answer-failed" ||
           e.event === "approval-approved" || e.event === "approval-rejected" ||
-          e.event === "approval-expired") &&
+          e.event === "approval-expired" || e.event === "feedback-recorded") &&
         agentPark !== null &&
         e.trapId === agentPark.trapId
       ) {
@@ -15283,7 +15293,7 @@ export class Host {
     }
     if (lastTrap === null || resolvedAfter) return null;
     if (lastTrap.type === "gate") return lastTrap;
-    if ((lastTrap.type === "evalHarness" || lastTrap.type === "structuredOutput" || lastTrap.type === "groundedAnswer" || lastTrap.type === "approvalEscalation") && agentPark !== null) {
+    if ((lastTrap.type === "evalHarness" || lastTrap.type === "structuredOutput" || lastTrap.type === "groundedAnswer" || lastTrap.type === "approvalEscalation" || lastTrap.type === "feedback") && agentPark !== null) {
       return {
         ...lastTrap,
         arg: {
@@ -15445,6 +15455,68 @@ export class Host {
       return;
     }
     this.deliverGateAnswer(runId, answer);
+  }
+
+  /** Human feedback (PM 2026-12-23c slice 6): validate a
+   * rating/comment against the parked feedback trap's
+   * declared scale and queue it — a wrong rating refuses
+   * named before anything queues, the run stays held. */
+  deliverFeedback(runId: string, input: { rating: unknown; comment?: unknown; by?: unknown }): { rating: number; comment: string; by: string } {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`feedback refused: no feedback pending for ${runId} — nothing queued`);
+    }
+    const pending = this.pendingGateTrap(runId);
+    if (!pending || pending.type !== "feedback") {
+      throw new HostRefusalError(
+        `feedback refused: run ${runId} is not parked at a feedback trap — nothing queued`,
+      );
+    }
+    const minRating = Number.isInteger(pending.arg?.minRating) ? pending.arg.minRating : 1;
+    const maxRating = Number.isInteger(pending.arg?.maxRating) ? pending.arg.maxRating : 5;
+    let answer: { rating: number; comment: string; by: string };
+    try {
+      answer = validateFeedbackAnswer(input, minRating, maxRating);
+    } catch (e) {
+      throw new HostRefusalError(
+        `feedback refused: ${e instanceof Error ? e.message : String(e)} — nothing queued, run ${runId} stays held`,
+      );
+    }
+    this.deliverGateAnswer(runId, { answer: "feedback", ...answer });
+    return answer;
+  }
+
+  /** Queryable feedback (PM 2026-12-23c slice 6): pending +
+   * recorded feedback for a run, from its journal. */
+  listFeedback(runId: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`feedback refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`feedback refused: no run ${runId} — nothing to list`);
+    }
+    const recordedTraps = new Set(
+      events.filter((e) => e.event === "feedback-recorded").map((e) => e.trapId),
+    );
+    const out: any[] = [];
+    for (const e of events) {
+      if (e.event === "feedback-parked" && !recordedTraps.has(e.trapId)) {
+        out.push({
+          status: "pending", feedbackId: e.feedbackId, runId,
+          outputHash: e.outputHash, outputChars: e.outputChars,
+          minRating: e.minRating, maxRating: e.maxRating,
+          question: e.question ?? null,
+        });
+      } else if (e.event === "feedback-recorded") {
+        out.push({
+          status: "recorded", feedbackId: e.feedbackId, runId,
+          rating: e.rating, comment: e.comment ?? "", by: e.by ?? "operator",
+          outputHash: e.outputHash, outputChars: e.outputChars,
+          minRating: e.minRating, maxRating: e.maxRating,
+        });
+      }
+    }
+    return out;
   }
 
   /** Queue a gate answer + re-queue the run (and any held parent).

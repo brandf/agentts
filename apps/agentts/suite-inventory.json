@@ -754,6 +754,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "feedback",
+   "file": "tests/test-feedback.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "feedback trap suite (PM 2026-12-23c slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
