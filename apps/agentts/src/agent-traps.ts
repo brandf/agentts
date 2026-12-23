@@ -1,7 +1,8 @@
 // agent-traps — host-owned agent trap types (PM sequence
 // 2026-12-23b): tool-call, multi-agent handoff, eval harness,
 // prompt/version pinning, structured-output validation,
-// context compaction, agent sandbox exec, model-call. Each is a durable
+// context compaction, agent sandbox exec, model-call,
+// guardrail. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -1378,4 +1379,148 @@ export function resolveModelCallTrap(
       message: `modelCall "${provider}" model "${model}" trap ${trapId} for run ${runId} failed after ${maxAttempts} attempt(s): ${lastFailure}`,
     },
   };
+}
+
+// ------------------------------------------------------------- guardrail
+export const MAX_GUARDRAIL_TEXT_CHARS = 32_768;
+export const MAX_GUARDRAIL_PATTERN_CHARS = 512;
+export const MAX_GUARDRAIL_RULES = 32;
+export const MAX_GUARDRAIL_REPLACEMENT_CHARS = 64;
+export const MAX_GUARDRAIL_RESULT_CHARS = 131_072;
+/** One guardrail trap (2026-12-23c slice 2) — see agentts.ts
+ * guardrail(). Rules validate whole before any applies, then
+ * apply in order to the evolving text. Guardrail journal
+ * events carry rule + direction + counts + the original text
+ * hash only — never the text or matched content. */
+export function resolveGuardrailTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "GuardrailRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`guardrail trap ${trapId} for run ${runId} carries a non-object spec — guardrail is {text, rules, direction?}; nothing passes`);
+  }
+  const allowed = ["text", "rules", "direction"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `guardrail trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a guardrail trap (they would journal); nothing passes`
+      : `guardrail trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing passes`);
+  }
+  const direction = arg.direction === undefined ? "input" : arg.direction;
+  if (direction !== "input" && direction !== "output") {
+    return refuse(`guardrail trap ${trapId} carries direction ${JSON.stringify(direction)?.slice(0, 40)} — direction must be "input" or "output"; nothing passes`);
+  }
+  const text = arg.text;
+  if (typeof text !== "string") {
+    return refuse(`guardrail trap ${trapId} carries a non-string text — text must be a string; nothing passes`);
+  }
+  if (text.length > MAX_GUARDRAIL_TEXT_CHARS) {
+    return refuse(`guardrail trap ${trapId} text is ${text.length} chars — the regex-safety cap is ${MAX_GUARDRAIL_TEXT_CHARS} chars; nothing passes`);
+  }
+  if (!Array.isArray(arg.rules) || arg.rules.length === 0 || arg.rules.length > MAX_GUARDRAIL_RULES) {
+    return refuse(`guardrail trap ${trapId} rules must be an array of 1-${MAX_GUARDRAIL_RULES} rules; nothing passes`);
+  }
+  interface CompiledRule {
+    name: string;
+    re: RegExp;
+    action: "block" | "redact";
+    replacement: string;
+  }
+  const compiled: CompiledRule[] = [];
+  const seen = new Set<string>();
+  for (const entry of arg.rules) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return refuse(`guardrail trap ${trapId} carries a non-object rule — each rule is {name, pattern, action, replacement?}; nothing passes`);
+    }
+    const badRuleField = unknownField(entry, ["name", "pattern", "action", "replacement"]);
+    if (badRuleField) {
+      return refuse(isSecretStateKey(badRuleField)
+        ? `guardrail trap ${trapId} rule carries secret-named field "${badRuleField}" — secrets never cross a guardrail trap; nothing passes`
+        : `guardrail trap ${trapId} rule carries unknown field "${badRuleField}" — allowed rule fields are name, pattern, action, replacement; nothing passes`);
+    }
+    const name = entry.name;
+    if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+      return refuse(`guardrail trap ${trapId} carries a rule with an invalid name — a rule name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing passes`);
+    }
+    if (isSecretStateKey(name)) {
+      return refuse(`guardrail trap ${trapId} rule name "${name}" is secret-named — name the policy, never a credential; nothing passes`);
+    }
+    if (seen.has(name)) {
+      return refuse(`guardrail trap ${trapId} repeats rule "${name}" — rule names are unique; nothing passes`);
+    }
+    seen.add(name);
+    if (entry.action !== "block" && entry.action !== "redact") {
+      return refuse(`guardrail rule "${name}" trap ${trapId} carries action ${JSON.stringify(entry.action)?.slice(0, 40)} — action must be "block" or "redact"; nothing passes`);
+    }
+    if (typeof entry.pattern !== "string" || entry.pattern.length === 0 ||
+        entry.pattern.length > MAX_GUARDRAIL_PATTERN_CHARS) {
+      return refuse(`guardrail rule "${name}" trap ${trapId} pattern must be a regex string of 1-${MAX_GUARDRAIL_PATTERN_CHARS} chars (regex-safety cap); nothing passes`);
+    }
+    let re: RegExp;
+    try {
+      re = new RegExp(entry.pattern, "g");
+    } catch {
+      // The engine error echoes the pattern; the refusal
+      // names the rule only, never the pattern text.
+      return refuse(`guardrail rule "${name}" trap ${trapId} pattern is an invalid regex; nothing passes`);
+    }
+    if (entry.action === "block" && entry.replacement !== undefined) {
+      return refuse(`guardrail rule "${name}" trap ${trapId} is a block rule carrying a replacement — replacement belongs to redact rules only; nothing passes`);
+    }
+    const replacement = entry.replacement === undefined ? "[REDACTED]" : entry.replacement;
+    if (typeof replacement !== "string" || replacement.length > MAX_GUARDRAIL_REPLACEMENT_CHARS) {
+      return refuse(`guardrail rule "${name}" trap ${trapId} replacement must be a string of at most ${MAX_GUARDRAIL_REPLACEMENT_CHARS} chars; nothing passes`);
+    }
+    compiled.push({ name, re, action: entry.action, replacement });
+  }
+  const textHash = sha256Hex(text);
+  const journalOnce = (event: any): void => {
+    const dupe = host.journal(runId).some((e) =>
+      e.event === event.event && e.trapId === trapId &&
+      (event.rule === undefined || e.rule === event.rule));
+    if (!dupe) host.journalEvent(runId, event);
+  };
+  let current = text;
+  const redactions: { rule: string; count: number }[] = [];
+  for (const rule of compiled) {
+    if (rule.action === "block") {
+      const matches = [...current.matchAll(rule.re)].length;
+      if (matches > 0) {
+        journalOnce({
+          event: "guardrail-blocked", runId, trapId,
+          rule: rule.name, direction, matches, textHash,
+        });
+        return {
+          throw: {
+            name: "GuardrailBlocked",
+            message: `guardrail rule "${rule.name}" blocked ${direction} text at trap ${trapId} for run ${runId} (${matches} match(es), sha256 ${textHash}) — blocked content does not pass`,
+          },
+        };
+      }
+      continue;
+    }
+    let count = 0;
+    const next = current.replace(rule.re, () => {
+      count++;
+      return rule.replacement;
+    });
+    if (next.length > MAX_GUARDRAIL_RESULT_CHARS) {
+      return refuse(`guardrail rule "${rule.name}" trap ${trapId} redaction would grow the text to ${next.length} chars — the cap is ${MAX_GUARDRAIL_RESULT_CHARS} chars; nothing passes`);
+    }
+    current = next;
+    if (count > 0) redactions.push({ rule: rule.name, count });
+  }
+  for (const r of redactions) {
+    journalOnce({
+      event: "guardrail-redacted", runId, trapId,
+      rule: r.rule, count: r.count, direction, textHash,
+    });
+  }
+  const checked = compiled.map((r) => r.name);
+  journalOnce({
+    event: "guardrail-checked", runId, trapId,
+    direction, checked, textHash,
+    redactionCount: redactions.reduce((a, r) => a + r.count, 0),
+  });
+  return { value: { text: current, redactions, checked } };
 }

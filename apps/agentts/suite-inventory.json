@@ -718,6 +718,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "guardrail",
+   "file": "tests/test-guardrail.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "guardrail trap suite (PM 2026-12-23c slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

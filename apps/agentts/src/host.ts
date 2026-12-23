@@ -83,6 +83,7 @@ import {
   resolveHandoffTrap,
   resolveToolCallTrap,
   resolveModelCallTrap,
+  resolveGuardrailTrap,
   type AgentTrapHost,
 } from "./agent-traps";
 import {
@@ -10695,6 +10696,12 @@ export class Host {
         // command runs host-side, attempts/usage/cache hits
         // journal (src/agent-traps.ts).
         return resolveModelCallTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "guardrail": {
+        // Guardrail trap (PM 2026-12-23c slice 2):
+        // host-owned policy check — block/redact named rules
+        // journal hash + rule only (src/agent-traps.ts).
+        return resolveGuardrailTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

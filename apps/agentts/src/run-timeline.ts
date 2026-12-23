@@ -843,6 +843,21 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind.startsWith("guardrail-")) {
+          const op = kind.slice("guardrail-".length);
+          const ruleName = str(ev.rule);
+          const dir = str(ev.direction);
+          const count = num(ev.count) ?? num(ev.matches);
+          const plain: Record<string, string> = {
+            checked: `guardrail checked ${dir ?? "?"} text (${Array.isArray(ev.checked) ? ev.checked.length : "?"} rule(s), ${num(ev.redactionCount) ?? 0} redaction(s))`,
+            redacted: `guardrail redacted ${count ?? "?"} match(es) in ${dir ?? "?"} text`,
+            blocked: `guardrail BLOCKED ${dir ?? "?"} text (${count ?? "?"} match(es)) — content did not pass`,
+          };
+          const line = `${plain[op] ?? `recorded a guardrail event "${clean(op, 40)}"`}${ruleName ? ` — rule "${clean(ruleName, 80)}"` : ""}`;
+          if (op === "blocked") { failures++; lastFailure = line; }
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

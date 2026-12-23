@@ -5243,6 +5243,50 @@ exhaust/garbage named, cache hit named provider not re-run,
 hostile + direct-trap refusals, SIGKILL cross-shift
 exactly-once, mock leg; CLI cross-process with real exec).
 
+### 1.74 guardrail trap (PM sequence 2026-12-23c slice 2)
+
+**What.** `guardrail({ text, rules, direction? })` — a policy
+check on agent input/output as one durable host-owned trap.
+Each rule is `{ name, pattern, action, replacement? }`:
+`pattern` is a regex string (compiled global, case-sensitive,
+no flags field), `action` is `"block"` or `"redact"`, and
+`direction` is `"input"` (default) or `"output"`, named in
+every journal event and throw. Rules apply in order to the
+evolving text. A redact rule replaces every match with
+`replacement` (default `"[REDACTED]"`, literal — no `$`
+substitution); the trap returns `{ text, redactions:
+[{rule, count}] (only rules that matched), checked: [every
+rule name] }`, journals `guardrail-redacted` per redacting
+rule (rule + count + direction + original text hash) and
+`guardrail-checked` on a pass — guardrail events never carry
+the text or matched content. A block rule that matches throws
+catchable `GuardrailBlocked` naming the rule and direction,
+journaled `guardrail-blocked` with rule + direction + match
+count + sha256 only: blocked content is never returned and
+never appears in a guardrail event, the trap result, or the
+throw (the generic trap event carries the author spec like
+every trap arg; the guardrail record is hash + rule only).
+Rules validate whole before any applies, and a block journals
+no partial redaction: invalid regex, empty/oversize rule
+list, duplicate or secret-named rule name, bad
+action/direction, a replacement on a block rule,
+secret-named or unknown fields, and direct-trap garbage
+refuse named `GuardrailRefusal`, nothing passes. Regex-safety
+caps, all named refusals: pattern 512 chars, text 32768
+chars, 32 rules, replacement 64 chars, redacted result
+131072 chars. The caps bound input size, not regex
+complexity — a catastrophic-backtracking pattern can still
+stall the host dispatch, so patterns are author-trusted
+policy, not untrusted input. Host-owned: the mock adapter
+checks identically.
+
+**State.** Tested (`tests/test-guardrail.ts`, section
+`guardrail`: pass + redact counts/journal/timeline, block
+named rule+direction with blocked text absent from
+result/throw/events, rule-order semantics, hostile +
+direct-trap refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

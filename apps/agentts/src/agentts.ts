@@ -139,6 +139,7 @@ const TRAP_FRAME_NAMES = new Set([
   "retrieveContext",
   "sandboxExec",
   "modelCall",
+  "guardrail",
   "patched",
   "getVersion",
   "deprecatePatch",
@@ -341,7 +342,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -1870,6 +1871,79 @@ export function modelCall(spec: ModelCallSpec): ModelCallResult {
     );
   }
   return trapAndRefreshBoundLocals("modelCall", withTrapSite(toJsonValue(spec, "modelCall arg"), captureTrapSite())) as ModelCallResult;
+}
+
+
+// ---------------------------------------------------------------- guardrail
+/**
+ * Guardrail trap (PM sequence 2026-12-23c slice 2): a policy
+ * check on agent input/output as one durable host-owned
+ * trap. `guardrail({ text, rules, direction? })` applies
+ * named rules in order to the evolving text; each rule is
+ * `{ name, pattern, action, replacement? }` where `pattern`
+ * is a regex string (compiled global, case-sensitive, no
+ * flags field) and `action` is `"block"` or `"redact"`.
+ * `direction` is `"input"` (default) or `"output"` and is
+ * named in every journal event and throw, so an input block
+ * and an output block are never confused. A redact rule
+ * replaces every match with `replacement` (default
+ * `"[REDACTED]"`, literal — no `$` substitution) and the
+ * trap returns `{ text, redactions: [{rule, count}] (only
+ * rules that matched), checked: [every rule name] }`;
+ * each redaction journals `guardrail-redacted` with rule +
+ * count + direction + the original text hash, and a pass
+ * journals `guardrail-checked` with the checked names —
+ * the guardrail events never carry the text or the matched
+ * content. A block rule that matches throws catchable
+ * `GuardrailBlocked` naming the rule and direction,
+ * journaled `guardrail-blocked` with rule + direction +
+ * match count + text hash only: blocked content is never
+ * returned and never appears in a guardrail event, the
+ * trap result, or the throw. (The generic trap event
+ * carries the author spec like every trap arg; the
+ * guardrail record itself is hash + rule only.) Rules are
+ * validated whole before any applies — invalid regex,
+ * empty/oversize rule list, duplicate or secret-named rule
+ * name, bad action/direction, a replacement on a block
+ * rule, secret-named or unknown fields, and direct-trap
+ * garbage refuse named `GuardrailRefusal` and nothing
+ * passes, not even a partially redacted text. Regex safety
+ * caps, all named refusals: pattern at most 512 chars,
+ * text at most 32768 chars, at most 32 rules, replacement
+ * at most 64 chars, redacted result at most 131072 chars.
+ * The caps bound input size, not regex complexity — a
+ * catastrophic-backtracking pattern can still stall the
+ * host dispatch, so patterns are author-trusted policy,
+ * not untrusted input. Host-owned: mock included,
+ * identical checks.
+ */
+export interface GuardrailRule {
+  name: string;
+  pattern: string;
+  action: "block" | "redact";
+  replacement?: string;
+}
+export interface GuardrailSpec {
+  text: string;
+  rules: GuardrailRule[];
+  direction?: "input" | "output";
+}
+export interface GuardrailRedaction {
+  rule: string;
+  count: number;
+}
+export interface GuardrailResult {
+  text: string;
+  redactions: GuardrailRedaction[];
+  checked: string[];
+}
+export function guardrail(spec: GuardrailSpec): GuardrailResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `guardrail spec ${JSON.stringify(spec)} is invalid — write guardrail({ text, rules: [{ name, pattern, action }] })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("guardrail", withTrapSite(toJsonValue(spec, "guardrail arg"), captureTrapSite())) as GuardrailResult;
 }
 
 // --------------------------------------------------------------------- job

@@ -605,6 +605,10 @@
       "apps/agentts/tests/test-four-alarm-check.ts",
       "apps/agentts/workflows/README.md"
     ],
+    "guardrail": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-guardrail.ts"
+    ],
     "handoff": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-handoff.ts"
@@ -2754,6 +2758,18 @@
       "unresolved path segments: x1a-state/four-alarm-check/four-alarm-check-2026-11-22-0522.json",
       "unresolved read arg: path.join(REPO_ROOT, f)",
       "unresolved read arg: path.join(REPO_ROOT, key)"
+    ],
+    "guardrail": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "handoff": [
       "dynamic read arg: c",
