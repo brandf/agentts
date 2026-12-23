@@ -16,6 +16,7 @@ import * as path from "node:path";
 import { HOLD, type TrapAnswer } from "./adapter";
 import { atomicWriteFile } from "./corruption";
 import { isSecretStateKey } from "./run-state";
+import { SchemaValidator } from "./validate";
 
 /** What the host hands an agent-trap resolver. */
 export interface AgentTrapHost {
@@ -663,4 +664,176 @@ export function resolvePinTrap(
       registryChecked: registry !== null,
     },
   };
+}
+
+// ----------------------------------------------------- structured output
+const structuredValidator = new SchemaValidator();
+function hasRef(v: unknown): boolean {
+  if (v === null || typeof v !== "object") return false;
+  if (Array.isArray(v)) return v.some(hasRef);
+  return Object.entries(v as Record<string, unknown>)
+    .some(([k, val]) => k === "$ref" || hasRef(val));
+}
+/** Deterministic repairs against the schema shape. Returns
+ * the repaired value + names of repairs that changed it. */
+function repairValue(value: unknown, schema: any, applied: Set<string>): unknown {
+  let v = value;
+  if (typeof v === "string") {
+    let text = v.trim();
+    const fence = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/.exec(text);
+    if (fence) { text = fence[1].trim(); applied.add("strip-code-fence"); }
+    if (schema?.type === "object" || schema?.type === "array" || fence) {
+      try { v = JSON.parse(text); applied.add("parse-json-string"); } catch { /* stays string */ }
+    }
+  }
+  if (v !== null && typeof v === "object" && !Array.isArray(v) &&
+      schema && typeof schema === "object") {
+    const out: Record<string, unknown> = { ...(v as Record<string, unknown>) };
+    const props = (schema.properties ?? {}) as Record<string, any>;
+    for (const [key, propSchema] of Object.entries(props)) {
+      if (!(key in out) && propSchema && "default" in propSchema) {
+        out[key] = propSchema.default;
+        applied.add("fill-default");
+      }
+      if (key in out && typeof out[key] === "string" && propSchema) {
+        if ((propSchema.type === "number" || propSchema.type === "integer") &&
+            /^-?\d+(\.\d+)?$/.test(out[key] as string)) {
+          out[key] = Number(out[key]);
+          applied.add("coerce-number-string");
+        } else if (propSchema.type === "boolean" &&
+            (out[key] === "true" || out[key] === "false")) {
+          out[key] = out[key] === "true";
+          applied.add("coerce-boolean-string");
+        }
+      }
+      if (key in out && propSchema?.type === "object") {
+        out[key] = repairValue(out[key], propSchema, applied);
+      }
+    }
+    if (schema.additionalProperties === false) {
+      for (const key of Object.keys(out)) {
+        if (!(key in props)) { delete out[key]; applied.add("drop-unknown-property"); }
+      }
+    }
+    return out;
+  }
+  return v;
+}
+/** One structuredOutput trap (slice 5) — see agentts.ts. */
+export function resolveStructuredTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer | typeof HOLD {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "StructuredRefusal", message } });
+  const bad = unknownField(arg, ["name", "output", "schema", "repair", "onExhausted"]);
+  if (bad) return refuse(`structuredOutput trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are name, output, schema, repair, onExhausted; nothing validated`);
+  const name = arg?.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`structuredOutput trap ${trapId} carries name ${JSON.stringify(name) ?? String(name)} — a name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing validated`);
+  }
+  if (arg.onExhausted !== undefined && arg.onExhausted !== "park" && arg.onExhausted !== "throw") {
+    return refuse(`structured "${name}" trap ${trapId} carries onExhausted ${JSON.stringify(arg.onExhausted)} — onExhausted must be "park" or "throw"; nothing validated`);
+  }
+  let maxAttempts = 3;
+  if (arg.repair !== undefined) {
+    const r = arg.repair;
+    if (!r || typeof r !== "object" || Array.isArray(r) || unknownField(r, ["maxAttempts"]) ||
+        !Number.isInteger(r.maxAttempts) || r.maxAttempts < 1 || r.maxAttempts > 5) {
+      return refuse(`structured "${name}" trap ${trapId} carries repair ${JSON.stringify(r)} — repair is {maxAttempts: integer 1-5}; nothing validated`);
+    }
+    maxAttempts = r.maxAttempts;
+  }
+  const schema = arg.schema;
+  if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
+    return refuse(`structured "${name}" trap ${trapId} schema must be a JSON Schema object; nothing validated`);
+  }
+  if (Buffer.byteLength(canonicalJson(schema), "utf8") > MAX_AGENT_TRAP_JSON_BYTES) {
+    return refuse(`structured "${name}" trap ${trapId} schema exceeds ${MAX_AGENT_TRAP_JSON_BYTES} bytes; nothing validated`);
+  }
+  if (hasRef(schema)) {
+    return refuse(`structured "${name}" trap ${trapId} schema carries a $ref — external/internal refs are refused (no fetching, self-contained schemas only); nothing validated`);
+  }
+  const output = arg.output === undefined ? null : arg.output;
+  if (Buffer.byteLength(canonicalJson(output), "utf8") > MAX_AGENT_TRAP_JSON_BYTES) {
+    return refuse(`structured "${name}" trap ${trapId} output exceeds ${MAX_AGENT_TRAP_JSON_BYTES} bytes; nothing validated`);
+  }
+  const secret = secretKeyPath(output);
+  if (secret) {
+    return refuse(`structured "${name}" trap ${trapId} output carries secret-named key "${secret}"; nothing validated`);
+  }
+  // Compile-check the schema once: an invalid schema is a
+  // named refusal, not a validation failure of the output.
+  try {
+    structuredValidator.validate(null, schema);
+  } catch (e) {
+    return refuse(`structured "${name}" trap ${trapId} schema is invalid (${e instanceof Error ? e.message : String(e)}); nothing validated`);
+  }
+  let current: unknown = output;
+  let issues: string[] = [];
+  let repaired = false;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const found = structuredValidator.validate(current, schema);
+    if (!found.length) {
+      if (!host.journal(runId).some((e) => e.event === "structured-validated" && e.trapId === trapId)) {
+        host.journalEvent(runId, {
+          event: "structured-validated", runId, trapId, name,
+          attempts: attempt, repaired,
+        });
+      }
+      return { value: { name, output: current, attempts: attempt, repaired, acceptedInvalid: false, issues: [] } };
+    }
+    issues = found.map((i) => `${i.path}: ${i.message}`);
+    if (attempt === maxAttempts) break;
+    const applied = new Set<string>();
+    const next = repairValue(current, schema, applied);
+    host.journalEvent(runId, {
+      event: "structured-repair", runId, trapId, name, attempt,
+      issues, repairsApplied: [...applied],
+    });
+    if (canonicalJson(next) === canonicalJson(current)) {
+      // No repair changed anything: further attempts would
+      // repeat identically — exhaust now, named in journal.
+      host.journalEvent(runId, {
+        event: "structured-repair", runId, trapId, name, attempt: attempt + 1,
+        issues, repairsApplied: [], detail: "no repair applied — repair loop exhausted early",
+      });
+      break;
+    }
+    repaired = true;
+    current = next;
+  }
+  // Exhausted: operator answer may be queued/journaled.
+  const journal = host.journal(runId);
+  if (journal.some((e) => e.event === "structured-accepted" && e.trapId === trapId)) {
+    return { value: { name, output: current, attempts: maxAttempts, repaired, acceptedInvalid: true, issues } };
+  }
+  const delivered = host.takeGateAnswer(runId);
+  const answer = delivered.found
+    ? (typeof delivered.value === "string" ? delivered.value : (delivered.value as any)?.answer)
+    : undefined;
+  if (answer === "accept") {
+    host.journalEvent(runId, { event: "structured-accepted", runId, trapId, name, issues });
+    return { value: { name, output: current, attempts: maxAttempts, repaired, acceptedInvalid: true, issues } };
+  }
+  if (answer === "fail" || arg.onExhausted === "throw") {
+    if (!host.journal(runId).some((e) => e.event === "structured-failed" && e.trapId === trapId)) {
+      host.journalEvent(runId, { event: "structured-failed", runId, trapId, name, issues });
+    }
+    return {
+      throw: {
+        name: "StructuredOutputInvalid",
+        message: `structured "${name}" trap ${trapId} for run ${runId} output invalid after ${maxAttempts} attempt(s): ${issues.join("; ")}`,
+      },
+    };
+  }
+  if (delivered.found) {
+    return refuse(`structured "${name}" trap ${trapId} parked answer ${JSON.stringify(delivered.value)} is neither "accept" nor "fail" — answer with: agentts inbox resume ${runId} '{"answer":"accept"}'`);
+  }
+  if (!journal.some((e) => e.event === "structured-parked" && e.trapId === trapId)) {
+    host.journalEvent(runId, {
+      event: "structured-parked", runId, trapId, name, issues,
+      question: `Structured output "${name}" invalid after ${maxAttempts} attempt(s): ${issues.join("; ")} — accept or fail?`,
+      options: ["accept", "fail"],
+    });
+  }
+  return HOLD;
 }

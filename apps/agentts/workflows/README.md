@@ -5097,6 +5097,40 @@ same-run drift, hostile + direct refusals, SIGKILL
 cross-shift re-pin exactly once, mock leg; CLI
 cross-process with real exec).
 
+### 1.70 structured output validation trap (PM sequence 2026-12-23b slice 5)
+
+**What.** `structuredOutput({ name, output, schema,
+repair?, onExhausted? })` — schema-validate agent output
+with a bounded repair loop, as one durable host-owned
+trap. Validation is AJV (the trap-boundary validator).
+On failure, deterministic repairs re-validate up to
+`repair.maxAttempts` total attempts (1–5, default 3):
+strip markdown code fences + parse a JSON string, coerce
+numeric/boolean strings to schema-declared types, fill
+schema `default`s, drop unknown properties under
+`additionalProperties: false`. Each failed attempt
+journals `structured-repair` (issues + repairs applied; a
+no-change repair exhausts early, named); success journals
+`structured-validated` and returns the possibly-repaired
+output with `attempts`/`repaired`. Exhaustion parks held
+named (`structured-parked` with final issues; inbox
+accept/fail): accept resumes flagged `acceptedInvalid:
+true` (`structured-accepted`), fail throws catchable
+`StructuredOutputInvalid`; `onExhausted: "throw"` skips
+the park. Invalid schema, any `$ref` (no fetching,
+self-contained schemas only), oversize output/schema,
+secret-named output keys, and malformed repair options
+refuse named `StructuredRefusal` before anything
+validates. Host-owned: mock included.
+
+**State.** Tested (`tests/test-structured-output.ts`,
+section `structured-output`: valid pass + journal +
+timeline, repair loop fenced/coerced/defaulted/pruned,
+park + wrong-answer refusal + accept + fail + throw,
+hostile $ref/invalid/secret/direct refusals, park/accept
+then SIGKILL cross-shift exactly once, mock leg; CLI
+cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

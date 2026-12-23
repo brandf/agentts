@@ -682,6 +682,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "structured-output",
+   "file": "tests/test-structured-output.ts",
+   "tier": 1,
+   "estSeconds": 180,
+   "label": "structured output validation trap suite (PM 2026-12-23b slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

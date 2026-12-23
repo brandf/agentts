@@ -134,6 +134,7 @@ const TRAP_FRAME_NAMES = new Set([
   "handoff",
   "evalHarness",
   "pinVersions",
+  "structuredOutput",
   "patched",
   "getVersion",
   "deprecatePatch",
@@ -336,7 +337,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -1602,6 +1603,64 @@ export function pinVersions(spec: PinSpec): PinResult {
     );
   }
   return trapAndRefreshBoundLocals("pinVersions", withTrapSite(toJsonValue(spec, "pinVersions arg"), captureTrapSite())) as PinResult;
+}
+
+
+// -------------------------------------------------------- structuredOutput
+/**
+ * Structured output validation trap (PM sequence
+ * 2026-12-23b slice 5): schema-validate agent output with a
+ * bounded repair loop, as one durable host-owned trap.
+ * `structuredOutput({ name, output, schema, repair?,
+ * onExhausted? })` validates `output` against the JSON
+ * Schema (AJV, the same validator as the trap boundary).
+ * On failure it applies deterministic repairs and
+ * re-validates, up to `repair.maxAttempts` total attempts
+ * (1-5, default 3): strip markdown code fences + parse a
+ * JSON string, coerce numeric/boolean strings to the
+ * schema-declared types, fill schema `default`s, and drop
+ * unknown properties when `additionalProperties: false`.
+ * Every failed attempt journals `structured-repair` with
+ * the issues and repairs applied; success journals
+ * `structured-validated` and returns `{ name, output,
+ * attempts, repaired, acceptedInvalid: false, issues: [] }`
+ * with the (possibly repaired) output. Exhausting attempts
+ * PARKS held named (`structured-parked` with the final
+ * issues; inbox options accept/fail): accept resumes with
+ * the last output flagged `acceptedInvalid: true` journaled
+ * `structured-accepted`; fail throws catchable
+ * `StructuredOutputInvalid` naming the issues.
+ * `onExhausted: "throw"` skips the park. An invalid schema,
+ * any `$ref` (no external fetching, ever), oversize
+ * output/schema, secret-named output keys, and malformed
+ * repair options refuse named `StructuredRefusal` before
+ * anything validates. Host-owned: mock included.
+ */
+export interface StructuredRepair {
+  maxAttempts: number;
+}
+export interface StructuredSpec {
+  name: string;
+  output: JsonValue;
+  schema: JsonObject;
+  repair?: StructuredRepair;
+  onExhausted?: string;
+}
+export interface StructuredResult {
+  name: string;
+  output: JsonValue;
+  attempts: number;
+  repaired: boolean;
+  acceptedInvalid: boolean;
+  issues: string[];
+}
+export function structuredOutput(spec: StructuredSpec): StructuredResult {
+  if (!spec || typeof spec.name !== "string" || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(spec.name)) {
+    throw new Error(
+      `structuredOutput name ${JSON.stringify(spec?.name)} is invalid — a name must match /^[A-Za-z][A-Za-z0-9_-]*$/`,
+    );
+  }
+  return trapAndRefreshBoundLocals("structuredOutput", withTrapSite(toJsonValue(spec, "structuredOutput arg"), captureTrapSite())) as StructuredResult;
 }
 
 // --------------------------------------------------------------------- job

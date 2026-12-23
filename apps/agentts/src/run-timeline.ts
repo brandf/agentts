@@ -807,6 +807,22 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind.startsWith("structured-")) {
+          const op = kind.slice("structured-".length);
+          const sName = str(ev.name);
+          const attempt = num(ev.attempt) ?? num(ev.attempts);
+          const plain: Record<string, string> = {
+            repair: `structured output repair attempt ${attempt ?? "?"}`,
+            validated: `structured output valid after ${attempt ?? "?"} attempt(s)${ev.repaired === true ? " (repaired)" : ""}`,
+            parked: "structured output invalid — parked for accept/fail",
+            accepted: "structured output accepted despite invalidity",
+            failed: "structured output FAILED validation",
+          };
+          const line = `${plain[op] ?? `recorded a structured event "${clean(op, 40)}"`}${sName ? ` — "${clean(sName, 80)}"` : ""}`;
+          if (op === "failed") { failures++; lastFailure = line; }
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         att.entries.push({ kind: "line", text: `recorded an event of type "${clean(kind, 60)}" (not interpreted here)` });
         break;
       }

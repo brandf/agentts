@@ -76,6 +76,7 @@ import { atomicWriteFile, CorruptionLog, type CorruptionRecord } from "./corrupt
 import {
   resolveEvalTrap,
   resolvePinTrap,
+  resolveStructuredTrap,
   resolveHandoffTrap,
   resolveToolCallTrap,
   type AgentTrapHost,
@@ -10666,6 +10667,12 @@ export class Host {
         // Prompt/version pinning (PM 2026-12-23b slice 4):
         // host-owned pin + drift refusal at resume.
         return resolvePinTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "structuredOutput": {
+        // Structured output trap (PM 2026-12-23b slice 5):
+        // host-owned schema validation + bounded repair;
+        // exhausted parks held (structured-parked journal).
+        return resolveStructuredTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
