@@ -38,6 +38,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { atomicWriteFile } from "./corruption";
+import { DEFAULT_NAMESPACE } from "./namespaces";
 
 /** Max assets per state dir — a guard against a runaway asset
  * creator, far above hand-authored use. */
@@ -64,8 +65,13 @@ export class AssetRefusal extends Error {
 
 /** One persisted asset definition + its trigger state. */
 export interface Asset {
-  /** Unique asset name (the handle list/check/backfill use). */
+  /** Unique asset name within its namespace (the handle
+   * list/check/backfill use). */
   name: string;
+  /** Owning namespace (slice 20): only that namespace's
+   * checks fire it and the triggered run lands in it.
+   * Absent = default (pre-slice-20 assets). */
+  namespace?: string;
   /** The watched data file (resolved absolute path). */
   watchPath: string;
   /** The workflow a change / interval starts (resolved). */
@@ -314,22 +320,40 @@ export function hashAssetFile(watchPath: string): { hash: string; size: number }
  * after a crash names the same run (exactly-once); the next
  * change — even back to a previous hash — carries the next
  * sequence and is a fresh run. */
-export function assetChangeRunId(name: string, seq: number, hash: string): string {
-  return `asset-${name}-change-${seq}-${hash.slice(0, 12)}`;
+export function assetChangeRunId(
+  name: string,
+  seq: number,
+  hash: string,
+  namespace: string = DEFAULT_NAMESPACE,
+): string {
+  // Slice 20: non-default namespaces join the identity;
+  // default keeps the pre-slice-20 id byte-identical.
+  return namespace === DEFAULT_NAMESPACE
+    ? `asset-${name}-change-${seq}-${hash.slice(0, 12)}`
+    : `asset-${namespace}-${name}-change-${seq}-${hash.slice(0, 12)}`;
 }
 
 /** The deterministic runId for one backfilled interval: asset
  * + interval start (readable) + a hash of the full interval
  * identity, so re-running a backfill over the same interval
  * names the existing run and starts nothing twice. */
-export function assetBackfillRunId(name: string, intervalStart: string, intervalEnd: string): string {
+export function assetBackfillRunId(
+  name: string,
+  intervalStart: string,
+  intervalEnd: string,
+  namespace: string = DEFAULT_NAMESPACE,
+): string {
   const hash = crypto
     .createHash("sha256")
-    .update(JSON.stringify([name, intervalStart, intervalEnd]))
+    .update(JSON.stringify(namespace === DEFAULT_NAMESPACE
+      ? [name, intervalStart, intervalEnd]
+      : [namespace, name, intervalStart, intervalEnd]))
     .digest("hex")
     .slice(0, 12);
   const readable = intervalStart.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-  return `asset-${name}-bf-${readable}-${hash}`;
+  return namespace === DEFAULT_NAMESPACE
+    ? `asset-${name}-bf-${readable}-${hash}`
+    : `asset-${namespace}-${name}-bf-${readable}-${hash}`;
 }
 
 /** Validate a new asset's fields (everything except name

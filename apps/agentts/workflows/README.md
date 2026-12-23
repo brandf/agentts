@@ -3715,6 +3715,74 @@ ids/bounds/attrs/direct-trap/CLI refusals, trap-after-CAN
 and bad-successor-input refusals, SIGKILL after
 patched+upsert cross-shift, mock host-owned).
 
+### 1.48 namespaces — per-project isolation (backlog slice 20)
+
+**What it does.** One state dir serves several projects
+(AgentTS, CAMwise, household). A namespace is the
+isolation boundary between them, Temporal-style: every
+run belongs to exactly one namespace, and a caller in one
+namespace cannot see or cancel another's work.
+
+```sh
+agentts namespace add camwise --description "CNC CAM"
+agentts run wf.ts --namespace camwise
+agentts queue run --namespace camwise   # drives only camwise
+agentts cancel <runId> --namespace camwise
+# or ambient: AGENTTS_NAMESPACE=camwise (a lead session sets it once)
+```
+
+**Contract.**
+
+- **Registry.** `agentts namespace add|list|remove` over
+  `<stateDir>/namespaces.json`. `default` always exists
+  and holds every pre-slice-20 run/record (an absent
+  namespace field IS default; nothing is migrated). Any
+  other namespace must be created first — operating in an
+  unregistered one refuses named, so a typo cannot open a
+  fresh silo. Removing refuses while the namespace still
+  holds runs/rules/schedules/assets/environments/
+  artifacts (counts named); a corrupt registry fails
+  closed for every caller, default included.
+- **No cross-see.** Runs, parked inbox decisions, search,
+  deliveries, watchdog pending, artifacts, environments
+  (secret references + protected gates), automation
+  rules, schedules, assets, and from-chat approvals are
+  all scoped. Another namespace's runId answers exactly
+  like an unknown runId on query/result/status/subscribe/
+  budget/profile/fork/replay — no status, owner, workflow,
+  or namespace named, so probing confirms nothing.
+- **No cross-cancel / cross-drive.** Cancel, inbox
+  cancel/resume, deliver-gate, signal, queue keep, and
+  budget changes refuse cross-namespace with the run
+  untouched; `queue run` drives (and repairs) only its
+  namespace's runs. Concurrency groups and idempotency
+  keys are per-namespace lanes/keys; cancel-in-progress
+  never supersedes across the boundary.
+- **Inheritance.** Detached/sync children, forks, replays,
+  continue-as-new successors, and automation/schedule/
+  asset triggered runs stay in the namespace that started
+  them. There is no cross-namespace submit or start.
+- **Limits, stated plainly.** RunIds stay globally unique
+  (journals/blobs key on them): a collision with another
+  namespace's run refuses generic already-exists, naming
+  neither status nor namespace. Namespaces stop projects
+  stepping on each other by accident; they are not an
+  authentication boundary — anyone with state-dir access
+  can pass `--namespace`. The driver lock stays per state
+  dir, so two namespaces' queue runs serialize. The
+  worker server operates in `default`.
+
+**State.** Tested (`tests/test-namespaces.ts`, section
+`namespaces`: registry add/list/remove + unregistered
+refusal + ambient env, no-cross-see/cancel matrix from
+default and a sibling namespace, gate/signal/inbox
+isolation, per-namespace groups/keys + generic collision,
+artifacts/environments same-name coexistence, automation/
+schedule/asset firing only at home, child/CAN/fork
+inheritance, from-chat approval per-namespace, hostile
+flags + corrupt registry, SIGKILL mid-exec cross-shift,
+mock leg).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

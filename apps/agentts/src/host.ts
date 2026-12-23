@@ -148,6 +148,9 @@ export { ArtifactRefusal } from "./artifacts";
 import {
   EnvironmentRefusal,
   MAX_ENVIRONMENTS,
+  environmentIn,
+  environmentKey,
+  environmentsIn,
   MAX_SECRETS_PER_EXEC,
   childEnv,
   maskSecrets,
@@ -175,6 +178,20 @@ import {
 export type { SearchAttributes, SearchAttributeValue, SearchPredicate } from "./run-lifecycle";
 export { ContinueAsNewRefusal, SearchAttributeRefusal, VersionRefusal } from "./run-lifecycle";
 export { EnvironmentRefusal } from "./environments";
+import {
+  DEFAULT_NAMESPACE,
+  MAX_NAMESPACES,
+  NamespaceRefusal,
+  namespaceExists,
+  namespaceOf,
+  readNamespaces,
+  validateNamespaceDescription,
+  validateNamespaceName,
+  writeNamespaces,
+  type NamespaceRecord,
+} from "./namespaces";
+export type { NamespaceRecord } from "./namespaces";
+export { NamespaceRefusal } from "./namespaces";
 import {
   MAX_PROGRESS_LINE_CHARS,
   readProgress,
@@ -334,6 +351,17 @@ export interface QueueEntry {
    * The owner OR the launcher may cancel the run
    * (cancelWorkflowRun). */
   owner?: string;
+  /** Owning namespace (backlog slice 20): the per-project
+   * isolation boundary this run belongs to. Absent = the
+   * default namespace (every run submitted before slice 20,
+   * and default-namespace submits — the field is only
+   * stamped outside default, so legacy queue files stay
+   * byte-identical). A Host operating in another namespace
+   * cannot see, drive, signal, or cancel this run: it
+   * answers exactly like an unknown runId. Children, forks,
+   * replays, continue-as-new successors, and automation /
+   * schedule / asset triggered runs inherit it. */
+  namespace?: string;
   /** Why a cancelled run was cancelled (BRA-211). Present only on
    * cancelled entries; `result()` reports it as the error. */
   cancelReason?: string;
@@ -862,6 +890,8 @@ export interface PendingSignal {
  * journal (the sources of truth), without driving anything. */
 export interface RunQuery {
   runId: string;
+  /** The namespace this run belongs to (slice 20). */
+  namespace: string;
   /** Latest queue status, or journal-derived when no queue entry. */
   status: string;
   workflow: string | null;
@@ -1038,6 +1068,8 @@ export interface AssetOutcome {
  * a fresh process over the same state dir lists the same inbox). */
 export interface ParkedDecision {
   runId: string;
+  /** The namespace the parked run belongs to (slice 20). */
+  namespace: string;
   /** Why it is parked: an unnamed human gate, a named signal gate,
    * a cost-budget park (slice 4), a token-budget hold (BRA-169),
    * a child run's gate holding this parent (BRA-105), or a held
@@ -1212,6 +1244,9 @@ export interface ReplayDiff {
  * the escalation for a terminal failure. */
 export interface DeliveryRecord {
   runId: string;
+  /** The delivered run's namespace (slice 20); absent =
+   * default (records written before slice 20). */
+  namespace?: string;
   workflowPath: string;
   status: "done" | "failed";
   /** The validated output JSON (done runs only). */
@@ -1233,6 +1268,8 @@ export interface DeliveryRecord {
 export interface EscalationRecord {
   kind: "gate-held" | "stuck-running" | "other";
   runId?: string;
+  /** The escalating namespace (slice 20); absent = default. */
+  namespace?: string;
   reason: string;
   detail?: unknown;
   at: string;
@@ -1342,6 +1379,18 @@ export interface HostConfig {
     type: SystemEventType,
     detail: { runId?: string; jobId?: string; trapId?: string; detail?: unknown },
   ) => void;
+  /** The namespace this Host operates in (backlog slice 20):
+   * the per-project isolation boundary. Runs submitted
+   * through this Host land in it; runs, artifacts,
+   * environments, rules, schedules, and assets outside it
+   * are invisible and untouchable through it (a
+   * cross-namespace runId answers like an unknown runId).
+   * Default: "default", which always exists and holds all
+   * pre-slice-20 work. Any other namespace must already be
+   * registered (`agentts namespace add <name>`) — an
+   * unregistered name refuses named at construction, so a
+   * typo cannot silently open a fresh silo. */
+  namespace?: string;
 }
 
 export const prefixFor = (runId: string): string => runId.replace(/\//g, "_");
@@ -1724,6 +1773,11 @@ interface RunEntry {
    * starts; run/call children and fork branches inherit it from the
    * parent. Recorded as given, never validated. Absent = no owner. */
   owner?: string;
+  /** Owning namespace (slice 20), copied from the queue entry
+   * at start; sync children and fork branches inherit the
+   * parent's. Absent = default. A Host in another namespace
+   * does not load this entry into its registry. */
+  namespace?: string;
   /** Original workflow path (not the bundle): re-extraction on resume
    * reads the same source, so the cache hits and the gate never
    * re-runs for a resumed run. For runs started after BRA-71 this is
@@ -1868,7 +1922,7 @@ export function loadWorkersConfig(file: string): Record<string, string> {
 
 export async function makeDriverHost(
   stateDir: string,
-  opts: { onEvent?: HostConfig["onEvent"]; workersConfigPath?: string } = {},
+  opts: { onEvent?: HostConfig["onEvent"]; workersConfigPath?: string; namespace?: string } = {},
 ): Promise<Host> {
   const name = defaultAdapterName(stateDir);
   const adapter = await Host.loadAdapter(name);
@@ -1881,7 +1935,7 @@ export async function makeDriverHost(
   const workersConfig = opts.workersConfigPath
     ? loadWorkersConfig(opts.workersConfigPath)
     : undefined;
-  const host = new Host({ stateDir, adapter, clock: "virtual", onEvent: opts.onEvent, workersConfig });
+  const host = new Host({ stateDir, adapter, clock: "virtual", onEvent: opts.onEvent, workersConfig, namespace: opts.namespace });
   if (name === "mock" && adapter instanceof MockAdapter) {
     adapter.setCanned("decide", (_type, arg) => ({ value: decideLocal(arg.question, arg.options) }));
   }
@@ -1947,6 +2001,8 @@ export class Host {
   private verifiedEngineSourceHash = false;
   /** State dir (blobs, journals, runs, cache, queue). */
   readonly stateDir: string;
+  /** The namespace this Host operates in (slice 20). */
+  readonly namespace: string;
   /** Transient slice files (.snap/.out/.log) live here. */
   readonly workdir: string;
   readonly cacheDir: string;
@@ -2085,6 +2141,18 @@ export class Host {
       fs.mkdirSync(path.join(this.stateDir, d), { recursive: true });
     }
     this.cacheDir = path.join(this.stateDir, "cache");
+    // Slice 20: resolve + verify the namespace before
+    // anything else reads state. The registry is read even
+    // for default: a corrupt registry fails closed for
+    // every caller rather than orphaning the projects it
+    // names. An unregistered non-default namespace refuses
+    // named — create it first (agentts namespace add).
+    this.namespace = validateNamespaceName(config.namespace ?? DEFAULT_NAMESPACE);
+    if (!namespaceExists(readNamespaces(this.stateDir), this.namespace)) {
+      throw new NamespaceRefusal(
+        `namespace refused: no namespace ${JSON.stringify(this.namespace)} in ${this.stateDir} — create it first: agentts namespace add ${this.namespace} --state-dir ${this.stateDir}; nothing written`,
+      );
+    }
     this.clockMode = config.clock ?? "virtual";
     this.onEvent = config.onEvent;
     this.adapter = config.adapter ?? new MockAdapter({ gates: config.gates ?? "auto" });
@@ -2116,6 +2184,158 @@ export class Host {
     // (see loadJournal), so construction is O(1) in journal volume
     // instead of O(all history).
     this.loadRunEntriesFromDisk();
+  }
+
+  // ------------------------------------- namespaces (backlog slice 20)
+  //
+  // Per-project isolation: this Host operates in ONE
+  // namespace (config.namespace, default "default"). Every
+  // run/record it creates lands there; everything outside
+  // it is invisible and untouchable through this Host — a
+  // cross-namespace runId answers exactly like an unknown
+  // runId (no status, owner, workflow, or namespace named),
+  // so one project can neither see nor cancel another's
+  // work by accident. See namespaces.ts for the contract.
+
+  /** Is this record in the Host's namespace? Absent field =
+   * default (pre-slice-20 records). */
+  private inNamespace(rec: { namespace?: string } | null | undefined): boolean {
+    return namespaceOf(rec) === this.namespace;
+  }
+
+  /** The namespace a run belongs to, from the durable
+   * records in authority order: latest queue entry, then
+   * the registry entry, then the journal's run-start stamp
+   * (a settled sync child / collected run may have only a
+   * journal left). No record at all = default — an unknown
+   * runId is indistinguishable from a cross-namespace one
+   * by design, and both refuse with the unknown-run words. */
+  private runNamespace(runId: string, q?: QueueEntry[]): string {
+    const qe = this.latestQueueEntry(q ?? this.readQueue(), runId);
+    if (qe) return namespaceOf(qe);
+    const reg = this.registry.get(runId);
+    if (reg) return namespaceOf(reg);
+    for (const e of this.loadJournal(runId)) {
+      if (typeof e.namespace === "string") return e.namespace;
+      if (e.event === "lifecycle" && e.lifecycle === "started") break;
+    }
+    return DEFAULT_NAMESPACE;
+  }
+
+  /** Refuse (with the caller's unknown-run error) when the
+   * run lives outside this Host's namespace. The error is
+   * the SAME one an unknown runId gets — cross-namespace
+   * existence is never confirmed. */
+  private assertRunVisible(runId: string, makeError: () => Error, q?: QueueEntry[]): void {
+    if (this.runNamespace(runId, q) !== this.namespace) throw makeError();
+  }
+
+  /** Public form for CLI verbs that read run files directly
+   * (status/profile): throws the unknown-run refusal when
+   * the run is outside this Host's namespace. */
+  assertRunInNamespace(runId: string): void {
+    this.assertRunVisible(
+      runId,
+      () => new HostRefusalError(`no run ${runId} in ${this.stateDir}`),
+    );
+  }
+
+  /** Queue entries in this Host's namespace (slice 20) —
+   * the list surface (CLI queue list / runs, worker server
+   * queue list) reads through here so another project's
+   * runs are never listed. readQueue stays the raw record
+   * for internal drive/repair logic. */
+  visibleEntries(): QueueEntry[] {
+    return this.readQueue().filter((e) => this.inNamespace(e));
+  }
+
+  /** Every registered namespace, default first, then
+   * name-sorted. Default is implicit (createdAt ""). */
+  listNamespaces(): NamespaceRecord[] {
+    const store = readNamespaces(this.stateDir);
+    return [
+      { name: DEFAULT_NAMESPACE, createdAt: "" },
+      ...Object.values(store.namespaces).sort((a, b) => a.name.localeCompare(b.name)),
+    ];
+  }
+
+  /** Create a namespace. Duplicate (incl. "default") and
+   * garbage names refuse named, nothing written. The write
+   * is under the queue lock so it cannot race a remove. */
+  addNamespace(name: string, description?: string): NamespaceRecord {
+    const valid = validateNamespaceName(name);
+    const desc = validateNamespaceDescription(description);
+    if (valid === DEFAULT_NAMESPACE) {
+      throw new NamespaceRefusal(
+        `namespace refused: "default" already exists (it is the implicit namespace holding pre-slice-20 work) — pick another name; nothing written`,
+      );
+    }
+    return this.withQueueLock(() => {
+      const store = readNamespaces(this.stateDir);
+      if (valid in store.namespaces) {
+        throw new NamespaceRefusal(
+          `namespace refused: namespace ${JSON.stringify(valid)} already exists in ${this.stateDir} — nothing written`,
+        );
+      }
+      if (Object.keys(store.namespaces).length + 1 >= MAX_NAMESPACES) {
+        throw new NamespaceRefusal(
+          `namespace refused: ${Object.keys(store.namespaces).length + 1} namespaces already exist (max ${MAX_NAMESPACES}) — remove one first; nothing written`,
+        );
+      }
+      const record: NamespaceRecord = {
+        name: valid,
+        ...(desc ? { description: desc } : {}),
+        createdAt: new Date().toISOString(),
+      };
+      store.namespaces[valid] = record;
+      writeNamespaces(this.stateDir, store);
+      return record;
+    });
+  }
+
+  /** Remove a namespace. Refuses named: "default" (implicit),
+   * unknown, or still holding work — queue entries, rules,
+   * schedules, assets, environments, or artifacts in it.
+   * The history is the record; deleting the boundary must
+   * not strand it. Counts are named so the operator knows
+   * what to clear. */
+  removeNamespace(name: string): NamespaceRecord {
+    const valid = validateNamespaceName(name);
+    if (valid === DEFAULT_NAMESPACE) {
+      throw new NamespaceRefusal(
+        `namespace refused: "default" is the implicit namespace and cannot be removed — nothing written`,
+      );
+    }
+    return this.withQueueLock(() => {
+      const store = readNamespaces(this.stateDir);
+      const record = store.namespaces[valid];
+      if (!record) {
+        throw new NamespaceRefusal(
+          `namespace refused: no namespace ${JSON.stringify(valid)} in ${this.stateDir} — nothing written`,
+        );
+      }
+      const held: string[] = [];
+      const runs = this.readQueue().filter((e) => namespaceOf(e) === valid).length;
+      if (runs) held.push(`${runs} run(s)`);
+      const rules = readAutomations(this.stateDir).filter((r) => namespaceOf(r) === valid).length;
+      if (rules) held.push(`${rules} automation rule(s)`);
+      const schedules = readSchedules(this.stateDir).filter((r) => namespaceOf(r) === valid).length;
+      if (schedules) held.push(`${schedules} schedule(s)`);
+      const assets = readAssets(this.stateDir).filter((r) => namespaceOf(r) === valid).length;
+      if (assets) held.push(`${assets} asset(s)`);
+      const envs = environmentsIn(readEnvironments(this.stateDir), valid).length;
+      if (envs) held.push(`${envs} environment(s)`);
+      const artifacts = listArtifacts(this.stateDir, valid).artifacts.length;
+      if (artifacts) held.push(`${artifacts} artifact(s)`);
+      if (held.length) {
+        throw new NamespaceRefusal(
+          `namespace refused: namespace ${JSON.stringify(valid)} still holds ${held.join(", ")} — clear them first (the history is the record; removing the boundary must not strand it); nothing written`,
+        );
+      }
+      delete store.namespaces[valid];
+      writeNamespaces(this.stateDir, store);
+      return record;
+    });
   }
 
   // ------------------------------------------- frozen copy + engine version (BRA-71, BRA-62 G9+G10)
@@ -3158,7 +3378,7 @@ export class Host {
    * is a named conflict refusal. The check is first inside the
    * queue lock, so concurrent duplicates still create one run
    * and a retry cancels nothing. */
-  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; child?: ChildProvenance; schedule?: ScheduleProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean; searchAttributes?: SearchAttributes; continuedFrom?: ContinuedFromProvenance } = {}): QueueEntry {
+  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; child?: ChildProvenance; schedule?: ScheduleProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean; searchAttributes?: SearchAttributes; continuedFrom?: ContinuedFromProvenance; namespace?: string } = {}): QueueEntry {
     // Run-level cost budget (backlog slice 4): validate the cap
     // before anything is written — a garbage cap refused named at
     // submit, never silently dropped (a dropped cap is an
@@ -3184,6 +3404,16 @@ export class Host {
     // garbage attribute map is refused named before
     // anything is written, never silently dropped (a
     // dropped attribute is a run search cannot find).
+    // Namespace (slice 20): a run lands in the Host's
+    // namespace, period. An explicit opts.namespace naming
+    // another one is a caller bug (or a cross-project start
+    // attempt) — refused named before anything is written;
+    // there is no cross-namespace submit.
+    if (opts.namespace !== undefined && validateNamespaceName(opts.namespace) !== this.namespace) {
+      throw new NamespaceRefusal(
+        `namespace refused: this host operates in namespace ${JSON.stringify(this.namespace)} and cannot submit into ${JSON.stringify(opts.namespace)} — nothing submitted`,
+      );
+    }
     let searchAttributes: SearchAttributes | undefined;
     try {
       searchAttributes = validateSearchAttributes(opts.searchAttributes, "submit");
@@ -3221,6 +3451,11 @@ export class Host {
         schedule: opts.schedule ?? null,
         searchAttributes: searchAttributes ?? null,
         continuedFrom: opts.continuedFrom ?? null,
+        // Slice 20: keys are scoped per namespace, so the
+        // fingerprint names it too (a same-key submit in
+        // another namespace never even reaches this compare —
+        // the lookup below is namespace-scoped).
+        namespace: this.namespace,
       };
       try {
         // JSON-clean check first: stableStringify would recurse
@@ -3259,7 +3494,7 @@ export class Host {
     // edited queue) cannot be verified as the same request, so
     // it conflicts too — fail closed.
     if (idempotencyKey !== undefined) {
-      const existing = q.find((e) => e.idempotencyKey === idempotencyKey);
+      const existing = q.find((e) => e.idempotencyKey === idempotencyKey && this.inNamespace(e));
       if (existing) {
         if (existing.idempotencyFingerprint !== idempotencyFingerprint) {
           throw new HostRefusalError(
@@ -3274,7 +3509,17 @@ export class Host {
         return { ...existing, idempotentDuplicate: true as const };
       }
     }
-    if (q.some((e) => e.runId === runId && (e.status === "queued" || e.status === "running" || e.status === "held"))) {
+    const liveSameId = q.find((e) => e.runId === runId && (e.status === "queued" || e.status === "running" || e.status === "held"));
+    if (liveSameId) {
+      // Slice 20: runIds are globally unique (journals/blobs
+      // key on them), but a collision with another
+      // namespace's run confirms nothing about it — no
+      // status, no namespace, just already-exists.
+      if (!this.inNamespace(liveSameId)) {
+        throw new HostRefusalError(
+          `run ${runId} already exists — runIds are unique across namespaces; pick a fresh runId. Nothing submitted.`,
+        );
+      }
       throw new Error(`run ${runId} is already queued/running/held`);
     }
     // Defect 20: refuse a same-runId re-submit after completion.
@@ -3287,6 +3532,11 @@ export class Host {
     // enqueue doc): a cancelled runId may be re-submitted and
     // starts fresh.
     const terminal = q.find((e) => e.runId === runId && (e.status === "done" || e.status === "failed"));
+    if (terminal && !this.inNamespace(terminal)) {
+      throw new HostRefusalError(
+        `run ${runId} already exists — runIds are unique across namespaces; pick a fresh runId. Nothing submitted.`,
+      );
+    }
     if (terminal) {
       throw new HostRefusalError(
         `run ${runId} already ${terminal.status} — cannot re-submit a completed runId (the completed run's report is settled — a re-submit would make the report ambiguous). Re-drive with carryForwardResume, or submit a fresh runId.`,
@@ -3342,6 +3592,7 @@ export class Host {
       ...(opts.taskId ? { taskId: opts.taskId } : {}),
       ...(opts.launchedBy ? { launchedBy: opts.launchedBy } : {}),
       ...(opts.owner ? { owner: opts.owner } : {}),
+      ...(this.namespace !== DEFAULT_NAMESPACE ? { namespace: this.namespace } : {}),
       ...(opts.keep ? { keep: true } : {}),
       ...(typeof opts.priority === "number" ? { priority: opts.priority } : {}),
       ...(opts.input !== undefined ? { input: opts.input } : {}),
@@ -3389,6 +3640,10 @@ export class Host {
     if (cancelInProgress && concurrencyGroup) {
       for (const e of q) {
         if (e.runId === runId || e.concurrencyGroup !== concurrencyGroup) continue;
+        // Slice 20: groups are per-namespace lanes — a
+        // same-named group in another project is a different
+        // lane and is never superseded from here.
+        if (!this.inNamespace(e)) continue;
         if (e.status !== "queued" && e.status !== "running" && e.status !== "held") continue;
         superseded.push({ entry: e, previousStatus: e.status });
         e.status = "cancelled";
@@ -3462,7 +3717,7 @@ export class Host {
     return this.withQueueLock(() => {
       const q = this.readQueue();
       const entry = this.latestQueueEntry(q, runId);
-      if (!entry) {
+      if (!entry || !this.inNamespace(entry)) {
         throw new HostRefusalError(`token-budget: no queue entry for run ${runId} — nothing to release`);
       }
       if (entry.status !== "held" || !entry.budgetHold) {
@@ -3620,7 +3875,7 @@ export class Host {
     return this.withQueueLock(() => {
       const q = this.readQueue();
       const entry = this.latestQueueEntry(q, runId);
-      if (!entry) {
+      if (!entry || !this.inNamespace(entry)) {
         throw new HostRefusalError(`cost-budget refused: no run ${runId} in ${this.stateDir} — nothing changed`);
       }
       if (entry.status === "done" || entry.status === "failed" || entry.status === "cancelled") {
@@ -3879,6 +4134,9 @@ export class Host {
    * recent queue entry for runId, under the enqueue lock.
    * Returns false when no entry exists (caller refuses named). */
   setRunKeep(runId: string, keep: boolean): boolean {
+    // Slice 20: another namespace's run is not markable —
+    // same answer as no entry.
+    if (!this.inNamespace(this.latestQueueEntry(this.readQueue(), runId))) return false;
     return this.updateQueueEntry(runId, (e) => {
       if (keep) e.keep = true;
       else delete e.keep;
@@ -3959,7 +4217,8 @@ export class Host {
    * created by another process is listed). Corrupt store refuses
    * named (AutomationRefusal), never an empty list. */
   listAutomations(): AutomationRule[] {
-    return readAutomations(this.stateDir);
+    // Slice 20: only this namespace's rules are listed.
+    return readAutomations(this.stateDir).filter((r) => this.inNamespace(r));
   }
 
   /** Create a rule. Validated named before anything is written;
@@ -3978,18 +4237,20 @@ export class Host {
     const fields = validateAutomationRule(input);
     return this.withQueueLock(() => {
       const rules = readAutomations(this.stateDir);
-      if (rules.some((r) => r.name === fields.name)) {
+      if (rules.some((r) => r.name === fields.name && this.inNamespace(r))) {
         throw new AutomationRefusal(
           `automation refused: rule ${JSON.stringify(fields.name)} already exists — remove it first or pick another name; nothing written`,
         );
       }
-      if (rules.length >= MAX_AUTOMATION_RULES) {
+      const mine = rules.filter((r) => this.inNamespace(r)).length;
+      if (mine >= MAX_AUTOMATION_RULES) {
         throw new AutomationRefusal(
-          `automation refused: ${rules.length} rules already exist (max ${MAX_AUTOMATION_RULES}) — remove one first; nothing written`,
+          `automation refused: ${mine} rules already exist in namespace ${JSON.stringify(this.namespace)} (max ${MAX_AUTOMATION_RULES}) — remove one first; nothing written`,
         );
       }
       const rule: AutomationRule = {
         ...fields,
+        ...(this.namespace !== DEFAULT_NAMESPACE ? { namespace: this.namespace } : {}),
         enabled: true,
         createdAt: new Date().toISOString(),
         fireCount: 0,
@@ -4004,7 +4265,7 @@ export class Host {
   removeAutomation(name: string): AutomationRule {
     return this.withQueueLock(() => {
       const rules = readAutomations(this.stateDir);
-      const i = rules.findIndex((r) => r.name === name);
+      const i = rules.findIndex((r) => r.name === name && this.inNamespace(r));
       if (i < 0) {
         throw new AutomationRefusal(
           `automation refused: no rule ${JSON.stringify(name)} in ${this.stateDir} — nothing removed`,
@@ -4021,7 +4282,7 @@ export class Host {
   setAutomationEnabled(name: string, enabled: boolean): AutomationRule {
     return this.withQueueLock(() => {
       const rules = readAutomations(this.stateDir);
-      const rule = rules.find((r) => r.name === name);
+      const rule = rules.find((r) => r.name === name && this.inNamespace(r));
       if (!rule) {
         throw new AutomationRefusal(
           `automation refused: no rule ${JSON.stringify(name)} in ${this.stateDir} — nothing changed`,
@@ -4069,10 +4330,18 @@ export class Host {
       }
       return;
     }
+    // Slice 20: a rule fires only in its own namespace, for
+    // a source run in that namespace. Events are emitted by
+    // the Host driving/submitting/cancelling the source —
+    // already that namespace's Host — so this filter is the
+    // belt to that braces: another project's rule can never
+    // chain off this project's run.
+    rules = rules.filter((r) => this.inNamespace(r));
     if (rules.length === 0) return;
     const source = detail.runId
       ? this.latestQueueEntry(this.readQueue(), detail.runId)
       : undefined;
+    if (source && !this.inNamespace(source)) return;
     // run-submitted carries the workflow in detail (the entry
     // also has it); other events read it off the source entry.
     const detailWorkflow =
@@ -4103,7 +4372,7 @@ export class Host {
         try {
           this.withQueueLock(() => {
             const fresh = readAutomations(this.stateDir);
-            const r = fresh.find((x) => x.name === rule.name);
+            const r = fresh.find((x) => x.name === rule.name && this.inNamespace(x));
             if (r) {
               r.lastError = error;
               writeAutomations(this.stateDir, fresh);
@@ -4124,7 +4393,7 @@ export class Host {
         );
         continue;
       }
-      const runId = automationRunId(rule.name, event, sourceRunId, detail.trapId);
+      const runId = automationRunId(rule.name, event, sourceRunId, detail.trapId, this.namespace);
       const existing = this.latestQueueEntry(this.readQueue(), runId);
       if (existing) {
         const prov = existing.automation;
@@ -4170,7 +4439,7 @@ export class Host {
         );
         this.withQueueLock(() => {
           const fresh = readAutomations(this.stateDir);
-          const r = fresh.find((x) => x.name === rule.name);
+          const r = fresh.find((x) => x.name === rule.name && this.inNamespace(x));
           if (r) {
             r.fireCount += 1;
             r.lastFiredAt = new Date().toISOString();
@@ -4188,7 +4457,7 @@ export class Host {
   /** List assets (fresh read — cross-shift). Corrupt store
    * refuses named (AssetRefusal), never an empty list. */
   listAssets(): Asset[] {
-    return readAssets(this.stateDir);
+    return readAssets(this.stateDir).filter((a) => this.inNamespace(a));
   }
 
   /** Create an asset: validate named, record the current
@@ -4213,19 +4482,21 @@ export class Host {
     const baseline = hashAssetFile(fields.watchPath);
     return this.withQueueLock(() => {
       const assets = readAssets(this.stateDir);
-      if (assets.some((a) => a.name === fields.name)) {
+      if (assets.some((a) => a.name === fields.name && this.inNamespace(a))) {
         throw new AssetRefusal(
           `asset refused: asset ${JSON.stringify(fields.name)} already exists — remove it first or pick another name; nothing written`,
         );
       }
-      if (assets.length >= MAX_ASSETS) {
+      const mineAssets = assets.filter((a) => this.inNamespace(a)).length;
+      if (mineAssets >= MAX_ASSETS) {
         throw new AssetRefusal(
-          `asset refused: ${assets.length} assets already exist (max ${MAX_ASSETS}) — remove one first; nothing written`,
+          `asset refused: ${mineAssets} assets already exist in namespace ${JSON.stringify(this.namespace)} (max ${MAX_ASSETS}) — remove one first; nothing written`,
         );
       }
       const now = new Date();
       const asset: Asset = {
         ...fields,
+        ...(this.namespace !== DEFAULT_NAMESPACE ? { namespace: this.namespace } : {}),
         enabled: true,
         createdAt: now.toISOString(),
         lastHash: baseline.hash,
@@ -4248,7 +4519,7 @@ export class Host {
   removeAsset(name: string): Asset {
     return this.withQueueLock(() => {
       const assets = readAssets(this.stateDir);
-      const i = assets.findIndex((a) => a.name === name);
+      const i = assets.findIndex((a) => a.name === name && this.inNamespace(a));
       if (i < 0) {
         throw new AssetRefusal(
           `asset refused: no asset ${JSON.stringify(name)} in ${this.stateDir} — nothing removed`,
@@ -4268,7 +4539,7 @@ export class Host {
   setAssetEnabled(name: string, enabled: boolean): Asset {
     return this.withQueueLock(() => {
       const assets = readAssets(this.stateDir);
-      const asset = assets.find((a) => a.name === name);
+      const asset = assets.find((a) => a.name === name && this.inNamespace(a));
       if (!asset) {
         throw new AssetRefusal(
           `asset refused: no asset ${JSON.stringify(name)} in ${this.stateDir} — nothing changed`,
@@ -4286,7 +4557,7 @@ export class Host {
   private mutateAsset(name: string, fn: (asset: Asset) => void): boolean {
     return this.withQueueLock(() => {
       const assets = readAssets(this.stateDir);
-      const asset = assets.find((a) => a.name === name);
+      const asset = assets.find((a) => a.name === name && this.inNamespace(a));
       if (!asset) return false;
       fn(asset);
       writeAssets(this.stateDir, assets);
@@ -4367,7 +4638,7 @@ export class Host {
   ): AssetOutcome {
     const intervalStart = new Date(startMs).toISOString();
     const intervalEnd = new Date(startMs + asset.intervalMs!).toISOString();
-    const runId = assetBackfillRunId(asset.name, intervalStart, intervalEnd);
+    const runId = assetBackfillRunId(asset.name, intervalStart, intervalEnd, this.namespace);
     const r = this.startAssetRun(asset, runId, {
       asset: asset.name,
       kind: "backfill",
@@ -4409,7 +4680,9 @@ export class Host {
    * restricts to one asset (unknown name refused named).
    * `nowMs` is injectable for tests of interval math. */
   checkAssets(name?: string, nowMs: number = Date.now()): AssetOutcome[] {
-    const assets = readAssets(this.stateDir);
+    // Slice 20: only this namespace's assets are checked —
+    // queue run in one project never fires another's asset.
+    const assets = readAssets(this.stateDir).filter((a) => this.inNamespace(a));
     const selected = name === undefined ? assets : assets.filter((a) => a.name === name);
     if (name !== undefined && selected.length === 0) {
       throw new AssetRefusal(
@@ -4490,7 +4763,7 @@ export class Host {
       if (failed) continue;
       if (hash !== asset.lastHash) {
         const seq = asset.changeCount + 1;
-        const runId = assetChangeRunId(asset.name, seq, hash);
+        const runId = assetChangeRunId(asset.name, seq, hash, this.namespace);
         try {
           const r = this.startAssetRun(asset, runId, {
             asset: asset.name,
@@ -4574,7 +4847,7 @@ export class Host {
    * range is accounted for. */
   backfillAsset(name: string, fromRaw: string, toRaw: string): AssetOutcome[] {
     const assets = readAssets(this.stateDir);
-    const asset = assets.find((a) => a.name === name);
+    const asset = assets.find((a) => a.name === name && this.inNamespace(a));
     if (!asset) {
       throw new AssetRefusal(
         `asset refused: no asset ${JSON.stringify(name)} in ${this.stateDir} — nothing backfilled`,
@@ -4636,7 +4909,7 @@ export class Host {
   /** List schedules (fresh read — cross-shift). Corrupt store
    * refuses named (ScheduleRefusal), never an empty list. */
   listSchedules(): Schedule[] {
-    return readSchedules(this.stateDir);
+    return readSchedules(this.stateDir).filter((x) => this.inNamespace(x));
   }
 
   /** Create a schedule: validate named (exactly one timing,
@@ -4661,18 +4934,20 @@ export class Host {
     const fields = validateSchedule(input, now.getTime());
     return this.withQueueLock(() => {
       const schedules = readSchedules(this.stateDir);
-      if (schedules.some((s) => s.name === fields.name)) {
+      if (schedules.some((s) => s.name === fields.name && this.inNamespace(s))) {
         throw new ScheduleRefusal(
           `schedule refused: schedule ${JSON.stringify(fields.name)} already exists — remove it first or pick another name; nothing written`,
         );
       }
-      if (schedules.length >= MAX_SCHEDULES) {
+      const mineSchedules = schedules.filter((x) => this.inNamespace(x)).length;
+      if (mineSchedules >= MAX_SCHEDULES) {
         throw new ScheduleRefusal(
-          `schedule refused: ${schedules.length} schedules already exist (max ${MAX_SCHEDULES}) — remove one first; nothing written`,
+          `schedule refused: ${mineSchedules} schedules already exist in namespace ${JSON.stringify(this.namespace)} (max ${MAX_SCHEDULES}) — remove one first; nothing written`,
         );
       }
       const schedule: Schedule = {
         ...fields,
+        ...(this.namespace !== DEFAULT_NAMESPACE ? { namespace: this.namespace } : {}),
         enabled: true,
         createdAt: now.toISOString(),
         fireCount: 0,
@@ -4689,7 +4964,7 @@ export class Host {
   removeSchedule(name: string): Schedule {
     return this.withQueueLock(() => {
       const schedules = readSchedules(this.stateDir);
-      const i = schedules.findIndex((s) => s.name === name);
+      const i = schedules.findIndex((s) => s.name === name && this.inNamespace(s));
       if (i < 0) {
         throw new ScheduleRefusal(
           `schedule refused: no schedule ${JSON.stringify(name)} in ${this.stateDir} — nothing removed`,
@@ -4711,7 +4986,7 @@ export class Host {
   setScheduleEnabled(name: string, enabled: boolean): Schedule {
     return this.withQueueLock(() => {
       const schedules = readSchedules(this.stateDir);
-      const schedule = schedules.find((s) => s.name === name);
+      const schedule = schedules.find((s) => s.name === name && this.inNamespace(s));
       if (!schedule) {
         throw new ScheduleRefusal(
           `schedule refused: no schedule ${JSON.stringify(name)} in ${this.stateDir} — nothing changed`,
@@ -4734,7 +5009,7 @@ export class Host {
   private mutateSchedule(name: string, fn: (schedule: Schedule) => void): boolean {
     return this.withQueueLock(() => {
       const schedules = readSchedules(this.stateDir);
-      const schedule = schedules.find((s) => s.name === name);
+      const schedule = schedules.find((s) => s.name === name && this.inNamespace(s));
       if (!schedule) return false;
       fn(schedule);
       writeSchedules(this.stateDir, schedules);
@@ -4755,7 +5030,7 @@ export class Host {
     provenance: ScheduleProvenance,
     firedAtIso: string,
   ): { runId: string; status: string; started: boolean } {
-    const runId = scheduleRunId(provenance.schedule, provenance.seq, provenance.scheduledFor);
+    const runId = scheduleRunId(provenance.schedule, provenance.seq, provenance.scheduledFor, this.namespace);
     const matches = (e: QueueEntry | undefined): boolean => {
       const p = e?.schedule;
       return (
@@ -4832,7 +5107,8 @@ export class Host {
    * restricts to one schedule (unknown name refused named).
    * `nowMs` is injectable for tests of slot math. */
   checkSchedules(name?: string, nowMs: number = Date.now()): ScheduleOutcome[] {
-    const schedules = readSchedules(this.stateDir);
+    // Slice 20: only this namespace's schedules fire here.
+    const schedules = readSchedules(this.stateDir).filter((x) => this.inNamespace(x));
     const selected = name === undefined ? schedules : schedules.filter((s) => s.name === name);
     if (name !== undefined && selected.length === 0) {
       throw new ScheduleRefusal(
@@ -5144,6 +5420,11 @@ export class Host {
     let changed = false;
     for (const entry of q) {
       if (entry.status !== "running") continue;
+      // Slice 20: another namespace's stranded entry is its
+      // own project's repair — never flipped or journaled
+      // from here (its driver lock story is the same, but
+      // the decision belongs to that namespace's queue run).
+      if (!this.inNamespace(entry)) continue;
       const action = this.classifyStrandedEntry(entry);
       actions.push(action);
       if (action.to !== "left-running") {
@@ -5414,6 +5695,10 @@ export class Host {
       for (let pass = 0; pass <= MAX_AUTOMATION_DEPTH + MAX_CHILD_DEPTH + 1; pass++) {
       const q = this.readQueue();
       const order = q
+        // Slice 20: this drive drives ONLY its namespace's
+        // runs — another project's queued work neither runs
+        // nor is reported here.
+        .filter((e) => this.inNamespace(e))
         .filter((e) => pass === 0 || ((e.automation !== undefined || e.child !== undefined || e.continuedFrom !== undefined) && !drivenThisDrive.has(e.runId)))
         .map((e, i) => ({ e, i }))
         .sort((a, b) => {
@@ -5621,7 +5906,9 @@ export class Host {
       }
       // BRA-82: return the current queue, not this drive's
       // snapshot — a concurrent submit's entry is in it.
-      return this.readQueue();
+      // Slice 20: scoped to this namespace — the caller
+      // (CLI queue run) prints exactly what it may see.
+      return this.readQueue().filter((e) => this.inNamespace(e));
     } finally {
       this.releaseDriverLock(lock);
     }
@@ -6091,7 +6378,10 @@ export class Host {
       const p = path.join(dir, f);
       const { entry, reason } = this.parseRunEntryFile(p);
       if (entry) {
-        this.registerLoadedRunEntry(entry);
+        // Slice 20: another namespace's run entry never
+        // enters this Host's registry (registryHas, gate
+        // delivery, and resume all read it).
+        if (this.inNamespace(entry)) this.registerLoadedRunEntry(entry);
         continue;
       }
       // Corrupt run entry (BRA-84): recover from the backup when it
@@ -6104,6 +6394,11 @@ export class Host {
       const stem = f.slice(0, -".json".length);
       const backupPath = `${p}.bak`;
       const backup = this.parseRunEntryFile(backupPath);
+      if (backup.entry && !this.inNamespace(backup.entry)) {
+        // Slice 20: another namespace's entry — its repair
+        // is that project's, reported by its own Host.
+        continue;
+      }
       if (backup.entry) {
         // Restore the recovered entry atomically, from the backup's
         // raw bytes. saveRunEntry would do the same, but the
@@ -6620,6 +6915,10 @@ export class Host {
       q?.workflowPath ?? this.registry.get(runId)?.workflowPath ?? this.workflowPaths.get(runId);
     if (wp) ev.workflowPath = wp;
     if (q?.enqueuedAt) ev.submittedAt = q.enqueuedAt;
+    // Slice 20: stamp the run's namespace on its start
+    // event, so a journal-only record (settled sync child,
+    // collected queue entry) still names its boundary.
+    ev.namespace = q ? namespaceOf(q) : namespaceOf(this.registry.get(runId));
     const pin = this.bundlePins.get(runId);
     if (pin) {
       ev.bundlePath = pin.bundlePath;
@@ -7084,11 +7383,22 @@ export class Host {
        * the continueAsNew trap path, recorded on the
        * successor's queue entry. */
       continuedFrom?: ContinuedFromProvenance;
+      /** Namespace (slice 20): must equal the Host's
+       * namespace when given — there is no cross-namespace
+       * submit. Absent = the Host's namespace. */
+      namespace?: string;
     } = {},
-  ): { runId: string; supersededRunIds: string[]; idempotentDuplicate: boolean; status: string } {
+  ): { runId: string; supersededRunIds: string[]; idempotentDuplicate: boolean; status: string; namespace: string } {
     // Slice 8: validate the group before freezing anything — a
     // refused group writes no files and cancels nothing.
     validateConcurrencyGroup(opts.concurrencyGroup, opts.cancelInProgress);
+    // Slice 20: same for a cross-namespace submit — refused
+    // before freezing anything.
+    if (opts.namespace !== undefined && validateNamespaceName(opts.namespace) !== this.namespace) {
+      throw new NamespaceRefusal(
+        `namespace refused: this host operates in namespace ${JSON.stringify(this.namespace)} and cannot submit into ${JSON.stringify(opts.namespace)} — nothing submitted`,
+      );
+    }
     // Slice 9: same for the idempotency key.
     validateIdempotencyKey(opts.idempotencyKey);
     // Slice 19: same for search attributes — refused named
@@ -7164,6 +7474,7 @@ export class Host {
         supersededRunIds: [],
         idempotentDuplicate: true,
         status: enqueued.status,
+        namespace: this.namespace,
       };
     }
     // A submitted run is pending work — wake the tick agent so it
@@ -7174,6 +7485,7 @@ export class Host {
       supersededRunIds: enqueued.supersededRunIds ?? [],
       idempotentDuplicate: false,
       status: enqueued.status,
+      namespace: this.namespace,
     };
   }
 
@@ -7189,6 +7501,11 @@ export class Host {
    * returned — a result that does not match the entry's declared
    * output is a failure, not a result. */
   result(runId: string): RunResult {
+    // Slice 20: another namespace's run has no result here —
+    // the same pending/no-run answer an unknown runId gets.
+    if (this.runNamespace(runId) !== this.namespace) {
+      return { runId, status: "pending", error: `no run ${runId}` };
+    }
     const queued = this.latestQueueEntry(this.readQueue(), runId);
     if (queued) {
       if (queued.status === "done") {
@@ -7298,7 +7615,7 @@ export class Host {
       if (!f.endsWith(".json")) continue;
       try {
         const rec = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")) as DeliveryRecord;
-        if (rec && typeof rec.runId === "string") out.push(rec);
+        if (rec && typeof rec.runId === "string" && this.inNamespace(rec)) out.push(rec);
       } catch {
         /* a corrupt delivery record is skipped, never fatal */
       }
@@ -7309,7 +7626,9 @@ export class Host {
     const p = this.deliveryPath(runId);
     if (!fs.existsSync(p)) return null;
     try {
-      return JSON.parse(fs.readFileSync(p, "utf8")) as DeliveryRecord;
+      const rec = JSON.parse(fs.readFileSync(p, "utf8")) as DeliveryRecord;
+      // Slice 20: another namespace's delivery is invisible.
+      return this.inNamespace(rec) ? rec : null;
     } catch {
       return null;
     }
@@ -7333,6 +7652,7 @@ export class Host {
     if (res.status === "done") {
       record = {
         runId,
+        ...(this.namespace !== DEFAULT_NAMESPACE ? { namespace: this.namespace } : {}),
         workflowPath,
         status: "done",
         output: res.output,
@@ -7343,6 +7663,7 @@ export class Host {
     } else if (res.status === "failed") {
       record = {
         runId,
+        ...(this.namespace !== DEFAULT_NAMESPACE ? { namespace: this.namespace } : {}),
         workflowPath,
         status: "failed",
         error: res.error ?? `run ${runId} failed`,
@@ -7375,7 +7696,7 @@ export class Host {
       if (!f.endsWith(".json")) continue;
       try {
         const rec = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")) as EscalationRecord;
-        if (rec && typeof rec.kind === "string" && typeof rec.reason === "string") out.push(rec);
+        if (rec && typeof rec.kind === "string" && typeof rec.reason === "string" && this.inNamespace(rec)) out.push(rec);
       } catch {
         /* a corrupt escalation is skipped, never fatal */
       }
@@ -7394,8 +7715,16 @@ export class Host {
     if (!rec.kind || typeof rec.reason !== "string" || !rec.reason) {
       throw new Error("escalation requires a kind and a non-empty reason");
     }
+    // Slice 20: an escalation naming a run must name one in
+    // this namespace — another project's run cannot be
+    // escalated (or confirmed) from here.
+    if (rec.runId !== undefined) {
+      this.assertRunVisible(rec.runId, () => new Error(`no run ${rec.runId} in ${this.stateDir}`));
+    }
+    const { namespace: _callerNamespace, ...recRest } = rec;
     const record: EscalationRecord = {
-      ...rec,
+      ...recRest,
+      ...(this.namespace !== DEFAULT_NAMESPACE ? { namespace: this.namespace } : {}),
       at: new Date().toISOString(),
       escalatedBy,
     };
@@ -7670,6 +7999,10 @@ export class Host {
     const launchEntry = this.latestQueueEntry(this.readQueue(), runId);
     if (launchEntry?.launchedBy) entry.launchedBy = launchEntry.launchedBy;
     if (launchEntry?.owner) entry.owner = launchEntry.owner;
+    // Slice 20: stamp the namespace (queue entry's, else this
+    // Host's for a stepwise startRun with no queue entry).
+    const runNs = launchEntry ? namespaceOf(launchEntry) : this.namespace;
+    if (runNs !== DEFAULT_NAMESPACE) entry.namespace = runNs;
     this.refresh(entry);
     if (rc === 2 || rc === 3) this.storeBlob(runId, entry.snap);
     else {
@@ -7942,6 +8275,10 @@ export class Host {
     runId: string,
     after = 0,
   ): { read: ProgressRead; status: string; terminal: boolean } {
+    // Slice 20: another namespace's progress never streams.
+    this.assertRunVisible(runId, () => new HostRefusalError(
+      `subscribe refused: no run ${runId} in ${this.stateDir} — submit it first, then subscribe`,
+    ));
     const queueEntry = this.latestQueueEntry(this.readQueue(), runId);
     if (!queueEntry && !this.registry.has(runId)) {
       // No queue entry and no registry record: only a journal
@@ -8263,9 +8600,8 @@ export class Host {
   /** List defined environments (names, protected flag, secret
    * name -> host var name references — never values). */
   listEnvironments(): EnvironmentRecord[] {
-    return Object.values(readEnvironments(this.stateDir).environments).sort((a, b) =>
-      a.name.localeCompare(b.name),
-    );
+    // Slice 20: only this namespace's targets.
+    return environmentsIn(readEnvironments(this.stateDir), this.namespace);
   }
 
   /** Define or replace one environment. Values are never
@@ -8284,21 +8620,22 @@ export class Host {
       }
       const secrets = validateSecretMap(opts.secrets ?? {});
       const store = readEnvironments(this.stateDir);
-      const existing = store.environments[validName];
-      if (!existing && Object.keys(store.environments).length >= MAX_ENVIRONMENTS) {
+      const existing = environmentIn(store, this.namespace, validName);
+      if (!existing && environmentsIn(store, this.namespace).length >= MAX_ENVIRONMENTS) {
         throw new EnvironmentRefusal(
-          `environment "${validName}" refused: ${MAX_ENVIRONMENTS} environments already defined in ${this.stateDir} — remove one first; nothing written`,
+          `environment "${validName}" refused: ${MAX_ENVIRONMENTS} environments already defined in namespace ${JSON.stringify(this.namespace)} — remove one first; nothing written`,
         );
       }
       const now = new Date().toISOString();
       const record: EnvironmentRecord = {
         name: validName,
+        ...(this.namespace !== DEFAULT_NAMESPACE ? { namespace: this.namespace } : {}),
         protected: opts.protected === true,
         secrets,
         createdAt: existing?.createdAt || now,
         updatedAt: now,
       };
-      store.environments[validName] = record;
+      store.environments[environmentKey(this.namespace, validName)] = record;
       writeEnvironments(this.stateDir, store);
       return record;
     });
@@ -8309,13 +8646,13 @@ export class Host {
     return this.withQueueLock(() => {
       const validName = validateEnvironmentName(name);
       const store = readEnvironments(this.stateDir);
-      const existing = store.environments[validName];
+      const existing = environmentIn(store, this.namespace, validName);
       if (!existing) {
         throw new EnvironmentRefusal(
-          `environment "${validName}" refused: no such environment in ${this.stateDir} (defined: ${Object.keys(store.environments).join(", ") || "none"}) — nothing written`,
+          `environment "${validName}" refused: no such environment in ${this.stateDir} (defined: ${environmentsIn(store, this.namespace).map((r) => r.name).join(", ") || "none"}) — nothing written`,
         );
       }
-      delete store.environments[validName];
+      delete store.environments[environmentKey(this.namespace, validName)];
       writeEnvironments(this.stateDir, store);
       return existing;
     });
@@ -8407,10 +8744,16 @@ export class Host {
         `exec trap ${trapId} for run ${runId} combines stream: true with secrets [${secretNames.join(", ")}] — streamed progress is journaled live and cannot be masked before it lands; nothing dispatched`,
       );
     }
-    const record = store.environments[environment];
+    // Slice 20: the target must be defined in the RUN's
+    // namespace (== this Host's, since only its runs drive
+    // here). A same-named target in another project is
+    // invisible — its secret references and protected gate
+    // are not this run's to use or bypass — and the refusal
+    // lists only this namespace's targets.
+    const record = environmentIn(store, this.namespace, environment);
     if (!record) {
       return refuse(
-        `exec trap ${trapId} for run ${runId} names environment "${environment}", which is not defined in ${this.stateDir} (defined: ${Object.keys(store.environments).join(", ") || "none"}) — define it with: agentts env add ${environment}${secretNames.length ? ` --secret ${secretNames[0]}=<HOST_VAR>` : ""}; nothing dispatched`,
+        `exec trap ${trapId} for run ${runId} names environment "${environment}", which is not defined in ${this.stateDir} (defined: ${environmentsIn(store, this.namespace).map((r) => r.name).join(", ") || "none"}) — define it with: agentts env add ${environment}${secretNames.length ? ` --secret ${secretNames[0]}=<HOST_VAR>` : ""}; nothing dispatched`,
       );
     }
     for (const name of secretNames) {
@@ -8535,7 +8878,7 @@ export class Host {
               : null,
             producerRunId: runId,
             producerTrapId: trapId,
-          }),
+          }, this.namespace),
         );
         this.journalEvent(runId, {
           event: "artifact-put",
@@ -8556,7 +8899,7 @@ export class Host {
     }
     // get
     try {
-      const { version } = getArtifactVersion(this.stateDir, name, arg.version);
+      const { version } = getArtifactVersion(this.stateDir, name, arg.version, this.namespace);
       const issues = this.validator.validate(version.value, site.outputSchema);
       if (issues.length) {
         return refuse(
@@ -8999,6 +9342,7 @@ export class Host {
     opts: { status?: string; limit?: number } = {},
   ): Array<{
     runId: string;
+    namespace: string;
     status: string;
     workflow: string;
     searchAttributes: SearchAttributes;
@@ -9008,10 +9352,13 @@ export class Host {
     const latestByRun = new Map<string, QueueEntry>();
     for (const e of this.readQueue()) latestByRun.set(e.runId, e);
     const out = [...latestByRun.values()]
+      // Slice 20: search never crosses the boundary.
+      .filter((e) => this.inNamespace(e))
       .filter((e) => opts.status === undefined || e.status === opts.status)
       .filter((e) => matchesSearchAttributes(e.searchAttributes, predicates))
       .map((e) => ({
         runId: e.runId,
+        namespace: namespaceOf(e),
         status: e.status,
         workflow: e.workflowPath,
         searchAttributes: { ...(e.searchAttributes ?? {}) },
@@ -9027,7 +9374,7 @@ export class Host {
    * put untyped JSON by name (producer typeName null — a
    * workflow get still enforces its extracted type). */
   listArtifacts(): ReturnType<typeof listArtifacts> {
-    return listArtifacts(this.stateDir);
+    return listArtifacts(this.stateDir, this.namespace);
   }
 
   getArtifact(name: string, version?: number): {
@@ -9039,7 +9386,7 @@ export class Host {
     putAt: string;
     value: unknown;
   } {
-    const { version: v } = getArtifactVersion(this.stateDir, name, version);
+    const { version: v } = getArtifactVersion(this.stateDir, name, version, this.namespace);
     return {
       name,
       version: v.version,
@@ -9054,7 +9401,7 @@ export class Host {
   putArtifact(name: string, value: unknown): ArtifactRef {
     const clean = toJsonValue(value, `artifact "${name}" value`);
     const ref = this.withQueueLock(() =>
-      storePutArtifact(this.stateDir, name, clean, {}),
+      storePutArtifact(this.stateDir, name, clean, {}, this.namespace),
     );
     const { idempotent: _idempotent, ...artifactRef } = ref;
     return artifactRef;
@@ -9600,6 +9947,7 @@ export class Host {
     const parents = new Map<string, string>();
     for (const e of latest.values()) {
       if (!e.child || e.child.parentClosed) continue;
+      if (!this.inNamespace(e)) continue; // slice 20
       const parent = latest.get(e.child.parentRunId);
       if (parent && (parent.status === "done" || parent.status === "failed" || parent.status === "cancelled")) {
         parents.set(parent.runId, parent.status);
@@ -9792,6 +10140,10 @@ export class Host {
       const parentEntry = this.registry.get(parentRunId);
       if (parentEntry?.launchedBy) entry.launchedBy = parentEntry.launchedBy;
       if (parentEntry?.owner) entry.owner = parentEntry.owner;
+      // Slice 20: a sync child stays in its parent's namespace.
+      const childNs = parentEntry ? namespaceOf(parentEntry) : this.namespace;
+      if (childNs !== DEFAULT_NAMESPACE) entry.namespace = childNs;
+      else delete entry.namespace;
       this.saveRunEntry(childRunId);
     }
   }
@@ -10798,6 +11150,9 @@ export class Host {
     const branchParent = this.registry.get(parentRunId);
     if (branchParent?.launchedBy) entry.launchedBy = branchParent.launchedBy;
     if (branchParent?.owner) entry.owner = branchParent.owner;
+    // Slice 20: a fork branch stays in its parent's namespace.
+    const branchNs = branchParent ? namespaceOf(branchParent) : this.namespace;
+    if (branchNs !== DEFAULT_NAMESPACE) entry.namespace = branchNs;
     this.refresh(entry);
     const parentExtraction = this.extractions.get(parentRunId);
     if (parentExtraction) this.extractions.set(child, parentExtraction);
@@ -11549,6 +11904,11 @@ export class Host {
    * The answer is persisted (queueGateAnswer writes it to disk), so
    * the driving process — possibly a different one — can read it. */
   deliverGate(runId: string, answer: unknown): void {
+    // Slice 20: another namespace's gate cannot be answered
+    // from here — same refusal as no gate pending.
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new Error(`no gate pending for ${runId}`);
+    }
     if (!this.pendingGate.has(runId) && !this.isGateSuspended(runId)) {
       throw new Error(`no gate pending for ${runId}`);
     }
@@ -11672,7 +12032,10 @@ export class Host {
     }
     return this.withQueueLock(() => {
       const queueEntry = this.latestQueueEntry(this.readQueue(), runId);
-      if (!queueEntry && !this.registry.has(runId) && this.journal(runId).length === 0) {
+      if (
+        this.runNamespace(runId) !== this.namespace ||
+        (!queueEntry && !this.registry.has(runId) && this.journal(runId).length === 0)
+      ) {
         throw new HostRefusalError(`signal refused: no run ${runId} in ${this.stateDir} — nothing queued`);
       }
       const pending = this.pendingSignal(runId);
@@ -11732,7 +12095,11 @@ export class Host {
       // submission is gated again.
       const chat = queueEntry?.chatWorkflow;
       if (chat?.gated && name === CHAT_APPROVE_SIGNAL && answer === "approve") {
-        const approvalPath = path.join(this.stateDir, "chat-workflows", `${chat.hash}.approval.json`);
+        // Slice 20: approval is per-namespace — approving in
+        // one project never ungates another's first run.
+        const approvalPath = this.namespace === DEFAULT_NAMESPACE
+          ? path.join(this.stateDir, "chat-workflows", `${chat.hash}.approval.json`)
+          : path.join(this.stateDir, "chat-workflows", this.namespace, `${chat.hash}.approval.json`);
         try {
           fs.mkdirSync(path.dirname(approvalPath), { recursive: true });
           atomicWriteFile(
@@ -11776,7 +12143,10 @@ export class Host {
     }
     const queueEntry = this.latestQueueEntry(this.readQueue(), runId);
     const events = this.journal(runId);
-    if (!queueEntry && !this.registry.has(runId) && events.length === 0) {
+    if (
+      this.runNamespace(runId) !== this.namespace ||
+      (!queueEntry && !this.registry.has(runId) && events.length === 0)
+    ) {
       throw new HostRefusalError(`query refused: no run ${runId} in ${this.stateDir}`);
     }
     const pending = this.pendingSignal(runId);
@@ -11812,6 +12182,7 @@ export class Host {
       }));
     return {
       runId,
+      namespace: this.namespace,
       status,
       workflow: queueEntry?.workflowPath ?? null,
       pendingSignal: pending,
@@ -11936,6 +12307,7 @@ export class Host {
   private parkedDecisionFor(entry: QueueEntry, nowMs: number): ParkedDecision {
     const base = {
       runId: entry.runId,
+      namespace: namespaceOf(entry),
       status: "held" as const,
       workflow: entry.workflowPath,
       taskId: entry.taskId ?? null,
@@ -11962,7 +12334,11 @@ export class Host {
         ageMs: Number.isFinite(parkedMs) ? Math.max(0, nowMs - parkedMs) : 0,
       };
     };
-    const sd = `--state-dir ${this.stateDir}`;
+    // Slice 20: resume hints name the namespace too, so the
+    // printed verb works as-is from any ambient namespace.
+    const sd = this.namespace === DEFAULT_NAMESPACE
+      ? `--state-dir ${this.stateDir}`
+      : `--namespace ${this.namespace} --state-dir ${this.stateDir}`;
     if (entry.costPark) {
       return finish("cost-budget", entry.costPark.parkedAt, entry.costPark.detail,
         `agentts inbox resume ${entry.runId} --max-tokens N ${sd}`,
@@ -12020,6 +12396,9 @@ export class Host {
     const latest = new Map<string, QueueEntry>();
     for (const e of this.readQueue()) latest.set(e.runId, e);
     return [...latest.values()]
+      // Slice 20: the inbox holds only this namespace's
+      // parked decisions.
+      .filter((e) => this.inNamespace(e))
       .filter((e) => e.status === "held")
       .map((e) => this.parkedDecisionFor(e, nowMs))
       .sort((a, b) => b.ageMs - a.ageMs || a.runId.localeCompare(b.runId));
@@ -12073,7 +12452,10 @@ export class Host {
     opts: { maxTokens?: number; maxWallMs?: number } = {},
   ): ParkedResume {
     const entry = this.latestQueueEntry(this.readQueue(), runId);
-    if (!entry && !this.registry.has(runId) && this.journal(runId).length === 0) {
+    if (
+      this.runNamespace(runId) !== this.namespace ||
+      (!entry && !this.registry.has(runId) && this.journal(runId).length === 0)
+    ) {
       throw new HostRefusalError(`inbox resume refused: no run ${runId} in ${this.stateDir} — nothing queued`);
     }
     if (!entry || entry.status !== "held") {
@@ -12157,7 +12539,7 @@ export class Host {
     opts: { reason?: string; cancelledBy?: string } = {},
   ): { runId: string; status: "cancelled"; reason: string } {
     const entry = this.latestQueueEntry(this.readQueue(), runId);
-    if (!entry) {
+    if (!entry || !this.inNamespace(entry)) {
       throw new HostRefusalError(`inbox cancel refused: no run ${runId} in ${this.stateDir} — nothing changed`);
     }
     if (entry.status !== "held") {
@@ -12249,7 +12631,7 @@ export class Host {
     return this.withQueueLock(() => {
       const q = this.readQueue();
       const src = this.latestQueueEntry(q, srcRunId);
-      if (!src) {
+      if (!src || !this.inNamespace(src)) {
         throw new HostRefusalError(
           `fork refused: no run ${srcRunId} in ${this.stateDir} — nothing enqueued`,
         );
@@ -12587,15 +12969,21 @@ export class Host {
     // files): an active or settled entry owns the id.
     const existing = this.latestQueueEntry(this.readQueue(), runId);
     if (existing && existing.status !== "cancelled") {
+      // Slice 20: a cross-namespace collision names no status.
       throw new HostRefusalError(
-        `from-chat refused: run ${runId} already exists (${existing.status}) — name the run with --as; nothing compiled, nothing enqueued`,
+        this.inNamespace(existing)
+          ? `from-chat refused: run ${runId} already exists (${existing.status}) — name the run with --as; nothing compiled, nothing enqueued`
+          : `from-chat refused: run ${runId} already exists — runIds are unique across namespaces; name the run with --as; nothing compiled, nothing enqueued`,
       );
     }
     const dir = path.join(this.stateDir, "chat-workflows");
     fs.mkdirSync(dir, { recursive: true });
     // Approval record: absent = gated first run. Present must be
     // well-formed and name this hash — anything else fails closed.
-    const approvalPath = path.join(dir, `${hash}.approval.json`);
+    // Slice 20: approval is per-namespace (see signalRun).
+    const approvalPath = this.namespace === DEFAULT_NAMESPACE
+      ? path.join(dir, `${hash}.approval.json`)
+      : path.join(dir, this.namespace, `${hash}.approval.json`);
     let approved = false;
     if (fs.existsSync(approvalPath)) {
       let rec: any = null;
@@ -12769,7 +13157,7 @@ export class Host {
     }
     const q = this.readQueue();
     const src = this.latestQueueEntry(q, srcRunId);
-    if (!src) {
+    if (!src || !this.inNamespace(src)) {
       throw new HostRefusalError(
         `replay refused: no run ${srcRunId} in ${this.stateDir} — nothing enqueued`,
       );
@@ -12971,11 +13359,11 @@ export class Host {
   replayDiff(srcRunId: string, replayRunId: string): ReplayDiff {
     const q = this.readQueue();
     const src = this.latestQueueEntry(q, srcRunId);
-    if (!src) {
+    if (!src || !this.inNamespace(src)) {
       throw new HostRefusalError(`replay diff refused: no run ${srcRunId} in ${this.stateDir}`);
     }
     const rep = this.latestQueueEntry(q, replayRunId);
-    if (!rep) {
+    if (!rep || !this.inNamespace(rep)) {
       throw new HostRefusalError(`replay diff refused: no run ${replayRunId} in ${this.stateDir}`);
     }
     if (rep.replayOf?.runId !== srcRunId) {
@@ -13211,6 +13599,7 @@ export class Host {
    * unknown to both.
    */
   runAttribution(runId: string): { launchedBy?: string; owner?: string } | null {
+    if (this.runNamespace(runId) !== this.namespace) return null;
     const qe = this.latestQueueEntry(this.readQueue(), runId);
     if (qe)
       return {
@@ -13287,7 +13676,7 @@ export class Host {
           entry = this.registry.get(runId) ?? disk;
         }
       }
-      if (!qe && !entry) {
+      if ((!qe && !entry) || (qe && !this.inNamespace(qe)) || (!qe && entry && !this.inNamespace(entry))) {
         throw new Error(`reassign: no run ${runId} — no queue entry and no registry entry in ${this.stateDir}`);
       }
       const oldOwner = qe?.owner ?? entry?.owner ?? null;
@@ -13372,7 +13761,10 @@ export class Host {
   ): { runId: string; status: "cancelled"; reason: string } {
     const reason = opts.reason ?? "cancelled";
     const qe = this.latestQueueEntry(this.readQueue(), runId);
-    if (!qe) throw new Error(`no run ${runId} in ${this.stateDir}`);
+    // Slice 20: another namespace's run cannot be cancelled
+    // from here, and the refusal confirms nothing about it
+    // (not its status, not its owner/launcher).
+    if (!qe || !this.inNamespace(qe)) throw new Error(`no run ${runId} in ${this.stateDir}`);
     if (qe.status === "done" || qe.status === "failed" || qe.status === "cancelled") {
       throw new Error(`run ${runId} is already ${qe.status} — cannot cancel a terminal run`);
     }

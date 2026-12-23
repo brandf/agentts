@@ -556,6 +556,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "namespaces",
+   "file": "tests/test-namespaces.ts",
+   "tier": 1,
+   "estSeconds": 180,
+   "label": "namespaces per-project isolation suite (backlog slice 20)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

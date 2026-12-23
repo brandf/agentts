@@ -38,6 +38,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { atomicWriteFile } from "./corruption";
+import { DEFAULT_NAMESPACE } from "./namespaces";
 
 /** Max schedules per state dir — a guard against a runaway
  * schedule creator, far above hand-authored use. */
@@ -68,8 +69,13 @@ export class ScheduleRefusal extends Error {
 
 /** One persisted schedule definition + its firing state. */
 export interface Schedule {
-  /** Unique schedule name (the handle list/check use). */
+  /** Unique schedule name within its namespace (the handle
+   * list/check use). */
   name: string;
+  /** Owning namespace (slice 20): only that namespace's
+   * checks fire it and the triggered run lands in it.
+   * Absent = default (pre-slice-20 schedules). */
+  namespace?: string;
   /** "once" = durable one-shot timer; "every" = recurring. */
   kind: "once" | "every";
   /** The workflow a firing starts (resolved). */
@@ -242,13 +248,24 @@ export function substituteScheduleInput(
  * unaccounted slot re-derived after a crash names the same
  * run (exactly-once); the next slot carries the next
  * sequence and is a fresh run. */
-export function scheduleRunId(name: string, seq: number, scheduledFor: string): string {
+export function scheduleRunId(
+  name: string,
+  seq: number,
+  scheduledFor: string,
+  namespace: string = DEFAULT_NAMESPACE,
+): string {
+  // Slice 20: non-default namespaces join the identity;
+  // default keeps the pre-slice-20 id byte-identical.
   const hash = crypto
     .createHash("sha256")
-    .update(JSON.stringify([name, seq, scheduledFor]))
+    .update(JSON.stringify(namespace === DEFAULT_NAMESPACE
+      ? [name, seq, scheduledFor]
+      : [namespace, name, seq, scheduledFor]))
     .digest("hex")
     .slice(0, 12);
-  return `schedule-${name}-${seq}-${hash}`;
+  return namespace === DEFAULT_NAMESPACE
+    ? `schedule-${name}-${seq}-${hash}`
+    : `schedule-${namespace}-${name}-${seq}-${hash}`;
 }
 
 /** Validate a new schedule's fields (everything except name

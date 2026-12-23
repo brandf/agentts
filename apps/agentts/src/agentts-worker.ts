@@ -1911,7 +1911,10 @@ export class WorkerServer {
     // only reads the result. A fresh driver Host loads current disk
     // state (its construction dispatches nothing).
     const host = await this.driverHost();
-    const q = host.readQueue();
+    // Slice 20: the server drives/reports its own namespace
+    // (default) only — other projects' entries are neither
+    // driven by the child queue run nor listed here.
+    const q = host.visibleEntries();
     // --task sync, as cmdQueue "run" does it: a terminal run with a
     // taskId syncs to the task backend, or the task never learns the
     // run completed.
@@ -1939,8 +1942,15 @@ export class WorkerServer {
    * entry is gone (delivered, repaired) still has its journal on
    * disk, so only a run this state dir has never seen fails. */
   private runExists(host: Host, runId: string): boolean {
+    // Slice 20: a run in another namespace does not exist
+    // for this server — same 404 as a never-seen runId.
+    try {
+      host.assertRunInNamespace(runId);
+    } catch {
+      return false;
+    }
     return (
-      host.readQueue().some((e) => e.runId === runId) ||
+      host.visibleEntries().some((e) => e.runId === runId) ||
       host.registryHas(runId) ||
       host.journal(runId).length > 0
     );
@@ -1975,7 +1985,7 @@ export class WorkerServer {
    * outbox records, as JSON. */
   private async queueList(): Promise<{ status: number; body: unknown }> {
     const host = await this.driverHost();
-    return { status: 200, body: { entries: host.readQueue() } };
+    return { status: 200, body: { entries: host.visibleEntries() } };
   }
   private async deliveries(): Promise<{ status: number; body: unknown }> {
     const host = await this.driverHost();

@@ -332,7 +332,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { Host, HostRefusalError, AutomationRefusal, AssetRefusal, ScheduleRefusal, defaultAdapterName, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateIdempotencyKey, type Asset, type AssetOutcome, type Schedule, type ScheduleOutcome, type AutomationRule, type RepairReport } from "./host";
+import { Host, HostRefusalError, AutomationRefusal, AssetRefusal, NamespaceRefusal, ScheduleRefusal, defaultAdapterName, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateIdempotencyKey, type Asset, type AssetOutcome, type Schedule, type ScheduleOutcome, type AutomationRule, type RepairReport } from "./host";
 import { MockAdapter } from "../plugins/mock/src/mock-adapter";
 import { DirectAdapter } from "../plugins/direct/src/direct-adapter";
 import {
@@ -363,6 +363,7 @@ import { workerServerUrl } from "./worker-protocol";
 import { httpAsync } from "./worker-http";
 import { serverConfigFromArgs, WorkerServer } from "./agentts-worker";
 import { checkWatchdog, DEFAULT_WATCHDOG_STALE_MINUTES } from "./watchdog";
+import { namespaceExists, readNamespaces, validateNamespaceName } from "./namespaces";
 import { summarizeRun } from "./run-summary";
 import {
   loadJournalTree,
@@ -395,6 +396,10 @@ function usage(): never {
   agentts env add <name> [--protected] [--secret INJECTED=HOST_VAR ...] [--state-dir DIR] (secrets + environments, slice 18: define a target; secrets map injected name -> host env var NAME, values never accepted/stored; exec({environment:"<name>",secrets:["INJECTED"]}) injects env-only into the exec child, masked in journal/result; a protected target holds at a host gate on first use per run until deliver-gate/inbox answers yes/no)
   agentts env list [--json] [--state-dir DIR] (defined environments: protected flag + secret references, never values)
   agentts env remove <name> [--state-dir DIR] (remove a target; unknown refused named)
+  agentts namespace add <name> [--description TEXT] [--state-dir DIR] (namespaces, slice 20: per-project isolation over one state dir — create a project boundary; "default" always exists and holds pre-slice-20 work)
+  agentts namespace list [--json] [--state-dir DIR]
+  agentts namespace remove <name> [--state-dir DIR] (refused named while the namespace still holds runs/rules/schedules/assets/environments/artifacts)
+  (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique)
   agentts inbox [--json] [--state-dir DIR] (parked-decision inbox: held runs waiting on a decision, oldest first with age + context + resume verb; exit 2 while parked, 0 empty)
   agentts inbox resume <runId> [answer-json] [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (resume one parked decision via its validated path; then queue run)
   agentts inbox cancel <runId> [--reason R] [--launched-by SESSION | --owner SESSION] [--state-dir DIR] (cancel a parked run only)
@@ -450,6 +455,31 @@ function has(args: string[], name: string): boolean {
 
 function stateDir(args: string[]): string {
   return flag(args, "--state-dir") ?? process.env.AGENTTS_STATE_DIR ?? path.join(process.cwd(), ".agentts-state");
+}
+
+/** The caller's namespace (backlog slice 20): --namespace
+ * wins, $AGENTTS_NAMESPACE is the ambient form a project's
+ * lead session sets once, absent = the default namespace.
+ * Flag discipline: given twice or without a value refuses
+ * named before any Host exists — a silently-picked first
+ * value could submit into the wrong project. The name
+ * itself (syntax + registered) is validated by the Host
+ * constructor, fail-closed. */
+function namespaceArg(args: string[]): string | undefined {
+  const count = args.filter((a) => a === "--namespace").length;
+  if (count > 1) {
+    console.error(`namespace refused: --namespace given ${count} times — give it once; nothing done`);
+    process.exit(1);
+  }
+  if (count === 1) {
+    const value = flag(args, "--namespace");
+    if (value === undefined || value.startsWith("--")) {
+      console.error(`namespace refused: --namespace needs a namespace name value — nothing done`);
+      process.exit(1);
+    }
+    return value;
+  }
+  return process.env.AGENTTS_NAMESPACE ?? undefined;
 }
 
 /** Read a JSON config file (workers config / mock answers). A
@@ -550,7 +580,7 @@ async function makeHost(args: string[]): Promise<Host> {
   if (adapter instanceof MockAdapter) {
     adapter.setCanned("decide", (_type, arg) => ({ value: decideLocal(arg.question, arg.options) }));
   }
-  return new Host({ stateDir: stateDir(args), adapter, clock, workersConfig });
+  return new Host({ stateDir: stateDir(args), adapter, clock, workersConfig, namespace: namespaceArg(args) });
 }
 
 /** BRA-112: materialize a stdin workflow source under the cwd so its
@@ -755,6 +785,7 @@ async function cmdRun(args: string[]): Promise<number> {
     if (!has(args, "--wait")) {
       console.log(`RUN ${submitted}`);
       if (duplicateLine) console.log(duplicateLine);
+      if (host.namespace !== "default") console.log(`namespace: ${host.namespace}`);
       if (launchedBy) console.log(`launched by: ${launchedBy}`);
       if (owner) console.log(`owner: ${owner}`);
       if (keep) console.log(`kept: true`);
@@ -938,7 +969,23 @@ async function cmdWatchdog(args: string[]): Promise<number> {
     console.error(`--stale-minutes must be a positive number (got "${staleArg}")`);
     return 1;
   }
-  const report = checkWatchdog(dir, staleMinutes);
+  // Slice 20: pending work is the caller's namespace only.
+  // The name is validated against the registry without
+  // constructing a Host (the watchdog must stay light): a
+  // typo'd namespace refuses named instead of reporting an
+  // empty, healthy-looking silo.
+  let ns: string;
+  try {
+    ns = validateNamespaceName(namespaceArg(args) ?? "default");
+    if (!namespaceExists(readNamespaces(dir), ns)) {
+      console.error(`namespace refused: no namespace ${JSON.stringify(ns)} in ${dir} — create it first: agentts namespace add ${ns} --state-dir ${dir}; nothing checked`);
+      return 1;
+    }
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+  const report = checkWatchdog(dir, staleMinutes, ns);
   if (has(args, "--json")) {
     console.log(JSON.stringify(report, null, 2));
   } else {
@@ -1058,11 +1105,11 @@ async function cmdSearch(args: string[]): Promise<number> {
       i++;
     } else if (a === "--json") {
       json = true;
-    } else if (a === "--state-dir" || a === "--adapter") {
+    } else if (a === "--state-dir" || a === "--adapter" || a === "--namespace") {
       if (args[i + 1] === undefined) return refuse(`${a} needs a value`);
       i++;
     } else {
-      return refuse(`unknown argument ${JSON.stringify(a)} — use --attr/--status/--limit/--json/--state-dir`);
+      return refuse(`unknown argument ${JSON.stringify(a)} — use --attr/--status/--limit/--json/--namespace/--state-dir`);
     }
   }
   const host = await makeHost(args);
@@ -1117,7 +1164,7 @@ async function cmdSubscribe(args: string[]): Promise<number> {
   const timeoutMs = numFlag("--timeout-ms", 1);
   const pollMs = numFlag("--poll-ms", 10);
   if (after === null || timeoutMs === null || pollMs === null) return 1;
-  const known = new Set(["--after", "--timeout-ms", "--poll-ms", "--state-dir", "--adapter"]);
+  const known = new Set(["--after", "--timeout-ms", "--poll-ms", "--state-dir", "--adapter", "--namespace"]);
   for (let i = 0; i < rest.length; i++) {
     if (rest[i].startsWith("--") && !known.has(rest[i])) {
       console.error(`subscribe refused: unknown flag ${JSON.stringify(rest[i])} — use --after/--timeout-ms/--poll-ms/--state-dir, nothing streamed`);
@@ -1195,7 +1242,7 @@ async function cmdArtifact(args: string[]): Promise<number> {
   if (sub !== "list" && sub !== "get" && sub !== "put") {
     return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list|get|put`);
   }
-  const known = new Set(["--json", "--version", "--state-dir", "--adapter"]);
+  const known = new Set(["--json", "--version", "--state-dir", "--adapter", "--namespace"]);
   const seen = new Map<string, number>();
   const positional: string[] = [];
   for (let i = 0; i < rest.length; i++) {
@@ -1277,7 +1324,7 @@ async function cmdEnv(args: string[]): Promise<number> {
   if (sub !== "add" && sub !== "list" && sub !== "remove") {
     return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use add|list|remove`);
   }
-  const known = new Set(["--protected", "--secret", "--json", "--state-dir", "--adapter"]);
+  const known = new Set(["--protected", "--secret", "--json", "--state-dir", "--adapter", "--namespace"]);
   const seen = new Map<string, number>();
   const positional: string[] = [];
   const secretPairs: string[] = [];
@@ -1287,7 +1334,7 @@ async function cmdEnv(args: string[]): Promise<number> {
       if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --protected/--secret/--json/--state-dir`);
       seen.set(a, (seen.get(a) ?? 0) + 1);
       if (a !== "--secret" && seen.get(a)! > 1) return refuse(`${a} given ${seen.get(a)} times — give it once`);
-      if (a === "--secret" || a === "--state-dir" || a === "--adapter") {
+      if (a === "--secret" || a === "--state-dir" || a === "--adapter" || a === "--namespace") {
         if (rest[i + 1] === undefined || rest[i + 1].startsWith("--")) return refuse(`${a} needs a value`);
         if (a === "--secret") secretPairs.push(rest[i + 1]);
         i++;
@@ -1339,6 +1386,76 @@ async function cmdEnv(args: string[]): Promise<number> {
       protected: seen.has("--protected"),
       secrets,
     });
+    console.log(JSON.stringify(record, null, 2));
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
+
+/** Namespaces (backlog slice 20): per-project isolation
+ * boundaries over one state dir. add/list/remove the
+ * registry; every other verb takes --namespace NAME (or
+ * $AGENTTS_NAMESPACE) to operate inside one. The registry
+ * verbs themselves always run from the default namespace —
+ * creating a project must not require already being in it.
+ * Flag discipline matches env/artifact: duplicated flags,
+ * missing values, unknown flags/subcommands refused named,
+ * nothing written. */
+async function cmdNamespace(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`namespace refused: ${msg} — nothing written`);
+    return 1;
+  };
+  if (sub !== "add" && sub !== "list" && sub !== "remove") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use add|list|remove`);
+  }
+  const known = new Set(["--description", "--json", "--state-dir"]);
+  const seen = new Map<string, number>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --description/--json/--state-dir`);
+      seen.set(a, (seen.get(a) ?? 0) + 1);
+      if (seen.get(a)! > 1) return refuse(`${a} given ${seen.get(a)} times — give it once`);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined || rest[i + 1].startsWith("--")) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else {
+      positional.push(a);
+    }
+  }
+  if (sub === "list" && seen.has("--description")) return refuse(`list takes no --description`);
+  if (sub === "remove" && (seen.has("--description") || seen.has("--json"))) {
+    return refuse(`remove takes only a name and --state-dir`);
+  }
+  const host = new Host({ stateDir: stateDir(args) });
+  try {
+    if (sub === "list") {
+      if (positional.length) return refuse(`list takes no name (got ${JSON.stringify(positional[0])})`);
+      const namespaces = host.listNamespaces();
+      if (seen.has("--json")) {
+        console.log(JSON.stringify({ namespaces }, null, 2));
+      } else {
+        for (const n of namespaces) {
+          console.log(`${n.name}${n.description ? ` — ${n.description}` : ""}${n.createdAt ? ` (created ${n.createdAt})` : " (implicit)"}`);
+        }
+      }
+      return 0;
+    }
+    if (positional.length !== 1) return refuse(`${sub} needs exactly one namespace name`);
+    if (sub === "remove") {
+      const removed = host.removeNamespace(positional[0]);
+      console.log(JSON.stringify({ removed: removed.name }, null, 2));
+      return 0;
+    }
+    const record = host.addNamespace(positional[0], flag(args, "--description"));
     console.log(JSON.stringify(record, null, 2));
     return 0;
   } catch (e) {
@@ -1601,15 +1718,23 @@ async function cmdStatus(args: string[]): Promise<number> {
   const runId = args[0];
   if (!runId) usage();
   const host = await makeHost(args);
+  // Slice 20: another namespace's run summarizes as missing
+  // — no journal, no queue entry, no attribution leaks.
+  let visible = true;
+  try {
+    host.assertRunInNamespace(runId);
+  } catch {
+    visible = false;
+  }
   const corruptBefore = host.corruption.length;
-  const events = host.journal(runId);
+  const events = visible ? host.journal(runId) : [];
   const corruptJournalLines = host.corruption
     .slice(corruptBefore)
     .filter((c) => c.kind === "journal-line" && c.runId === runId).length;
   let queueEntry: Record<string, unknown> | null = null;
   let queueError: string | undefined;
   try {
-    const entries = host.readQueue().filter((e) => e.runId === runId);
+    const entries = visible ? host.visibleEntries().filter((e) => e.runId === runId) : [];
     queueEntry = (entries[entries.length - 1] as unknown as Record<string, unknown>) ?? null;
   } catch (e) {
     queueError = e instanceof Error ? e.message : String(e);
@@ -1657,7 +1782,7 @@ async function cmdRuns(args: string[]): Promise<number> {
   const limit = limitRaw === undefined ? 50 : Math.max(0, Number.parseInt(limitRaw, 10) || 0);
   const asJson = has(args, "--json");
   const entries = host
-    .readQueue()
+    .visibleEntries()
     .filter((e) => (!ownerFilter || e.owner === ownerFilter) && (!launchedByFilter || e.launchedBy === launchedByFilter))
     .sort((a, b) => (a.enqueuedAt < b.enqueuedAt ? 1 : a.enqueuedAt > b.enqueuedAt ? -1 : 0));
   const total = entries.length;
@@ -1666,6 +1791,7 @@ async function cmdRuns(args: string[]): Promise<number> {
     const status = events.length ? runStatusFromJournal(events) : e.status;
     return {
       runId: e.runId,
+      namespace: e.namespace ?? "default",
       status,
       launchedBy: e.launchedBy ?? null,
       owner: e.owner ?? null,
@@ -1692,7 +1818,7 @@ async function cmdRuns(args: string[]): Promise<number> {
     return 0;
   }
   for (const r of rows) {
-    console.log(`${r.status} ${r.runId} launchedBy=${r.launchedBy ?? "-"} owner=${r.owner ?? "-"} ${r.workflow}`);
+    console.log(`${r.status} ${r.runId}${r.namespace !== "default" ? ` namespace=${r.namespace}` : ""} launchedBy=${r.launchedBy ?? "-"} owner=${r.owner ?? "-"} ${r.workflow}`);
   }
   return 0;
 }
@@ -1762,7 +1888,7 @@ async function cmdQueue(args: string[]): Promise<number> {
   const sub = args[0];
   const host = await makeHost(args);
   if (sub === "list") {
-    for (const e of host.readQueue()) {
+    for (const e of host.visibleEntries()) {
       console.log(`${e.status} ${e.runId} ${e.workflowPath}${e.taskId ? ` task=${e.taskId}` : ""}${typeof e.priority === "number" ? ` priority=${e.priority}` : ""}`);
     }
     return 0;
@@ -1829,8 +1955,14 @@ async function cmdProfile(args: string[]): Promise<number> {
   const journalFile = flag(args, "--journal");
   const outFile = flag(args, "--out");
   try {
-    // Read-only: the profiler never constructs a Host and never
-    // touches state beyond reading the journal files.
+    // Slice 20: profiling a run by id is namespace-scoped —
+    // another project's journal never renders here. An
+    // explicit --journal FILE is the operator naming a file
+    // directly and stays unscoped.
+    if (!journalFile) {
+      const host = await makeHost(args);
+      host.assertRunInNamespace(runId);
+    }
     const tree = journalFile
       ? loadJournalTreeFromFile(journalFile)
       : loadJournalTree(path.join(stateDir(args), "journals"), runId);
@@ -1933,6 +2065,7 @@ async function cmdSyncTask(args: string[]): Promise<number> {
   const runId = args[1];
   if (!taskId || !runId) usage();
   const host = await makeHost(args);
+  host.assertRunInNamespace(runId);
   const backendName = flag(args, "--backend") ?? "local";
   const backend =
     backendName === "linear" ? new LinearTaskBackend() : new LocalTaskBackend(host.stateDir);
@@ -1994,7 +2127,7 @@ async function cmdAdmit(args: string[]): Promise<number> {
   const inFlight: InFlightLink[] = mirror.allLinks().map((l) => ({ taskId: l.taskId, runId: l.runId, status: l.status }));
   const queuedTaskIds = new Set(
     host
-      .readQueue()
+      .visibleEntries()
       .filter((e) => (e.status === "queued" || e.status === "running" || e.status === "held") && !!e.taskId)
       .map((e) => e.taskId as string),
   );
@@ -2703,6 +2836,8 @@ async function main(): Promise<number> {
         return await cmdArtifact(args);
       case "env":
         return await cmdEnv(args);
+      case "namespace":
+        return await cmdNamespace(args);
       case "fork":
         return await cmdFork(args);
       case "replay":
@@ -2754,7 +2889,7 @@ async function main(): Promise<number> {
         usage();
     }
   } catch (e) {
-    if (e instanceof HostRefusalError) {
+    if (e instanceof HostRefusalError || e instanceof NamespaceRefusal) {
       console.error(`REFUSED: ${e.message}`);
       return 1;
     }

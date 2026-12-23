@@ -36,6 +36,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { atomicWriteFile } from "./corruption";
+import { DEFAULT_NAMESPACE } from "./namespaces";
 
 /** Artifact names: a path-like handle (report, judge/verdict,
  * release-notes.v2) — segments of [A-Za-z0-9_-] joined by /
@@ -111,15 +112,24 @@ export interface ArtifactRef {
   putAt: string;
 }
 
-export function artifactsDir(stateDir: string): string {
-  return path.join(stateDir, "artifacts");
+/** The artifact store for one namespace (slice 20): the
+ * default namespace keeps the legacy flat layout
+ * (<stateDir>/artifacts/<name>.json); any other namespace
+ * gets its own subdir, so the same artifact name in two
+ * projects is two artifacts and neither can read the
+ * other's. The namespace name regex (no dots/slashes)
+ * makes it a safe path segment. */
+export function artifactsDir(stateDir: string, namespace: string = DEFAULT_NAMESPACE): string {
+  return namespace === DEFAULT_NAMESPACE
+    ? path.join(stateDir, "artifacts")
+    : path.join(stateDir, "artifacts", namespace);
 }
 
-function artifactPath(stateDir: string, name: string): string {
+function artifactPath(stateDir: string, name: string, namespace: string): string {
   // encodeURIComponent flattens / and . — one file per name,
   // no subdirs, no traversal (the name regex already forbids
   // dot-segments; this is belt and braces).
-  return path.join(artifactsDir(stateDir), `${encodeURIComponent(name)}.json`);
+  return path.join(artifactsDir(stateDir, namespace), `${encodeURIComponent(name)}.json`);
 }
 
 /** Canonical JSON: sorted object keys, recursively — the
@@ -145,9 +155,9 @@ function isRecord(v: unknown): v is Record<string, unknown> {
  * corrupt/mismatched file refuses named — never treated as
  * absent (a get would then lie "not found", a put would
  * silently reset the history). */
-export function readArtifact(stateDir: string, name: string): ArtifactRecord | null {
+export function readArtifact(stateDir: string, name: string, namespace: string = DEFAULT_NAMESPACE): ArtifactRecord | null {
   validateArtifactName(name);
-  const p = artifactPath(stateDir, name);
+  const p = artifactPath(stateDir, name, namespace);
   let raw: string;
   try {
     raw = fs.readFileSync(p, "utf8");
@@ -212,6 +222,7 @@ export function putArtifact(
   name: string,
   value: unknown,
   opts: PutArtifactOptions = {},
+  namespace: string = DEFAULT_NAMESPACE,
 ): ArtifactRef & { idempotent: boolean } {
   validateArtifactName(name);
   const bytes = Buffer.byteLength(canonicalArtifactJson(value), "utf8");
@@ -220,7 +231,7 @@ export function putArtifact(
       `artifact "${name}" refused: value is ${bytes} bytes of JSON, over the ${MAX_ARTIFACT_VALUE_BYTES}-byte cap — store a file and put a reference to it instead; nothing written`,
     );
   }
-  const existing = readArtifact(stateDir, name);
+  const existing = readArtifact(stateDir, name, namespace);
   const hash = artifactHash(value);
   if (existing && opts.producerTrapId) {
     const prior = existing.versions.find((v) => v.producerTrapId === opts.producerTrapId);
@@ -234,9 +245,9 @@ export function putArtifact(
     }
   }
   if (!existing) {
-    const dir = artifactsDir(stateDir);
+    const dir = artifactsDir(stateDir, namespace);
     const count = fs.existsSync(dir)
-      ? fs.readdirSync(dir).filter((f) => f.endsWith(".json")).length
+      ? fs.readdirSync(dir, { withFileTypes: true }).filter((f) => f.isFile() && f.name.endsWith(".json")).length
       : 0;
     if (count >= MAX_ARTIFACTS) {
       throw new ArtifactRefusal(
@@ -263,8 +274,8 @@ export function putArtifact(
     prunedThrough = versions.shift()!.version;
   }
   const record: ArtifactRecord = { name, versions, prunedThrough };
-  fs.mkdirSync(artifactsDir(stateDir), { recursive: true });
-  atomicWriteFile(artifactPath(stateDir, name), JSON.stringify(record, null, 1) + "\n");
+  fs.mkdirSync(artifactsDir(stateDir, namespace), { recursive: true });
+  atomicWriteFile(artifactPath(stateDir, name, namespace), JSON.stringify(record, null, 1) + "\n");
   return { ...refOf(record, version), idempotent: false };
 }
 
@@ -285,6 +296,7 @@ export function getArtifactVersion(
   stateDir: string,
   name: string,
   version?: number,
+  namespace: string = DEFAULT_NAMESPACE,
 ): { record: ArtifactRecord; version: ArtifactVersion } {
   validateArtifactName(name);
   if (version !== undefined && (!Number.isInteger(version) || version < 1)) {
@@ -292,7 +304,7 @@ export function getArtifactVersion(
       `artifact "${name}" refused: version must be an integer >= 1, got ${JSON.stringify(version) ?? String(version)} — nothing read`,
     );
   }
-  const record = readArtifact(stateDir, name);
+  const record = readArtifact(stateDir, name, namespace);
   if (!record) {
     throw new ArtifactRefusal(
       `artifact "${name}" not found: no workflow has put it in ${stateDir} — put it first (putArtifact / agentts artifact put), then get it by name`,
@@ -314,18 +326,20 @@ export function getArtifactVersion(
 /** Every artifact's latest ref + version count, name-sorted.
  * A corrupt file is named in `corrupt`, never hidden and
  * never fatal to listing the rest. */
-export function listArtifacts(stateDir: string): {
+export function listArtifacts(stateDir: string, namespace: string = DEFAULT_NAMESPACE): {
   artifacts: (ArtifactRef & { versions: number; prunedThrough: number })[];
   corrupt: { file: string; detail: string }[];
 } {
-  const dir = artifactsDir(stateDir);
+  const dir = artifactsDir(stateDir, namespace);
   if (!fs.existsSync(dir)) return { artifacts: [], corrupt: [] };
   const artifacts: (ArtifactRef & { versions: number; prunedThrough: number })[] = [];
   const corrupt: { file: string; detail: string }[] = [];
-  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".json")).sort()) {
+  // Files only: the default store's subdirs are other
+  // namespaces' stores (slice 20), never this one's artifacts.
+  for (const file of fs.readdirSync(dir, { withFileTypes: true }).filter((f) => f.isFile() && f.name.endsWith(".json")).map((f) => f.name).sort()) {
     const name = decodeURIComponent(file.slice(0, -".json".length));
     try {
-      const record = readArtifact(stateDir, name);
+      const record = readArtifact(stateDir, name, namespace);
       if (!record) continue;
       const latest = record.versions[record.versions.length - 1];
       artifacts.push({

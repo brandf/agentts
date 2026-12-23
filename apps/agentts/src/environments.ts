@@ -49,6 +49,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { atomicWriteFile } from "./corruption";
+import { DEFAULT_NAMESPACE, namespaceOf, validateNamespaceName } from "./namespaces";
 
 /** Environment names: a target handle (prod, staging-eu). */
 export const ENVIRONMENT_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
@@ -70,6 +71,14 @@ export class EnvironmentRefusal extends Error {
 
 export interface EnvironmentRecord {
   name: string;
+  /** Owning namespace (slice 20): an environment is defined
+   * per project — the same target name in two namespaces is
+   * two records with two secret mappings, and a run can
+   * only name its own namespace's targets. Absent = the
+   * default namespace (records written before slice 20).
+   * The store key is the bare name for default (legacy
+   * layout) and "<namespace>/<name>" otherwise. */
+  namespace?: string;
   /** Protected targets gate on first use per run (host-held). */
   protected: boolean;
   /** Injected env name -> host env var name the value is read
@@ -86,6 +95,32 @@ export interface EnvironmentsStore {
 
 export function environmentsPath(stateDir: string): string {
   return path.join(stateDir, "environments.json");
+}
+
+/** Store key for one namespace's environment (slice 20). */
+export function environmentKey(namespace: string, name: string): string {
+  return namespace === DEFAULT_NAMESPACE ? name : `${namespace}/${name}`;
+}
+
+/** The record for `name` in `namespace`, or undefined. A
+ * same-named target in another namespace is invisible —
+ * exactly like an undefined one. */
+export function environmentIn(
+  store: EnvironmentsStore,
+  namespace: string,
+  name: string,
+): EnvironmentRecord | undefined {
+  return store.environments[environmentKey(namespace, name)];
+}
+
+/** Every environment defined in `namespace`, name-sorted. */
+export function environmentsIn(
+  store: EnvironmentsStore,
+  namespace: string,
+): EnvironmentRecord[] {
+  return Object.values(store.environments)
+    .filter((rec) => namespaceOf(rec) === namespace)
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export function validateEnvironmentName(name: unknown): string {
@@ -170,7 +205,7 @@ export function readEnvironments(stateDir: string): EnvironmentsStore {
     );
   }
   const environments: Record<string, EnvironmentRecord> = {};
-  for (const [name, rec] of Object.entries((parsed as any).environments)) {
+  for (const [key, rec] of Object.entries((parsed as any).environments)) {
     const r = rec as any;
     if (
       r === null ||
@@ -179,12 +214,26 @@ export function readEnvironments(stateDir: string): EnvironmentsStore {
       typeof r.protected !== "boolean"
     ) {
       throw new EnvironmentRefusal(
-        `environment store ${p} is malformed (environment "${name}" has no boolean protected flag) — refusing to dispatch or write until it is repaired by hand; nothing dispatched`,
+        `environment store ${p} is malformed (environment "${key}" has no boolean protected flag) — refusing to dispatch or write until it is repaired by hand; nothing dispatched`,
       );
     }
+    // Slice 20: the key is "<namespace>/<name>" outside the
+    // default namespace, the bare name inside it. A key whose
+    // namespace disagrees with the record's is malformed —
+    // fail closed rather than guess which project owns it.
+    const slash = key.indexOf("/");
+    const namespace = slash >= 0 ? key.slice(0, slash) : DEFAULT_NAMESPACE;
+    const name = slash >= 0 ? key.slice(slash + 1) : key;
+    if (namespace !== DEFAULT_NAMESPACE) validateNamespaceName(namespace);
     validateEnvironmentName(name);
-    environments[name] = {
+    if (r.namespace !== undefined && r.namespace !== namespace) {
+      throw new EnvironmentRefusal(
+        `environment store ${p} is malformed (environment "${key}" records namespace ${JSON.stringify(r.namespace)}) — refusing to dispatch or write until it is repaired by hand; nothing dispatched`,
+      );
+    }
+    environments[key] = {
       name,
+      ...(namespace !== DEFAULT_NAMESPACE ? { namespace } : {}),
       protected: r.protected,
       secrets: validateSecretMap(r.secrets ?? {}),
       createdAt: typeof r.createdAt === "string" ? r.createdAt : "",

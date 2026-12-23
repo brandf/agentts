@@ -77,11 +77,11 @@ function readJsonFile(p: string): unknown | null {
   }
 }
 
-function readQueue(stateDir: string): Array<{ runId: string; status: string }> {
+function readQueue(stateDir: string): Array<{ runId: string; status: string; namespace?: string }> {
   const q = readJsonFile(path.join(stateDir, "queue.json"));
   if (!Array.isArray(q)) return [];
   return q.filter(
-    (e): e is { runId: string; status: string } =>
+    (e): e is { runId: string; status: string; namespace?: string } =>
       !!e && typeof e === "object" && typeof (e as any).runId === "string" && typeof (e as any).status === "string",
   );
 }
@@ -98,14 +98,18 @@ function deliveredRunIds(stateDir: string): Set<string> {
   return out;
 }
 
-function readEscalations(stateDir: string): WatchdogPending["escalations"] {
+function readEscalations(stateDir: string, namespace: string): WatchdogPending["escalations"] {
   const dir = path.join(stateDir, "escalations");
   const out: WatchdogPending["escalations"] = [];
   if (!fs.existsSync(dir)) return out;
   for (const f of fs.readdirSync(dir)) {
     if (!f.endsWith(".json")) continue;
-    const rec = readJsonFile(path.join(dir, f)) as { kind?: unknown; runId?: unknown; reason?: unknown; at?: unknown } | null;
-    if (rec && typeof rec.kind === "string" && typeof rec.reason === "string") {
+    const rec = readJsonFile(path.join(dir, f)) as { kind?: unknown; runId?: unknown; reason?: unknown; at?: unknown; namespace?: unknown } | null;
+    // Slice 20: an escalation belongs to one namespace
+    // (absent field = default); another project's watchdog
+    // never surfaces it.
+    if (rec && typeof rec.kind === "string" && typeof rec.reason === "string" &&
+        (typeof rec.namespace === "string" ? rec.namespace : "default") === namespace) {
       out.push({
         kind: rec.kind,
         ...(typeof rec.runId === "string" ? { runId: rec.runId } : {}),
@@ -120,13 +124,22 @@ function readEscalations(stateDir: string): WatchdogPending["escalations"] {
 /** Check tick liveness + pending work. Never throws on missing or
  * corrupt state: missing state is "nothing pending", corrupt state
  * is reported as a stuck/unknown entry, never a crash. */
-export function checkWatchdog(stateDir: string, staleMinutes: number = DEFAULT_WATCHDOG_STALE_MINUTES): WatchdogReport {
+export function checkWatchdog(
+  stateDir: string,
+  staleMinutes: number = DEFAULT_WATCHDOG_STALE_MINUTES,
+  namespace: string = "default",
+): WatchdogReport {
   const tickFile = readJsonFile(path.join(stateDir, "tick", "state.json")) as { lastTickAt?: unknown } | null;
   const lastTickAt = typeof tickFile?.lastTickAt === "string" ? tickFile.lastTickAt : null;
   const ageMs = lastTickAt === null ? null : Date.now() - Date.parse(lastTickAt);
   const alive = ageMs !== null && ageMs <= staleMinutes * 60_000;
 
-  const queue = readQueue(stateDir);
+  // Slice 20: pending work is this namespace's only — a
+  // project's watchdog neither sees nor counts another
+  // project's queued/held/stuck runs.
+  const queue = readQueue(stateDir).filter(
+    (e) => (e.namespace ?? "default") === namespace,
+  );
   const delivered = deliveredRunIds(stateDir);
   const queuedRuns = queue.filter((e) => e.status === "queued").map((e) => e.runId);
   const heldRuns = queue.filter((e) => e.status === "held").map((e) => e.runId);
@@ -134,7 +147,7 @@ export function checkWatchdog(stateDir: string, staleMinutes: number = DEFAULT_W
   const undeliveredResults = queue
     .filter((e) => (e.status === "done" || e.status === "failed") && !delivered.has(e.runId))
     .map((e) => e.runId);
-  const escalations = readEscalations(stateDir);
+  const escalations = readEscalations(stateDir, namespace);
 
   const pendingCount = queuedRuns.length + heldRuns.length + undeliveredResults.length + stuckRunning.length;
   // Defect 13: a dead tick agent is restarted whether or not there

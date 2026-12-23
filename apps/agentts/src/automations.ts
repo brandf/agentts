@@ -36,6 +36,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { atomicWriteFile } from "./corruption";
+import { DEFAULT_NAMESPACE } from "./namespaces";
 import type { SystemEventType } from "./worker-protocol";
 
 /** Lifecycle events a rule may trigger on: the subset the Host
@@ -90,8 +91,13 @@ export class AutomationRefusal extends Error {
 
 /** One persisted automation rule. */
 export interface AutomationRule {
-  /** Unique rule name (the handle list/remove/enable use). */
+  /** Unique rule name within its namespace (the handle
+   * list/remove/enable use). */
   name: string;
+  /** Owning namespace (slice 20): the rule fires only for
+   * source runs in this namespace and the triggered run
+   * lands in it. Absent = default (pre-slice-20 rules). */
+  namespace?: string;
   /** Canonical lifecycle event that triggers the rule. */
   on: AutomationEvent;
   /** Only fire for this source runId (exact). Absent = any run. */
@@ -224,13 +230,21 @@ export function automationRunId(
   event: AutomationEvent,
   sourceRunId: string,
   trapId?: string,
+  namespace: string = DEFAULT_NAMESPACE,
 ): string {
+  // Slice 20: a non-default namespace joins the identity
+  // (the same rule name in two projects is two rules);
+  // default keeps the pre-slice-20 id byte-identical.
   const hash = crypto
     .createHash("sha256")
-    .update(JSON.stringify([rule, event, sourceRunId, trapId ?? null]))
+    .update(JSON.stringify(namespace === DEFAULT_NAMESPACE
+      ? [rule, event, sourceRunId, trapId ?? null]
+      : [namespace, rule, event, sourceRunId, trapId ?? null]))
     .digest("hex")
     .slice(0, 12);
-  const readable = `auto-${rule}-${sourceRunId}`.replace(/[^A-Za-z0-9_-]+/g, "-").slice(0, 96);
+  const readable = (namespace === DEFAULT_NAMESPACE
+    ? `auto-${rule}-${sourceRunId}`
+    : `auto-${namespace}-${rule}-${sourceRunId}`).replace(/[^A-Za-z0-9_-]+/g, "-").slice(0, 96);
   return `${readable}-${hash}`;
 }
 
