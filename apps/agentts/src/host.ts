@@ -193,6 +193,19 @@ import {
 export type { NamespaceRecord } from "./namespaces";
 export { NamespaceRefusal } from "./namespaces";
 import {
+  MAX_POOLS,
+  MAX_POOL_STARTS_KEPT,
+  PoolRefusal,
+  readPools,
+  validatePool,
+  validatePoolName,
+  writePools,
+  type Pool,
+  type PoolWait,
+} from "./pools";
+export type { Pool, PoolWait } from "./pools";
+export { PoolRefusal } from "./pools";
+import {
   MAX_PROGRESS_LINE_CHARS,
   readProgress,
   type ProgressEvent,
@@ -594,6 +607,24 @@ export interface QueueEntry {
    * finds it and starts no second successor. Absent for
    * ordinary runs (generation 0). */
   continuedFrom?: ContinuedFromProvenance;
+  /** Concurrency pool (next-slices slice 1): the pool this
+   * run was admitted under — named explicitly with --pool or
+   * joined automatically through the pool's workflow-type
+   * binding (see pools.ts). Admission (limit + rate) is
+   * decided at drive time; excess runs stay queued with a
+   * poolWait record, FIFO. Absent = unpooled. */
+  pool?: string;
+  /** Present while this run is queued waiting on its pool
+   * (pool full / rate-limited / disabled / missing), cleared
+   * on admission. The named queueing record queue list and
+   * query surface. */
+  poolWait?: PoolWait;
+  /** When this run was admitted from its pool queue (or
+   * first started in the pool). The journal's pool-wait
+   * events predate the start and are wiped with the fresh
+   * journal at start, so this entry field is the durable
+   * admission record. */
+  poolAdmittedAt?: string;
 }
 
 /** Continue-as-new provenance on a queue entry (slice 19). */
@@ -909,6 +940,12 @@ export interface RunQuery {
   concurrencyGroup: string | null;
   /** True when this run's enqueue cancelled older group runs. */
   cancelInProgress: boolean;
+  /** Concurrency pool this run belongs to, or null. */
+  pool: string | null;
+  /** Why this run is queued waiting on its pool, or null. */
+  poolWait: PoolWait | null;
+  /** When the pool admitted this run, or null. */
+  poolAdmittedAt: string | null;
   /** Who superseded this run (slice 8), else null. */
   supersededBy: { runId: string; group: string } | null;
   /** Older runs this run superseded (slice 8), oldest first. */
@@ -2342,6 +2379,8 @@ export class Host {
       if (envs) held.push(`${envs} environment(s)`);
       const artifacts = listArtifacts(this.stateDir, valid).artifacts.length;
       if (artifacts) held.push(`${artifacts} artifact(s)`);
+      const pools = readPools(this.stateDir).filter((r) => namespaceOf(r) === valid).length;
+      if (pools) held.push(`${pools} pool(s)`);
       if (held.length) {
         throw new NamespaceRefusal(
           `namespace refused: namespace ${JSON.stringify(valid)} still holds ${held.join(", ")} — clear them first (the history is the record; removing the boundary must not strand it); nothing written`,
@@ -3393,7 +3432,7 @@ export class Host {
    * is a named conflict refusal. The check is first inside the
    * queue lock, so concurrent duplicates still create one run
    * and a retry cancels nothing. */
-  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; child?: ChildProvenance; schedule?: ScheduleProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean; searchAttributes?: SearchAttributes; continuedFrom?: ContinuedFromProvenance; namespace?: string } = {}): QueueEntry {
+  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; child?: ChildProvenance; schedule?: ScheduleProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean; searchAttributes?: SearchAttributes; continuedFrom?: ContinuedFromProvenance; namespace?: string; pool?: string } = {}): QueueEntry {
     // Run-level cost budget (backlog slice 4): validate the cap
     // before anything is written — a garbage cap refused named at
     // submit, never silently dropped (a dropped cap is an
@@ -3466,6 +3505,7 @@ export class Host {
         schedule: opts.schedule ?? null,
         searchAttributes: searchAttributes ?? null,
         continuedFrom: opts.continuedFrom ?? null,
+        pool: opts.pool ?? null,
         // Slice 20: keys are scoped per namespace, so the
         // fingerprint names it too (a same-key submit in
         // another namespace never even reaches this compare —
@@ -3599,6 +3639,13 @@ export class Host {
             heldAt: new Date().toISOString(),
           }
         : undefined;
+    // Concurrency pool (next-slices slice 1): resolve the
+    // run's pool inside the lock, before anything is written —
+    // explicit --pool (must exist, be enabled, and match its
+    // workflow-type binding) or the type-bound pool for this
+    // workflow, joined automatically. A refusal here enqueues
+    // nothing and cancels nothing.
+    const pool = this.resolvePoolForSubmit(workflowPath, opts.pool);
     const entry: QueueEntry = {
       runId,
       workflowPath: path.resolve(workflowPath),
@@ -3624,6 +3671,7 @@ export class Host {
       ...(opts.schedule ? { schedule: opts.schedule } : {}),
       ...(searchAttributes ? { searchAttributes } : {}),
       ...(opts.continuedFrom ? { continuedFrom: opts.continuedFrom } : {}),
+      ...(pool ? { pool } : {}),
       ...(costBudget ? { costBudget } : {}),
       ...(budgetHold ? { budgetHold } : {}),
       ...(concurrencyGroup ? { concurrencyGroup } : {}),
@@ -4467,6 +4515,265 @@ export class Host {
         fail(e instanceof Error ? e.message : String(e));
       }
     }
+  }
+
+  // ------------------------------------------- pools (next-slices slice 1)
+  /** List pools (fresh read — cross-shift). Corrupt store
+   * refuses named (PoolRefusal), never an empty list. */
+  listPools(): Pool[] {
+    return readPools(this.stateDir).filter((r) => this.inNamespace(r));
+  }
+
+  /** Create a pool. Validated named before anything is
+   * written; duplicate name and duplicate workflow-type
+   * binding refused; store write under the queue lock so it
+   * cannot race an admission's start record. */
+  addPool(input: {
+    name: string;
+    workflowPath?: string;
+    limit: number;
+    rateLimit?: number;
+    rateWindowMs?: number;
+  }): Pool {
+    const fields = validatePool(input);
+    return this.withQueueLock(() => {
+      const pools = readPools(this.stateDir);
+      if (pools.some((r) => r.name === fields.name && this.inNamespace(r))) {
+        throw new PoolRefusal(
+          `pool refused: pool ${JSON.stringify(fields.name)} already exists — remove it first or pick another name; nothing written`,
+        );
+      }
+      if (fields.workflowPath) {
+        const bound = pools.find((r) => r.workflowPath === fields.workflowPath && this.inNamespace(r));
+        if (bound) {
+          throw new PoolRefusal(
+            `pool refused: workflow ${fields.workflowPath} is already bound to pool ${JSON.stringify(bound.name)} — one pool per workflow type, so the automatic lane is never ambiguous; nothing written`,
+          );
+        }
+      }
+      const mine = pools.filter((r) => this.inNamespace(r)).length;
+      if (mine >= MAX_POOLS) {
+        throw new PoolRefusal(
+          `pool refused: ${mine} pools already exist in namespace ${JSON.stringify(this.namespace)} (max ${MAX_POOLS}) — remove one first; nothing written`,
+        );
+      }
+      const pool: Pool = {
+        ...fields,
+        ...(this.namespace !== DEFAULT_NAMESPACE ? { namespace: this.namespace } : {}),
+        enabled: true,
+        createdAt: new Date().toISOString(),
+        starts: [],
+        startCount: 0,
+      };
+      pools.push(pool);
+      writePools(this.stateDir, pools);
+      return pool;
+    });
+  }
+
+  /** Remove a pool. Unknown refused named; a pool live runs
+   * still reference refuses with counts — removing it would
+   * strand them waiting on a missing pool. Terminal runs'
+   * pool provenance stays as history. */
+  removePool(name: string): Pool {
+    validatePoolName(name);
+    return this.withQueueLock(() => {
+      const pools = readPools(this.stateDir);
+      const i = pools.findIndex((r) => r.name === name && this.inNamespace(r));
+      if (i < 0) {
+        throw new PoolRefusal(
+          `pool refused: no pool ${JSON.stringify(name)} in ${this.stateDir} — nothing removed`,
+        );
+      }
+      const latest = new Map<string, QueueEntry>();
+      for (const e of this.readQueue()) latest.set(e.runId, e);
+      const live = [...latest.values()].filter(
+        (e) => e.pool === name && this.inNamespace(e) &&
+          (e.status === "queued" || e.status === "running" || e.status === "held"),
+      );
+      if (live.length) {
+        throw new PoolRefusal(
+          `pool refused: pool ${JSON.stringify(name)} still holds ${live.length} live run(s) (${live.map((e) => `${e.runId}:${e.status}`).join(", ")}) — let them settle or cancel them first; nothing removed`,
+        );
+      }
+      const [removed] = pools.splice(i, 1);
+      writePools(this.stateDir, pools);
+      return removed;
+    });
+  }
+
+  /** Enable/disable a pool. Disabled pauses new starts:
+   * queued runs wait named, new submits into it refuse
+   * named, already-started runs still resume. */
+  setPoolEnabled(name: string, enabled: boolean): Pool {
+    validatePoolName(name);
+    return this.withQueueLock(() => {
+      const pools = readPools(this.stateDir);
+      const pool = pools.find((r) => r.name === name && this.inNamespace(r));
+      if (!pool) {
+        throw new PoolRefusal(
+          `pool refused: no pool ${JSON.stringify(name)} in ${this.stateDir} — nothing changed`,
+        );
+      }
+      pool.enabled = enabled;
+      writePools(this.stateDir, pools);
+      return pool;
+    });
+  }
+
+  /** Resolve a submit's pool (called inside the enqueue
+   * lock): explicit name wins; else the workflow-type-bound
+   * pool joins automatically; else unpooled. Refusals are
+   * PoolRefusal, named, before anything is written. A
+   * corrupt store refuses every submit named (fail closed —
+   * the type binding cannot be checked against a store that
+   * cannot be read). */
+  private resolvePoolForSubmit(workflowPath: string, explicit: string | undefined): string | undefined {
+    const pools = readPools(this.stateDir).filter((r) => this.inNamespace(r));
+    const resolved = path.resolve(workflowPath);
+    if (explicit !== undefined) {
+      const pool = pools.find((r) => r.name === explicit);
+      if (!pool) {
+        throw new PoolRefusal(
+          `pool refused: no pool ${JSON.stringify(explicit)} in namespace ${JSON.stringify(this.namespace)} — create it with agentts pool add, or drop --pool; nothing submitted`,
+        );
+      }
+      if (!pool.enabled) {
+        throw new PoolRefusal(
+          `pool refused: pool ${JSON.stringify(explicit)} is disabled — enable it or drop --pool; nothing submitted`,
+        );
+      }
+      if (pool.workflowPath && pool.workflowPath !== resolved) {
+        throw new PoolRefusal(
+          `pool refused: pool ${JSON.stringify(explicit)} is bound to workflow ${pool.workflowPath}, not ${resolved} — nothing submitted`,
+        );
+      }
+      return pool.name;
+    }
+    const bound = pools.find((r) => r.workflowPath === resolved);
+    if (!bound) return undefined;
+    if (!bound.enabled) {
+      throw new PoolRefusal(
+        `pool refused: workflow ${resolved} is bound to pool ${JSON.stringify(bound.name)}, which is disabled — enable the pool to submit this workflow; nothing submitted`,
+      );
+    }
+    return bound.name;
+  }
+
+  /** Drive-time pool admission (next-slices slice 1). True =
+   * drive it now; false = it stays queued, named. The whole
+   * check + start record + poolWait update runs under the
+   * queue lock, so a concurrent submit/pool edit cannot
+   * interleave. Already-started runs (in pool.starts) always
+   * admit — a resume after a gate answer or a driver kill is
+   * not a new start and never recounts the rate window. */
+  private poolAdmission(entry: QueueEntry): boolean {
+    if (!entry.pool) return true;
+    const poolName = entry.pool;
+    return this.withQueueLock(() => {
+      const q = this.readQueue();
+      const latest = new Map<string, { e: QueueEntry; i: number }>();
+      q.forEach((e, i) => latest.set(e.runId, { e, i }));
+      const mine = latest.get(entry.runId)?.e;
+      if (!mine || mine.status !== "queued" || mine.pool !== poolName) return true;
+      const live = [...latest.values()]
+        .filter(({ e }) => e.pool === poolName && this.inNamespace(e) &&
+          (e.status === "queued" || e.status === "running" || e.status === "held"))
+        .sort((a, b) => a.e.enqueuedAt !== b.e.enqueuedAt
+          ? (a.e.enqueuedAt < b.e.enqueuedAt ? -1 : 1)
+          : a.i - b.i)
+        .map(({ e }) => e);
+      const position = live.findIndex((e) => e.runId === entry.runId) + 1;
+      const wait = (reason: PoolWait["reason"], detail: string, retryAt?: string): false => {
+        const prev = mine.poolWait;
+        mine.poolWait = {
+          pool: poolName, reason, detail, position,
+          ...(retryAt ? { retryAt } : {}),
+          since: prev && prev.reason === reason ? prev.since : new Date().toISOString(),
+        };
+        this.writeQueue(q);
+        if (!prev || prev.reason !== reason || prev.detail !== detail) {
+          this.journalEvent(entry.runId, {
+            event: "pool-wait", runId: entry.runId, pool: poolName,
+            reason, detail, position, ...(retryAt ? { retryAt } : {}),
+          });
+        }
+        console.error(`pool ${JSON.stringify(poolName)}: run ${entry.runId} queued — ${detail}`);
+        return false;
+      };
+      let pools: Pool[];
+      try {
+        pools = readPools(this.stateDir);
+      } catch (e) {
+        return wait("pool-store-corrupt",
+          `pool store cannot be read (${e instanceof Error ? e.message : String(e)}) — start refused named until it is repaired; queued, not failed`);
+      }
+      const pool = pools.find((r) => r.name === poolName && this.inNamespace(r));
+      if (!pool) {
+        return wait("pool-missing",
+          `pool ${JSON.stringify(poolName)} no longer exists — start refused named; recreate it or cancel the run; queued, not failed`);
+      }
+      // Already-started proof: the start record, or the
+      // journal itself (a start record pruned out of an old
+      // rate window must not make a resumed run a "new"
+      // start that waits behind its own pool).
+      const alreadyStarted = pool.starts.some((st) => st.runId === entry.runId) ||
+        this.journal(entry.runId).some(
+          (e) => e.event === "trap" || (e.event === "lifecycle" && e.lifecycle === "started"),
+        );
+      if (!alreadyStarted) {
+        const refuseStart = (reason: PoolWait["reason"], detail: string, retryAt?: string): false => {
+          pool.lastRefusal = { runId: entry.runId, reason, detail, at: new Date().toISOString() };
+          writePools(this.stateDir, pools);
+          return wait(reason, detail, retryAt);
+        };
+        if (!pool.enabled) {
+          return refuseStart("pool-disabled",
+            `pool ${JSON.stringify(poolName)} is disabled — new starts are paused; queued FIFO, not failed`);
+        }
+        const ahead = position - 1;
+        if (ahead >= pool.limit) {
+          return refuseStart("pool-full",
+            `pool ${JSON.stringify(poolName)} full: limit ${pool.limit}, ${ahead} live run(s) ahead — FIFO position ${position}; queued, not started`);
+        }
+        const now = Date.now();
+        if (pool.rateLimit !== undefined && pool.rateWindowMs !== undefined) {
+          const inWindow = pool.starts.filter((st) => now - Date.parse(st.at) < pool.rateWindowMs!);
+          if (inWindow.length >= pool.rateLimit) {
+            const retryAt = new Date(Date.parse(inWindow[0].at) + pool.rateWindowMs).toISOString();
+            return refuseStart("rate-limited",
+              `pool ${JSON.stringify(poolName)} rate limit refused start: ${inWindow.length} start(s) in the last ${pool.rateWindowMs}ms (cap ${pool.rateLimit}) — retry at ${retryAt}; queued FIFO, not failed`,
+              retryAt);
+          }
+        }
+        // Admit: record the first start durably BEFORE the
+        // drive, so a kill mid-exec cannot recount it.
+        pool.starts.push({ runId: entry.runId, at: new Date(now).toISOString() });
+        if (pool.rateWindowMs !== undefined) {
+          pool.starts = pool.starts.filter((st) => now - Date.parse(st.at) < pool.rateWindowMs! || st.runId === entry.runId);
+        }
+        if (pool.starts.length > MAX_POOL_STARTS_KEPT) {
+          pool.starts = pool.starts.slice(-MAX_POOL_STARTS_KEPT);
+        }
+        pool.startCount += 1;
+        pool.lastStartedRunId = entry.runId;
+        pool.lastStartedAt = new Date(now).toISOString();
+        delete pool.lastRefusal;
+        writePools(this.stateDir, pools);
+      }
+      if (mine.poolWait || !alreadyStarted) {
+        const wasWaiting = mine.poolWait;
+        delete mine.poolWait;
+        mine.poolAdmittedAt = new Date().toISOString();
+        this.writeQueue(q);
+        if (wasWaiting) {
+          console.error(
+            `pool ${JSON.stringify(poolName)}: run ${entry.runId} admitted (was queued: ${wasWaiting.reason})`,
+          );
+        }
+      }
+      return true;
+    });
   }
   // ------------------------------------------- assets (slice 12)
   /** List assets (fresh read — cross-shift). Corrupt store
@@ -5737,6 +6044,13 @@ export class Host {
           continue;
         }
         if (entry.status !== "queued") continue;
+        // Pools (next-slices slice 1): admission is decided
+        // here, at drive time — a pooled run past the limit
+        // or the rate cap stays queued, named (poolWait on
+        // the entry, pool-wait in its journal), FIFO. It is
+        // not failed and not dropped; a later drive admits
+        // it when a slot/window frees.
+        if (!this.poolAdmission(entry)) continue;
         drivenThisDrive.add(entry.runId);
         // BRA-82: the status flip re-reads the queue under the
         // enqueue lock (updateQueueEntry) instead of writing back
@@ -7402,8 +7716,12 @@ export class Host {
        * namespace when given — there is no cross-namespace
        * submit. Absent = the Host's namespace. */
       namespace?: string;
+      /** Concurrency pool (next-slices slice 1): --pool NAME.
+       * Absent = join the workflow-type-bound pool if one
+       * exists, else unpooled. Validated before freeze. */
+      pool?: string;
     } = {},
-  ): { runId: string; supersededRunIds: string[]; idempotentDuplicate: boolean; status: string; namespace: string } {
+  ): { runId: string; supersededRunIds: string[]; idempotentDuplicate: boolean; status: string; namespace: string; pool: string | null } {
     // Slice 8: validate the group before freezing anything — a
     // refused group writes no files and cancels nothing.
     validateConcurrencyGroup(opts.concurrencyGroup, opts.cancelInProgress);
@@ -7416,6 +7734,9 @@ export class Host {
     }
     // Slice 9: same for the idempotency key.
     validateIdempotencyKey(opts.idempotencyKey);
+    // Pools: a garbage pool name refuses before freezing;
+    // existence/binding resolve in enqueue under the lock.
+    if (opts.pool !== undefined) validatePoolName(opts.pool);
     // Slice 19: same for search attributes — refused named
     // before freezing anything.
     try {
@@ -7460,6 +7781,7 @@ export class Host {
       schedule: opts.schedule,
       searchAttributes: opts.searchAttributes,
       continuedFrom: opts.continuedFrom,
+      pool: opts.pool,
       // Slice 9: an auto-generated runId must not conflict with
       // the existing keyed run — only an explicitly requested
       // runId that differs from it is a conflict (see enqueue).
@@ -7490,6 +7812,7 @@ export class Host {
         idempotentDuplicate: true,
         status: enqueued.status,
         namespace: this.namespace,
+        pool: enqueued.pool ?? null,
       };
     }
     // A submitted run is pending work — wake the tick agent so it
@@ -7501,6 +7824,7 @@ export class Host {
       idempotentDuplicate: false,
       status: enqueued.status,
       namespace: this.namespace,
+      pool: enqueued.pool ?? null,
     };
   }
 
@@ -12207,6 +12531,9 @@ export class Host {
       usage: this.runCostUsage(runId),
       costPark: queueEntry?.costPark ?? null,
       concurrencyGroup: queueEntry?.concurrencyGroup ?? null,
+      pool: queueEntry?.pool ?? null,
+      poolWait: queueEntry?.poolWait ?? null,
+      poolAdmittedAt: queueEntry?.poolAdmittedAt ?? null,
       cancelInProgress: queueEntry?.cancelInProgress === true,
       supersededBy: queueEntry?.supersededBy ?? null,
       supersededRunIds: queueEntry?.supersededRunIds ?? [],

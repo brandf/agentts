@@ -574,6 +574,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "pools",
+   "file": "tests/test-pools.ts",
+   "tier": 1,
+   "estSeconds": 180,
+   "label": "concurrency pools + rate limits suite (next-slices slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

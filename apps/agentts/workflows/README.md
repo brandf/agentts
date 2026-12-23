@@ -3841,6 +3841,63 @@ records incl. bounded rendering and corrupt queue, SIGKILL
 mid-exec cross-shift with exactly-once restart, mock leg).
 This is the last slice of the Dec 22 backlog sequence.
 
+
+### 1.50 concurrency pools + rate limits (next-slices slice 1)
+
+**What it does.** A pool caps how many agent runs of one
+kind may be active at once and how many may start per
+window, so a fan-out of reviewers/builders cannot stampede
+a downstream limit. Excess runs queue FIFO, named — never
+failed, never silently dropped.
+
+```sh
+agentts pool add reviewers --limit 2 --rate 10 --per 1h \
+  --workflow workflows/review.ts --state-dir ./.agentts-state
+agentts run workflows/review.ts --state-dir ./.agentts-state   # joins automatically
+agentts run other.ts --pool reviewers --state-dir ./.agentts-state
+agentts pool list [--json] --state-dir ./.agentts-state
+agentts pool remove|enable|disable <name> --state-dir ./.agentts-state
+```
+
+**Contract.**
+
+- **Type binding.** `--workflow PATH` binds the pool to a
+  workflow type: every submit of that workflow joins
+  automatically (hand, automation, schedule, asset,
+  webhook), so the cap cannot be dodged by forgetting
+  `--pool`. One pool per workflow type per namespace; an
+  explicit `--pool` wins over the binding, and naming a
+  pool bound to a different workflow refuses named.
+- **Limit = active.** Running + gate-held runs occupy
+  slots. Admission is decided at drive time in strict FIFO
+  enqueue order inside the pool; a waiting run carries
+  `poolWait {reason, detail, position}` on its queue entry
+  (named in `queue list`, `query`, drive output, and a
+  `pool-wait` journal event while waiting; `poolAdmittedAt` on admission).
+  `--wait` on a pool-queued run exits 2 naming the wait.
+- **Rate = first starts.** At most `--rate` first starts
+  per rolling `--per` window, persisted in
+  `<stateDir>/pools.json` so the cap holds cross-shift: a
+  start past the cap is refused named (`rate-limited`,
+  `retryAt`, pool `lastRefusal`) and stays queued; a resume
+  after a gate answer or driver kill is not a new start
+  and never recounts. Detached children do not inherit a
+  pool (a held parent would deadlock a limit-1 pool); they
+  join only through their own type binding.
+- **Fail-closed, per-namespace.** A corrupt store refuses
+  named for pool verbs, submits, and pooled drives (queued
+  runs wait `pool-store-corrupt`). Disable pauses new
+  starts and refuses submits; remove refuses while live
+  runs reference the pool. Pools live in the caller's
+  namespace like rules/schedules.
+
+**State.** Tested (`tests/test-pools.ts`, section `pools`:
+limit-2 type-bound FIFO queueing with held slots, rate cap
+refusal + window-pass admission, explicit/mismatch/
+disable/remove, hostile flags + corrupt store, namespace
+scoping, SIGKILL mid-exec cross-shift with no start
+recount, mock leg, `--wait` exit 2).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

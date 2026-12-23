@@ -106,6 +106,18 @@
  *           starts its successor with fresh history on
  *           current code; query lists markers/attributes/
  *           the continuation link)
+ *   agentts pool add <name> --limit N [--rate N --per 30s|15m|1h|1d]
+ *           [--workflow PATH] [--state-dir DIR]
+ *           (concurrency pools + rate limits: at most N active
+ *           (running+held) runs in the pool, at most --rate
+ *           first starts per --per window; --workflow binds
+ *           the pool to a workflow type so its submits join
+ *           automatically; excess runs queue FIFO named
+ *           poolWait, a start past the rate cap is refused
+ *           named and stays queued; agentts run --pool NAME
+ *           joins explicitly)
+ *   agentts pool list [--json] [--state-dir DIR]
+ *   agentts pool remove|enable|disable <name> [--state-dir DIR]
  *   agentts budget <runId> [--max-tokens N] [--max-wall-ms N]
  *           [--state-dir DIR]
  *           (show a run's cost cap + journal-derived usage as
@@ -339,7 +351,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { Host, HostRefusalError, AutomationRefusal, AssetRefusal, NamespaceRefusal, ScheduleRefusal, defaultAdapterName, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateIdempotencyKey, type Asset, type AssetOutcome, type Schedule, type ScheduleOutcome, type AutomationRule, type RepairReport } from "./host";
+import { Host, HostRefusalError, AutomationRefusal, AssetRefusal, NamespaceRefusal, PoolRefusal, ScheduleRefusal, defaultAdapterName, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateIdempotencyKey, type Asset, type AssetOutcome, type Schedule, type ScheduleOutcome, type AutomationRule, type Pool, type RepairReport } from "./host";
 import { MockAdapter } from "../plugins/mock/src/mock-adapter";
 import { DirectAdapter } from "../plugins/direct/src/direct-adapter";
 import {
@@ -371,6 +383,7 @@ import { httpAsync } from "./worker-http";
 import { serverConfigFromArgs, WorkerServer } from "./agentts-worker";
 import { checkWatchdog, DEFAULT_WATCHDOG_STALE_MINUTES } from "./watchdog";
 import { namespaceExists, readNamespaces, validateNamespaceName } from "./namespaces";
+import { parsePoolWindow, validatePoolName } from "./pools";
 import { summarizeRun, type RunSummaryInput } from "./run-summary";
 import { renderRunTimeline } from "./run-timeline";
 import {
@@ -428,6 +441,10 @@ function usage(): never {
   agentts asset check [<name>] [--json] [--state-dir DIR] (change starts once, missed intervals backfill named, unchanged starts nothing; failures named exit 1; then queue run)
   agentts asset backfill <name> --from ISO --to ISO [--json] [--state-dir DIR] (one deterministic run per partition interval in [from,to); already-materialized skipped named; unaligned/over-cap refused named, nothing started)
   agentts asset remove|enable|disable <name> [--state-dir DIR]
+  agentts pool add <name> --limit N [--rate N --per 30s|15m|1h|1d] [--workflow PATH] [--state-dir DIR] (concurrency pools + rate limits: at most N active running+held runs, at most --rate first starts per --per window; --workflow binds a workflow type whose submits join automatically; excess queues FIFO named poolWait, rate-capped start refused named and stays queued)
+  agentts pool list [--json] [--state-dir DIR]
+  agentts pool remove|enable|disable <name> [--state-dir DIR] (remove refused while live runs reference it; disable pauses new starts, queued runs wait named)
+  agentts run <workflow> --pool NAME [...] (join a concurrency pool explicitly; a type-bound pool joins automatically without the flag)
   agentts budget <runId> [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (show/set/raise a run's cost cap + usage as JSON; parked run re-queues only when it fits, else exit 2 still parked)
   agentts deliver-result <runId> [--state-dir DIR]
   agentts deliveries [--state-dir DIR] [--json]
@@ -718,6 +735,26 @@ async function cmdRun(args: string[]): Promise<number> {
     console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
     return 1;
   }
+  // Concurrency pool (next-slices slice 1): --pool NAME.
+  // Same flag discipline as the concurrency group: dup /
+  // missing value refused named before submit.
+  const poolFlags = args.filter((a) => a === "--pool").length;
+  if (poolFlags > 1) {
+    console.error(`pool refused: --pool given ${poolFlags} times — give it once; nothing submitted`);
+    return 1;
+  }
+  const poolRaw = flag(args, "--pool");
+  if (poolFlags === 1 && (poolRaw === undefined || poolRaw.startsWith("--"))) {
+    console.error(`pool refused: --pool needs a pool name value — nothing submitted`);
+    return 1;
+  }
+  let pool: string | undefined;
+  try {
+    pool = poolRaw === undefined ? undefined : validatePoolName(poolRaw);
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
   // Search attributes (slice 19): --search-attr key=value
   // (string) / key:=<json> (typed), repeatable. A missing
   // value, a duplicate key, or a garbage pair is refused
@@ -785,7 +822,7 @@ async function cmdRun(args: string[]): Promise<number> {
     // existing run's id instead of conflicting with a fresh
     // CLI-generated one. An explicit --run-id that differs
     // from the keyed run is a named conflict in enqueue.
-    const { runId: submitted, supersededRunIds, idempotentDuplicate, status: submittedStatus } = host.submit(workflow, { runId: idempotencyKey && !explicitRunId ? undefined : runId, input, taskId, launchedBy, owner, keep: keep ? true : undefined, ...(Object.keys(costBudget).length ? { costBudget } : {}), ...(concurrencyGroup ? { concurrencyGroup } : {}), ...(cancelInProgress ? { cancelInProgress: true } : {}), ...(idempotencyKey ? { idempotencyKey } : {}), ...(searchAttributes ? { searchAttributes } : {}) });
+    const { runId: submitted, supersededRunIds, idempotentDuplicate, status: submittedStatus, pool: submittedPool } = host.submit(workflow, { runId: idempotencyKey && !explicitRunId ? undefined : runId, input, taskId, launchedBy, owner, keep: keep ? true : undefined, ...(Object.keys(costBudget).length ? { costBudget } : {}), ...(concurrencyGroup ? { concurrencyGroup } : {}), ...(cancelInProgress ? { cancelInProgress: true } : {}), ...(idempotencyKey ? { idempotencyKey } : {}), ...(searchAttributes ? { searchAttributes } : {}), ...(pool ? { pool } : {}) });
     // Slice 9: a duplicate is named, never silent — the caller
     // learns it got the existing run, and in what status.
     const duplicateLine = idempotentDuplicate
@@ -802,6 +839,7 @@ async function cmdRun(args: string[]): Promise<number> {
       if (concurrencyGroup) console.log(`concurrency group: ${concurrencyGroup}${cancelInProgress ? " (cancel-in-progress)" : ""}`);
       if (idempotencyKey && !idempotentDuplicate) console.log(`idempotency key: ${idempotencyKey}`);
       if (searchAttributes) console.log(`search attributes: ${JSON.stringify(searchAttributes)}`);
+      if (submittedPool) console.log(`pool: ${submittedPool}`);
       // Slice 8: superseded runs are named, never silent.
       for (const old of supersededRunIds) {
         console.log(`superseded: ${old} cancelled (concurrency group ${JSON.stringify(concurrencyGroup)}, cancel-in-progress)`);
@@ -809,6 +847,7 @@ async function cmdRun(args: string[]): Promise<number> {
       return 0;
     }
     if (duplicateLine) console.log(duplicateLine);
+    if (submittedPool) console.log(`pool: ${submittedPool}`);
     if (concurrencyGroup) console.log(`concurrency group: ${concurrencyGroup}${cancelInProgress ? " (cancel-in-progress)" : ""}`);
     for (const old of supersededRunIds) {
       console.log(`superseded: ${old} cancelled (concurrency group ${JSON.stringify(concurrencyGroup)}, cancel-in-progress)`);
@@ -817,6 +856,10 @@ async function cmdRun(args: string[]): Promise<number> {
     // the same path `queue run` + `result` take, not a second mode.
     const q = await host.runQueue();
     const entry = [...q].reverse().find((e) => e.runId === submitted);
+    if (entry && entry.status === "queued" && entry.poolWait) {
+      console.log(`POOL QUEUED ${submitted} — ${entry.poolWait.detail}`);
+      return 2;
+    }
     if (entry && entry.status === "held") {
       // BRA-169: a budget-held run is not gate-held — a deliver-gate
       // answer would not release it. Name the hold and the ways
@@ -836,7 +879,7 @@ async function cmdRun(args: string[]): Promise<number> {
     }
     return printResult(host, submitted);
   } catch (e) {
-    if (e instanceof HostRefusalError) {
+    if (e instanceof HostRefusalError || e instanceof PoolRefusal) {
       console.error(`REFUSED: ${e.message}`);
       return 1;
     }
@@ -1965,7 +2008,7 @@ async function cmdQueue(args: string[]): Promise<number> {
   const host = await makeHost(args);
   if (sub === "list") {
     for (const e of host.visibleEntries()) {
-      console.log(`${e.status} ${e.runId} ${e.workflowPath}${e.taskId ? ` task=${e.taskId}` : ""}${typeof e.priority === "number" ? ` priority=${e.priority}` : ""}`);
+      console.log(`${e.status} ${e.runId} ${e.workflowPath}${e.taskId ? ` task=${e.taskId}` : ""}${typeof e.priority === "number" ? ` priority=${e.priority}` : ""}${e.pool ? ` pool=${e.pool}` : ""}${e.poolWait ? ` — ${e.poolWait.detail}` : ""}`);
     }
     return 0;
   }
@@ -2005,7 +2048,7 @@ async function cmdQueue(args: string[]): Promise<number> {
       fs.writeFileSync(repairReportPath, JSON.stringify(host.lastRepairReport));
     }
     for (const e of q) {
-      console.log(`${e.status} ${e.runId}${e.error ? ` — ${e.error}` : ""}${e.costPark ? ` — ${e.costPark.detail}` : ""}`);
+      console.log(`${e.status} ${e.runId}${e.error ? ` — ${e.error}` : ""}${e.costPark ? ` — ${e.costPark.detail}` : ""}${e.poolWait ? ` — ${e.poolWait.detail}` : ""}`);
       // A run submitted with --task syncs to the task when the queue
       // drives it to a terminal status (the run path is async, so
       // the sync cannot live in `run` anymore).
@@ -2419,6 +2462,126 @@ async function cmdSnapshotConvert(args: string[]): Promise<number> {
     } catch {
       /* scratch cleanup is best-effort */
     }
+  }
+}
+
+
+/** Concurrency pools + rate limits (next-slices slice 1):
+ * cap active runs per workflow type / named pool, queue the
+ * excess FIFO named, refuse rate-capped starts named. The
+ * CLI manages pools; admission lives in Host.poolAdmission
+ * at drive time. Flag discipline matches automations. */
+function poolFlag(args: string[], name: string): string | undefined {
+  const count = args.filter((a) => a === name).length;
+  if (count > 1) {
+    throw new PoolRefusal(
+      `pool refused: ${name} given ${count} times — give it once; nothing written`,
+    );
+  }
+  const value = flag(args, name);
+  if (count === 1 && (value === undefined || value.startsWith("--"))) {
+    throw new PoolRefusal(`pool refused: ${name} needs a value — nothing written`);
+  }
+  return value;
+}
+
+function printPool(pool: Pool): void {
+  console.log(
+    `${pool.enabled ? "enabled" : "disabled"} ${pool.name}: limit=${pool.limit}` +
+      `${pool.rateLimit !== undefined ? ` rate=${pool.rateLimit}/${pool.rateWindowMs}ms` : ""}` +
+      `${pool.workflowPath ? ` workflow=${pool.workflowPath}` : ""}` +
+      ` starts=${pool.startCount}` +
+      `${pool.lastStartedRunId ? ` last=${pool.lastStartedRunId}` : ""}` +
+      `${pool.lastRefusal ? ` lastRefusal=${JSON.stringify(pool.lastRefusal.detail)}` : ""}`,
+  );
+}
+
+async function cmdPool(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  try {
+    if (sub === "list") {
+      const host = await makeHost(rest);
+      const pools = host.listPools();
+      if (has(rest, "--json")) {
+        console.log(JSON.stringify(pools, null, 2));
+        return 0;
+      }
+      if (!pools.length) {
+        console.log(`no pools in ${host.stateDir}`);
+        return 0;
+      }
+      for (const pool of pools) printPool(pool);
+      return 0;
+    }
+    if (sub === "add") {
+      const name = rest[0];
+      if (!name || name.startsWith("--")) {
+        console.error(`pool refused: add needs a pool name — nothing written`);
+        return 1;
+      }
+      const limitRaw = poolFlag(rest, "--limit");
+      if (limitRaw === undefined) {
+        console.error(`pool refused: add needs --limit N — nothing written`);
+        return 1;
+      }
+      if (!/^\d+$/.test(limitRaw)) {
+        console.error(`pool refused: --limit must be a positive integer (got ${JSON.stringify(limitRaw)}) — nothing written`);
+        return 1;
+      }
+      const rateRaw = poolFlag(rest, "--rate");
+      const perRaw = poolFlag(rest, "--per");
+      if ((rateRaw === undefined) !== (perRaw === undefined)) {
+        console.error(`pool refused: --rate and --per go together — nothing written`);
+        return 1;
+      }
+      if (rateRaw !== undefined && !/^\d+$/.test(rateRaw)) {
+        console.error(`pool refused: --rate must be a positive integer (got ${JSON.stringify(rateRaw)}) — nothing written`);
+        return 1;
+      }
+      const host = await makeHost(rest);
+      const pool = host.addPool({
+        name,
+        workflowPath: poolFlag(rest, "--workflow"),
+        limit: Number(limitRaw),
+        ...(rateRaw !== undefined
+          ? { rateLimit: Number(rateRaw), rateWindowMs: parsePoolWindow(perRaw!) }
+          : {}),
+      });
+      console.log(
+        `pool ${JSON.stringify(pool.name)}: limit ${pool.limit}` +
+          `${pool.rateLimit !== undefined ? `, rate ${pool.rateLimit} start(s) per ${pool.rateWindowMs}ms` : ""}` +
+          `${pool.workflowPath ? `, bound to workflow ${pool.workflowPath} (its submits join automatically)` : ""}` +
+          ` — excess runs queue FIFO named (state dir ${host.stateDir})`,
+      );
+      return 0;
+    }
+    if (sub === "remove" || sub === "enable" || sub === "disable") {
+      const name = rest[0];
+      if (!name || name.startsWith("--")) {
+        console.error(`pool refused: ${sub} needs a pool name — nothing changed`);
+        return 1;
+      }
+      const host = await makeHost(rest);
+      const pool =
+        sub === "remove" ? host.removePool(name) : host.setPoolEnabled(name, sub === "enable");
+      console.log(
+        sub === "remove"
+          ? `pool ${JSON.stringify(pool.name)} removed (limit ${pool.limit}, starts=${pool.startCount})`
+          : `pool ${JSON.stringify(pool.name)} ${sub === "enable" ? "enabled" : "disabled"} (limit ${pool.limit})`,
+      );
+      return 0;
+    }
+    console.error(
+      `pool refused: unknown subcommand ${JSON.stringify(sub ?? "")} — use add|list|remove|enable|disable`,
+    );
+    return 1;
+  } catch (e) {
+    if (e instanceof PoolRefusal || e instanceof HostRefusalError) {
+      console.error(`REFUSED: ${e.message}`);
+      return 1;
+    }
+    throw e;
   }
 }
 
@@ -2922,6 +3085,8 @@ async function main(): Promise<number> {
         return await cmdFromChat(args);
       case "automation":
         return await cmdAutomation(args);
+      case "pool":
+        return await cmdPool(args);
       case "asset":
         return await cmdAsset(args);
       case "schedule":
@@ -2967,7 +3132,7 @@ async function main(): Promise<number> {
         usage();
     }
   } catch (e) {
-    if (e instanceof HostRefusalError || e instanceof NamespaceRefusal) {
+    if (e instanceof HostRefusalError || e instanceof NamespaceRefusal || e instanceof PoolRefusal) {
       console.error(`REFUSED: ${e.message}`);
       return 1;
     }
