@@ -1078,6 +1078,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "schema-migration",
+   "file": "tests/test-schema-migration.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "schema-migration trap suite (PM 2026-12-23h slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

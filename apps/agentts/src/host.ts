@@ -117,6 +117,7 @@ import {
   resolveFencingTrap,
   resolveOutboxTrap,
   resolveFeatureFlagTrap,
+  resolveSchemaMigrationTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -8556,6 +8557,31 @@ export class Host {
       }));
   }
 
+
+  /** Queryable schema-migration (PM 2026-12-23h slice 7):
+   * journaled schema-migration-migrated, schema-migration-status records, optionally filtered by name. */
+  listSchemaMigration(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`schema-migration refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`schema-migration refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["schema-migration-migrated", "schema-migration-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        migrationStatus: e.status ?? null,
+        fromVersion: e.fromVersion ?? null,
+        toVersion: e.toVersion ?? null,
+        currentVersion: e.currentVersion ?? null,
+        stateHash: e.stateHash ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -11758,6 +11784,12 @@ export class Host {
         // Feature-flag trap (PM 2026-12-23h slice 6):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveFeatureFlagTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+
+      case "schemaMigration": {
+        // Schema-migration trap (PM 2026-12-23h slice 7):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveSchemaMigrationTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

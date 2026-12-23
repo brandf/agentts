@@ -173,6 +173,7 @@ const TRAP_FRAME_NAMES = new Set([
   "fencing",
   "outbox",
   "featureFlag",
+  "schemaMigration",
   "observe",
   "delegate",
   "checkpoint",
@@ -381,7 +382,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -4337,6 +4338,74 @@ export function featureFlag(spec: FeatureFlagSpec): FeatureFlagResult {
     );
   }
   return trapAndRefreshBoundLocals("featureFlag", withTrapSite(toJsonValue(spec, "featureFlag arg"), captureTrapSite())) as FeatureFlagResult;
+}
+
+
+// ------------------------------------------------------- schema-migration
+/**
+ * Schema-migration trap (PM sequence 2026-12-23h
+ * slice 7): versioned state migration chain,
+ * host-owned and journaled. `schemaMigration({
+ * name?, op, state?, fromVersion?, toVersion?,
+ * steps? })` with op "migrate" | "status": migrate
+ * applies a contiguous chain of declarative steps
+ * (each `{from, to, rename?, set?, drop?}` with
+ * to = from+1) from fromVersion to toVersion; a
+ * backward migration, a missing/gap step, or a
+ * fromVersion that is not the journaled current
+ * version refuses named. Rename/drop of a missing
+ * key and rename onto an existing key refuse named.
+ * The migrated state and its hash are journaled
+ * (`schema-migration-migrated` /
+ * `schema-migration-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * fromVersion, toVersion, currentVersion, state,
+ * stateHash, appliedSteps, migrations}`. Queryable
+ * outside the run: `agentts schema-migration list
+ * <runId> [--name NAME] [--json]`. Bad
+ * op/versions/steps/state, fields on status,
+ * secret-named name/state/field, unknown fields,
+ * and direct-trap garbage refuse named
+ * `SchemaMigrationRefusal`, nothing journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface SchemaMigrationStep {
+  from: number;
+  to: number;
+  rename?: { [key: string]: string };
+  set?: JsonObject;
+  drop?: string[];
+}
+export interface SchemaMigrationSpec {
+  name?: string;
+  op: "migrate" | "status";
+  state?: JsonObject;
+  fromVersion?: number;
+  toVersion?: number;
+  steps?: SchemaMigrationStep[];
+}
+export interface SchemaMigrationResult {
+  name: string;
+  op: "migrate" | "status";
+  status: "migrated" | "status" | "unmigrated";
+  fromVersion: number | null;
+  toVersion: number | null;
+  currentVersion: number | null;
+  state: JsonObject | null;
+  stateHash: string | null;
+  appliedSteps: string[];
+  migrations: number;
+}
+export function schemaMigration(
+  spec: SchemaMigrationSpec,
+): SchemaMigrationResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `schemaMigration spec ${JSON.stringify(spec)} is invalid — write schemaMigration({ op: "migrate", state, fromVersion, toVersion, steps })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("schemaMigration", withTrapSite(toJsonValue(spec, "schemaMigration arg"), captureTrapSite())) as SchemaMigrationResult;
 }
 
 // --------------------------------------------------------------------- job

@@ -6598,6 +6598,39 @@ boundary-exact, unknown flag named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.114 schema-migration trap (PM sequence 2026-12-23h slice 7)
+
+**What.** `schemaMigration({ name?, op, state?,
+fromVersion?, toVersion?, steps? })` applies a
+versioned state migration chain per name per run,
+host-owned and journaled
+(`schema-migration-migrated` /
+`schema-migration-status`; a SIGKILL replay returns
+the stored result exactly once). Migrate applies a
+contiguous chain of declarative steps (each
+`{from, to, rename?, set?, drop?}`, to = from+1);
+backward migration, missing/gap step, and a
+fromVersion that is not the journaled current
+version refuse named, as do rename/drop of a
+missing key. The migrated state and its hash are
+journaled. Result: `{name, op, status,
+fromVersion, toVersion, currentVersion, state,
+stateHash, appliedSteps, migrations}`. Queryable
+with `agentts schema-migration list <runId>
+[--name NAME] [--json]`; timeline plain words. Bad
+op/versions/steps/state, fields on status,
+secret-named name/state/field, unknown fields, and
+direct-trap garbage refuse named
+`SchemaMigrationRefusal`. Host-owned: the mock
+adapter migrates identically.
+
+**State.** Tested (`tests/test-schema-migration.ts`,
+section `schema-migration`: chain exact,
+missing/backward named, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI
+cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

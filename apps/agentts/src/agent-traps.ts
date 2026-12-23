@@ -7614,3 +7614,179 @@ export function resolveFeatureFlagTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- schema-migration
+export const MAX_SCHEMA_MIGRATION_STEPS = 32;
+/** One schema-migration trap (2026-12-23h slice 7)
+ * — see agentts.ts schemaMigration().
+ * Journal-derived per name per run:
+ * schema-migration-migrated carries
+ * fromVersion/toVersion/state/stateHash/appliedSteps,
+ * schema-migration-status the current shape, so the
+ * chain is exact across SIGKILL. Steps must be the
+ * contiguous chain fromVersion..toVersion (missing/
+ * gap/backward refuse named) starting at the
+ * journaled current version; replay returns the
+ * stored result exactly once per call. */
+export function resolveSchemaMigrationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SchemaMigrationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`schema-migration trap ${trapId} for run ${runId} carries a non-object spec — schemaMigration is {name?, op, state?, fromVersion?, toVersion?, steps?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "state", "fromVersion", "toVersion", "steps"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `schema-migration trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a schema-migration trap (they would journal); nothing journaled`
+      : `schema-migration trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`schema-migration trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`schema-migration trap ${trapId} name "${name}" is secret-named — name the schema, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (op !== "migrate" && op !== "status") {
+    return refuse(`schema-migration "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be "migrate" or "status"; nothing journaled`);
+  }
+  if (op === "status" && (arg.state !== undefined ||
+      arg.fromVersion !== undefined || arg.toVersion !== undefined ||
+      arg.steps !== undefined)) {
+    return refuse(`schema-migration "${name}" trap ${trapId} status carries state/fromVersion/toVersion/steps — status takes none; nothing journaled`);
+  }
+  if (op === "migrate") {
+    if (!arg.state || typeof arg.state !== "object" ||
+        Array.isArray(arg.state)) {
+      return refuse(`schema-migration "${name}" trap ${trapId} migrate state must be a JSON object; nothing journaled`);
+    }
+    const secret = secretKeyPath(arg.state);
+    if (secret) {
+      return refuse(`schema-migration "${name}" trap ${trapId} state carries secret-named key "${secret}" — secrets never journal; nothing journaled`);
+    }
+    for (const field of ["fromVersion", "toVersion"] as const) {
+      if (!Number.isInteger(arg[field]) || arg[field] < 0) {
+        return refuse(`schema-migration "${name}" trap ${trapId} carries ${field} ${JSON.stringify(arg[field])?.slice(0, 40)} — ${field} must be a non-negative integer; nothing journaled`);
+      }
+    }
+    if (arg.toVersion < arg.fromVersion) {
+      return refuse(`schema-migration "${name}" trap ${trapId} migrate ${arg.fromVersion}->${arg.toVersion} is backward — migrations only move forward; nothing journaled`);
+    }
+    if (arg.toVersion === arg.fromVersion) {
+      return refuse(`schema-migration "${name}" trap ${trapId} migrate ${arg.fromVersion}->${arg.toVersion} goes nowhere — toVersion must exceed fromVersion; nothing journaled`);
+    }
+    if (!Array.isArray(arg.steps) ||
+        arg.steps.length > MAX_SCHEMA_MIGRATION_STEPS) {
+      return refuse(`schema-migration "${name}" trap ${trapId} steps must be an array of at most ${MAX_SCHEMA_MIGRATION_STEPS} steps; nothing journaled`);
+    }
+    if (arg.steps.length !== arg.toVersion - arg.fromVersion) {
+      return refuse(`schema-migration "${name}" trap ${trapId} migrate ${arg.fromVersion}->${arg.toVersion} carries ${arg.steps.length} steps — missing step, the chain needs exactly ${arg.toVersion - arg.fromVersion}; nothing journaled`);
+    }
+    for (let i = 0; i < arg.steps.length; i++) {
+      const step = arg.steps[i];
+      if (!step || typeof step !== "object" || Array.isArray(step)) {
+        return refuse(`schema-migration "${name}" trap ${trapId} step ${i} is not an object — a step is {from, to, rename?, set?, drop?}; nothing journaled`);
+      }
+      const stepBad = unknownField(step, ["from", "to", "rename", "set", "drop"]);
+      if (stepBad) {
+        return refuse(isSecretStateKey(stepBad)
+          ? `schema-migration "${name}" trap ${trapId} step ${i} carries secret-named field "${stepBad}" — secrets never journal; nothing journaled`
+          : `schema-migration "${name}" trap ${trapId} step ${i} carries unknown field "${stepBad}" — allowed fields are from, to, rename, set, drop; nothing journaled`);
+      }
+      if (step.from !== arg.fromVersion + i || step.to !== step.from + 1) {
+        return refuse(`schema-migration "${name}" trap ${trapId} step ${i} is ${step.from}->${step.to} — missing step in the chain, expected ${arg.fromVersion + i}->${arg.fromVersion + i + 1}; nothing journaled`);
+      }
+      if (step.rename !== undefined &&
+          (!step.rename || typeof step.rename !== "object" ||
+           Array.isArray(step.rename) ||
+           Object.entries(step.rename).some(([k, v]) =>
+             typeof v !== "string" || !AGENT_NAME_RE.test(v) ||
+             isSecretStateKey(k) || isSecretStateKey(v as string)))) {
+        return refuse(`schema-migration "${name}" trap ${trapId} step ${i} rename must map keys to valid non-secret key names; nothing journaled`);
+      }
+      if (step.set !== undefined &&
+          (!step.set || typeof step.set !== "object" ||
+           Array.isArray(step.set) || secretKeyPath(step.set))) {
+        return refuse(`schema-migration "${name}" trap ${trapId} step ${i} set must be a JSON object without secret-named keys; nothing journaled`);
+      }
+      if (step.drop !== undefined &&
+          (!Array.isArray(step.drop) ||
+           step.drop.some((k: any) => typeof k !== "string" ||
+             isSecretStateKey(k)))) {
+        return refuse(`schema-migration "${name}" trap ${trapId} step ${i} drop must be an array of non-secret key names; nothing journaled`);
+      }
+    }
+  }
+  const journal = host.journal(runId);
+  const events = ["schema-migration-migrated", "schema-migration-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "schema-migration", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`schema-migration "${name}" trap ${trapId} for run ${runId} journaled a migration but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  let currentVersion: number | null = null;
+  let currentState: any = null;
+  let migrations = 0;
+  for (const e of journal) {
+    if (e.name !== name || e.event !== "schema-migration-migrated") continue;
+    currentVersion = e.toVersion;
+    currentState = e.state;
+    migrations++;
+  }
+  let value: any;
+  let event: string;
+  if (op === "status") {
+    value = { name, op,
+      status: currentVersion === null ? "unmigrated" : "status",
+      fromVersion: null, toVersion: null, currentVersion,
+      state: currentState,
+      stateHash: currentState === null ? null
+        : sha256Hex(canonicalJson(currentState)),
+      appliedSteps: [], migrations };
+    event = "schema-migration-status";
+  } else {
+    if (currentVersion !== null && arg.fromVersion !== currentVersion) {
+      return refuse(`schema-migration "${name}" trap ${trapId} migrate from version ${arg.fromVersion} leaves a version gap — current journaled version is ${currentVersion}; nothing journaled`);
+    }
+    const state: Record<string, unknown> = { ...arg.state };
+    const appliedSteps: string[] = [];
+    for (const step of arg.steps) {
+      for (const [from, to] of Object.entries(step.rename ?? {}) as [string, string][]) {
+        if (!Object.prototype.hasOwnProperty.call(state, from)) {
+          return refuse(`schema-migration "${name}" trap ${trapId} step ${step.from}->${step.to} renames missing key "${from}" — nothing journaled`);
+        }
+        if (Object.prototype.hasOwnProperty.call(state, to)) {
+          return refuse(`schema-migration "${name}" trap ${trapId} step ${step.from}->${step.to} renames "${from}" onto existing key "${to}" — nothing journaled`);
+        }
+        state[to] = state[from];
+        delete state[from];
+      }
+      for (const [k, v] of Object.entries(step.set ?? {})) state[k] = v;
+      for (const k of step.drop ?? []) {
+        if (!Object.prototype.hasOwnProperty.call(state, k)) {
+          return refuse(`schema-migration "${name}" trap ${trapId} step ${step.from}->${step.to} drops missing key "${k}" — nothing journaled`);
+        }
+        delete state[k];
+      }
+      appliedSteps.push(`${step.from}->${step.to}`);
+    }
+    migrations++;
+    value = { name, op, status: "migrated",
+      fromVersion: arg.fromVersion, toVersion: arg.toVersion,
+      currentVersion: arg.toVersion, state,
+      stateHash: sha256Hex(canonicalJson(state)),
+      appliedSteps, migrations };
+    event = "schema-migration-migrated";
+  }
+  writeTrapResult(host, "schema-migration", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
