@@ -144,6 +144,7 @@ const TRAP_FRAME_NAMES = new Set([
   "approvalEscalation",
   "traceSpan",
   "feedback",
+  "agentPlan",
   "patched",
   "getVersion",
   "deprecatePatch",
@@ -346,7 +347,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -2191,6 +2192,80 @@ export function feedback(spec: FeedbackSpec): FeedbackResult {
     );
   }
   return trapAndRefreshBoundLocals("feedback", withTrapSite(toJsonValue(spec, "feedback arg"), captureTrapSite())) as FeedbackResult;
+}
+
+// ------------------------------------------------------------ agent-plan
+/**
+ * Plan trap (PM sequence 2026-12-23c slice 7): a durable
+ * agent plan with step states, updates journaled, as one
+ * host-owned trap. `agentPlan({ op: "create", name?,
+ * planId?, steps: [{ id, title, status? }] })` creates the
+ * plan journaled `plan-created`; `agentPlan({ op: "update",
+ * planId?, stepId, status, note? })` moves one step
+ * journaled `plan-updated` (from -> to + note); `agentPlan({
+ * op: "get", planId? })` reads the current state back.
+ * Every op returns `{ planId, name, steps: [{ id, title,
+ * status, note? }], counts, complete }`. Step statuses are
+ * pending | in_progress | done | blocked | skipped; done
+ * and skipped are terminal. Plan state is derived from the
+ * run journal, so a plan survives SIGKILL exactly: create +
+ * update, kill the driver, and the restarted drive gets the
+ * same step states and keeps updating, each event journaled
+ * once (a replayed create/update returns the journaled
+ * state, nothing twice). Without `planId` update/get mean
+ * the latest created plan; without one on create the host
+ * mints a deterministic id from the trap. Duplicate planId
+ * or step id, unknown plan/step, terminal or same-status
+ * update, bad op/status, op-mismatched fields, secret-named
+ * or unknown fields (top or step), oversize input, and
+ * direct-trap garbage refuse named `PlanRefusal` and
+ * nothing changes. Caps, all named refusals: 128 steps (id
+ * 64 chars, title 512), name/planId 128 chars, note 1024.
+ * Host-owned: mock included, identical checks.
+ */
+export type AgentPlanStepStatus = "pending" | "in_progress" | "done" | "blocked" | "skipped";
+export interface AgentPlanStep {
+  id: string;
+  title: string;
+  status?: AgentPlanStepStatus;
+}
+export interface AgentPlanSpec {
+  op: "create" | "update" | "get";
+  name?: string;
+  planId?: string;
+  steps?: AgentPlanStep[];
+  stepId?: string;
+  status?: AgentPlanStepStatus;
+  note?: string;
+}
+export interface AgentPlanResultStep {
+  id: string;
+  title: string;
+  status: AgentPlanStepStatus;
+  note?: string;
+}
+export interface AgentPlanCounts {
+  pending: number;
+  in_progress: number;
+  done: number;
+  blocked: number;
+  skipped: number;
+  total: number;
+}
+export interface AgentPlanResult {
+  planId: string;
+  name: string | null;
+  steps: AgentPlanResultStep[];
+  counts: AgentPlanCounts;
+  complete: boolean;
+}
+export function agentPlan(spec: AgentPlanSpec): AgentPlanResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `agentPlan spec ${JSON.stringify(spec)} is invalid — write agentPlan({ op: "create", steps: [{ id, title }] })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("agentPlan", withTrapSite(toJsonValue(spec, "agentPlan arg"), captureTrapSite())) as AgentPlanResult;
 }
 
 // --------------------------------------------------------------------- job

@@ -88,6 +88,7 @@ import {
   resolveApprovalEscalationTrap,
   resolveTraceSpanTrap,
   resolveFeedbackTrap,
+  resolveAgentPlanTrap,
   validateFeedbackAnswer,
   type AgentTrapHost,
 } from "./agent-traps";
@@ -10763,6 +10764,12 @@ export class Host {
         // validates + queues, feedback list queries the
         // journal (src/agent-traps.ts).
         return resolveFeedbackTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "agentPlan": {
+        // Plan trap (PM 2026-12-23c slice 7): host-owned
+        // durable agent plan — journal-derived step states
+        // (src/agent-traps.ts).
+        return resolveAgentPlanTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

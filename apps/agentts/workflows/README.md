@@ -5435,6 +5435,39 @@ answer, hostile + direct-trap refusals, SIGKILL cross-shift
 exactly-once, mock park leg; CLI cross-process with real
 exec).
 
+### 1.79 agent-plan trap (PM sequence 2026-12-23c slice 7)
+
+**What.** `agentPlan({ op: "create", name?, planId?, steps:
+[{ id, title, status? }] })` creates a durable agent plan
+journaled `plan-created`; `agentPlan({ op: "update",
+planId?, stepId, status, note? })` moves one step journaled
+`plan-updated` (from -> to + note); `agentPlan({ op: "get",
+planId? })` reads the current state back. Every op returns
+`{ planId, name, steps, counts, complete }`. Step statuses
+are pending | in_progress | done | blocked | skipped; done
+and skipped are terminal, and a step starts pending or
+in_progress. Plan state is derived from the run journal, so
+a plan survives SIGKILL exactly — create + update, kill the
+driver, and the restarted drive gets the same step states
+and keeps updating, each event journaled once (a replayed
+create/update returns the journaled state). Without
+`planId`, update/get mean the latest created plan; without
+one on create the host mints a deterministic id from the
+trap. Duplicate planId or step id, unknown plan/step,
+terminal or same-status update, bad op/status,
+op-mismatched fields, secret-named or unknown fields (top
+or step), oversize input, and direct-trap garbage refuse
+named `PlanRefusal`, nothing changes. Caps, all named
+refusals: 128 steps (id 64 chars, title 512), name/planId
+128 chars, note 1024. Host-owned: the mock adapter records
+identically.
+
+**State.** Tested (`tests/test-agent-plan.ts`, section
+`agent-plan`: create/update/get + counts + timeline,
+blocked/skipped/complete, hostile + direct-trap refusals,
+SIGKILL cross-shift plan survival exactly-once, mock leg;
+CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -763,6 +763,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "agent-plan",
+   "file": "tests/test-agent-plan.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "agent-plan trap suite (PM 2026-12-23c slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

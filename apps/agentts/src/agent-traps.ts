@@ -3,7 +3,7 @@
 // prompt/version pinning, structured-output validation,
 // context compaction, agent sandbox exec, model-call,
 // guardrail, grounded-answer, approval-escalation,
-// trace-span, feedback. Each is a durable
+// trace-span, feedback, agent-plan. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -2145,4 +2145,198 @@ export function resolveFeedbackTrap(
     outputHash, outputChars: output.length, minRating, maxRating, ...answer,
   });
   return { value: { feedbackId, ...answer, outputHash, minRating, maxRating } };
+}
+
+// ----------------------------------------------------------- agent-plan
+export const MAX_PLAN_STEPS = 128;
+export const MAX_PLAN_STEP_ID_CHARS = 64;
+export const MAX_PLAN_STEP_TITLE_CHARS = 512;
+export const MAX_PLAN_NAME_CHARS = 128;
+export const MAX_PLAN_NOTE_CHARS = 1_024;
+export const PLAN_STEP_STATUSES = ["pending", "in_progress", "done", "blocked", "skipped"] as const;
+const PLAN_TRANSITIONS: Record<string, string[]> = {
+  pending: ["in_progress", "done", "blocked", "skipped"],
+  in_progress: ["done", "blocked", "pending", "skipped"],
+  blocked: ["in_progress", "pending", "skipped"],
+  done: [],
+  skipped: [],
+};
+interface PlanState {
+  planId: string;
+  name: string | null;
+  steps: { id: string; title: string; status: string; note?: string }[];
+}
+function planResult(plan: PlanState): any {
+  const counts: Record<string, number> = {
+    pending: 0, in_progress: 0, done: 0, blocked: 0, skipped: 0,
+    total: plan.steps.length,
+  };
+  for (const s of plan.steps) counts[s.status] = (counts[s.status] ?? 0) + 1;
+  return {
+    planId: plan.planId, name: plan.name,
+    steps: plan.steps.map((s) => ({ ...s })),
+    counts,
+    complete: plan.steps.every((s) => s.status === "done" || s.status === "skipped"),
+  };
+}
+/** One agentPlan trap (2026-12-23c slice 7) — see agentts.ts
+ * agentPlan(). Plan state is derived from the run journal
+ * (plan-created/-updated), so it survives SIGKILL exactly
+ * and a replayed create/update journals nothing twice. */
+export function resolveAgentPlanTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "PlanRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`agentPlan trap ${trapId} for run ${runId} carries a non-object spec — agentPlan is {op: "create"|"update"|"get", name?, planId?, steps?, stepId?, status?, note?}; nothing changed`);
+  }
+  const allowed = ["op", "name", "planId", "steps", "stepId", "status", "note"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `agentPlan trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross an agentPlan trap (they would journal); nothing changed`
+      : `agentPlan trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing changed`);
+  }
+  if (arg.op !== "create" && arg.op !== "update" && arg.op !== "get") {
+    return refuse(`agentPlan trap ${trapId} carries op ${JSON.stringify(arg.op)?.slice(0, 40)} — op must be "create", "update", or "get"; nothing changed`);
+  }
+  if (arg.planId !== undefined &&
+      (typeof arg.planId !== "string" || arg.planId.length > MAX_PLAN_NAME_CHARS ||
+       !TRACE_SPAN_ID_RE.test(arg.planId))) {
+    return refuse(`agentPlan trap ${trapId} planId must match ${TRACE_SPAN_ID_RE} and be at most ${MAX_PLAN_NAME_CHARS} chars; nothing changed`);
+  }
+  if (arg.planId !== undefined && isSecretStateKey(arg.planId)) {
+    return refuse(`agentPlan trap ${trapId} planId "${arg.planId}" is secret-named — name the plan, never a credential; nothing changed`);
+  }
+  // Derive plan state from the journal.
+  const journal = host.journal(runId);
+  const plans = new Map<string, PlanState>();
+  let latestPlanId: string | null = null;
+  for (const e of journal) {
+    if (e.event === "plan-created") {
+      plans.set(e.planId, {
+        planId: e.planId, name: e.name ?? null,
+        steps: (e.steps ?? []).map((s: any) => ({ ...s })),
+      });
+      latestPlanId = e.planId;
+    } else if (e.event === "plan-updated") {
+      const plan = plans.get(e.planId);
+      const step = plan?.steps.find((s) => s.id === e.stepId);
+      if (plan && step) {
+        step.status = e.to;
+        if (e.note !== undefined) step.note = e.note;
+      }
+    }
+  }
+  const replayed = journal.find((e) =>
+    (e.event === "plan-created" || e.event === "plan-updated") && e.trapId === trapId);
+  if (replayed && arg.op !== "get") {
+    const plan = plans.get(replayed.planId);
+    if (plan) return { value: planResult(plan) };
+  }
+  if (arg.op === "create") {
+    if (arg.stepId !== undefined || arg.status !== undefined || arg.note !== undefined) {
+      return refuse(`agentPlan trap ${trapId} create carries stepId/status/note — create is {op: "create", name?, planId?, steps}; nothing changed`);
+    }
+    if (arg.name !== undefined &&
+        (typeof arg.name !== "string" || arg.name.length === 0 ||
+         arg.name.length > MAX_PLAN_NAME_CHARS)) {
+      return refuse(`agentPlan trap ${trapId} name must be a non-empty string of at most ${MAX_PLAN_NAME_CHARS} chars; nothing changed`);
+    }
+    if (!Array.isArray(arg.steps) || arg.steps.length === 0 ||
+        arg.steps.length > MAX_PLAN_STEPS) {
+      return refuse(`agentPlan trap ${trapId} steps must be an array of 1-${MAX_PLAN_STEPS} steps; nothing changed`);
+    }
+    const steps: PlanState["steps"] = [];
+    const seen = new Set<string>();
+    for (const entry of arg.steps) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        return refuse(`agentPlan trap ${trapId} carries a non-object step — each step is {id, title, status?}; nothing changed`);
+      }
+      const badStep = unknownField(entry, ["id", "title", "status"]);
+      if (badStep) {
+        return refuse(isSecretStateKey(badStep)
+          ? `agentPlan trap ${trapId} step carries secret-named field "${badStep}" — secrets never cross an agentPlan trap; nothing changed`
+          : `agentPlan trap ${trapId} step carries unknown field "${badStep}" — allowed step fields are id, title, status; nothing changed`);
+      }
+      if (typeof entry.id !== "string" || entry.id.length > MAX_PLAN_STEP_ID_CHARS ||
+          !TRACE_SPAN_ID_RE.test(entry.id)) {
+        return refuse(`agentPlan trap ${trapId} carries a step with an invalid id — a step id must match ${TRACE_SPAN_ID_RE} and be at most ${MAX_PLAN_STEP_ID_CHARS} chars; nothing changed`);
+      }
+      if (isSecretStateKey(entry.id)) {
+        return refuse(`agentPlan trap ${trapId} step id "${entry.id}" is secret-named — name the step, never a credential; nothing changed`);
+      }
+      if (seen.has(entry.id)) {
+        return refuse(`agentPlan trap ${trapId} repeats step id "${entry.id}" — step ids are unique; nothing changed`);
+      }
+      seen.add(entry.id);
+      if (typeof entry.title !== "string" || entry.title.length === 0 ||
+          entry.title.length > MAX_PLAN_STEP_TITLE_CHARS) {
+        return refuse(`agentPlan trap ${trapId} step "${entry.id}" title must be a non-empty string of at most ${MAX_PLAN_STEP_TITLE_CHARS} chars; nothing changed`);
+      }
+      const status = entry.status === undefined ? "pending" : entry.status;
+      if (status !== "pending" && status !== "in_progress") {
+        return refuse(`agentPlan trap ${trapId} step "${entry.id}" initial status ${JSON.stringify(entry.status)?.slice(0, 40)} — a step starts "pending" or "in_progress"; nothing changed`);
+      }
+      steps.push({ id: entry.id, title: entry.title, status });
+    }
+    const planId = arg.planId ?? `plan-${sha256Hex(trapId).slice(0, 16)}`;
+    if (plans.has(planId)) {
+      return refuse(`agentPlan trap ${trapId} planId "${planId}" already exists in run ${runId} — plan ids are unique per run; nothing changed`);
+    }
+    const plan: PlanState = { planId, name: arg.name ?? null, steps };
+    host.journalEvent(runId, {
+      event: "plan-created", runId, trapId, planId,
+      name: plan.name, steps: steps.map((s) => ({ ...s })),
+    });
+    return { value: planResult(plan) };
+  }
+  // update / get
+  if (arg.steps !== undefined || arg.name !== undefined) {
+    return refuse(`agentPlan trap ${trapId} ${arg.op} carries steps/name — ${arg.op} is {op: "${arg.op}", planId?${arg.op === "update" ? ", stepId, status, note?" : ""}}; nothing changed`);
+  }
+  const planId = arg.planId ?? latestPlanId;
+  if (planId === null || !plans.has(planId)) {
+    return refuse(arg.planId !== undefined
+      ? `agentPlan trap ${trapId} planId "${arg.planId}" names no plan in run ${runId} — create it first; nothing changed`
+      : `agentPlan trap ${trapId} for run ${runId} has no plan yet — create one first; nothing changed`);
+  }
+  const plan = plans.get(planId)!;
+  if (arg.op === "get") {
+    if (arg.stepId !== undefined || arg.status !== undefined || arg.note !== undefined) {
+      return refuse(`agentPlan trap ${trapId} get carries stepId/status/note — get is {op: "get", planId?}; nothing changed`);
+    }
+    return { value: planResult(plan) };
+  }
+  if (typeof arg.stepId !== "string" || arg.stepId.length > MAX_PLAN_STEP_ID_CHARS ||
+      !TRACE_SPAN_ID_RE.test(arg.stepId)) {
+    return refuse(`agentPlan trap ${trapId} update stepId must match ${TRACE_SPAN_ID_RE} and be at most ${MAX_PLAN_STEP_ID_CHARS} chars; nothing changed`);
+  }
+  if (!(PLAN_STEP_STATUSES as readonly string[]).includes(arg.status)) {
+    return refuse(`agentPlan trap ${trapId} carries status ${JSON.stringify(arg.status)?.slice(0, 40)} — status must be one of ${PLAN_STEP_STATUSES.join(", ")}; nothing changed`);
+  }
+  if (arg.note !== undefined &&
+      (typeof arg.note !== "string" || arg.note.length > MAX_PLAN_NOTE_CHARS)) {
+    return refuse(`agentPlan trap ${trapId} note must be a string of at most ${MAX_PLAN_NOTE_CHARS} chars; nothing changed`);
+  }
+  const step = plan.steps.find((s) => s.id === arg.stepId);
+  if (!step) {
+    return refuse(`agentPlan trap ${trapId} stepId "${arg.stepId}" names no step in plan "${planId}" (steps: ${plan.steps.map((s) => s.id).join(", ")}); nothing changed`);
+  }
+  if (step.status === arg.status) {
+    return refuse(`agentPlan trap ${trapId} step "${arg.stepId}" is already "${arg.status}" — an update moves a step; nothing changed`);
+  }
+  if (!PLAN_TRANSITIONS[step.status]?.includes(arg.status)) {
+    return refuse(`agentPlan trap ${trapId} step "${arg.stepId}" is "${step.status}" (terminal) — it cannot move to "${arg.status}"; nothing changed`);
+  }
+  const from = step.status;
+  step.status = arg.status;
+  if (arg.note !== undefined) step.note = arg.note;
+  host.journalEvent(runId, {
+    event: "plan-updated", runId, trapId, planId, stepId: arg.stepId,
+    from, to: arg.status,
+    ...(arg.note !== undefined ? { note: arg.note } : {}),
+    counts: planResult(plan).counts,
+  });
+  return { value: planResult(plan) };
 }
