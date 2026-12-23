@@ -701,6 +701,18 @@ export interface QueueEntry {
    * finds it and starts no second successor. Absent for
    * ordinary runs (generation 0). */
   continuedFrom?: ContinuedFromProvenance;
+  /** Run-state document carried across a continue-as-new
+   * rollover (next-slices 2026-12-23 slice 5): the
+   * predecessor's document as it stood at the rollover (or
+   * the spec's runState replacement), recorded on the
+   * successor's queue entry so it lands atomically with
+   * the enqueue — a crash around the rollover reuses the
+   * one successor with its state intact, and the successor
+   * journal starts bounded (no replayed state history).
+   * runStateFor reads it until the successor's own first
+   * state-set/state-edited event supersedes it. Absent =
+   * nothing carried (ordinary run, or empty document). */
+  carriedRunState?: RunState;
   /** Concurrency pool (next-slices slice 1): the pool this
    * run was admitted under — named explicitly with --pool or
    * joined automatically through the pool's workflow-type
@@ -1199,7 +1211,7 @@ export interface RunQuery {
   }[];
   /** Continue-as-new link (slice 19): the successor this
    * run continued into, journal-derived, else null. */
-  continuedAsNew: { successorRunId: string; generation: number } | null;
+  continuedAsNew: { successorRunId: string; generation: number; carriedStateKeys: string[] } | null;
   /** Continue-as-new provenance (slice 19) when this run
    * is a successor, else null. */
   continuedFrom: ContinuedFromProvenance | null;
@@ -3828,7 +3840,7 @@ export class Host {
    * is a named conflict refusal. The check is first inside the
    * queue lock, so concurrent duplicates still create one run
    * and a retry cancels nothing. */
-  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; child?: ChildProvenance; schedule?: ScheduleProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean; searchAttributes?: SearchAttributes; continuedFrom?: ContinuedFromProvenance; namespace?: string; pool?: string; webhook?: WebhookProvenance; deadline?: RunDeadline } = {}): QueueEntry {
+  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; child?: ChildProvenance; schedule?: ScheduleProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean; searchAttributes?: SearchAttributes; continuedFrom?: ContinuedFromProvenance; carriedRunState?: RunState; namespace?: string; pool?: string; webhook?: WebhookProvenance; deadline?: RunDeadline } = {}): QueueEntry {
     // Run-level cost budget (backlog slice 4): validate the cap
     // before anything is written — a garbage cap refused named at
     // submit, never silently dropped (a dropped cap is an
@@ -3901,6 +3913,7 @@ export class Host {
         schedule: opts.schedule ?? null,
         searchAttributes: searchAttributes ?? null,
         continuedFrom: opts.continuedFrom ?? null,
+        carriedRunState: opts.carriedRunState ?? null,
         pool: opts.pool ?? null,
         webhook: opts.webhook ?? null,
         deadline: opts.deadline ?? null,
@@ -4071,6 +4084,9 @@ export class Host {
       ...(opts.deadline ? { deadline: opts.deadline } : {}),
       ...(searchAttributes ? { searchAttributes } : {}),
       ...(opts.continuedFrom ? { continuedFrom: opts.continuedFrom } : {}),
+      ...(opts.carriedRunState && Object.keys(opts.carriedRunState).length
+        ? { carriedRunState: opts.carriedRunState }
+        : {}),
       ...(pool ? { pool } : {}),
       ...(costBudget ? { costBudget } : {}),
       ...(budgetHold ? { budgetHold } : {}),
@@ -8579,6 +8595,9 @@ export class Host {
        * the continueAsNew trap path, recorded on the
        * successor's queue entry. */
       continuedFrom?: ContinuedFromProvenance;
+      /** Carried run state (next-slices 2026-12-23 slice
+       * 5): set only by the continueAsNew trap path. */
+      carriedRunState?: RunState;
       /** Namespace (slice 20): must equal the Host's
        * namespace when given — there is no cross-namespace
        * submit. Absent = the Host's namespace. */
@@ -8659,6 +8678,7 @@ export class Host {
       schedule: opts.schedule,
       searchAttributes: opts.searchAttributes,
       continuedFrom: opts.continuedFrom,
+      carriedRunState: opts.carriedRunState,
       pool: opts.pool,
       webhook: opts.webhook,
       deadline: opts.deadline,
@@ -10510,7 +10530,7 @@ export class Host {
       patched: ["op", "changeId"],
       getVersion: ["op", "changeId", "minSupported", "maxSupported"],
       deprecatePatch: ["op", "changeId"],
-      continueAsNew: ["op", "input", "workflow", "searchAttributes"],
+      continueAsNew: ["op", "input", "workflow", "searchAttributes", "runState"],
       upsertSearchAttributes: ["op", "searchAttributes"],
       getRunState: ["op"],
       setRunState: ["op", "state"],
@@ -10752,6 +10772,14 @@ export class Host {
       if (state && typeof state === "object" && !Array.isArray(state)) {
         return JSON.parse(JSON.stringify(state)) as RunState;
       }
+    }
+    // Continue-as-new carry (next-slices 2026-12-23 slice
+    // 5): no state event of its own yet — a successor reads
+    // the document its predecessor carried onto its queue
+    // entry. Its first state-set/state-edited supersedes.
+    const carried = this.latestQueueEntry(this.readQueue(), runId)?.carriedRunState;
+    if (carried && typeof carried === "object" && !Array.isArray(carried)) {
+      return JSON.parse(JSON.stringify(carried)) as RunState;
     }
     return {};
   }
@@ -11053,9 +11081,11 @@ export class Host {
     });
   }
 
-  /** Continue-as-new (slice 19): enqueue the successor
-   * exactly once under its deterministic runId, journal
-   * the link, return the handle. Every failure before the
+  /** Continue-as-new (slice 19; state carry next-slices
+   * 2026-12-23 slice 5): enqueue the successor exactly
+   * once under its deterministic runId with the carried
+   * run-state document on its queue entry, journal the
+   * link (carried keys named), return the handle. Every failure before the
    * enqueue refuses named ContinueAsNewRefusal with no
    * successor started, so the author can catch and finish
    * another way. */
@@ -11091,6 +11121,7 @@ export class Host {
           successorRunId,
           generation,
           workflow: existing.workflowPath,
+          carriedStateKeys: Object.keys(existing.carriedRunState ?? {}).sort(),
         });
       }
       return { op: "continueAsNew", successorRunId, generation, workflow: existing.workflowPath };
@@ -11135,6 +11166,28 @@ export class Host {
       }
       throw e;
     }
+    // State carried across the rollover (next-slices
+    // 2026-12-23 slice 5): the spec's runState replaces the
+    // document, absent carries this run's current document
+    // (held-state edits included — runStateFor reads fresh).
+    // A garbage replacement refuses named before anything is
+    // enqueued. The document rides the successor's queue
+    // entry (atomic with the enqueue); keys only are
+    // journaled on the link event, never values.
+    let carriedRunState: RunState;
+    if (arg.runState !== undefined) {
+      try {
+        carriedRunState = validateRunState(arg.runState, what);
+      } catch (e) {
+        if (e instanceof StateEditRefusal) {
+          throw new ContinueAsNewRefusal(`${e.message}; no successor started`);
+        }
+        throw e;
+      }
+    } else {
+      carriedRunState = this.runStateFor(runId);
+    }
+    const carriedStateKeys = Object.keys(carriedRunState).sort();
     const attribution = this.runAttribution(runId);
     let submitted: { status: string };
     try {
@@ -11152,6 +11205,7 @@ export class Host {
         ...(parent?.concurrencyGroup ? { concurrencyGroup: parent.concurrencyGroup } : {}),
         ...(Object.keys(merged).length ? { searchAttributes: merged } : {}),
         continuedFrom: { runId, trapId, generation },
+        ...(carriedStateKeys.length ? { carriedRunState } : {}),
       });
     } catch (e) {
       throw new ContinueAsNewRefusal(
@@ -11166,6 +11220,7 @@ export class Host {
       successorRunId,
       generation,
       workflow: successorWorkflowPath,
+      carriedStateKeys,
     });
     return { op: "continueAsNew", successorRunId, generation, workflow: successorWorkflowPath };
   }
@@ -14402,7 +14457,13 @@ export class Host {
       continuedAsNew: (() => {
         const e = events.find((x) => x.event === "continued-as-new");
         return e
-          ? { successorRunId: e.successorRunId, generation: e.generation }
+          ? {
+              successorRunId: e.successorRunId,
+              generation: e.generation,
+              carriedStateKeys: Array.isArray(e.carriedStateKeys)
+                ? e.carriedStateKeys.filter((k: unknown) => typeof k === "string")
+                : [],
+            }
           : null;
       })(),
       continuedFrom: queueEntry?.continuedFrom ?? null,

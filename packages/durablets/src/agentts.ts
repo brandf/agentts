@@ -2197,8 +2197,24 @@ export function saga<T>(name: string, body: (s: SagaContext) => T): T {
  * directory) for a successor workflow. The successor
  * inherits adapter, owner/launcher, priority, keep, cost
  * cap, concurrency group (without cancel-in-progress),
- * and search attributes merged with spec.searchAttributes
- * (null deletes). Its runId is deterministic
+ * search attributes merged with spec.searchAttributes
+ * (null deletes), and this run's state document: the
+ * successor's first getRunState() observes the document
+ * as it stands at the rollover (held-state edits included),
+ * alongside its fresh input — state is carried, history is
+ * not. spec.runState replaces the carried document
+ * ({} starts the successor with empty state); a garbage
+ * spec/runState refuses named, no successor started. The
+ * carried document rides the successor's queue entry, so
+ * it lands atomically with the enqueue (a crash around the
+ * rollover reuses the one successor, state intact) and the
+ * successor journal stays bounded — one fresh history, no
+ * replayed predecessor events. The old run is closed
+ * named: `agentts status` reports it continued-as-new and
+ * points at the successor (not plain done), query names
+ * the link both ways with the carried state keys, and the
+ * timeline names the successor it continued as. Its runId
+ * is deterministic
  * (<runId>-can-<generation>), so a crash/re-dispatch
  * reuses the one successor, never starts a second; it
  * drives in the same queue run's follow-up pass. Return
@@ -2237,8 +2253,9 @@ export function saga<T>(name: string, body: (s: SagaContext) => T): T {
  * State is journaled in plaintext — never put a secret in
  * it; secret-named keys (apiToken, password, client_secret)
  * refuse named StateEditRefusal at every depth, on the set
- * and on the edit alike. A continue-as-new successor starts
- * with empty state (pass what it needs in its input).
+ * and on the edit alike. A continue-as-new successor
+ * inherits this document (see above) unless the spec's
+ * runState replaces it.
  *
  * All seven helpers fire one host-owned "lifecycle" trap
  * (synthesized at extraction like saga), so every adapter,
@@ -2290,6 +2307,10 @@ export interface ContinueAsNewSpec<Input> {
   /** Attribute overrides merged over the inherited
    * attributes (null deletes a key). */
   searchAttributes?: SearchAttributeUpsert;
+  /** State document the successor starts with. Absent =
+   * this run's current document, carried across the
+   * rollover; {} = start empty. */
+  runState?: RunState;
 }
 
 /** What continueAsNew returns: the successor's identity.
@@ -2378,6 +2399,7 @@ export interface LifecycleSpec {
   input?: JsonValue;
   workflow?: string;
   searchAttributes?: SearchAttributeUpsert;
+  runState?: RunState;
   state?: RunState;
   key?: string;
   value?: JsonValue;
@@ -2784,8 +2806,28 @@ export function continueAsNew<Input>(
   if (spec === null || typeof spec !== "object" || Array.isArray(spec)) {
     throw lifecycleRefusal(
       "ContinueAsNewRefusal",
-      `continueAsNew needs a spec object { input, workflow?, searchAttributes? }, got ${JSON.stringify(spec) ?? String(spec)}; no successor started`,
+      `continueAsNew needs a spec object { input, workflow?, searchAttributes?, runState? }, got ${JSON.stringify(spec) ?? String(spec)}; no successor started`,
     );
+  }
+  for (const key of Object.keys(spec)) {
+    if (!["input", "workflow", "searchAttributes", "runState"].includes(key)) {
+      throw lifecycleRefusal(
+        "ContinueAsNewRefusal",
+        `continueAsNew spec carries unknown field "${key}" — allowed fields are input, workflow, searchAttributes, runState; no successor started`,
+      );
+    }
+  }
+  let runState: RunState | undefined;
+  if (spec.runState !== undefined) {
+    try {
+      runState = checkRunState(spec.runState, "continueAsNew runState");
+    } catch (e) {
+      const rec = e as { message?: string };
+      throw lifecycleRefusal(
+        "ContinueAsNewRefusal",
+        `${rec.message ?? String(e)}; no successor started`,
+      );
+    }
   }
   if (
     spec.workflow !== undefined &&
@@ -2807,6 +2849,9 @@ export function continueAsNew<Input>(
       : {}),
     ...(spec.workflow !== undefined ? { workflow: spec.workflow } : {}),
     ...(searchAttributes !== undefined ? { searchAttributes } : {}),
+    ...(runState !== undefined
+      ? { runState: toJsonValue(runState, "continueAsNew runState") as RunState }
+      : {}),
   });
   return {
     continuedAsNew: true,

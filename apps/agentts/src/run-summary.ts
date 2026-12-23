@@ -35,7 +35,7 @@ export interface RunSummaryInput {
 }
 
 export interface RunSummary {
-  /** Plain status word: done/failed/held/queued/running/cancelled/unknown. */
+  /** Plain status word: done/continued-as-new/failed/held/queued/running/cancelled/unknown. */
   status: string;
   /** The full multi-line plain-words summary. */
   text: string;
@@ -100,6 +100,15 @@ export function summarizeRun(input: RunSummaryInput): RunSummary {
   );
   const gateEv = [...seg].reverse().find((e) => e.event === "gate-held");
   const queueStatus = str(q?.status);
+  // Continue-as-new close (next-slices 2026-12-23 slice 5):
+  // a run that rolled over is closed named, not plain done —
+  // the journal link names the successor it continued as.
+  const continuedEv = [...seg].reverse().find((e) => e.event === "continued-as-new");
+  const successorRunId = str(continuedEv?.successorRunId);
+  const continuedFrom = isEv(q?.continuedFrom) ? q.continuedFrom : null;
+  const carriedKeys = isEv(q?.carriedRunState)
+    ? Object.keys(q.carriedRunState).sort()
+    : [];
   const budgetHold = isEv(q?.budgetHold) ? q.budgetHold : null;
   const costPark = isEv(q?.costPark) ? q.costPark : null;
   const heartbeatPark = isEv(q?.heartbeatPark) ? q.heartbeatPark : null;
@@ -108,7 +117,9 @@ export function summarizeRun(input: RunSummaryInput): RunSummary {
   // what result() reads); the journal segment is the fallback for
   // runs with no queue entry (legacy/stepwise/partial records).
   let status: string;
-  if (queueStatus) status = queueStatus === "held" ? "held" : queueStatus;
+  if (continuedEv && (queueStatus === "done" || (!queueStatus && lastLifecycle?.lifecycle === "completed")))
+    status = "continued-as-new";
+  else if (queueStatus) status = queueStatus === "held" ? "held" : queueStatus;
   else if (cancelledEv) status = "cancelled";
   else if (lastLifecycle?.lifecycle === "completed") status = "done";
   else if (lastLifecycle?.lifecycle === "failed") status = "failed";
@@ -156,6 +167,15 @@ export function summarizeRun(input: RunSummaryInput): RunSummary {
   } else if (seg.length) {
     ranParts.push(`it recorded ${seg.length} journal event${seg.length === 1 ? "" : "s"} and no work steps yet`);
   }
+  if (continuedFrom && str(continuedFrom.runId)) {
+    const gen = typeof continuedFrom.generation === "number" ? continuedFrom.generation : undefined;
+    ranParts.push(
+      `it is the fresh-history successor ${str(continuedFrom.runId)} continued as${gen !== undefined ? ` (generation ${gen})` : ""}` +
+        (carriedKeys.length
+          ? `, carrying that run's state document (${carriedKeys.slice(0, 8).join(", ")})`
+          : ""),
+    );
+  }
   if (priorAttempts > 0) {
     ranParts.push(`this is attempt ${starts} under this run id — ${priorAttempts} earlier attempt${priorAttempts === 1 ? "" : "s"} in the same journal ${priorAttempts === 1 ? "is" : "are"} history, not this run's outcome`);
   }
@@ -174,6 +194,20 @@ export function summarizeRun(input: RunSummaryInput): RunSummary {
     failedLine = "nothing ran under this run id here — there is no queue entry and no journal for it.";
     whyLine = "the run id may be mistyped, or the run may live in a different state directory; nothing in these records says which.";
     nextLine = `check the run id, or list what is here with: agentts runs --state-dir ${stateDir}`;
+  } else if (status === "continued-as-new") {
+    const gen = typeof continuedEv?.generation === "number" ? continuedEv.generation : undefined;
+    const keys = Array.isArray(continuedEv?.carriedStateKeys)
+      ? continuedEv.carriedStateKeys.filter((k): k is string => typeof k === "string")
+      : [];
+    headline = `Run ${runId} continued as a fresh run${successorRunId ? ` ${successorRunId}` : ""} — this run is closed, its successor carries on.`;
+    failedLine = "nothing failed — the workflow rolled itself over to a fresh history on purpose, and this run's history ends here.";
+    whyLine =
+      `continue-as-new${gen !== undefined ? ` (generation ${gen})` : ""} started the successor with fresh, bounded history` +
+      (keys.length ? `, carrying this run's state document (${keys.slice(0, 8).join(", ")})` : "") +
+      "; this run is not plain done and will not run again.";
+    nextLine = successorRunId
+      ? `follow the successor with: agentts status ${successorRunId} --state-dir ${stateDir} (this run's output: agentts result ${runId} --state-dir ${stateDir})`
+      : `read its output with: agentts result ${runId} --state-dir ${stateDir}`;
   } else if (status === "done") {
     headline = `Run ${runId} finished successfully.`;
     failedLine = stepErrors.length
@@ -189,7 +223,9 @@ export function summarizeRun(input: RunSummaryInput): RunSummary {
     whyLine = failError
       ? "that error is the recorded cause; the records do not say more about why it happened."
       : "the cause is not in the surviving records — do not guess it from the status alone.";
-    nextLine = "fix the cause named above, then submit the workflow again as a new run.";
+    nextLine = successorRunId
+      ? `a successor ${successorRunId} already started before this failure — follow it with: agentts status ${successorRunId} --state-dir ${stateDir}; do not resubmit this run.`
+      : "fix the cause named above, then submit the workflow again as a new run.";
   } else if (status === "held" && costPark) {
     headline = `Run ${runId} is paused mid-run: it hit its cost budget.`;
     failedLine = "nothing failed — the next step's dispatch was refused because it would cross the run's token/time cap, and the run parked there.";

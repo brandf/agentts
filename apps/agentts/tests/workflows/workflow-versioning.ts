@@ -26,13 +26,26 @@
 //    marker + attributes and finishes exactly once.
 //  - "mock-pure": patched + upsert, no exec — mock proves
 //    the host-owned lifecycle trap.
+//  - "can-state": setRunState, continueAsNew — successor
+//    getRunState observes the carried document + its input,
+//    bumps it, continues again; gen2 reads the bumped doc.
+//  - "can-state-override" / "can-state-clear": spec.runState
+//    replaces / clears the carried document.
+//  - "can-state-hostile": garbage spec/runState/direct-trap
+//    refused named, no successor.
+//  - "can-kill": CAN into a slow successor — driver SIGKILLed
+//    mid-successor cross-shift; exactly one successor, state
+//    intact, old run closed named once.
+//  - "mock-can-state": state carry, no exec — mock host-owned.
 declare function trap<I, O>(type: string, arg: unknown): O;
 import {
   continueAsNew,
   deprecatePatch,
   exec,
+  getRunState,
   getVersion,
   patched,
+  setRunState,
   upsertSearchAttributes,
 } from "../../src/agentts";
 import type { LifecycleResult, LifecycleSpec } from "../../src/agentts";
@@ -207,6 +220,109 @@ export default function run(input: VersioningInput): VersioningResult {
       appendSlow(cf, "kill-slow");
       append(cf, "kill-after");
       out.value = isNew ? "new-branch" : "old-branch";
+      return out;
+    }
+    if (input.mode === "can-state") {
+      if (input.n === 0) {
+        setRunState({ plan: "draft", attempts: 1, nested: { tags: ["a", "b"] } });
+        append(cf, "state-gen-0");
+        append(cf, "state-gen-0-b");
+        append(cf, "state-gen-0-c");
+        const next = continueAsNew<VersioningInput>({
+          input: { mode: "can-state", counterFile: cf, n: 1 },
+        });
+        out.value = `continued:${next.successorRunId}:${next.generation}`;
+        return out;
+      }
+      const carried = getRunState();
+      if (input.n === 1) {
+        append(cf, "state-gen-1");
+        setRunState({ ...carried, attempts: 2 });
+        const next = continueAsNew<VersioningInput>({
+          input: { mode: "can-state", counterFile: cf, n: 2 },
+        });
+        out.value = `gen1:${JSON.stringify(carried)}:${next.successorRunId}`;
+        return out;
+      }
+      out.value = `gen2:${JSON.stringify(carried)}`;
+      return out;
+    }
+    if (input.mode === "can-state-override" || input.mode === "can-state-clear") {
+      if (input.n === 0) {
+        setRunState({ plan: "original", attempts: 1 });
+        const next = continueAsNew<VersioningInput>({
+          input: { mode: input.mode, counterFile: cf, n: 1 },
+          runState: input.mode === "can-state-clear" ? {} : { plan: "replaced" },
+        });
+        out.value = `continued:${next.successorRunId}:${next.generation}`;
+        return out;
+      }
+      out.value = `successor-state:${JSON.stringify(getRunState())}`;
+      return out;
+    }
+    if (input.mode === "can-state-hostile") {
+      setRunState({ plan: "keep" });
+      attempt("garbage-spec-field", () =>
+        continueAsNew<VersioningInput>({
+          input: { mode: "can", counterFile: cf, n: 2 },
+          bogus: 1,
+        } as never),
+      );
+      attempt("garbage-runstate-array", () =>
+        continueAsNew<VersioningInput>({
+          input: { mode: "can", counterFile: cf, n: 2 },
+          runState: ["nope"],
+        } as never),
+      );
+      attempt("garbage-runstate-secret", () =>
+        continueAsNew<VersioningInput>({
+          input: { mode: "can", counterFile: cf, n: 2 },
+          runState: { apiToken: "x" },
+        }),
+      );
+      attempt("direct-garbage-runstate", () =>
+        trap<LifecycleSpec, LifecycleResult>("lifecycle", {
+          op: "continueAsNew",
+          input: { mode: "can", counterFile: cf, n: 2 },
+          runState: "nope",
+        } as never),
+      );
+      attempt("direct-unknown-field-can", () =>
+        trap<LifecycleSpec, LifecycleResult>("lifecycle", {
+          op: "continueAsNew",
+          input: { mode: "can", counterFile: cf, n: 2 },
+          bogus: 1,
+        } as never),
+      );
+      out.value = append(cf, "can-state-hostile-done");
+      return out;
+    }
+    if (input.mode === "can-kill") {
+      if (input.n === 0) {
+        setRunState({ plan: "survive-kill", attempts: 7 });
+        append(cf, "can-kill-gen-0");
+        const next = continueAsNew<VersioningInput>({
+          input: { mode: "can-kill", counterFile: cf, n: 1 },
+        });
+        out.value = `continued:${next.successorRunId}:${next.generation}`;
+        return out;
+      }
+      const carried = getRunState();
+      appendSlow(cf, "can-kill-slow");
+      append(cf, "can-kill-final");
+      out.value = `gen1:${JSON.stringify(carried)}`;
+      return out;
+    }
+    if (input.mode === "mock-can-state") {
+      if (input.n === 0) {
+        setRunState({ plan: "mock-carried", attempts: 3 });
+        const next = continueAsNew<VersioningInput>({
+          input: { mode: "mock-can-state", counterFile: cf, n: 1 },
+        });
+        out.value = `continued:${next.successorRunId}:${next.generation}`;
+        return out;
+      }
+      out.value = `mock-gen1:${JSON.stringify(getRunState())}`;
       return out;
     }
     if (input.mode === "mock-pure") {

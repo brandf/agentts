@@ -3428,7 +3428,8 @@
       "dynamic read arg: payloadFile",
       "dynamic read arg: workflowPath",
       "unresolved const path: file = cost-actuals.jsonl",
-      "unresolved const path: p = counter.txt"
+      "unresolved const path: p = counter.txt",
+      "unresolved const path: qPath = queue.json"
     ],
     "visibility-query": [
       "dynamic read arg: c",

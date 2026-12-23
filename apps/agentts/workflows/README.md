@@ -4128,8 +4128,8 @@ agentts queue run --state-dir ./.agentts-state
   on the set and the edit alike. Cross-namespace show/edit
   answer exactly like an unknown runId. A fork inherits
   the edited document + edit history (seeded like version
-  markers); a continue-as-new successor starts with empty
-  state (pass what it needs in its input).
+  markers); a continue-as-new successor inherits the
+  document as it stands at the rollover (§1.61).
 
 **State.** Tested (`tests/test-state-edit.ts`, section
 `state-edit`: gate + signal edit/resume observed, second
@@ -4564,6 +4564,69 @@ result, namespace no-leak, hostile CLI + host-direct
 refusals named, driver SIGKILLed mid-exec cross-shift
 fresh-process query same matches + restart exactly once;
 CLI cross-process with real exec).
+
+### 1.61 continue-as-new rollover — state carried, journal bounded (next-slices 2026-12-23 slice 5)
+
+**What it does.** A long agent run rolls itself to a fresh
+execution with `continueAsNew({ input })` (§1.47): the
+successor starts a fresh, bounded history on current code,
+and the working state crosses the rollover with it — the
+author no longer has to thread the whole document through
+the successor input by hand.
+
+```ts
+setRunState({ plan: "draft", attempts: 1 });
+return continueAsNew<NextInput>({ input: nextInput });
+// successor: getRunState() -> { plan: "draft", attempts: 1 }
+```
+
+**Contract.**
+
+- **State carried.** The successor's first `getRunState()`
+  observes the predecessor's document as it stands at the
+  rollover (held-state edits included), alongside its fresh
+  input; its first `setRunState`/held edit supersedes the
+  carried document. `spec.runState` replaces the carried
+  document (`{}` starts empty); a garbage spec field or
+  `runState` (non-object, bad/secret-named key, oversize)
+  refuses named `ContinueAsNewRefusal`, no successor
+  started. The document rides the successor's queue entry
+  (`carriedRunState`), landing atomically with the enqueue:
+  a crash/SIGKILL around the rollover reuses the one
+  deterministic successor with its state intact, and the
+  successor journal stays bounded — no replayed predecessor
+  state history. The link event journals the carried keys
+  only, never values.
+- **Old run closed named.** The predecessor is not plain
+  done: `agentts status <old>` reports
+  `status: continued-as-new`, names the successor and the
+  carried keys, and points at the successor's status;
+  `agentts timeline` names the successor it continued as,
+  and the successor's status/timeline name the predecessor
+  and carried keys. `agentts query` names the link both
+  ways (`continuedAsNew` with `carriedStateKeys` /
+  `continuedFrom`) and shows the successor's carried
+  `runState`; `agentts search` rows name `continued-from`.
+  Returning the `continueAsNew` result points the run's
+  own output at the successor. Any later trap in the
+  continued run refuses named (saga markers excepted).
+- **Exactly one successor.** The deterministic
+  `<runId>-can-<generation>` id + `continuedFrom` provenance
+  are the exactly-once key: a re-dispatch after a crash
+  reuses the successor; an id already owned by an unrelated
+  run refuses named (never adopted); generation is capped
+  at 100 (chain-loop protection), refused named with no
+  successor started.
+
+**State.** Tested (`tests/test-versioning.ts`, section
+`versioning` legs I–L: carried document observed by
+successor + gen2 chain, `runState` replace/clear, bounded
+successor journal, status/timeline/query closed-named both
+ways, hostile garbage spec/runState/direct-trap +
+successor-id collision + generation cap refused named no
+successor, driver SIGKILLed mid-successor cross-shift
+exactly one successor state intact old run closed once,
+mock state carry; legs A–H pin the slice-19 mechanisms).
 
 ## 2. Versioning and pinning
 

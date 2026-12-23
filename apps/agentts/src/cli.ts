@@ -135,9 +135,12 @@
  *           branch replaying/forking pre-patch history,
  *           recorded as a journal version-marker;
  *           return continueAsNew({input}) ends the run and
- *           starts its successor with fresh history on
- *           current code; query lists markers/attributes/
- *           the continuation link)
+ *           starts its successor with fresh bounded history
+ *           on current code, carrying the run-state document
+ *           (spec.runState replaces/clears it); status reports
+ *           the old run continued-as-new pointing at the
+ *           successor; query lists markers/attributes/the
+ *           continuation link + carried state keys)
  *   agentts pool add <name> --limit N [--rate N --per 30s|15m|1h|1d]
  *           [--workflow PATH] [--state-dir DIR]
  *           (concurrency pools + rate limits: at most N active

@@ -567,7 +567,10 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
       case "continued-as-new": {
         const successor = str(ev.successorRunId);
         const generation = num(ev.generation);
-        const line = `continued as a fresh run${successor ? ` ${clean(successor, 100)}` : ""}${generation !== undefined ? ` (generation ${generation})` : ""} — this run ends here and the successor carries on`;
+        const carried = Array.isArray(ev.carriedStateKeys)
+          ? ev.carriedStateKeys.filter((k): k is string => typeof k === "string")
+          : [];
+        const line = `continued as a fresh run${successor ? ` ${clean(successor, 100)}` : ""}${generation !== undefined ? ` (generation ${generation})` : ""} — this run ends here and the successor carries on${carried.length ? `, carrying its state document (${carried.slice(0, 8).map((k) => clean(k, 60)).join(", ")})` : ""}`;
         att.outcome = att.outcome || `continued as ${successor ? clean(successor, 100) : "a fresh run"}`;
         if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
         break;
@@ -765,6 +768,14 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
   if (workflow) lines.push(`Workflow: ${clean(workflow, 200)}${enqueuedAt ? ` (submitted at ${clean(enqueuedAt, 60)})` : ""}`);
   else if (q) lines.push("Workflow: its path was not recorded on its queue entry.");
   else if (all.length) lines.push("Workflow: no queue entry survives, so its path is not recorded here.");
+  const continuedFrom = isEv(q?.continuedFrom) ? q.continuedFrom : null;
+  if (continuedFrom && str(continuedFrom.runId)) {
+    const gen = num(continuedFrom.generation);
+    const carried = isEv(q?.carriedRunState) ? Object.keys(q.carriedRunState).sort() : [];
+    lines.push(
+      `Continued from: ${clean(str(continuedFrom.runId)!, 100)}${gen !== undefined ? ` (generation ${gen})` : ""} — fresh history${carried.length ? `, carrying its state document (${carried.slice(0, 8).map((k) => clean(k, 60)).join(", ")})` : ""}.`,
+    );
+  }
 
   if (all.length === 0) {
     lines.push(
