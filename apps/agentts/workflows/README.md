@@ -5922,6 +5922,51 @@ direct refusals, SIGKILL mid-wait cross-shift
 deadline resume exactly-once, mock leg; CLI
 cross-process).
 
+### 1.93 lineage trap (PM sequence 2026-12-23e slice 7)
+
+**What.** `lineage({ name?, inputs, output, query? })`
+records input->output provenance edges, host-owned
+and journaled: one edge per input (`input ->
+output`, the output derived from each input) in the
+named graph (default `"default"`; journal-derived
+per name per run, so edges accumulate across calls
+and a SIGKILL replay returns the stored result,
+edges recorded exactly once). `inputs: []`
+registers `output` as a source node / queries
+without recording; re-recording an existing edge is
+idempotent (`recorded` lists only newly added
+edges). The result is the query: `{name, inputs,
+output, recorded, edges, nodes, query, ancestors,
+descendants, edgeCount, nodeCount}` — the whole
+named graph plus the transitive provenance of
+`query` (default `output`; ancestors = everything it
+derives from, descendants = everything derived from
+it), sorted. A cycle is refused named: a self-loop,
+or an edge that would close a loop (`output`
+already an ancestor of an input), refuses the whole
+call atomically — no edge from that call journals.
+Queryable outside the run with `agentts lineage
+list <runId> [--name NAME] [--node NODE] [--json]`
+(with `--node`, that node's ancestors/descendants in
+the recorded graph; an unknown node refuses named)
+and renders in the timeline in plain words. Node
+names match the artifact-name shape.
+Duplicate/oversized/non-array inputs, bad node/query
+names, unknown query node, secret-named
+name/field/node, unknown fields, and direct-trap
+garbage refuse named `LineageRefusal`, nothing
+journaled. Caps: 32 inputs per call, 512 edges and
+512 nodes per named graph, node names at most 128
+chars. Host-owned: the mock adapter records
+identically.
+
+**State.** Tested (`tests/test-lineage.ts`, section
+`lineage`: ancestors/descendants exact, query-only
++ idempotent re-record, cycle/self-loop atomic
+refusal, hostile + direct refusals, SIGKILL
+cross-shift exactly-once, mock leg; CLI
+cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

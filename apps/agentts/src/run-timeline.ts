@@ -1071,6 +1071,21 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind === "lineage-recorded") {
+          const rec = Array.isArray(ev.recorded)
+            ? ev.recorded.map((x: any) =>
+                `"${clean(str(x?.from) ?? "?", 80)}" -> "${clean(str(x?.to) ?? "?", 80)}"`).join(", ")
+            : "?";
+          const anc = Array.isArray(ev.ancestors)
+            ? ev.ancestors.map((a: any) => clean(str(a) ?? "?", 80)).join(", ")
+            : "?";
+          const line =
+            `lineage "${clean(str(ev.name) ?? "?", 60)}" recorded ${rec || "no new edges"} ` +
+            `(${num(ev.edgeCount) ?? "?"} edges, ${num(ev.nodeCount) ?? "?"} nodes; ` +
+            `ancestors of "${clean(str(ev.query) ?? "?", 80)}": [${anc}])`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

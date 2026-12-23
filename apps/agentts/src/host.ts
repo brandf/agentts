@@ -96,6 +96,9 @@ import {
   resolveReflectionTrap,
   resolveFileWatchTrap,
   resolveDependencyWaitTrap,
+  resolveLineageTrap,
+  lineageAncestors,
+  lineageDescendants,
   resolveObserveTrap,
   resolveDelegateTrap,
   resolveCheckpointTrap,
@@ -7932,6 +7935,67 @@ export class Host {
     return out;
   }
 
+  /** Queryable lineage (PM 2026-12-23e slice 7):
+   * journaled lineage-recorded edges for a run,
+   * optionally filtered by name. With `node`, one
+   * query entry per named graph containing the node:
+   * its transitive ancestors/descendants in the
+   * recorded graph; a node in no graph refuses named. */
+  listLineage(runId: string, name?: string, node?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`lineage refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`lineage refused: no run ${runId} — nothing to list`);
+    }
+    const recorded = events.filter((e) =>
+      e.event === "lineage-recorded" &&
+      (name === undefined || e.name === name));
+    if (node !== undefined) {
+      const graphs = new Map<string, { edges: any[]; nodes: Set<string> }>();
+      for (const e of recorded) {
+        let g = graphs.get(e.name);
+        if (!g) { g = { edges: [], nodes: new Set() }; graphs.set(e.name, g); }
+        if (Array.isArray(e.nodes)) for (const n of e.nodes) g.nodes.add(n);
+        if (Array.isArray(e.recorded)) {
+          for (const edge of e.recorded) {
+            if (edge && typeof edge.from === "string" && typeof edge.to === "string" &&
+                !g.edges.some((x: any) => x.from === edge.from && x.to === edge.to)) {
+              g.edges.push({ from: edge.from, to: edge.to });
+              g.nodes.add(edge.from); g.nodes.add(edge.to);
+            }
+          }
+        }
+      }
+      const out: any[] = [];
+      for (const [graphName, g] of graphs) {
+        if (!g.nodes.has(node)) continue;
+        out.push({
+          status: "query", name: graphName, runId, node,
+          ancestors: lineageAncestors(g.edges, node),
+          descendants: lineageDescendants(g.edges, node),
+          edges: g.edges, nodes: [...g.nodes].sort(),
+          edgeCount: g.edges.length, nodeCount: g.nodes.size,
+        });
+      }
+      if (!out.length) {
+        throw new HostRefusalError(
+          `lineage refused: node "${node}" is not in any recorded lineage graph for run ${runId}${name !== undefined ? ` named "${name}"` : ""} — query a recorded node`);
+      }
+      return out;
+    }
+    return recorded.map((e) => ({
+      status: "recorded", name: e.name, runId,
+      inputs: e.inputs ?? [], output: e.output,
+      recorded: e.recorded ?? [], edges: e.edges ?? [],
+      nodes: e.nodes ?? [], query: e.query,
+      ancestors: e.ancestors ?? [],
+      descendants: e.descendants ?? [],
+      edgeCount: e.edgeCount, nodeCount: e.nodeCount,
+    }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -11019,6 +11083,13 @@ export class Host {
         // states, satisfied/failed/timeout named
         // (src/agent-traps.ts).
         return resolveDependencyWaitTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "lineage": {
+        // Lineage trap (PM 2026-12-23e slice 7):
+        // host-owned input->output provenance edges,
+        // queryable, cycle refused named
+        // (src/agent-traps.ts).
+        return resolveLineageTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

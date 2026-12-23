@@ -152,6 +152,7 @@ const TRAP_FRAME_NAMES = new Set([
   "reflection",
   "fileWatch",
   "dependencyWait",
+  "lineage",
   "observe",
   "delegate",
   "checkpoint",
@@ -360,7 +361,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -3074,6 +3075,78 @@ export function dependencyWait(spec: DependencyWaitSpec): DependencyWaitResult {
     );
   }
   return trapAndRefreshBoundLocals("dependencyWait", withTrapSite(toJsonValue(spec, "dependencyWait arg"), captureTrapSite())) as DependencyWaitResult;
+}
+
+// ---------------------------------------------------------------- lineage
+/**
+ * Lineage trap (PM sequence 2026-12-23e slice 7):
+ * record input->output provenance edges, host-owned
+ * and journaled. `lineage({ name?, inputs, output,
+ * query? })` records one provenance edge per input
+ * (`input -> output`: the output was derived from
+ * each input) in the named graph (default "default";
+ * journal-derived per name per run, so edges
+ * accumulate across calls and a SIGKILL replay
+ * returns the stored result, edges recorded exactly
+ * once). `inputs: []` registers `output` as a source
+ * node / queries without recording. Re-recording an
+ * existing edge is idempotent (`recorded` lists only
+ * the newly added edges). The result is the query:
+ * `{name, inputs, output, recorded, edges, nodes,
+ * query, ancestors, descendants, edgeCount,
+ * nodeCount}` where `edges`/`nodes` are the whole
+ * named graph and `ancestors`/`descendants` are the
+ * transitive provenance of `query` (default
+ * `output`; ancestors = everything it derives from,
+ * descendants = everything derived from it), sorted.
+ * A cycle is refused named: an input equal to the
+ * output (self-loop), or an edge that would close a
+ * loop (`output` already an ancestor of an input),
+ * refuses the WHOLE call atomically — no edge from
+ * that call journals. Queryable outside the run:
+ * `agentts lineage list <runId> [--name NAME]
+ * [--node NODE] [--json]` (with `--node`, the node's
+ * ancestors/descendants in the recorded graph; an
+ * unknown node refuses named). Node names match the
+ * artifact-name shape. Oversized/duplicate inputs,
+ * bad node/query names, unknown query node,
+ * secret-named name/field/node, unknown fields, and
+ * direct-trap garbage refuse named
+ * `LineageRefusal`, nothing journaled. Caps: 32
+ * inputs per call, 512 edges and 512 nodes per named
+ * graph, node names at most 128 chars. Host-owned:
+ * mock included, identical.
+ */
+export interface LineageSpec {
+  name?: string;
+  inputs: string[];
+  output: string;
+  query?: string;
+}
+export interface LineageEdge {
+  from: string;
+  to: string;
+}
+export interface LineageResult {
+  name: string;
+  inputs: string[];
+  output: string;
+  recorded: LineageEdge[];
+  edges: LineageEdge[];
+  nodes: string[];
+  query: string;
+  ancestors: string[];
+  descendants: string[];
+  edgeCount: number;
+  nodeCount: number;
+}
+export function lineage(spec: LineageSpec): LineageResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `lineage spec ${JSON.stringify(spec)} is invalid — write lineage({ inputs, output })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("lineage", withTrapSite(toJsonValue(spec, "lineage arg"), captureTrapSite())) as LineageResult;
 }
 
 // --------------------------------------------------------------------- job

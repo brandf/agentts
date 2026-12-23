@@ -6,8 +6,8 @@
 // trace-span, feedback, agent-plan, retrieval, memory-recall,
 // budget-alert, checkpoint, delegation, observation,
 // retry-policy, circuit-breaker, fallback-chain,
-// consensus-vote, reflection, file-watch, dependency-wait.
-// Each is a durable
+// consensus-vote, reflection, file-watch, dependency-wait,
+// lineage. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -4618,4 +4618,162 @@ export function resolveDependencyWaitTrap(
     }
     sleepSync(Math.min(pollMs, deadlineMs - now));
   }
+}
+
+// --------------------------------------------------------------- lineage
+export const MAX_LINEAGE_INPUTS = 32;
+export const MAX_LINEAGE_EDGES = 512;
+export const MAX_LINEAGE_NODES = 512;
+export interface LineageEdgeRecord { from: string; to: string }
+/** Transitive ancestors of `node` (everything it
+ * derives from), sorted. Cycle-safe visited walk. */
+export function lineageAncestors(edges: LineageEdgeRecord[], node: string): string[] {
+  const seen = new Set<string>();
+  const stack = edges.filter((e) => e.to === node).map((e) => e.from);
+  while (stack.length) {
+    const cur = stack.pop()!;
+    if (seen.has(cur)) continue;
+    seen.add(cur);
+    for (const e of edges) if (e.to === cur && !seen.has(e.from)) stack.push(e.from);
+  }
+  return [...seen].sort();
+}
+/** Transitive descendants of `node` (everything
+ * derived from it), sorted. Cycle-safe visited walk. */
+export function lineageDescendants(edges: LineageEdgeRecord[], node: string): string[] {
+  const seen = new Set<string>();
+  const stack = edges.filter((e) => e.from === node).map((e) => e.to);
+  while (stack.length) {
+    const cur = stack.pop()!;
+    if (seen.has(cur)) continue;
+    seen.add(cur);
+    for (const e of edges) if (e.from === cur && !seen.has(e.to)) stack.push(e.to);
+  }
+  return [...seen].sort();
+}
+/** One lineage trap (2026-12-23e slice 7) — see
+ * agentts.ts lineage(). Journal-derived per name per
+ * run: lineage-recorded carries the inputs, output,
+ * newly recorded edges, and the whole graph snapshot
+ * (edges/nodes) plus the query answer (ancestors/
+ * descendants of the query node). A cycle — self-loop
+ * or an edge closing a loop (output already an
+ * ancestor of an input) — refuses the whole call
+ * atomically, nothing journaled. Re-recording an
+ * existing edge is idempotent; replay returns the
+ * stored result exactly once per call. */
+export function resolveLineageTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "LineageRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`lineage trap ${trapId} for run ${runId} carries a non-object spec — lineage is {name?, inputs, output, query?}; nothing journaled`);
+  }
+  const allowed = ["name", "inputs", "output", "query"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `lineage trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a lineage trap (they would journal); nothing journaled`
+      : `lineage trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`lineage trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`lineage trap ${trapId} name "${name}" is secret-named — name the graph, never a credential; nothing journaled`);
+  }
+  const nodeCheck = (node: unknown, what: string): string | null => {
+    if (typeof node !== "string" || node.length > MAX_ARTIFACT_NAME_CHARS ||
+        !ARTIFACT_NAME_RE.test(node)) {
+      return `lineage "${name}" trap ${trapId} ${what} ${JSON.stringify(node)?.slice(0, 40)} is invalid — a node name must match ${ARTIFACT_NAME_RE} and be at most ${MAX_ARTIFACT_NAME_CHARS} chars; nothing journaled`;
+    }
+    if (node.split(/[./]/).some((seg: string) => isSecretStateKey(seg))) {
+      return `lineage "${name}" trap ${trapId} ${what} "${node}" is secret-named — name a provenance node, never a credential; nothing journaled`;
+    }
+    return null;
+  };
+  if (!Array.isArray(arg.inputs) || arg.inputs.length > MAX_LINEAGE_INPUTS) {
+    return refuse(`lineage "${name}" trap ${trapId} inputs must be an array of 0 to ${MAX_LINEAGE_INPUTS} input node names (0 registers/queries the output); nothing journaled`);
+  }
+  const inputs: string[] = arg.inputs;
+  for (const input of inputs) {
+    const err = nodeCheck(input, "input");
+    if (err) return refuse(err);
+  }
+  if (new Set(inputs).size !== inputs.length) {
+    return refuse(`lineage "${name}" trap ${trapId} inputs ${JSON.stringify(inputs)} repeats an input — name each input once; nothing journaled`);
+  }
+  const outputErr = nodeCheck(arg.output, "output");
+  if (outputErr) return refuse(outputErr);
+  const output: string = arg.output;
+  const query: string = arg.query === undefined ? output : arg.query;
+  const queryErr = nodeCheck(query, "query");
+  if (queryErr) return refuse(queryErr);
+  const journal = host.journal(runId);
+  if (journal.some((e) => e.event === "lineage-recorded" && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "lineage", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`lineage "${name}" trap ${trapId} for run ${runId} journaled lineage-recorded but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const edges: LineageEdgeRecord[] = [];
+  const nodes = new Set<string>();
+  for (const e of journal) {
+    if (e.event !== "lineage-recorded" || e.name !== name) continue;
+    if (Array.isArray(e.nodes)) for (const n of e.nodes) if (typeof n === "string") nodes.add(n);
+    if (Array.isArray(e.recorded)) {
+      for (const edge of e.recorded) {
+        if (edge && typeof edge.from === "string" && typeof edge.to === "string" &&
+            !edges.some((x) => x.from === edge.from && x.to === edge.to)) {
+          edges.push({ from: edge.from, to: edge.to });
+          nodes.add(edge.from); nodes.add(edge.to);
+        }
+      }
+    }
+  }
+  // Cycle check against the recorded graph, before
+  // anything journals: self-loop, or output already
+  // an ancestor of an input (the new edge input ->
+  // output would close output -> ... -> input ->
+  // output).
+  for (const input of inputs) {
+    if (input === output) {
+      return refuse(`lineage "${name}" trap ${trapId} input "${input}" is its own output — a self-loop is a cycle, provenance is acyclic; nothing journaled`);
+    }
+    if (lineageAncestors(edges, input).includes(output)) {
+      return refuse(`lineage "${name}" trap ${trapId} edge "${input}" -> "${output}" would close a cycle — "${output}" is already an ancestor of "${input}" (${lineageAncestors(edges, input).join(", ")}), provenance is acyclic; nothing journaled`);
+    }
+  }
+  const recorded: LineageEdgeRecord[] = [];
+  for (const input of inputs) {
+    if (!edges.some((x) => x.from === input && x.to === output)) {
+      recorded.push({ from: input, to: output });
+    }
+  }
+  const allEdges = [...edges, ...recorded];
+  const allNodes = new Set(nodes);
+  allNodes.add(output);
+  for (const input of inputs) allNodes.add(input);
+  if (allEdges.length > MAX_LINEAGE_EDGES || allNodes.size > MAX_LINEAGE_NODES) {
+    return refuse(`lineage "${name}" trap ${trapId} would grow the graph to ${allEdges.length} edges / ${allNodes.size} nodes — caps are ${MAX_LINEAGE_EDGES} edges and ${MAX_LINEAGE_NODES} nodes per named graph; nothing journaled`);
+  }
+  if (!allNodes.has(query)) {
+    return refuse(`lineage "${name}" trap ${trapId} query node "${query}" is not in the recorded graph (nodes: ${[...allNodes].sort().join(", ") || "none"}) — query a recorded node; nothing journaled`);
+  }
+  const value = {
+    name, inputs, output, recorded,
+    edges: allEdges, nodes: [...allNodes].sort(), query,
+    ancestors: lineageAncestors(allEdges, query),
+    descendants: lineageDescendants(allEdges, query),
+    edgeCount: allEdges.length, nodeCount: allNodes.size,
+  };
+  writeTrapResult(host, "lineage", runId, trapId, value);
+  host.journalEvent(runId, {
+    event: "lineage-recorded", runId, trapId, ...value,
+  });
+  return { value };
 }
