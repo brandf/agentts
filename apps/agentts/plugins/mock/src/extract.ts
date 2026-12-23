@@ -1432,14 +1432,15 @@ export function extractWorkflow(
         pushSite(ctx, node, "saga", "saga", "SagaMarkerSpec", "SagaMarkerResult", modulePath, modulePath);
       }
       // Slice 19: a patched / getVersion / deprecatePatch /
-      // continueAsNew / upsertSearchAttributes call
-      // synthesizes the host-owned lifecycle site (key
-      // "lifecycle", LifecycleSpec -> LifecycleResult from
-      // the module) for the same reason: the trap() call
-      // inside each helper never extracts on its own. One
-      // site serves all five ops; the host validates the op
-      // shape exactly at dispatch. A helper that is NOT
-      // imported from the agentts module synthesizes nothing.
+      // continueAsNew / upsertSearchAttributes call (slice 5:
+      // getRunState / setRunState too) synthesizes the
+      // host-owned lifecycle site (key "lifecycle",
+      // LifecycleSpec -> LifecycleResult from the module) for
+      // the same reason: the trap() call inside each helper
+      // never extracts on its own. One site serves all seven
+      // ops; the host validates the op shape exactly at
+      // dispatch. A helper that is NOT imported from the
+      // agentts module synthesizes nothing.
       if (
         name !== null &&
         importedWrappers.has(name) &&
@@ -1447,7 +1448,9 @@ export function extractWorkflow(
           resolved === "getVersion" ||
           resolved === "deprecatePatch" ||
           resolved === "continueAsNew" ||
-          resolved === "upsertSearchAttributes")
+          resolved === "upsertSearchAttributes" ||
+          resolved === "getRunState" ||
+          resolved === "setRunState")
       ) {
         pushSite(ctx, node, "lifecycle", "lifecycle", "LifecycleSpec", "LifecycleResult", modulePath, modulePath);
       }

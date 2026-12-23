@@ -4065,6 +4065,78 @@ endpoints incl. webhook/event/tick, per-namespace quotas
 + persistence, corrupt registry, server SIGKILL/restart,
 driver SIGKILL cross-shift, mock leg).
 
+
+### 1.54 agent state-edit at gate (next-slices slice 5)
+
+**What it does.** A workflow publishes its working state;
+while the run is held at a gate, an agent or human edits
+that state before resume, the diff is journaled, and the
+resumed workflow observes the edited document — a human
+correction to the agent's plan, not just a yes/no.
+
+```ts
+setRunState({ plan: "draft", attempts: 1 });
+gate({ question: "ship this plan?", options: ["approve", "reject"] });
+const state = getRunState(); // sees any held-state edit
+```
+
+```sh
+agentts state <runId> --state-dir ./.agentts-state
+agentts state edit <runId> '{"plan":"revised","note":null}' --by brandon --state-dir ./.agentts-state
+agentts inbox resume <runId> '{"answer":"approve"}' --state-dir ./.agentts-state
+agentts queue run --state-dir ./.agentts-state
+```
+
+**Contract.**
+
+- **Publish/read in-workflow.** `setRunState({...})`
+  replaces the whole document, `getRunState()` reads the
+  current one ({} when never set) — one host-owned
+  lifecycle trap, every adapter, mock included. Publish
+  before the gate and re-read after: values already in
+  local variables are the snapshot's and no edit reaches
+  into those. Caps: 64 keys, 32KiB serialized, keys match
+  `/^[A-Za-z][A-Za-z0-9_-]*$/`.
+- **Edit while held only.** `agentts state edit` takes a
+  patch (value sets a key, null deletes it, `--by` names
+  the editor) and applies only while the run is held —
+  gate/signal/cost-parked/inbox-parked, or a queue-less
+  child suspended at a gate. Queued (including answer
+  already delivered), running, done, failed, and cancelled
+  runs refuse named with their status; the check and the
+  journal write run under the queue lock, so a concurrent
+  resume cannot interleave. Editing does not answer the
+  gate or drive — the run stays held (exit 2) and resumes
+  through its normal verb. `agentts state <runId>` shows
+  the document, editability, and edit history (exit 2
+  while held); the inbox item names the edit verb.
+- **Diff journaled, journal-derived.** Each edit appends a
+  `state-edited` event with the diff (before/after per
+  changed key) and the full document after the edit;
+  `setRunState` journals `state-set` the same way. The
+  current document is the last such event, read fresh from
+  the journal file — no extra store, and an edit survives
+  restarts and driver SIGKILL. `agentts query` surfaces
+  `runState` + `stateEdits` (who/keys/when); the timeline
+  names the edit and its keys, never values.
+- **Validation, nothing half-applied.** Malformed patch,
+  bad key, oversize result, and a patch that changes
+  nothing all refuse named `StateEditRefusal` with nothing
+  journaled or applied. State is journaled in plaintext —
+  never a secret store: secret-named keys (`apiToken`,
+  `password`, `client_secret`, at any depth) refuse named
+  on the set and the edit alike. Cross-namespace show/edit
+  answer exactly like an unknown runId. A fork inherits
+  the edited document + edit history (seeded like version
+  markers); a continue-as-new successor starts with empty
+  state (pass what it needs in its input).
+
+**State.** Tested (`tests/test-state-edit.ts`, section
+`state-edit`: gate + signal edit/resume observed, second
+edit accumulates, hostile patches + status refusals +
+cross-namespace unknown, in-workflow hostile set,
+SIGKILL cross-shift, mock leg).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -177,6 +177,17 @@ import {
 } from "./run-lifecycle";
 export type { SearchAttributes, SearchAttributeValue, SearchPredicate } from "./run-lifecycle";
 export { ContinueAsNewRefusal, SearchAttributeRefusal, VersionRefusal } from "./run-lifecycle";
+import {
+  StateEditRefusal,
+  applyRunStatePatch,
+  diffRunState,
+  validateRunState,
+  validateRunStatePatch,
+  type RunState,
+  type RunStateDiff,
+} from "./run-state";
+export type { RunState, RunStateDiff, RunStatePatch, RunStateValue } from "./run-state";
+export { StateEditRefusal } from "./run-state";
 export { EnvironmentRefusal } from "./environments";
 import {
   DEFAULT_NAMESPACE,
@@ -1124,6 +1135,47 @@ export interface RunQuery {
   /** Continue-as-new provenance (slice 19) when this run
    * is a successor, else null. */
   continuedFrom: ContinuedFromProvenance | null;
+  /** Run state (next-slices slice 5): the workflow's
+   * published working document, journal-derived from the
+   * last state-set/state-edited event. Empty when the
+   * workflow never set state. While the run is held,
+   * `agentts state edit <runId> '<patch>'` edits it. */
+  runState: RunState;
+  /** Held-state edits (next-slices slice 5), journal-derived
+   * from state-edited events, oldest first — who edited,
+   * which keys changed (values live in the journal diff),
+   * and when. Empty when never edited. */
+  stateEdits: {
+    editedBy: string | null;
+    keys: string[];
+    wallTs: string | null;
+  }[];
+}
+
+/** What `agentts state edit <runId> '<patch>'` returns
+ * (Host.editRunState, next-slices slice 5): the journaled
+ * diff and the full state document after the edit. The run
+ * stays held — resume it through its normal verb
+ * (deliver-gate / inbox resume / budget raise) and the
+ * workflow's next getRunState() observes `state`. */
+export interface StateEditResult {
+  runId: string;
+  status: "held";
+  diff: RunStateDiff;
+  state: RunState;
+  detail: string;
+}
+
+/** What `agentts state <runId>` returns (Host.runStateInfo):
+ * the current document, whether an edit is allowed right
+ * now (held only), and the edit history. */
+export interface RunStateInfo {
+  runId: string;
+  namespace: string;
+  status: string;
+  editable: boolean;
+  state: RunState;
+  edits: { editedBy: string | null; keys: string[]; wallTs: string | null }[];
 }
 
 /** One schedule check outcome (slice 14): what happened to
@@ -9946,13 +9998,15 @@ export class Host {
 
   // ------------------------------------- run lifecycle (slice 19)
   //
-  // Versioning patch + continue-as-new + search attributes:
-  // one host-owned "lifecycle" trap, every adapter. The
-  // author contract is in agentts.ts; validation shapes are
-  // in run-lifecycle.ts. State: version-marker +
-  // search-attributes-updated + continued-as-new journal
-  // events, searchAttributes + continuedFrom on the queue
-  // entry. Nothing here is adapter-answered.
+  // Versioning patch + continue-as-new + search attributes
+  // (slice 19) + run state (next-slices slice 5): one
+  // host-owned "lifecycle" trap, every adapter. The author
+  // contract is in agentts.ts; validation shapes are in
+  // run-lifecycle.ts / run-state.ts. State: version-marker +
+  // search-attributes-updated + continued-as-new + state-set
+  // / state-edited journal events, searchAttributes +
+  // continuedFrom on the queue entry. Nothing here is
+  // adapter-answered.
 
   /** A run's current search attributes: the queue entry is
    * authoritative when one exists (upsert updates it under
@@ -9980,12 +10034,12 @@ export class Host {
     const refuse = (name: string, message: string): TrapAnswer => ({
       throw: { name, message },
     });
-    const ops = ["patched", "getVersion", "deprecatePatch", "continueAsNew", "upsertSearchAttributes"];
+    const ops = ["patched", "getVersion", "deprecatePatch", "continueAsNew", "upsertSearchAttributes", "getRunState", "setRunState"];
     const op = arg?.op;
     if (typeof op !== "string" || !ops.includes(op)) {
       return refuse(
         "VersionRefusal",
-        `lifecycle trap ${trapId} for run ${runId} carries op ${JSON.stringify(op) ?? String(op)} — op must be one of ${ops.join("|")} (use patched/getVersion/deprecatePatch/continueAsNew/upsertSearchAttributes from the agentts module); nothing journaled or enqueued`,
+        `lifecycle trap ${trapId} for run ${runId} carries op ${JSON.stringify(op) ?? String(op)} — op must be one of ${ops.join("|")} (use patched/getVersion/deprecatePatch/continueAsNew/upsertSearchAttributes/getRunState/setRunState from the agentts module); nothing journaled or enqueued`,
       );
     }
     const allowed: Record<string, string[]> = {
@@ -9994,6 +10048,8 @@ export class Host {
       deprecatePatch: ["op", "changeId"],
       continueAsNew: ["op", "input", "workflow", "searchAttributes"],
       upsertSearchAttributes: ["op", "searchAttributes"],
+      getRunState: ["op"],
+      setRunState: ["op", "state"],
     };
     for (const k of Object.keys(arg ?? {})) {
       if (!allowed[op].includes(k)) {
@@ -10002,7 +10058,9 @@ export class Host {
             ? "ContinueAsNewRefusal"
             : op === "upsertSearchAttributes"
               ? "SearchAttributeRefusal"
-              : "VersionRefusal",
+              : op === "getRunState" || op === "setRunState"
+                ? "StateEditRefusal"
+                : "VersionRefusal",
           `lifecycle ${op} trap ${trapId} for run ${runId} carries unknown field "${k}" — allowed fields are ${allowed[op].join(", ")}; nothing journaled or enqueued`,
         );
       }
@@ -10010,6 +10068,12 @@ export class Host {
     try {
       if (op === "upsertSearchAttributes") {
         return { value: this.upsertSearchAttributesTrap(runId, trapId, arg.searchAttributes) };
+      }
+      if (op === "getRunState") {
+        return { value: { op, state: this.runStateFor(runId) } };
+      }
+      if (op === "setRunState") {
+        return { value: this.setRunStateTrap(runId, trapId, arg.state) };
       }
       if (op === "continueAsNew") {
         return { value: this.startContinueAsNew(runId, trapId, arg) };
@@ -10019,7 +10083,8 @@ export class Host {
       if (
         e instanceof VersionRefusal ||
         e instanceof SearchAttributeRefusal ||
-        e instanceof ContinueAsNewRefusal
+        e instanceof ContinueAsNewRefusal ||
+        e instanceof StateEditRefusal
       ) {
         return refuse(e.name, e.message);
       }
@@ -10166,6 +10231,238 @@ export class Host {
       deleted: upsert.deleteKeys,
     });
     return { op: "upsertSearchAttributes", searchAttributes: next };
+  }
+
+  // ------------------------------------- run state (next-slices slice 5)
+  //
+  // The workflow publishes a working document with
+  // setRunState(); while the run is HELD an agent/human edits
+  // it (editRunState) and the resumed workflow's next
+  // getRunState() observes the edit. The document is
+  // journal-derived — the last state-set/state-edited event
+  // carries it whole — so there is no extra store, and an
+  // edit survives process death / driver SIGKILL exactly
+  // like the gate it waits at.
+
+  /** State events read FRESH from the journal file, never
+   * the in-memory cache: the edit lands from another process
+   * while a long-lived driver Host may hold a cached journal,
+   * and the resumed getRunState() must observe it (the same
+   * reason gate answers live in a file store read fresh).
+   * Corrupt lines are skipped here — journal() quarantines
+   * and reports them; state derivation must not double-warn. */
+  private runStateEvents(runId: string): any[] {
+    const jf = this.journalPath(runId);
+    if (!fs.existsSync(jf)) return [];
+    const events: any[] = [];
+    for (const line of fs.readFileSync(jf, "utf8").split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const e = JSON.parse(line);
+        if (e && (e.event === "state-set" || e.event === "state-edited")) events.push(e);
+      } catch {
+        /* corrupt line: quarantined by journal() loads */
+      }
+    }
+    return events;
+  }
+
+  /** A run's current state document ({} when never set):
+   * the last state-set/state-edited journal event, read
+   * fresh from disk (see runStateEvents). */
+  runStateFor(runId: string): RunState {
+    const events = this.runStateEvents(runId);
+    for (let i = events.length - 1; i >= 0; i--) {
+      const state = events[i].state;
+      if (state && typeof state === "object" && !Array.isArray(state)) {
+        return JSON.parse(JSON.stringify(state)) as RunState;
+      }
+    }
+    return {};
+  }
+
+  /** The held-state edit history, oldest first (query /
+   * state show): who, which keys, when. Values stay in the
+   * journal diff — surfaces name keys, not payloads. */
+  private stateEditsFor(runId: string): RunStateInfo["edits"] {
+    return this.runStateEvents(runId)
+      .filter((e) => e.event === "state-edited")
+      .map((e) => ({
+        editedBy: typeof e.editedBy === "string" ? e.editedBy : null,
+        keys: e.diff && typeof e.diff === "object" ? Object.keys(e.diff).sort() : [],
+        wallTs: typeof e.wallTs === "string" ? e.wallTs : null,
+      }));
+  }
+
+  /** In-workflow setRunState: validate the whole document,
+   * journal state-set with the diff from the previous
+   * document, return it. A refusal journals nothing. */
+  private setRunStateTrap(
+    runId: string,
+    trapId: string,
+    rawState: unknown,
+  ): Record<string, unknown> {
+    const what = `lifecycle setRunState trap ${trapId} for run ${runId}`;
+    const state = validateRunState(rawState, what);
+    const diff = diffRunState(this.runStateFor(runId), state);
+    this.journalEvent(runId, {
+      event: "state-set",
+      runId,
+      trapId,
+      diff,
+      state,
+    });
+    return { op: "setRunState", state };
+  }
+
+  /** Is this run editable right now, and what status words
+   * refuse it when not? Editable = held: the latest queue
+   * entry is held with no cancellation requested, or a
+   * queue-less child suspended at a gate with no answer
+   * already delivered (its parent holds transitively, but
+   * the child's own state is the child's). Everything else
+   * — queued (incl. answer delivered, awaiting drive),
+   * running, done, failed, cancelled — refuses named with
+   * its status: editing state a live or settled workflow
+   * will never re-read would journal a decision nobody
+   * observes. */
+  private runStateEditability(
+    runId: string,
+    entry: QueueEntry | undefined,
+  ): { editable: boolean; status: string; why: string } {
+    if (entry) {
+      if (entry.status === "held" && entry.cancelRequested) {
+        return {
+          editable: false,
+          status: "held",
+          why: "cancellation is already requested for it",
+        };
+      }
+      return {
+        editable: entry.status === "held",
+        status: entry.status,
+        why:
+          entry.status === "queued"
+            ? "it is queued to drive (a delivered answer is already waiting, or it has not parked yet)"
+            : `it is ${entry.status}, not held`,
+      };
+    }
+    const events = this.journal(runId);
+    if (events.some((e) => e.event === "lifecycle" && e.lifecycle === "completed")) {
+      return { editable: false, status: "done", why: "it is done, not held" };
+    }
+    if (events.some((e) => e.event === "lifecycle" && e.lifecycle === "failed")) {
+      return { editable: false, status: "failed", why: "it is failed, not held" };
+    }
+    if (this.isGateSuspended(runId)) {
+      if (this.readGateAnswers(runId).length > 0) {
+        return {
+          editable: false,
+          status: "queued",
+          why: "its gate answer is already delivered and waiting for the drive",
+        };
+      }
+      return { editable: true, status: "held", why: "" };
+    }
+    return { editable: false, status: "running", why: "it is running, not held" };
+  }
+
+  /** Show a run's state + editability (`agentts state
+   * <runId>`). Another namespace's run answers exactly like
+   * an unknown runId — no state, status, or existence
+   * leaks across the boundary. */
+  runStateInfo(runId: string): RunStateInfo {
+    const entry = this.latestQueueEntry(this.readQueue(), runId);
+    if (
+      this.runNamespace(runId) !== this.namespace ||
+      (!entry && !this.registry.has(runId) && this.journal(runId).length === 0)
+    ) {
+      throw new StateEditRefusal(
+        `state refused: no run ${runId} in ${this.stateDir} — nothing shown`,
+      );
+    }
+    const { editable, status } = this.runStateEditability(runId, entry);
+    return {
+      runId,
+      namespace: this.namespace,
+      status,
+      editable,
+      state: this.runStateFor(runId),
+      edits: this.stateEditsFor(runId),
+    };
+  }
+
+  /**
+   * Edit a HELD run's state before resume (`agentts state
+   * edit <runId> '<patch-json>' [--by NAME]`, next-slices
+   * slice 5). A patch value sets the key, null deletes it.
+   * The whole check-then-journal runs under the enqueue
+   * lock, so a concurrent deliver-gate/inbox-resume flip to
+   * queued cannot interleave: either the edit lands while
+   * held (and the resumed workflow observes it) or the run
+   * is already queued and the edit refuses named.
+   *
+   * Refusals (StateEditRefusal, nothing journaled/applied):
+   * unknown or cross-namespace run (same words), run not
+   * held (status named), malformed patch / secret-named key
+   * / oversize result, and a patch that changes nothing.
+   * On success a `state-edited` journal event carries the
+   * diff (before/after per changed key) and the full
+   * document after the edit; the run stays held and resumes
+   * through its normal verb. Does NOT drive or answer the
+   * gate — editing state and deciding the gate are separate
+   * acts, and either may happen without the other.
+   */
+  editRunState(
+    runId: string,
+    rawPatch: unknown,
+    opts: { editedBy?: string } = {},
+  ): StateEditResult {
+    if (
+      opts.editedBy !== undefined &&
+      (typeof opts.editedBy !== "string" || !opts.editedBy || opts.editedBy.length > 128)
+    ) {
+      throw new StateEditRefusal(
+        `state edit refused: --by must be a non-empty name of at most 128 chars (got ${JSON.stringify(opts.editedBy)}) — nothing journaled or applied`,
+      );
+    }
+    return this.withQueueLock(() => {
+      const entry = this.latestQueueEntry(this.readQueue(), runId);
+      if (
+        this.runNamespace(runId) !== this.namespace ||
+        (!entry && !this.registry.has(runId) && this.journal(runId).length === 0)
+      ) {
+        throw new StateEditRefusal(
+          `state edit refused: no run ${runId} in ${this.stateDir} — nothing journaled or applied`,
+        );
+      }
+      const { editable, why } = this.runStateEditability(runId, entry);
+      if (!editable) {
+        throw new StateEditRefusal(
+          `state edit refused: run ${runId} is not held — ${why}; only a held (parked) run's state can be edited before resume; nothing journaled or applied`,
+        );
+      }
+      const what = `state edit for run ${runId}`;
+      const patch = validateRunStatePatch(rawPatch, what);
+      const { after, diff } = applyRunStatePatch(this.runStateFor(runId), patch, what);
+      this.journalEvent(runId, {
+        event: "state-edited",
+        runId,
+        ...(opts.editedBy ? { editedBy: opts.editedBy } : {}),
+        diff,
+        state: after,
+      });
+      const keys = Object.keys(diff).sort();
+      return {
+        runId,
+        status: "held" as const,
+        diff,
+        state: after,
+        detail:
+          `edited held state of ${runId} (${keys.join(", ")}) — diff journaled as state-edited; ` +
+          `the run stays held, resume it through its normal verb and getRunState() observes the edit`,
+      };
+    });
   }
 
   /** Continue-as-new (slice 19): enqueue the successor
@@ -13217,6 +13514,8 @@ export class Host {
           : null;
       })(),
       continuedFrom: queueEntry?.continuedFrom ?? null,
+      runState: this.runStateFor(runId),
+      stateEdits: this.stateEditsFor(runId),
     };
   }
 
@@ -13779,6 +14078,29 @@ export class Host {
             ? newRunId + e.trapId.slice(srcRunId.length)
             : e.trapId,
       }));
+    // Run state (next-slices slice 5): the state document is
+    // journal-derived, so a fork must seed it or its
+    // getRunState() reads {} where the source had a document.
+    // state-set events before the boundary seed like markers;
+    // state-edited events (a human act while held, no trap
+    // ordinal) always seed — the edit is recorded history the
+    // branch inherits, and a re-executed setRunState at/after
+    // the boundary journals after the seed and wins, exactly
+    // as it would have in the source.
+    const seededState = events
+      .filter((e) => e.event === "state-set" || e.event === "state-edited")
+      .filter((e) => {
+        if (e.event === "state-edited" || boundary === null) return true;
+        const m = typeof e.trapId === "string" ? e.trapId.match(/\/trap-(\d+)$/) : null;
+        return m !== null && Number(m[1]) < boundary;
+      })
+      .map((e) => ({
+        ...e,
+        runId: newRunId,
+        ...(typeof e.trapId === "string" && e.trapId.startsWith(srcRunId + "/")
+          ? { trapId: newRunId + e.trapId.slice(srcRunId.length) }
+          : {}),
+      }));
     seeds.set(newRunId, [
       {
         event: "fork-seed",
@@ -13788,6 +14110,7 @@ export class Host {
         wallTs: new Date().toISOString(),
       },
       ...seededMarkers,
+      ...seededState,
       ...seeded,
     ]);
     // Pre-boundary combinator forks: joined ones seed their branch

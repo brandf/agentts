@@ -1592,8 +1592,10 @@ export function saga<T>(name: string, body: (s: SagaContext) => T): T {
 // ------------------------------------------------------- run lifecycle
 /**
  * Versioning patch + continue-as-new + search attributes
- * (backlog slice 19) — how a long agent run evolves and
- * stays queryable.
+ * (backlog slice 19) + run state edited at the gate
+ * (next-slices slice 5) — how a long agent run evolves,
+ * stays queryable, and accepts a human correction while it
+ * is suspended.
  *
  *   if (patched("v2-scoring")) { ...new branch... }
  *   else { ...old branch... }
@@ -1601,6 +1603,10 @@ export function saga<T>(name: string, body: (s: SagaContext) => T): T {
  *   const v = getVersion("scoring", DEFAULT_VERSION, 2);
  *
  *   upsertSearchAttributes({ team: "platform", attempt: 2 });
+ *
+ *   setRunState({ plan: "draft", attempts: 1 });
+ *   gate({ question: "ship this plan?", options: ["yes", "no"] });
+ *   const state = getRunState(); // sees any held-state edit
  *
  *   return continueAsNew<NextInput>({ input: nextState });
  *
@@ -1662,11 +1668,39 @@ export function saga<T>(name: string, body: (s: SagaContext) => T): T {
  * Supply the input type argument explicitly, as a
  * concrete named type, like run<Input, Output>.
  *
- * All five helpers fire one host-owned "lifecycle" trap
+ * Run state (next-slices slice 5) is the workflow's
+ * published working document: setRunState({...}) replaces
+ * it, getRunState() reads the current document ({} when
+ * never set). While the run is HELD — suspended at a gate,
+ * cost-parked, parked in the inbox — an agent or human can
+ * edit it before resume:
+ *
+ *   agentts state <runId>                     # show it
+ *   agentts state edit <runId> '{"plan":"revised","note":null}'
+ *
+ * A patch value sets the key, null deletes it. The edit is
+ * validated (only held runs are editable — running, queued,
+ * and terminal runs refuse named; a patch that changes
+ * nothing refuses named), the diff is journaled
+ * (`state-edited`, before/after per changed key), and the
+ * resumed workflow's next getRunState() observes the edited
+ * values. Publish state BEFORE the gate and re-read it
+ * AFTER — values already read into local variables are the
+ * snapshot's, and no edit reaches into those. State is
+ * journal-derived (the last state-set/state-edited event),
+ * so it survives restarts and driver kills. Caps: 64 keys,
+ * 32KiB serialized, keys match /^[A-Za-z][A-Za-z0-9_-]*$/.
+ * State is journaled in plaintext — never put a secret in
+ * it; secret-named keys (apiToken, password, client_secret)
+ * refuse named StateEditRefusal at every depth, on the set
+ * and on the edit alike. A continue-as-new successor starts
+ * with empty state (pass what it needs in its input).
+ *
+ * All seven helpers fire one host-owned "lifecycle" trap
  * (synthesized at extraction like saga), so every adapter,
  * mock included, decides/journals identically and
  * `agentts query` lists version markers, search
- * attributes, and the continue-as-new link.
+ * attributes, the run state, and the continue-as-new link.
  */
 
 /** The pre-patch default version getVersion returns for
@@ -1708,6 +1742,20 @@ export interface ContinueAsNewResult {
   workflow: string;
 }
 
+/** One run-state value: any JSON value. */
+export type RunStateValue =
+  | string
+  | number
+  | boolean
+  | null
+  | RunStateValue[]
+  | { [key: string]: RunStateValue };
+
+/** A run's published state document, by key. */
+export interface RunState {
+  [key: string]: RunStateValue;
+}
+
 /** The host-owned lifecycle trap's arg (see above). */
 export interface LifecycleSpec {
   op:
@@ -1715,13 +1763,16 @@ export interface LifecycleSpec {
     | "getVersion"
     | "deprecatePatch"
     | "continueAsNew"
-    | "upsertSearchAttributes";
+    | "upsertSearchAttributes"
+    | "getRunState"
+    | "setRunState";
   changeId?: string;
   minSupported?: number;
   maxSupported?: number;
   input?: JsonValue;
   workflow?: string;
   searchAttributes?: SearchAttributeUpsert;
+  state?: RunState;
 }
 
 /** What the host returns for a lifecycle trap. */
@@ -1735,6 +1786,7 @@ export interface LifecycleResult {
   generation?: number;
   workflow?: string;
   searchAttributes?: SearchAttributes;
+  state?: RunState;
 }
 
 const CHANGE_ID_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
@@ -1858,6 +1910,77 @@ export function upsertSearchAttributes(
     lifecycleTrap({ op: "upsertSearchAttributes", searchAttributes: checked })
       .searchAttributes ?? {}
   );
+}
+
+const RUN_STATE_KEY_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
+/** Mirror of the host's secret-key guard (run-state.ts): the
+ * last key segment names a credential. The host re-checks at
+ * dispatch — this copy only fails faster, in-workflow. */
+const SECRET_KEY_SEGMENTS = new Set([
+  "secret", "secrets", "token", "tokens", "password", "passwd",
+  "credential", "credentials", "auth", "apikey", "privatekey",
+  "accesskey",
+]);
+function isSecretStateKey(key: string): boolean {
+  const segments = key
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .split(/[-_\s]+/)
+    .map((s) => s.toLowerCase())
+    .filter(Boolean);
+  if (!segments.length) return false;
+  if (SECRET_KEY_SEGMENTS.has(segments[segments.length - 1])) return true;
+  return (
+    segments.length >= 2 &&
+    SECRET_KEY_SEGMENTS.has(
+      segments[segments.length - 2] + segments[segments.length - 1],
+    )
+  );
+}
+
+function checkRunState(state: unknown, verb: string): RunState {
+  if (state === null || typeof state !== "object" || Array.isArray(state)) {
+    throw lifecycleRefusal(
+      "StateEditRefusal",
+      `${verb} needs a state object mapping key to JSON value, got ${JSON.stringify(state) ?? String(state)}; nothing journaled`,
+    );
+  }
+  for (const key of Object.keys(state as Record<string, unknown>)) {
+    if (key.length > 64 || !RUN_STATE_KEY_RE.test(key)) {
+      throw lifecycleRefusal(
+        "StateEditRefusal",
+        `${verb} key ${JSON.stringify(key)} is invalid — a state key must match ${RUN_STATE_KEY_RE} and be at most 64 chars; nothing journaled`,
+      );
+    }
+    if (isSecretStateKey(key)) {
+      throw lifecycleRefusal(
+        "StateEditRefusal",
+        `${verb} key ${JSON.stringify(key)} names a secret — run state is journaled in plaintext and is never a secret store; nothing journaled`,
+      );
+    }
+  }
+  return state as RunState;
+}
+
+/** Publish this run's working state (replaces the whole
+ * document; {} clears it). While the run is held at a gate,
+ * a human/agent may edit it with `agentts state edit` — the
+ * diff is journaled and getRunState() after resume observes
+ * the edit. Returns the published document. */
+export function setRunState(state: RunState): RunState {
+  const checked = checkRunState(state, "setRunState");
+  return (
+    lifecycleTrap({
+      op: "setRunState",
+      state: toJsonValue(checked, "setRunState state") as RunState,
+    }).state ?? {}
+  );
+}
+
+/** Read this run's current state document — including any
+ * edit made while the run was held. {} when never set. */
+export function getRunState(): RunState {
+  return lifecycleTrap({ op: "getRunState" }).state ?? {};
 }
 
 /** End this run and start its successor with fresh history

@@ -533,6 +533,20 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
         if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
         break;
       }
+      case "state-set":
+      case "state-edited": {
+        // Keys only, never values: the timeline is plain
+        // words for a human; the journal diff holds values.
+        const diff = ev.diff && typeof ev.diff === "object" && !Array.isArray(ev.diff)
+          ? Object.keys(ev.diff as Record<string, unknown>).sort()
+          : [];
+        const by = str(ev.editedBy);
+        const line = kind === "state-set"
+          ? `published its working state${diff.length ? ` (${diff.slice(0, 8).map((k) => clean(k, 60)).join(", ")})` : ""}`
+          : `a human${by ? ` (${clean(by, 60)})` : ""} edited the held run's state before resume${diff.length ? ` (${diff.slice(0, 8).map((k) => clean(k, 60)).join(", ")})` : ""} — the diff is in the journal`;
+        if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+        break;
+      }
       case "continued-as-new": {
         const successor = str(ev.successorRunId);
         const generation = num(ev.generation);

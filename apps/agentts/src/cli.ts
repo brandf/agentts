@@ -31,6 +31,19 @@
  *           — exactly {"answer":"..."}, one of the declared
  *           options when set — wrong name / duplicate / bad
  *           payload refused named, nothing queued; then queue run)
+ *   agentts state <runId> [--state-dir DIR]
+ *           (show a run's published state document +
+ *           editability + edit history as JSON; exit 2 while
+ *           held/editable, 0 otherwise)
+ *   agentts state edit <runId> '<patch-json>' [--by NAME]
+ *           [--state-dir DIR]
+ *           (state-edit at gate, next-slices slice 5: edit a
+ *           HELD run's state before resume — patch value sets
+ *           a key, null deletes it; diff journaled as
+ *           state-edited, run stays held (exit 2), resumed
+ *           getRunState() observes the edit; non-held /
+ *           malformed / secret-named / no-op patches refused
+ *           named, nothing journaled)
  *   agentts query <runId> [name] [--state-dir DIR]
  *           (read a run's state mid-flight as JSON: status,
  *           workflow, pendingSignal {name,question,options,
@@ -388,7 +401,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { Host, HostRefusalError, AutomationRefusal, AssetRefusal, NamespaceRefusal, PoolRefusal, ScheduleRefusal, WebhookRefusal, DeadlineRefusal, defaultAdapterName, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateIdempotencyKey, type Asset, type AssetOutcome, type Schedule, type ScheduleOutcome, type AutomationRule, type Pool, type Forecast, type RepairReport, type Webhook } from "./host";
+import { Host, HostRefusalError, AutomationRefusal, AssetRefusal, NamespaceRefusal, PoolRefusal, ScheduleRefusal, WebhookRefusal, DeadlineRefusal, StateEditRefusal, defaultAdapterName, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateIdempotencyKey, type Asset, type AssetOutcome, type Schedule, type ScheduleOutcome, type AutomationRule, type Pool, type Forecast, type RepairReport, type Webhook } from "./host";
 import { MockAdapter } from "../plugins/mock/src/mock-adapter";
 import { DirectAdapter } from "../plugins/direct/src/direct-adapter";
 import {
@@ -463,6 +476,8 @@ function usage(): never {
   agentts inbox [--json] [--state-dir DIR] (parked-decision inbox: held runs waiting on a decision, oldest first with age + context + resume verb; exit 2 while parked, 0 empty)
   agentts inbox resume <runId> [answer-json] [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (resume one parked decision via its validated path; then queue run)
   agentts inbox cancel <runId> [--reason R] [--launched-by SESSION | --owner SESSION] [--state-dir DIR] (cancel a parked run only)
+  agentts state <runId> [--state-dir DIR] (show the run's published state document + editability + edit history as JSON; exit 2 while held/editable)
+  agentts state edit <runId> '<patch-json>' [--by NAME] [--state-dir DIR] (state-edit at gate: edit a HELD run's state before resume — value sets a key, null deletes; diff journaled, run stays held exit 2, resumed getRunState() observes it; non-held/malformed/secret-named/no-op refused named, nothing journaled; workflows publish with setRunState/getRunState)
   agentts fork <runId> --at-trap N [--as ID] [--state-dir DIR] (fork-from-trap: branch at trap ordinal N, replaying recorded answers before N and dispatching fresh from N; default id <runId>-fork-at-N; refusals named, nothing enqueued; then queue run)
   agentts replay <runId> [--workflow PATH] [--adapter NAME] [--as ID] [--state-dir DIR] (replay/eval: re-execute a settled recorded run from trap 0, same input, fresh dispatches — --workflow new prompt/code, --adapter new model, omitted both = recorded code + source adapter; default id <runId>-replay; refusals named, nothing enqueued; then queue run)
   agentts replay diff <runId> <replayId> [--state-dir DIR] (score a replay vs its recorded source: per-trap diff named, first divergence, trap score, status/output; exit 0 identical, 2 differs, 1 refusal)
@@ -1655,6 +1670,7 @@ async function cmdInbox(args: string[]): Promise<number> {
         console.log(`${age} ${p.kind} ${p.runId} ${p.workflow} — ${p.detail}`);
         if (p.options?.length) console.log(`  options: ${p.options.join(", ")}`);
         console.log(`  resume: ${p.resumeHint}`);
+        console.log(`  edit state: agentts state edit ${p.runId} '{"key":"value"}' --state-dir ${host.stateDir}`);
         console.log(`  cancel: agentts inbox cancel ${p.runId} --state-dir ${host.stateDir}`);
       }
     }
@@ -1700,6 +1716,66 @@ async function cmdInbox(args: string[]): Promise<number> {
     return 0;
   }
   console.error(`inbox refused: unknown subcommand ${JSON.stringify(sub)} — use: agentts inbox [list|resume <runId> [answer-json]|cancel <runId>]`);
+  return 1;
+}
+
+/** Run state + state-edit at gate (next-slices slice 5):
+ * `agentts state <runId>` shows the published document,
+ * editability, and edit history (exit 2 while held — the
+ * held convention — 0 otherwise); `agentts state edit
+ * <runId> '<patch-json>' [--by NAME]` edits a held run's
+ * state before resume, diff journaled, run stays held
+ * (exit 2). Refusals are named (StateEditRefusal ->
+ * REFUSED, exit 1, nothing journaled). Flag discipline:
+ * unknown flags and extra positionals refuse named before
+ * any Host exists. */
+async function cmdState(args: string[]): Promise<number> {
+  const allowedFlags = new Set(["--state-dir", "--namespace", "--by", "--adapter", "--gates", "--clock"]);
+  for (const a of args) {
+    if (a.startsWith("--") && !allowedFlags.has(a)) {
+      console.error(`state refused: unknown flag ${JSON.stringify(a)} — use: agentts state <runId> | agentts state edit <runId> '<patch-json>' [--by NAME]; nothing done`);
+      return 1;
+    }
+  }
+  const positional = args.filter((a, i) => !a.startsWith("--") && !(i > 0 && allowedFlags.has(args[i - 1])));
+  const host = await makeHost(args);
+  if (positional.length === 1 && positional[0] !== "edit") {
+    const info = host.runStateInfo(positional[0]);
+    console.log(JSON.stringify(info, null, 2));
+    return info.editable ? 2 : 0;
+  }
+  if (positional[0] === "edit") {
+    const runId = positional[1];
+    const patchJson = positional[2];
+    if (!runId || patchJson === undefined || positional.length > 3) {
+      console.error(`state refused: use: agentts state edit <runId> '<patch-json>' [--by NAME] — nothing journaled or applied`);
+      return 1;
+    }
+    let patch: unknown;
+    try {
+      patch = JSON.parse(patchJson);
+    } catch {
+      console.error(`state edit refused: patch is not valid JSON: ${patchJson} — nothing journaled or applied`);
+      return 1;
+    }
+    const byCount = args.filter((a) => a === "--by").length;
+    if (byCount > 1) {
+      console.error(`state edit refused: --by given ${byCount} times — give it once; nothing journaled or applied`);
+      return 1;
+    }
+    const editedBy = flag(args, "--by");
+    if (byCount === 1 && (editedBy === undefined || editedBy.startsWith("--"))) {
+      console.error(`state edit refused: --by needs a name value — nothing journaled or applied`);
+      return 1;
+    }
+    const edited = host.editRunState(runId, patch, editedBy ? { editedBy } : {});
+    console.log(JSON.stringify({
+      ...edited,
+      next: `resume the held run through its normal verb (agentts inbox resume ${runId} ... --state-dir ${host.stateDir}), then agentts queue run --state-dir ${host.stateDir}`,
+    }, null, 2));
+    return 2;
+  }
+  console.error(`state refused: use: agentts state <runId> | agentts state edit <runId> '<patch-json>' [--by NAME] — nothing done`);
   return 1;
 }
 
@@ -3490,6 +3566,8 @@ async function main(): Promise<number> {
         return await cmdBudget(args);
       case "inbox":
         return await cmdInbox(args);
+      case "state":
+        return await cmdState(args);
       case "deliver-result":
         return await cmdDeliverResult(args);
       case "deliveries":
@@ -3527,7 +3605,7 @@ async function main(): Promise<number> {
         usage();
     }
   } catch (e) {
-    if (e instanceof HostRefusalError || e instanceof NamespaceRefusal || e instanceof PoolRefusal || e instanceof WebhookRefusal || e instanceof DeadlineRefusal) {
+    if (e instanceof HostRefusalError || e instanceof NamespaceRefusal || e instanceof PoolRefusal || e instanceof WebhookRefusal || e instanceof DeadlineRefusal || e instanceof StateEditRefusal) {
       console.error(`REFUSED: ${e.message}`);
       return 1;
     }

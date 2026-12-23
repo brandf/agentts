@@ -96,6 +96,7 @@ bun src/cli.ts webhook deliver <name> '<payload-json>' --state-dir ./.agentts-st
 bun src/cli.ts run <workflow> --deadline-in 30m --warn-before 5m --state-dir ./.agentts-state
 bun src/cli.ts forecast check --state-dir ./.agentts-state
 bun src/cli.ts worker status --namespace camwise --server http://127.0.0.1:18741
+bun src/cli.ts state edit <runId> '{"plan":"revised"}' --state-dir ./.agentts-state
 bun src/cli.ts queue list --state-dir ./.agentts-state
 bun src/cli.ts queue run --state-dir ./.agentts-state
 bun src/cli.ts queue repair [--force] --state-dir ./.agentts-state

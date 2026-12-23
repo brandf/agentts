@@ -704,6 +704,7 @@
       "apps/agentts/src/quotas.ts",
       "apps/agentts/src/run-ledger.ts",
       "apps/agentts/src/run-lifecycle.ts",
+      "apps/agentts/src/run-state.ts",
       "apps/agentts/src/run-summary.ts",
       "apps/agentts/src/run-timeline.ts",
       "apps/agentts/src/scheduler.ts",
@@ -943,6 +944,10 @@
       "apps/agentts/src/agentts-worker.ts",
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-bra245.ts"
+    ],
+    "state-edit": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-state-edit.ts"
     ],
     "streaming": [
       "apps/agentts/src/cli.ts",
@@ -3185,6 +3190,18 @@
       "unresolved path segments: server.pid",
       "unresolved read arg: out.restartLogPath",
       "unresolved read arg: this.tickStatePath()"
+    ],
+    "state-edit": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved const path: p = counter.txt",
+      "unresolved path segments: queue.json"
     ],
     "streaming": [
       "dynamic read arg: c",
