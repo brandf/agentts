@@ -1098,6 +1098,23 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind === "barrier-arrived" || kind === "barrier-released" ||
+            kind === "barrier-timeout") {
+          const arr = Array.isArray(ev.arrived)
+            ? ev.arrived.map((a: any) => clean(str(a) ?? "?", 60)).join(", ")
+            : "?";
+          const line = kind === "barrier-released"
+            ? `barrier "${clean(str(ev.name) ?? "?", 60)}" released at quorum ` +
+              `${num(ev.quorum) ?? "?"} (arrived [${arr}])`
+            : kind === "barrier-timeout"
+              ? `barrier "${clean(str(ev.name) ?? "?", 60)}" timed out ` +
+                `(arrived [${arr}], quorum ${num(ev.quorum) ?? "?"} unreached)`
+              : `barrier "${clean(str(ev.name) ?? "?", 60)}" arrival ` +
+                `"${clean(str(ev.party) ?? "?", 60)}"${ev.duplicate ? " (duplicate)" : ""} ` +
+                `arrived [${arr}] status=${clean(str(ev.status) ?? "?", 20)}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

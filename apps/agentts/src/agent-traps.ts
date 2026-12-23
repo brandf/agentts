@@ -8,7 +8,8 @@
 // retry-policy, circuit-breaker, fallback-chain,
 // consensus-vote, reflection, file-watch, dependency-wait,
 // lineage,
-// lease. Each is a durable
+// lease,
+// barrier. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -4913,5 +4914,148 @@ export function resolveLeaseTrap(
   }
   writeTrapResult(host, "lease", runId, trapId, value);
   host.journalEvent(runId, { event, runId, trapId, ...value, requestedBy: holder });
+  return { value };
+}
+
+// --------------------------------------------------------------- barrier
+export const MAX_BARRIER_PARTIES = 32;
+/** One barrier trap (2026-12-23f slice 2) — see
+ * agentts.ts barrier(). Journal-derived per name per
+ * run: barrier-arrived carries the declared parties,
+ * quorum, party, duplicate flag, and deadline;
+ * barrier-released journals when distinct arrivals
+ * reach quorum, barrier-timeout when an arrival lands
+ * after the deadline unreleased. Duplicate arrivals
+ * are idempotent; replay returns the stored result
+ * exactly once per call. */
+export function resolveBarrierTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BarrierRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`barrier trap ${trapId} for run ${runId} carries a non-object spec — barrier is {name?, parties, party, quorum?, timeoutMs?}; nothing journaled`);
+  }
+  const allowed = ["name", "parties", "party", "quorum", "timeoutMs"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `barrier trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a barrier trap (they would journal); nothing journaled`
+      : `barrier trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`barrier trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`barrier trap ${trapId} name "${name}" is secret-named — name the barrier, never a credential; nothing journaled`);
+  }
+  const parties = arg.parties;
+  if (!Array.isArray(parties) || parties.length < 1 || parties.length > MAX_BARRIER_PARTIES) {
+    return refuse(`barrier "${name}" trap ${trapId} parties must be an array of 1 to ${MAX_BARRIER_PARTIES} party names; nothing journaled`);
+  }
+  for (const p of parties) {
+    if (typeof p !== "string" || p.length > 64 || !AGENT_NAME_RE.test(p)) {
+      return refuse(`barrier "${name}" trap ${trapId} party ${JSON.stringify(p)?.slice(0, 40)} is invalid — a party must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+    }
+    if (isSecretStateKey(p)) {
+      return refuse(`barrier "${name}" trap ${trapId} party "${p}" is secret-named — name the party, never a credential; nothing journaled`);
+    }
+  }
+  if (new Set(parties).size !== parties.length) {
+    return refuse(`barrier "${name}" trap ${trapId} parties ${JSON.stringify(parties)} repeats a party — parties are distinct; nothing journaled`);
+  }
+  const party = arg.party;
+  if (typeof party !== "string" || !parties.includes(party)) {
+    return refuse(`barrier "${name}" trap ${trapId} party ${JSON.stringify(party)?.slice(0, 40)} is not in the declared parties ${JSON.stringify(parties)}; nothing journaled`);
+  }
+  const quorum = arg.quorum === undefined ? parties.length : arg.quorum;
+  if (!Number.isInteger(quorum) || quorum < 1 || quorum > parties.length) {
+    return refuse(`barrier "${name}" trap ${trapId} carries quorum ${JSON.stringify(arg.quorum)?.slice(0, 40)} — quorum must be an integer from 1 to ${parties.length} (the party count); nothing journaled`);
+  }
+  if (arg.timeoutMs !== undefined &&
+      (!Number.isInteger(arg.timeoutMs) || arg.timeoutMs < 50 || arg.timeoutMs > 3_600_000)) {
+    return refuse(`barrier "${name}" trap ${trapId} carries timeoutMs ${JSON.stringify(arg.timeoutMs)?.slice(0, 40)} — timeoutMs must be an integer from 50 to 3600000; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  if (journal.some((e) => e.event === "barrier-arrived" && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "barrier", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`barrier "${name}" trap ${trapId} for run ${runId} journaled barrier-arrived but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  let declared: string[] | null = null;
+  let declaredQuorum: number | null = null;
+  let declaredTimeout: number | null | undefined = undefined;
+  let deadlineMs: number | null = null;
+  const arrivedSet = new Set<string>();
+  let released = false;
+  let timedOut = false;
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "barrier-arrived") {
+      if (!declared && Array.isArray(e.parties)) declared = e.parties;
+      if (declaredQuorum === null && Number.isInteger(e.quorum)) declaredQuorum = e.quorum;
+      if (declaredTimeout === undefined) declaredTimeout = e.timeoutMs ?? null;
+      if (deadlineMs === null && typeof e.deadlineMs === "number") deadlineMs = e.deadlineMs;
+      if (typeof e.party === "string" && !e.timedOut) arrivedSet.add(e.party);
+    } else if (e.event === "barrier-released") released = true;
+    else if (e.event === "barrier-timeout") timedOut = true;
+  }
+  if (declared && canonicalJson(declared) !== canonicalJson(parties)) {
+    return refuse(`barrier "${name}" trap ${trapId} parties drift from the declared parties ${JSON.stringify(declared)} — the party list is fixed per name per run; nothing journaled`);
+  }
+  if (declaredQuorum !== null && declaredQuorum !== quorum) {
+    return refuse(`barrier "${name}" trap ${trapId} quorum ${quorum} drifts from the declared quorum ${declaredQuorum} — the quorum is fixed per name per run; nothing journaled`);
+  }
+  const timeoutMs: number | null = arg.timeoutMs === undefined
+    ? (declaredTimeout ?? null) : arg.timeoutMs;
+  if (declaredTimeout !== undefined && declaredTimeout !== null &&
+      arg.timeoutMs !== undefined && arg.timeoutMs !== declaredTimeout) {
+    return refuse(`barrier "${name}" trap ${trapId} timeoutMs ${arg.timeoutMs} drifts from the declared timeoutMs ${declaredTimeout} — the timeout is fixed per name per run; nothing journaled`);
+  }
+  const now = Date.now();
+  if (deadlineMs === null && timeoutMs !== null) deadlineMs = now + timeoutMs;
+  const duplicate = arrivedSet.has(party);
+  const pastDeadline = deadlineMs !== null && now > deadlineMs;
+  let status: string;
+  if (released) {
+    arrivedSet.add(party);
+    status = "released";
+  } else if (timedOut || pastDeadline) {
+    timedOut = true;
+    status = "timeout";
+  } else {
+    arrivedSet.add(party);
+    released = arrivedSet.size >= quorum;
+    status = released ? "released" : "waiting";
+  }
+  const arrived = parties.filter((p: string) => arrivedSet.has(p));
+  const missing = parties.filter((p: string) => !arrivedSet.has(p));
+  const value = {
+    name, parties, party, quorum, arrived, missing, duplicate,
+    released, timedOut, status, deadlineMs,
+  };
+  writeTrapResult(host, "barrier", runId, trapId, value);
+  host.journalEvent(runId, {
+    event: "barrier-arrived", runId, trapId, ...value,
+    timeoutMs,
+  });
+  if (status === "released" && arrived.length >= quorum &&
+      !journal.some((e) => e.event === "barrier-released" && e.name === name)) {
+    host.journalEvent(runId, {
+      event: "barrier-released", runId, trapId, name, parties, quorum,
+      arrived, party,
+    });
+  }
+  if (status === "timeout" &&
+      !journal.some((e) => e.event === "barrier-timeout" && e.name === name)) {
+    host.journalEvent(runId, {
+      event: "barrier-timeout", runId, trapId, name, parties, quorum,
+      arrived, missing, party, deadlineMs,
+    });
+  }
   return { value };
 }

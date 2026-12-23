@@ -907,6 +907,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "barrier",
+   "file": "tests/test-barrier.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "barrier trap suite (PM 2026-12-23f slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

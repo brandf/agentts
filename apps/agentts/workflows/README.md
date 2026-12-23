@@ -6000,6 +6000,44 @@ reclaim, conflict + non-holder hostile + direct
 refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
+### 1.95 barrier trap (PM sequence 2026-12-23f slice 2)
+
+**What.** `barrier({ name?, parties, party, quorum?,
+timeoutMs? })` records a named party's arrival at a
+durable barrier, host-owned and journaled
+(journal-derived per name per run, so arrivals
+survive SIGKILL and a replay returns the stored
+result, each arrival journaled exactly once).
+`parties` is fixed per name per run (drift refuses
+named) and `quorum` defaults to all parties. The
+barrier releases only when distinct arrivals reach
+quorum (`barrier-released` journaled); before that
+`status: "waiting"` names who is missing. A
+duplicate arrival is idempotent (`duplicate: true`,
+distinct count unchanged); a late party after
+release passes through released. `timeoutMs`
+(50..3600000) sets a deadline from the first
+arrival: an arrival after it with quorum unreached
+settles `status: "timeout"` (`barrier-timeout`
+journaled, nobody released). Result: `{name,
+parties, party, quorum, arrived, missing,
+duplicate, released, timedOut, status,
+deadlineMs}`. Queryable with `agentts barrier list
+<runId> [--name NAME] [--json]` and renders in the
+timeline in plain words. Undeclared party,
+duplicate/oversized parties, bad quorum/timeout,
+spec drift, secret-named name/field/party, unknown
+fields, and direct-trap garbage refuse named
+`BarrierRefusal`, nothing journaled. Cap: 32
+parties. Host-owned: the mock adapter arrives
+identically.
+
+**State.** Tested (`tests/test-barrier.ts`, section
+`barrier`: quorum + all-parties release exact,
+duplicate idempotent, timeout named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

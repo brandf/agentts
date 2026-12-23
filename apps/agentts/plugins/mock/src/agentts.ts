@@ -154,6 +154,7 @@ const TRAP_FRAME_NAMES = new Set([
   "dependencyWait",
   "lineage",
   "lease",
+  "barrier",
   "observe",
   "delegate",
   "checkpoint",
@@ -362,7 +363,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -3203,6 +3204,70 @@ export function lease(spec: LeaseSpec): LeaseResult {
     );
   }
   return trapAndRefreshBoundLocals("lease", withTrapSite(toJsonValue(spec, "lease arg"), captureTrapSite())) as LeaseResult;
+}
+
+// ----------------------------------------------------------------- barrier
+/**
+ * Barrier trap (PM sequence 2026-12-23f slice 2):
+ * named parties arrive durably, host-owned and
+ * journaled. `barrier({ name?, parties, party,
+ * quorum?, timeoutMs? })` records `party`'s arrival
+ * at the named barrier (default "default";
+ * journal-derived per name per run, so arrivals
+ * survive SIGKILL and a replay returns the stored
+ * result, each arrival journaled exactly once).
+ * `parties` is the declared party list (fixed per
+ * name per run; drift refuses named) and `quorum`
+ * defaults to all parties. The barrier RELEASES
+ * only when distinct arrivals reach quorum
+ * (`released: true`, `barrier-released` journaled);
+ * before that `status: "waiting"` names who is still
+ * missing. A duplicate arrival is idempotent
+ * (`duplicate: true`, distinct count unchanged). A
+ * late party arriving after release passes through
+ * released. `timeoutMs` (50..3600000) sets a
+ * deadline from the first arrival: an arrival after
+ * the deadline with quorum unreached settles the
+ * barrier `status: "timeout"` (`barrier-timeout`
+ * journaled, named in the result — no party is
+ * released). Result: `{name, parties, party,
+ * quorum, arrived, missing, duplicate, released,
+ * timedOut, status, deadlineMs}`. Queryable outside
+ * the run: `agentts barrier list <runId> [--name
+ * NAME] [--json]`. Undeclared party, duplicate/
+ * oversized parties, bad quorum/timeout, spec drift,
+ * secret-named name/field/party, unknown fields, and
+ * direct-trap garbage refuse named
+ * `BarrierRefusal`, nothing journaled. Caps: 32
+ * parties. Host-owned: mock included, identical.
+ */
+export interface BarrierSpec {
+  name?: string;
+  parties: string[];
+  party: string;
+  quorum?: number;
+  timeoutMs?: number;
+}
+export interface BarrierResult {
+  name: string;
+  parties: string[];
+  party: string;
+  quorum: number;
+  arrived: string[];
+  missing: string[];
+  duplicate: boolean;
+  released: boolean;
+  timedOut: boolean;
+  status: "waiting" | "released" | "timeout";
+  deadlineMs: number | null;
+}
+export function barrier(spec: BarrierSpec): BarrierResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `barrier spec ${JSON.stringify(spec)} is invalid — write barrier({ parties, party })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("barrier", withTrapSite(toJsonValue(spec, "barrier arg"), captureTrapSite())) as BarrierResult;
 }
 
 // --------------------------------------------------------------------- job
