@@ -6169,6 +6169,40 @@ override resumes, fail settles named, hostile +
 direct refusals, SIGKILL-while-parked cross-shift
 exactly-once, mock leg; CLI cross-process).
 
+### 1.100 routing trap (PM sequence 2026-12-23f slice 7)
+
+**What.** `routing({ name?, input, rules,
+defaultTarget? })` routes a named JSON-object input
+to a named target by deterministic first-match
+rules, host-owned and journaled (`routing-routed`
+carries target, matched rule, and the input hash —
+never the input; a SIGKILL replay returns the
+stored decision exactly once). A rule is `{target,
+field, op, value?}`: `field` is a dotted path into
+input, `op` one of `equals`, `notEquals`,
+`contains` (substring or array membership), `gt`,
+`gte`, `lt`, `lte`, `exists`. A missing field
+matches nothing except by absence — `notEquals`
+requires presence. No rule matching routes to
+`defaultTarget` (`matchedRuleIndex: -1, reason:
+"default"`) or, without one, refuses named
+no-match, nothing journaled. Result: `{name,
+target, matchedRuleIndex, reason, ruleCount,
+inputHash}`. Queryable with `agentts routing list
+<runId> [--name NAME] [--json]`; timeline plain
+words. Empty/oversized rules, bad target/field/op,
+oversized input, secret-named key in input,
+secret-named name/field/target, unknown fields,
+and direct-trap garbage refuse named
+`RoutingRefusal`. Caps: 32 rules, input 16KB.
+Host-owned: the mock adapter routes identically.
+
+**State.** Tested (`tests/test-routing.ts`, section
+`routing`: first-match exact across ops, default
+target, no-match named, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI
+cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

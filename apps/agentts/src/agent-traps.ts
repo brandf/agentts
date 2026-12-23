@@ -13,7 +13,8 @@
 // priority-queue,
 // sampling,
 // diff,
-// assertion. Each is a durable
+// assertion,
+// routing. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -5615,6 +5616,188 @@ export function resolveAssertionTrap(
   host.journalEvent(runId, {
     event: "assertion-overridden", runId, trapId, ...value,
     ...(arg.detail !== undefined ? { detail: arg.detail } : {}),
+  });
+  return { value };
+}
+
+// --------------------------------------------------------------- routing
+export const MAX_ROUTING_RULES = 32;
+export const MAX_ROUTING_INPUT_BYTES = 16 * 1024;
+const ROUTING_OPS = ["equals", "notEquals", "contains",
+  "gt", "gte", "lt", "lte", "exists"];
+const ROUTING_FIELD_RE = /^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z][A-Za-z0-9_-]*)*$/;
+function routingFieldValue(input: any, field: string):
+  { present: boolean; value: unknown } {
+  let cur: any = input;
+  for (const seg of field.split(".")) {
+    if (!cur || typeof cur !== "object" || Array.isArray(cur) || !(seg in cur)) {
+      return { present: false, value: null };
+    }
+    cur = cur[seg];
+  }
+  return { present: true, value: cur };
+}
+function routingRuleMatches(input: any, rule: any): boolean {
+  const { present, value } = routingFieldValue(input, rule.field);
+  switch (rule.op) {
+    case "exists": return present;
+    case "equals":
+      return present && canonicalJson(value) === canonicalJson(rule.value ?? null);
+    case "notEquals":
+      return present && canonicalJson(value) !== canonicalJson(rule.value ?? null);
+    case "contains":
+      if (!present) return false;
+      if (typeof value === "string" && typeof rule.value === "string") {
+        return value.includes(rule.value);
+      }
+      if (Array.isArray(value)) {
+        return value.some((v) => canonicalJson(v) === canonicalJson(rule.value ?? null));
+      }
+      return false;
+    case "gt": return present && typeof value === "number" &&
+      typeof rule.value === "number" && value > rule.value;
+    case "gte": return present && typeof value === "number" &&
+      typeof rule.value === "number" && value >= rule.value;
+    case "lt": return present && typeof value === "number" &&
+      typeof rule.value === "number" && value < rule.value;
+    case "lte": return present && typeof value === "number" &&
+      typeof rule.value === "number" && value <= rule.value;
+    default: return false;
+  }
+}
+/** One routing trap (2026-12-23f slice 7) — see
+ * agentts.ts routing(). First matching rule wins,
+ * deterministically; routing-routed journals the
+ * target, matched rule index, reason, and input
+ * hash (never the input) per name per run.
+ * No-match without a defaultTarget refuses named,
+ * nothing journaled; replay returns the stored
+ * decision exactly once. */
+export function resolveRoutingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "RoutingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`routing trap ${trapId} for run ${runId} carries a non-object spec — routing is {name?, input, rules, defaultTarget?}; nothing journaled`);
+  }
+  const allowed = ["name", "input", "rules", "defaultTarget"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `routing trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a routing trap (they would journal); nothing journaled`
+      : `routing trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`routing trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`routing trap ${trapId} name "${name}" is secret-named — name the router, never a credential; nothing journaled`);
+  }
+  const targetCheck = (target: unknown, what: string): string | null => {
+    if (typeof target !== "string" || target.length > 64 ||
+        !AGENT_NAME_RE.test(target)) {
+      return `routing "${name}" trap ${trapId} ${what} ${JSON.stringify(target)?.slice(0, 40)} is invalid — a target must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`;
+    }
+    if (isSecretStateKey(target)) {
+      return `routing "${name}" trap ${trapId} ${what} "${target}" is secret-named — name the target, never a credential; nothing journaled`;
+    }
+    return null;
+  };
+  const input = arg.input;
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return refuse(`routing "${name}" trap ${trapId} input must be a JSON object of named fields; nothing journaled`);
+  }
+  const inputBytes = Buffer.byteLength(canonicalJson(input), "utf8");
+  if (inputBytes > MAX_ROUTING_INPUT_BYTES) {
+    return refuse(`routing "${name}" trap ${trapId} input is ${inputBytes} bytes — oversized, the cap is ${MAX_ROUTING_INPUT_BYTES}; nothing journaled`);
+  }
+  const secret = secretKeyPath(input);
+  if (secret) {
+    return refuse(`routing "${name}" trap ${trapId} input carries secret-named key "${secret}" — secrets never cross a routing trap (they would journal); nothing journaled`);
+  }
+  const rules = arg.rules;
+  if (!Array.isArray(rules) || rules.length < 1 || rules.length > MAX_ROUTING_RULES) {
+    return refuse(`routing "${name}" trap ${trapId} rules must be an array of 1 to ${MAX_ROUTING_RULES} rules; nothing journaled`);
+  }
+  for (let i = 0; i < rules.length; i++) {
+    const rule = rules[i];
+    if (!rule || typeof rule !== "object" || Array.isArray(rule)) {
+      return refuse(`routing "${name}" trap ${trapId} rule ${i} is not an object — a rule is {target, field, op, value?}; nothing journaled`);
+    }
+    const badRule = unknownField(rule, ["target", "field", "op", "value"]);
+    if (badRule) {
+      return refuse(isSecretStateKey(badRule)
+        ? `routing "${name}" trap ${trapId} rule ${i} carries secret-named field "${badRule}" — secrets never cross a routing trap; nothing journaled`
+        : `routing "${name}" trap ${trapId} rule ${i} carries unknown field "${badRule}" — allowed rule fields are target, field, op, value; nothing journaled`);
+    }
+    const tErr = targetCheck(rule.target, `rule ${i} target`);
+    if (tErr) return refuse(tErr);
+    if (typeof rule.field !== "string" || rule.field.length > 128 ||
+        !ROUTING_FIELD_RE.test(rule.field)) {
+      return refuse(`routing "${name}" trap ${trapId} rule ${i} field ${JSON.stringify(rule.field)?.slice(0, 40)} is invalid — a field is a dotted path matching ${ROUTING_FIELD_RE}; nothing journaled`);
+    }
+    if (rule.field.split(".").some((seg: string) => isSecretStateKey(seg))) {
+      return refuse(`routing "${name}" trap ${trapId} rule ${i} field "${rule.field}" is secret-named — route on a named field, never a credential; nothing journaled`);
+    }
+    if (!ROUTING_OPS.includes(rule.op)) {
+      return refuse(`routing "${name}" trap ${trapId} rule ${i} carries op ${JSON.stringify(rule.op)?.slice(0, 40)} — op must be one of ${ROUTING_OPS.join(", ")}; nothing journaled`);
+    }
+    if (rule.op === "exists" && rule.value !== undefined) {
+      return refuse(`routing "${name}" trap ${trapId} rule ${i} op "exists" carries a value — exists tests presence only; nothing journaled`);
+    }
+    if (["gt", "gte", "lt", "lte"].includes(rule.op) &&
+        typeof rule.value !== "number") {
+      return refuse(`routing "${name}" trap ${trapId} rule ${i} op "${rule.op}" value must be a number; nothing journaled`);
+    }
+    if (rule.value !== undefined) {
+      const vSecret = secretKeyPath(rule.value);
+      if (vSecret) {
+        return refuse(`routing "${name}" trap ${trapId} rule ${i} value carries secret-named key "${vSecret}" — secrets never cross a routing trap; nothing journaled`);
+      }
+    }
+  }
+  if (arg.defaultTarget !== undefined) {
+    const dErr = targetCheck(arg.defaultTarget, "defaultTarget");
+    if (dErr) return refuse(dErr);
+  }
+  const journal = host.journal(runId);
+  if (journal.some((e) => e.event === "routing-routed" && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "routing", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`routing "${name}" trap ${trapId} for run ${runId} journaled routing-routed but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  let matchedRuleIndex = -1;
+  for (let i = 0; i < rules.length; i++) {
+    if (routingRuleMatches(input, rules[i])) { matchedRuleIndex = i; break; }
+  }
+  let target: string;
+  let reason: string;
+  if (matchedRuleIndex >= 0) {
+    target = rules[matchedRuleIndex].target;
+    reason = "rule";
+  } else if (arg.defaultTarget !== undefined) {
+    target = arg.defaultTarget;
+    reason = "default";
+  } else {
+    return refuse(`routing "${name}" trap ${trapId} no-match: none of the ${rules.length} rules matched input fields [${Object.keys(input).sort().join(", ")}] and no defaultTarget was given — add a rule or a defaultTarget; nothing journaled`);
+  }
+  const value = {
+    name, target, matchedRuleIndex, reason,
+    ruleCount: rules.length,
+    inputHash: sha256Hex(canonicalJson(input)),
+  };
+  writeTrapResult(host, "routing", runId, trapId, value);
+  host.journalEvent(runId, {
+    event: "routing-routed", runId, trapId, ...value,
+    ...(matchedRuleIndex >= 0
+      ? { matchedField: rules[matchedRuleIndex].field,
+          matchedOp: rules[matchedRuleIndex].op }
+      : {}),
   });
   return { value };
 }

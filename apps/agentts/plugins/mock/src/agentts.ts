@@ -159,6 +159,7 @@ const TRAP_FRAME_NAMES = new Set([
   "sampling",
   "diff",
   "assertion",
+  "routing",
   "observe",
   "delegate",
   "checkpoint",
@@ -367,7 +368,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -3509,6 +3510,70 @@ export function assertion(spec: AssertionSpec): AssertionResult {
     );
   }
   return trapAndRefreshBoundLocals("assertion", withTrapSite(toJsonValue(spec, "assertion arg"), captureTrapSite())) as AssertionResult;
+}
+
+// ----------------------------------------------------------------- routing
+/**
+ * Routing trap (PM sequence 2026-12-23f slice 7):
+ * deterministic rule-based routing, host-owned and
+ * journaled. `routing({ name?, input, rules,
+ * defaultTarget? })` evaluates `rules` in order
+ * against the JSON object `input` and routes to the
+ * first matching rule's `target`. A rule is
+ * `{target, field, op, value?}`: `field` is a
+ * dotted path into input (`user.tier`), `op` one of
+ * "equals" | "notEquals" | "contains" (string
+ * substring or array membership) | "gt" | "gte" |
+ * "lt" | "lte" (numbers) | "exists" (no value). A
+ * missing field matches only "exists" = false
+ * semantics: it never matches equals/contains/
+ * comparisons, and "notEquals" requires the field
+ * present and unequal. With no rule matching,
+ * `defaultTarget` routes with
+ * `matchedRuleIndex: -1, reason: "default"`;
+ * without one the call refuses named no-match,
+ * nothing journaled. The decision journals
+ * `routing-routed` (target, matched rule, input
+ * hash — never the input itself) per name per run;
+ * a SIGKILL replay returns the stored result,
+ * routed exactly once. Result: `{name, target,
+ * matchedRuleIndex, reason, ruleCount, inputHash}`.
+ * Queryable outside the run: `agentts routing list
+ * <runId> [--name NAME] [--json]`. Empty/oversized
+ * rules, bad target/field/op, oversized input,
+ * secret-named key in input, secret-named
+ * name/field/target, unknown fields, and
+ * direct-trap garbage refuse named
+ * `RoutingRefusal`. Caps: 32 rules, input 16KB.
+ * Host-owned: mock included, identical.
+ */
+export interface RoutingRule {
+  target: string;
+  field: string;
+  op: "equals" | "notEquals" | "contains" | "gt" | "gte" | "lt" | "lte" | "exists";
+  value?: JsonValue | null;
+}
+export interface RoutingSpec {
+  name?: string;
+  input: JsonObject;
+  rules: RoutingRule[];
+  defaultTarget?: string;
+}
+export interface RoutingResult {
+  name: string;
+  target: string;
+  matchedRuleIndex: number;
+  reason: "rule" | "default";
+  ruleCount: number;
+  inputHash: string;
+}
+export function routing(spec: RoutingSpec): RoutingResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `routing spec ${JSON.stringify(spec)} is invalid — write routing({ input, rules })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("routing", withTrapSite(toJsonValue(spec, "routing arg"), captureTrapSite())) as RoutingResult;
 }
 
 // --------------------------------------------------------------------- job

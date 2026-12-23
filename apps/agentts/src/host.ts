@@ -103,6 +103,7 @@ import {
   resolveSamplingTrap,
   resolveDiffTrap,
   resolveAssertionTrap,
+  resolveRoutingTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -8187,6 +8188,31 @@ export class Host {
       }));
   }
 
+  /** Queryable routing (PM 2026-12-23f slice 7):
+   * journaled routing-routed decisions, optionally filtered by name. */
+  listRouting(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`routing refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`routing refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["routing-routed"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        target: e.target ?? null,
+        matchedRuleIndex: e.matchedRuleIndex ?? null,
+        reason: e.reason ?? null,
+        ruleCount: e.ruleCount ?? null,
+        inputHash: e.inputHash ?? null,
+        matchedField: e.matchedField ?? null,
+        matchedOp: e.matchedOp ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -11312,6 +11338,11 @@ export class Host {
         // host-owned invariant, failure parks named
         // (src/agent-traps.ts).
         return resolveAssertionTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "routing": {
+        // Routing trap (PM 2026-12-23f slice 7):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveRoutingTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
