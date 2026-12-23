@@ -266,6 +266,247 @@ export function matchesSearchAttributes(
   return true;
 }
 
+/** Named refusal for a malformed visibility query (unknown
+ * status, garbage/conflicting cost or age bounds, bad limit).
+ * Nothing is searched — a refused query returns no runs, never
+ * a silently widened match set. */
+export class VisibilityQueryRefusal extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "VisibilityQueryRefusal";
+  }
+}
+
+/** Run statuses a visibility query may filter on. */
+export const RUN_STATUSES = [
+  "queued",
+  "running",
+  "held",
+  "done",
+  "failed",
+  "cancelled",
+] as const;
+
+/** Visibility query over indexed run fields (next-slices
+ * 2026-12-23 slice 4): status / workflow / recorded cost /
+ * age, ANDed with the search-attribute predicates. All fields
+ * optional; an absent field does not filter.
+ *
+ * Cost is the run's RECORDED token cost (journal-derived:
+ * adapter-reported actuals, else declared tokensEst — the
+ * same numbers the cost budget reads). A run with no recorded
+ * token cost (no trap reported or declared one) has UNKNOWN
+ * cost, never 0: any cost bound excludes it, so `--max-cost 0`
+ * finds only runs recorded as costing 0, not runs nobody
+ * measured. Unknown-cost traps inside a partly-recorded run
+ * are not invented either — the recorded total is a floor.
+ *
+ * Age is now - the queue entry's recorded enqueuedAt. A run
+ * whose enqueuedAt does not parse has unknown age and is
+ * excluded by any age bound, never treated as brand new. */
+export interface VisibilityQuery {
+  status?: string;
+  /** Matches the full recorded workflow path, its basename,
+   * or a trailing path suffix (`library/foo.ts`). */
+  workflow?: string;
+  /** Inclusive recorded-token bounds. */
+  minCostTokens?: number;
+  maxCostTokens?: number;
+  /** ageMs > olderThanMs (strictly older). */
+  olderThanMs?: number;
+  /** ageMs < youngerThanMs (strictly younger). */
+  youngerThanMs?: number;
+  limit?: number;
+  /** Clock override for tests; defaults to Date.now(). */
+  nowMs?: number;
+}
+
+const VISIBILITY_QUERY_FIELDS = new Set([
+  "status",
+  "workflow",
+  "minCostTokens",
+  "maxCostTokens",
+  "olderThanMs",
+  "youngerThanMs",
+  "limit",
+  "nowMs",
+]);
+
+/** Validate a visibility query whole: unknown fields, garbage
+ * values, and conflicting bounds refuse named before anything
+ * is searched. Returns a clean copy. */
+export function validateVisibilityQuery(
+  query: unknown,
+  what: string,
+): VisibilityQuery {
+  if (query === undefined) return {};
+  if (query === null || typeof query !== "object" || Array.isArray(query)) {
+    throw new VisibilityQueryRefusal(
+      `${what}: visibility query must be an object of status/workflow/minCostTokens/maxCostTokens/olderThanMs/youngerThanMs/limit (got ${describe(query)}); nothing searched`,
+    );
+  }
+  for (const key of Object.keys(query as Record<string, unknown>)) {
+    if (!VISIBILITY_QUERY_FIELDS.has(key)) {
+      throw new VisibilityQueryRefusal(
+        `${what}: unknown visibility query field ${JSON.stringify(key)} — use status/workflow/minCostTokens/maxCostTokens/olderThanMs/youngerThanMs/limit; nothing searched`,
+      );
+    }
+  }
+  const q = query as VisibilityQuery;
+  const out: VisibilityQuery = {};
+  if (q.status !== undefined) {
+    if (!(RUN_STATUSES as readonly string[]).includes(q.status)) {
+      throw new VisibilityQueryRefusal(
+        `${what}: status must be one of ${RUN_STATUSES.join("|")} (got ${describe(q.status)}); nothing searched`,
+      );
+    }
+    out.status = q.status;
+  }
+  if (q.workflow !== undefined) {
+    if (typeof q.workflow !== "string" || !q.workflow.trim() || q.workflow.length > 1024) {
+      throw new VisibilityQueryRefusal(
+        `${what}: workflow must be a non-empty workflow path or basename (got ${describe(q.workflow)}); nothing searched`,
+      );
+    }
+    out.workflow = q.workflow;
+  }
+  for (const field of ["minCostTokens", "maxCostTokens"] as const) {
+    const v = q[field];
+    if (v === undefined) continue;
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0) {
+      throw new VisibilityQueryRefusal(
+        `${what}: ${field} must be a non-negative finite token count (got ${describe(v)}); nothing searched`,
+      );
+    }
+    out[field] = v;
+  }
+  if (
+    out.minCostTokens !== undefined &&
+    out.maxCostTokens !== undefined &&
+    out.minCostTokens > out.maxCostTokens
+  ) {
+    throw new VisibilityQueryRefusal(
+      `${what}: minCostTokens ${out.minCostTokens} is above maxCostTokens ${out.maxCostTokens} — the cost window is empty; nothing searched`,
+    );
+  }
+  for (const field of ["olderThanMs", "youngerThanMs"] as const) {
+    const v = q[field];
+    if (v === undefined) continue;
+    if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0) {
+      throw new VisibilityQueryRefusal(
+        `${what}: ${field} must be a non-negative integer millisecond age (got ${describe(v)}); nothing searched`,
+      );
+    }
+    out[field] = v;
+  }
+  if (
+    out.olderThanMs !== undefined &&
+    out.youngerThanMs !== undefined &&
+    out.olderThanMs >= out.youngerThanMs
+  ) {
+    throw new VisibilityQueryRefusal(
+      `${what}: olderThanMs ${out.olderThanMs} is not below youngerThanMs ${out.youngerThanMs} — no age is both, the age window is empty; nothing searched`,
+    );
+  }
+  if (q.limit !== undefined) {
+    if (typeof q.limit !== "number" || !Number.isSafeInteger(q.limit) || q.limit <= 0) {
+      throw new VisibilityQueryRefusal(
+        `${what}: limit must be a positive integer (got ${describe(q.limit)}); nothing searched`,
+      );
+    }
+    out.limit = q.limit;
+  }
+  if (q.nowMs !== undefined) {
+    if (typeof q.nowMs !== "number" || !Number.isFinite(q.nowMs)) {
+      throw new VisibilityQueryRefusal(
+        `${what}: nowMs must be a finite epoch-ms number (got ${describe(q.nowMs)}); nothing searched`,
+      );
+    }
+    out.nowMs = q.nowMs;
+  }
+  return out;
+}
+
+/** Parse a CLI cost bound: a non-negative decimal token count
+ * (`--min-cost 100`, `--max-cost 2.5`). Signs, exponents, and
+ * junk refuse named. */
+export function parseCostBoundFlag(flag: string, raw: string, what: string): number {
+  if (!/^\d+(\.\d+)?$/.test(raw.trim())) {
+    throw new VisibilityQueryRefusal(
+      `${what}: ${flag} ${describe(raw)} is not a non-negative token count (e.g. ${flag} 100); nothing searched`,
+    );
+  }
+  const v = Number(raw.trim());
+  if (!Number.isFinite(v)) {
+    throw new VisibilityQueryRefusal(
+      `${what}: ${flag} ${describe(raw)} is not a finite token count; nothing searched`,
+    );
+  }
+  return v;
+}
+
+/** Parse a CLI age bound: `<n>ms|s|m|h|d` (`--older-than 1h`,
+ * `--younger-than 30s`). Zero is allowed (older than 0 = any
+ * recorded age); junk and overflow refuse named. */
+export function parseAgeBoundFlag(flag: string, raw: string, what: string): number {
+  const m = /^(\d+)(ms|s|m|h|d)$/.exec(typeof raw === "string" ? raw.trim() : "");
+  if (!m) {
+    throw new VisibilityQueryRefusal(
+      `${what}: ${flag} ${describe(raw)} is not an age like 500ms, 30s, 15m, 1h, 7d; nothing searched`,
+    );
+  }
+  const mult = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[
+    m[2] as "ms" | "s" | "m" | "h" | "d"
+  ];
+  const ms = Number(m[1]) * mult;
+  if (!Number.isSafeInteger(ms)) {
+    throw new VisibilityQueryRefusal(
+      `${what}: ${flag} ${describe(raw)} overflows a safe millisecond age; nothing searched`,
+    );
+  }
+  return ms;
+}
+
+/** The indexed fields one run presents to a visibility query.
+ * costTokens / ageMs are null when unknown (never 0). */
+export interface RunVisibilityFields {
+  status: string;
+  workflowPath: string;
+  costTokens: number | null;
+  ageMs: number | null;
+}
+
+/** Does one run match every bound in the query? Unknown cost
+ * or age never matches a bound on that field. */
+export function matchesVisibilityQuery(
+  fields: RunVisibilityFields,
+  query: VisibilityQuery,
+): boolean {
+  if (query.status !== undefined && fields.status !== query.status) return false;
+  if (query.workflow !== undefined) {
+    const want = query.workflow;
+    const base = fields.workflowPath.split("/").pop() ?? fields.workflowPath;
+    if (
+      fields.workflowPath !== want &&
+      base !== want &&
+      !fields.workflowPath.endsWith(`/${want}`)
+    ) {
+      return false;
+    }
+  }
+  if (query.minCostTokens !== undefined || query.maxCostTokens !== undefined) {
+    if (fields.costTokens === null) return false;
+    if (query.minCostTokens !== undefined && fields.costTokens < query.minCostTokens) return false;
+    if (query.maxCostTokens !== undefined && fields.costTokens > query.maxCostTokens) return false;
+  }
+  if (query.olderThanMs !== undefined || query.youngerThanMs !== undefined) {
+    if (fields.ageMs === null) return false;
+    if (query.olderThanMs !== undefined && !(fields.ageMs > query.olderThanMs)) return false;
+    if (query.youngerThanMs !== undefined && !(fields.ageMs < query.youngerThanMs)) return false;
+  }
+  return true;
+}
+
 /** Validate a patch change id. Returns it as given. */
 export function validateChangeId(changeId: unknown, what: string): string {
   if (typeof changeId !== "string" || changeId.length > 128 || !CHANGE_ID_RE.test(changeId)) {

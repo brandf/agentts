@@ -4491,6 +4491,80 @@ hostile bounds refused nothing dispatched, synchronous-child
 park holds parent, driver SIGKILL while parked cross-shift,
 mock leg; CLI cross-process with real exec).
 
+### 1.60 search attributes / visibility query (next-slices 2026-12-23 slice 4)
+
+**What it does.** `agentts search` is the visibility query
+over runs: the slice-19 search-attribute predicates
+(`--attr key=value` / `--attr key:=<json>`, exact match,
+keyword lists match on containment) AND with indexed run
+fields — `--status`, `--workflow`, recorded cost, and age.
+No filters lists every run in the namespace. The same query
+is `Host.searchRuns(predicates, query)` for agents embedding
+the host. (`agentts query <runId>` stays the single-run
+state read; `search` is the multi-run visibility verb.)
+
+```sh
+agentts search --status done --workflow judge-fix-loop.ts \
+  --min-cost 100 --max-cost 5000 --older-than 1h \
+  --attr team=platform --json
+agentts search --younger-than 30s --status queued
+```
+
+**Contract.**
+
+- **Fields.** `--status queued|running|held|done|failed|
+  cancelled`; `--workflow` matches the full recorded
+  workflow path, its basename, or a trailing path suffix;
+  `--min-cost` / `--max-cost` are inclusive bounds on the
+  run's **recorded token cost** — journal-derived, the same
+  numbers the cost budget reads (adapter-reported actuals,
+  else the spec's declared `tokensEst`); `--older-than` /
+  `--younger-than` take `<n>ms|s|m|h|d` and compare age
+  (now minus the queue entry's recorded `enqueuedAt`),
+  strictly older / strictly younger. Every filter ANDs.
+- **Unknown cost is never 0.** A run where no trap reported
+  or declared a token cost (including a still-queued run)
+  has unknown cost: rows report `costTokens: null` (plain
+  output `cost=unknown`) and any cost bound excludes it —
+  `--max-cost 0` finds only runs recorded as costing 0.
+  Unknown-cost traps inside a partly-recorded run are not
+  invented either; the recorded total is a floor. A run
+  whose `enqueuedAt` does not parse likewise has unknown
+  age (`ageMs: null`) and is excluded by any age bound.
+- **Rows + empty result.** JSON rows carry `runId`,
+  `namespace`, `status`, `workflow`, `searchAttributes`,
+  `enqueuedAt`, `ageMs`, `costTokens`, `continuedFrom`;
+  plain output names status, runId, workflow basename,
+  cost, age, and attributes. No matches is an explicit
+  empty result (`runs: []` / `no runs match`), exit 0 —
+  never an error.
+- **Namespace-scoped, durable-derived.** Search never
+  crosses the namespace boundary (slice 20): another
+  namespace's matching run is invisible, not an error. The
+  query reads only durable records (latest queue entry per
+  run, journal cost), drives and writes nothing — a fresh
+  process over runs a killed driver left returns the same
+  matches (cross-shift), no in-memory index to lose.
+- **Hostile queries refuse named, nothing searched.**
+  Unknown flag/field, malformed or negative cost, unitless
+  or garbage age, duplicated single-value flags, bad
+  status, empty workflow, and conflicting bounds
+  (`--min-cost` above `--max-cost`; `--older-than` not
+  below `--younger-than`) refuse `VisibilityQueryRefusal`
+  (CLI: `search refused: … — nothing searched`, exit 1,
+  nothing returned as a match). Host-direct calls refuse
+  identically — validation is one rule set in
+  `src/run-lifecycle.ts`, shared by CLI and host.
+
+**State.** Tested (`tests/test-visibility-query.ts`,
+section `visibility-query`: status/workflow/cost/age/attr
+AND returning matching runs only, unknown-cost excluded
+never 0, age from recorded `enqueuedAt`, explicit empty
+result, namespace no-leak, hostile CLI + host-direct
+refusals named, driver SIGKILLed mid-exec cross-shift
+fresh-process query same matches + restart exactly once;
+CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

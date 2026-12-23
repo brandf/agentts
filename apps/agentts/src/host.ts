@@ -168,15 +168,28 @@ import {
   VersionRefusal,
   applySearchAttributeUpsert,
   matchesSearchAttributes,
+  matchesVisibilityQuery,
   validateChangeId,
   validateSearchAttributeUpsert,
   validateSearchAttributes,
   validateVersionBounds,
+  validateVisibilityQuery,
   type SearchAttributes,
   type SearchPredicate,
+  type VisibilityQuery,
 } from "./run-lifecycle";
-export type { SearchAttributes, SearchAttributeValue, SearchPredicate } from "./run-lifecycle";
-export { ContinueAsNewRefusal, SearchAttributeRefusal, VersionRefusal } from "./run-lifecycle";
+export type {
+  SearchAttributes,
+  SearchAttributeValue,
+  SearchPredicate,
+  VisibilityQuery,
+} from "./run-lifecycle";
+export {
+  ContinueAsNewRefusal,
+  SearchAttributeRefusal,
+  VersionRefusal,
+  VisibilityQueryRefusal,
+} from "./run-lifecycle";
 import {
   StateEditRefusal,
   applyRunStatePatch,
@@ -11157,14 +11170,28 @@ export class Host {
     return { op: "continueAsNew", successorRunId, generation, workflow: successorWorkflowPath };
   }
 
-  /** Search runs by attribute predicates (slice 19) —
-   * `agentts search --attr k=v [--status S]`. Queue-derived
-   * (latest entry per runId, enqueue order), drives and
-   * writes nothing. Predicates AND together; a keyword-list
-   * attribute matches on containment. */
+  /** Visibility query over runs (slice 19 attributes +
+   * next-slices 2026-12-23 slice 4 indexed fields) —
+   * `agentts search --attr k=v [--status S] [--workflow W]
+   * [--min-cost N] [--max-cost N] [--older-than D]
+   * [--younger-than D]`. Derived entirely from durable
+   * records (latest queue entry per runId, enqueue order;
+   * recorded cost from the run journal), so a fresh process
+   * over runs a killed driver left returns the same matches.
+   * Drives and writes nothing; namespace-scoped (slice 20:
+   * search never crosses the boundary). Predicates and field
+   * bounds AND together; a keyword-list attribute matches on
+   * containment. A malformed/conflicting query refuses named
+   * (VisibilityQueryRefusal) before anything is searched.
+   * costTokens is the recorded token cost, or null when no
+   * trap reported/declared one — unknown is never 0, and any
+   * cost bound excludes unknown-cost runs. ageMs is now minus
+   * the recorded enqueuedAt, or null when that does not parse
+   * (any age bound excludes it). An empty match set is an
+   * explicit empty array, not an error. */
   searchRuns(
     predicates: SearchPredicate[],
-    opts: { status?: string; limit?: number } = {},
+    opts: VisibilityQuery = {},
   ): Array<{
     runId: string;
     namespace: string;
@@ -11172,25 +11199,48 @@ export class Host {
     workflow: string;
     searchAttributes: SearchAttributes;
     enqueuedAt: string;
+    ageMs: number | null;
+    costTokens: number | null;
     continuedFrom: ContinuedFromProvenance | null;
   }> {
+    const query = validateVisibilityQuery(opts, "search");
+    const nowMs = query.nowMs ?? Date.now();
     const latestByRun = new Map<string, QueueEntry>();
     for (const e of this.readQueue()) latestByRun.set(e.runId, e);
     const out = [...latestByRun.values()]
       // Slice 20: search never crosses the boundary.
       .filter((e) => this.inNamespace(e))
-      .filter((e) => opts.status === undefined || e.status === opts.status)
       .filter((e) => matchesSearchAttributes(e.searchAttributes, predicates))
-      .map((e) => ({
-        runId: e.runId,
-        namespace: namespaceOf(e),
-        status: e.status,
-        workflow: e.workflowPath,
-        searchAttributes: { ...(e.searchAttributes ?? {}) },
-        enqueuedAt: e.enqueuedAt,
-        continuedFrom: e.continuedFrom ?? null,
-      }));
-    return opts.limit !== undefined ? out.slice(0, opts.limit) : out;
+      .map((e) => {
+        const enqueuedMs = Date.parse(e.enqueuedAt);
+        const usage = this.runCostUsage(e.runId);
+        return {
+          runId: e.runId,
+          namespace: namespaceOf(e),
+          status: e.status,
+          workflow: e.workflowPath,
+          searchAttributes: { ...(e.searchAttributes ?? {}) },
+          enqueuedAt: e.enqueuedAt,
+          ageMs: Number.isFinite(enqueuedMs) ? nowMs - enqueuedMs : null,
+          costTokens:
+            usage.tokensReportedTraps + usage.tokensDeclaredTraps > 0
+              ? usage.tokens
+              : null,
+          continuedFrom: e.continuedFrom ?? null,
+        };
+      })
+      .filter((r) =>
+        matchesVisibilityQuery(
+          {
+            status: r.status,
+            workflowPath: r.workflow,
+            costTokens: r.costTokens,
+            ageMs: r.ageMs,
+          },
+          query,
+        ),
+      );
+    return query.limit !== undefined ? out.slice(0, query.limit) : out;
   }
 
   /** CLI artifact verbs (slice 16): list every artifact's

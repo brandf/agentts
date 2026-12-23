@@ -117,11 +117,18 @@
  *           them; garbage refused named, nothing submitted)
  *   agentts search [--attr key=value] [--attr attempt:=2]
  *           [--status queued|running|held|done|failed|cancelled]
+ *           [--workflow PATH|BASENAME] [--min-cost N]
+ *           [--max-cost N] [--older-than 1h] [--younger-than 30s]
  *           [--limit N] [--json] [--state-dir DIR]
- *           (find runs by search attributes: predicates AND
- *           together, exact match, keyword lists match on
- *           containment; no --attr lists every run; garbage
- *           flags refused named, nothing searched)
+ *           (visibility query: find runs by search attributes
+ *           AND indexed fields — status, workflow, recorded
+ *           token cost, age from enqueuedAt; predicates exact
+ *           match, keyword lists match on containment; a run
+ *           with no recorded cost is unknown-cost, excluded by
+ *           any cost bound, never 0; namespace-scoped; no
+ *           filters lists every run; garbage/conflicting
+ *           flags refused named, nothing searched; no matches
+ *           is an explicit empty result)
  *           (versioning + continue-as-new live in workflows:
  *           patched(changeId)/getVersion(id,min,max) take
  *           the new branch on a fresh run and the old
@@ -432,11 +439,17 @@ import { checkWorkflowFile, checkLayeringFiles, CheckerError, type CheckerDiagno
 import { ExtractionError } from "./extract";
 import { decideLocal } from "./decision-model";
 import {
+  RUN_STATUSES,
   SearchAttributeRefusal,
+  VisibilityQueryRefusal,
+  parseAgeBoundFlag,
+  parseCostBoundFlag,
   parseSearchAttributeFlag,
   validateSearchAttributes,
+  validateVisibilityQuery,
   type SearchAttributes,
   type SearchPredicate,
+  type VisibilityQuery,
 } from "./run-lifecycle";
 import { loadActualsFile } from "./cost-model";
 import { admitTasks, type InFlightLink } from "./admittance";
@@ -503,7 +516,7 @@ function usage(): never {
   agentts run <workflow> --concurrency-group G [--cancel-in-progress] [...] (concurrency groups: with --cancel-in-progress the submit atomically cancels every older queued/running/held run in group G, named; without it the run queues behind them; cancel-in-progress without a group refused named)
   agentts run <workflow> --idempotency-key K [...] (idempotent submit: same key + same request returns the existing run named as a duplicate, nothing enqueued, in any status; same key + different request or a garbage key refused named)
   agentts run <workflow> --search-attr key=value [--search-attr attempt:=2] [...] (search attributes, slice 19: typed key-values indexing the run — key=value string, key:=<json> typed; upsertSearchAttributes in-workflow, inherited by continue-as-new successors; garbage refused named)
-  agentts search [--attr key=value] [--attr attempt:=2] [--status S] [--limit N] [--json] [--state-dir DIR] (find runs by search attributes, predicates AND, exact match, lists contain; versioning patched()/getVersion() + continueAsNew({input}) in workflows — query lists markers/attributes/continuation)
+  agentts search [--attr key=value] [--attr attempt:=2] [--status S] [--workflow W] [--min-cost N] [--max-cost N] [--older-than 1h] [--younger-than 30s] [--limit N] [--json] [--state-dir DIR] (visibility query over runs: search attributes AND indexed status/workflow/recorded-token-cost/age, predicates exact match, lists contain, unknown cost excluded by cost bounds never 0, namespace-scoped, empty result explicit; versioning patched()/getVersion() + continueAsNew({input}) in workflows — query lists markers/attributes/continuation)
   agentts automation add <name> --on <event> --run <workflow> [--input JSON|--input-file FILE] [--match-run-id ID] [--match-workflow PATH] [--adapter NAME] [--keep] [--state-dir DIR] (event-bus automations: a lifecycle event — run-submitted|workflow-completed (done)|workflow-failed|gate-held|gate-answered|cost-budget-parked|timer-fired|run-cancelled — starts the rule workflow synchronously, no polling; input {{runId}}/{{event}}/{{workflow}}/{{status}} substituted; deterministic triggered runId, chains depth-capped; refusals named, nothing written)
   agentts automation list [--json] [--state-dir DIR]
   agentts automation remove|enable|disable <name> [--state-dir DIR]
@@ -1233,21 +1246,45 @@ async function cmdQuery(args: string[]): Promise<number> {
   return 0;
 }
 
-/** Search runs by attributes (slice 19): --attr predicates
- * AND together; --status filters; --limit caps; --json for
- * agents. Flag discipline matches the other slices:
- * duplicated single-value flags, missing/garbage values,
- * and unknown flags refused named, nothing searched. */
+/** Visibility query over runs (slice 19 attributes +
+ * next-slices 2026-12-23 slice 4 indexed fields): --attr
+ * predicates AND with --status / --workflow / --min-cost /
+ * --max-cost (recorded tokens; unknown cost excluded, never
+ * 0) / --older-than / --younger-than (age from the recorded
+ * enqueuedAt); --limit caps; --json for agents; namespace-
+ * scoped. Flag discipline matches the other slices:
+ * duplicated single-value flags, missing/garbage/conflicting
+ * values, and unknown flags refused named, nothing searched.
+ * No matches is an explicit empty result, exit 0. */
 async function cmdSearch(args: string[]): Promise<number> {
   const refuse = (msg: string): number => {
     console.error(`search refused: ${msg} — nothing searched`);
     return 1;
   };
   const predicates: SearchPredicate[] = [];
-  let status: string | undefined;
-  let limit: number | undefined;
+  const query: VisibilityQuery = {};
   let json = false;
-  const statuses = ["queued", "running", "held", "done", "failed", "cancelled"];
+  const single = (
+    flag: string,
+    field: keyof VisibilityQuery,
+    parse: (raw: string) => string | number,
+    i: number,
+  ): number | null => {
+    if (query[field] !== undefined) {
+      return refuse(`${flag} given twice — one ${flag.slice(2)}`);
+    }
+    const raw = args[i + 1];
+    if (raw === undefined || raw.startsWith("--")) {
+      return refuse(`${flag} needs a value`);
+    }
+    try {
+      (query as Record<string, unknown>)[field] = parse(raw);
+    } catch (e) {
+      if (e instanceof VisibilityQueryRefusal) return refuse(e.message);
+      throw e;
+    }
+    return null;
+  };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--attr") {
@@ -1263,20 +1300,48 @@ async function cmdSearch(args: string[]): Promise<number> {
       }
       i++;
     } else if (a === "--status") {
-      if (status !== undefined) return refuse(`--status given twice — one status`);
-      const raw = args[i + 1];
-      if (raw === undefined || !statuses.includes(raw)) {
-        return refuse(`--status must be one of ${statuses.join("|")} (got ${JSON.stringify(raw ?? "")})`);
-      }
-      status = raw;
+      const bad = single(a, "status", (raw) => {
+        if (!(RUN_STATUSES as readonly string[]).includes(raw)) {
+          throw new VisibilityQueryRefusal(
+            `--status must be one of ${RUN_STATUSES.join("|")} (got ${JSON.stringify(raw)})`,
+          );
+        }
+        return raw;
+      }, i);
+      if (bad !== null) return bad;
+      i++;
+    } else if (a === "--workflow") {
+      const bad = single(a, "workflow", (raw) => raw, i);
+      if (bad !== null) return bad;
+      i++;
+    } else if (a === "--min-cost" || a === "--max-cost") {
+      const bad = single(
+        a,
+        a === "--min-cost" ? "minCostTokens" : "maxCostTokens",
+        (raw) => parseCostBoundFlag(a, raw, "search"),
+        i,
+      );
+      if (bad !== null) return bad;
+      i++;
+    } else if (a === "--older-than" || a === "--younger-than") {
+      const bad = single(
+        a,
+        a === "--older-than" ? "olderThanMs" : "youngerThanMs",
+        (raw) => parseAgeBoundFlag(a, raw, "search"),
+        i,
+      );
+      if (bad !== null) return bad;
       i++;
     } else if (a === "--limit") {
-      if (limit !== undefined) return refuse(`--limit given twice — one limit`);
-      const raw = args[i + 1];
-      if (raw === undefined || !/^\d+$/.test(raw) || Number(raw) <= 0) {
-        return refuse(`--limit must be a positive integer (got ${JSON.stringify(raw ?? "")})`);
-      }
-      limit = Number(raw);
+      const bad = single(a, "limit", (raw) => {
+        if (!/^\d+$/.test(raw) || Number(raw) <= 0) {
+          throw new VisibilityQueryRefusal(
+            `--limit must be a positive integer (got ${JSON.stringify(raw)})`,
+          );
+        }
+        return Number(raw);
+      }, i);
+      if (bad !== null) return bad;
       i++;
     } else if (a === "--json") {
       json = true;
@@ -1284,11 +1349,18 @@ async function cmdSearch(args: string[]): Promise<number> {
       if (args[i + 1] === undefined) return refuse(`${a} needs a value`);
       i++;
     } else {
-      return refuse(`unknown argument ${JSON.stringify(a)} — use --attr/--status/--limit/--json/--namespace/--state-dir`);
+      return refuse(`unknown argument ${JSON.stringify(a)} — use --attr/--status/--workflow/--min-cost/--max-cost/--older-than/--younger-than/--limit/--json/--namespace/--state-dir`);
     }
   }
+  let validated: VisibilityQuery;
+  try {
+    validated = validateVisibilityQuery(query, "search");
+  } catch (e) {
+    if (e instanceof VisibilityQueryRefusal) return refuse(e.message);
+    throw e;
+  }
   const host = await makeHost(args);
-  const runs = host.searchRuns(predicates, { status, limit });
+  const runs = host.searchRuns(predicates, validated);
   if (json) {
     console.log(JSON.stringify({ runs }, null, 2));
     return 0;
@@ -1298,8 +1370,9 @@ async function cmdSearch(args: string[]): Promise<number> {
     return 0;
   }
   for (const r of runs) {
+    const workflowBase = r.workflow.split("/").pop() ?? r.workflow;
     console.log(
-      `${r.status} ${r.runId} ${JSON.stringify(r.searchAttributes)}${r.continuedFrom ? ` continued-from ${r.continuedFrom.runId} generation ${r.continuedFrom.generation}` : ""}`,
+      `${r.status} ${r.runId} workflow=${workflowBase} cost=${r.costTokens === null ? "unknown" : `${r.costTokens} tokens`} age=${r.ageMs === null ? "unknown" : `${r.ageMs}ms`} ${JSON.stringify(r.searchAttributes)}${r.continuedFrom ? ` continued-from ${r.continuedFrom.runId} generation ${r.continuedFrom.generation}` : ""}`,
     );
   }
   return 0;
