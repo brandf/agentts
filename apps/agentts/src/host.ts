@@ -185,6 +185,7 @@ import {
   validateRunStatePatch,
   type RunState,
   type RunStateDiff,
+  type RunStatePatch,
 } from "./run-state";
 export type { RunState, RunStateDiff, RunStatePatch, RunStateValue } from "./run-state";
 export { StateEditRefusal } from "./run-state";
@@ -533,7 +534,10 @@ export interface QueueEntry {
    * newly frozen workflow / different adapter (the new prompt /
    * model / code under eval). No journal is seeded: every trap
    * dispatches fresh, and Host.replayDiff scores the resulting
-   * trap sequence against the source's recorded one. The
+   * trap sequence against the source's recorded one. Held-state
+   * edits recorded in the source are honored at dispatch time
+   * (see applyReplayStateEdits): the provenance is also the
+   * lineage the driver reads the source journal through. The
    * provenance is what replayDiff checks before scoring, so a
    * diff can never silently score against the wrong golden run.
    * Absent for ordinary runs and forks. */
@@ -1353,7 +1357,39 @@ export interface ReplayRunResult {
   /** Traps in the source's recorded sequence (root + combinator
    * branches + child runs) the replay will be scored against. */
   recordedTraps: number;
+  /** Held-state edits recorded in the source tree (root +
+   * branches + child runs) that the replay will honor: each
+   * edit's patch is re-applied to the replay's state document
+   * just before the replay dispatches the trap the source was
+   * held at when the edit landed, so the replayed workflow
+   * observes the edited state exactly as the recorded one
+   * did. Empty when the source was never edited. */
+  stateEdits: ReplayStateEditInfo[];
+  /** Union of the edited state keys, sorted — the fields a
+   * human/agent changed mid-run, named up front so an eval
+   * divergence is never misread as a code/model change. */
+  editedKeys: string[];
   status: "queued" | "held";
+}
+
+/** One recorded held-state edit (next-slices slice 5) as
+ * replay/eval sees it: where in the run tree it landed, which
+ * keys it changed, who edited, and the trap ordinal the
+ * replay re-applies it before (the trap the source was held
+ * at when the edit was journaled; 0 for an edit journaled
+ * before any trap, e.g. a budget hold or a fork seed). Values
+ * stay in the journals — surfaces name keys, not payloads. */
+export interface ReplayStateEditInfo {
+  /** Run-tree path of the journal the edit landed in: "" for
+   * the root run, else the branch/child path relative to the
+   * root (e.g. "fork-0/branch-1", "trap-0/child"). */
+  path: string;
+  /** Edit ordinal within that journal (0-based, oldest first). */
+  index: number;
+  /** State keys the edit set or deleted, sorted. */
+  keys: string[];
+  editedBy: string | null;
+  applyBeforeTrapOrdinal: number;
 }
 
 /** One trap's verdict in a replay diff (Host.replayDiff), aligned by
@@ -1388,7 +1424,8 @@ export interface ReplayTrapDiff {
  * Pure journal + queue derivation — no timestamps, so a fresh
  * process over the same state dir produces the identical diff
  * (cross-shift). `identical` is the eval gate: every trap same,
- * same terminal status, same output (or same failure). */
+ * same terminal status, same output (or same failure), and the
+ * same final state documents across the tree. */
 export interface ReplayDiff {
   sourceRunId: string;
   replayRunId: string;
@@ -1420,6 +1457,41 @@ export interface ReplayDiff {
     /** Hash of the failure message when that side failed. */
     sourceErrorHash: string | null;
     replayErrorHash: string | null;
+  };
+  /** Held-state edits recorded in the source and whether the
+   * replay honored each one (re-applied its patch, journaled
+   * in the replay as state-edited with a replayedStateEdit
+   * marker), plus the final state documents compared across
+   * the tree. An edit the replay never reached (new code
+   * returned/failed before the held trap) is honored: false
+   * and named — the divergence it causes is attributed to
+   * the edit, never silently to the code/model under eval.
+   * `identical` requires stateMatch: the final documents are
+   * part of the recorded outcome. */
+  stateEdits: {
+    edits: Array<
+      ReplayStateEditInfo & {
+        honored: boolean;
+        /** One line naming the verdict for this edit. */
+        detail: string;
+      }
+    >;
+    /** Union of the source's edited keys, sorted. */
+    editedKeys: string[];
+    /** True when every recorded edit was honored (vacuously
+     * true when the source was never edited). */
+    honored: boolean;
+    /** Keys edited by hand on the REPLAY itself while it was
+     * held (not the honored source edits), sorted — a manual
+     * intervention in the eval run, named so it is never
+     * mistaken for the code/model under eval. */
+    replayManualEditedKeys: string[];
+    /** Hash of the source tree's final state documents
+     * (path -> document); null when no run in the tree ever
+     * set state. */
+    sourceStateHash: string | null;
+    replayStateHash: string | null;
+    stateMatch: boolean;
   };
   /** One-line verdict naming the score and the first divergence. */
   summary: string;
@@ -2280,6 +2352,11 @@ export class Host {
    * journalEvent appends to its file only. Never cache a missing
    * file: a later journalEvent may create it. */
   private journals = new Map<string, any[]>();
+  /** Root runId -> replay source runId (null = not a replay),
+   * memoized for applyReplayStateEdits: provenance is fixed at
+   * enqueue and runIds are never reused, so one queue read per
+   * root per Host process is enough. */
+  private replaySourceByRoot = new Map<string, string | null>();
   /** Corrupt-state report (BRA-77, BRA-62 G5+G15; BRA-84 run
    * entries): every corrupt journal line this Host quarantined on
    * load, every queue recovery, and every run-entry recovery or
@@ -12039,6 +12116,14 @@ export class Host {
     arg: any,
     ordinal = 0,
   ): TrapAnswer | typeof HOLD {
+    // Replay-of-state-edit: honor the source's recorded
+    // held-state edits before this fresh dispatch, so the
+    // replayed workflow observes the edited document at the
+    // recorded point (see applyReplayStateEdits). Recorded
+    // answers delivered on resume never reach dispatchTrap —
+    // the marker journaled here is what carries the edit
+    // across the resume/restart boundary exactly once.
+    this.applyReplayStateEdits(runId, ordinal);
     // BRA-73: strip the wrapper-attached call-site transport key
     // before anything consumes the arg — siteKeyFor, the adapter,
     // and the repair handler all see exactly the spec the author
@@ -14833,6 +14918,30 @@ export class Host {
   // cap, priority, launchedBy, and owner inherit like a fork's;
   // taskId and keep do not. Does NOT drive.
   //
+  // Held-state edits are part of the recording, so replay
+  // honors them: a state-edited event in the source tree is a
+  // human decision the recorded workflow observed, and a fresh
+  // re-execution that dropped it would diverge for a reason
+  // that has nothing to do with the prompt/model/code under
+  // eval — the diff would blame the change being evaluated.
+  // At dispatch time (applyReplayStateEdits, the version-marker
+  // lineage pattern) each recorded edit's patch is re-applied
+  // to the replay's state document just before the replay
+  // dispatches the trap the source was held at when the edit
+  // landed, journaled in the replay as state-edited with a
+  // replayedStateEdit marker (idempotent across restarts and
+  // driver kills: the marker is the applied record). Patch
+  // semantics, not document replacement: keys the new code set
+  // differently before that point keep their new values except
+  // where the human edit itself decides. An edit the replay
+  // never reaches (new code returns/fails first) is not
+  // applied and replayDiff names it honored: false with its
+  // keys, so the divergence is attributed to the edit. A
+  // malformed/tampered recorded edit (bad diff shape,
+  // secret-named key, oversize) refuses the replay named at
+  // enqueue, nothing enqueued — never silently dropped, never
+  // applied unvalidated.
+  //
   // The source must be settled (done or failed): scoring against a
   // partial recording would name traps "missing" that simply had
   // not happened yet. A failed source is a first-class golden —
@@ -14855,6 +14964,188 @@ export class Host {
   // score. A replay that has not settled yet still scores — every
   // unreached trap named missing-in-replay, status named — it
   // just never reads identical.
+
+  /** One recorded state edit with its patch, validated. The
+   * patch is derived from the journaled diff's after-values
+   * (null deletes), so honoring an edit replays the human's
+   * decision, not the whole recorded document. */
+  private recordedStateEditsForJournal(
+    sourceRunId: string,
+    pathLabel: string,
+  ): Array<ReplayStateEditInfo & { sourceRunId: string; patch: RunStatePatch }> {
+    const out: Array<ReplayStateEditInfo & { sourceRunId: string; patch: RunStatePatch }> = [];
+    let trapCount = 0;
+    let index = 0;
+    for (const e of this.journal(sourceRunId)) {
+      if (e.event === "trap") {
+        trapCount++;
+        continue;
+      }
+      if (e.event !== "state-edited") continue;
+      const what = `recorded state edit #${index} in run ${sourceRunId}`;
+      const refuse = (why: string): never => {
+        throw new HostRefusalError(
+          `replay refused: ${what} is malformed (${why}) — refusing to honor or silently drop a tampered recording; nothing enqueued`,
+        );
+      };
+      if (!e.diff || typeof e.diff !== "object" || Array.isArray(e.diff)) {
+        refuse("no diff object");
+      }
+      const patch: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(e.diff as Record<string, unknown>)) {
+        if (!v || typeof v !== "object" || Array.isArray(v) || !("after" in v)) {
+          refuse(`diff entry for key ${JSON.stringify(k)} carries no after value`);
+        }
+        patch[k] = (v as { after: unknown }).after;
+      }
+      if (e.editedBy !== undefined && (typeof e.editedBy !== "string" || e.editedBy.length > 128)) {
+        refuse("editedBy is not a name of at most 128 chars");
+      }
+      let validated: RunStatePatch;
+      try {
+        validated = validateRunStatePatch(patch, what);
+        // The recorded document after the edit must itself be
+        // a legal state document; a tampered one refuses here
+        // even though honoring applies only the patch.
+        validateRunState(e.state, what);
+      } catch (err) {
+        if (err instanceof StateEditRefusal) refuse(err.message);
+        throw err;
+      }
+      out.push({
+        path: pathLabel,
+        index,
+        keys: Object.keys(validated).sort(),
+        editedBy: typeof e.editedBy === "string" ? e.editedBy : null,
+        // The edit landed while the run was held at its last
+        // journaled trap (trapCount - 1); re-applying just
+        // before the replay dispatches that trap means the
+        // workflow observes the edit at exactly the recorded
+        // point — including when no trap follows the held one
+        // (resume straight to return/failure). An edit before
+        // any trap (budget hold, fork seed) applies at trap 0.
+        applyBeforeTrapOrdinal: Math.max(0, trapCount - 1),
+        sourceRunId,
+        patch: validated,
+      });
+      index++;
+    }
+    return out;
+  }
+
+  /** Every recorded state edit in a run tree (root +
+   * combinator branches + child runs, recursively, the
+   * collectTrapTree traversal), validated. Throws
+   * HostRefusalError named on a malformed/tampered edit. */
+  private collectRecordedStateEdits(
+    rootRunId: string,
+  ): Array<ReplayStateEditInfo & { sourceRunId: string; patch: RunStatePatch }> {
+    const out: Array<ReplayStateEditInfo & { sourceRunId: string; patch: RunStatePatch }> = [];
+    const visited = new Set<string>();
+    const visit = (runId: string): void => {
+      if (visited.has(runId)) return;
+      visited.add(runId);
+      const rel =
+        runId === rootRunId
+          ? ""
+          : runId.startsWith(rootRunId + "/")
+            ? runId.slice(rootRunId.length + 1)
+            : runId;
+      out.push(...this.recordedStateEditsForJournal(runId, rel));
+      for (const e of this.journal(runId)) {
+        if (e.event === "fork" && Array.isArray(e.childRuns)) {
+          for (const child of e.childRuns) if (typeof child === "string") visit(child);
+        } else if (e.event === "run-child" && typeof e.childRunId === "string") {
+          visit(e.childRunId);
+        }
+      }
+    };
+    visit(rootRunId);
+    return out;
+  }
+
+  /** Honor the source's recorded state edits in a replay:
+   * called at the dispatchTrap choke point before a fresh
+   * dispatch, re-applies every recorded edit for this run's
+   * journal whose apply point the replay has reached and
+   * which the replay journal does not yet mark applied.
+   * Journaling the applied edit (state-edited +
+   * replayedStateEdit marker) before the dispatch is what
+   * makes it crash-safe: a driver SIGKILLed after the apply
+   * restarts, sees the marker, and never double-applies; a
+   * kill before it re-applies on the next dispatch. The
+   * applied diff is recomputed against the replay's current
+   * document (patch semantics); a patch the new code already
+   * reflects journals an empty diff with alreadyReflected —
+   * honored, and named as such, never a silent skip. A patch
+   * that no longer fits the state caps refuses named and
+   * fails the dispatch: the eval result names the edit
+   * instead of quietly dropping it. Non-replay runs return
+   * immediately (one memoized queue lookup per root). */
+  private applyReplayStateEdits(runId: string, ordinal: number): void {
+    const rootRunId = runId.split("/")[0];
+    let sourceRoot = this.replaySourceByRoot.get(rootRunId);
+    if (sourceRoot === undefined) {
+      const entry = this.latestQueueEntry(this.readQueue(), rootRunId);
+      sourceRoot =
+        entry && this.inNamespace(entry) && entry.replayOf ? entry.replayOf.runId : null;
+      this.replaySourceByRoot.set(rootRunId, sourceRoot);
+    }
+    if (!sourceRoot) return;
+    const rel = runId === rootRunId ? "" : runId.slice(rootRunId.length + 1);
+    const sourceRunId = rel ? `${sourceRoot}/${rel}` : sourceRoot;
+    const edits = this.recordedStateEditsForJournal(sourceRunId, rel);
+    if (!edits.length) return;
+    // Applied markers read FRESH from the journal file: the
+    // apply may have landed from a previous driver process
+    // this Host's journal cache predates.
+    const applied = new Set<number>();
+    for (const e of this.runStateEvents(runId)) {
+      const marker = e.replayedStateEdit;
+      if (marker && marker.sourceRunId === sourceRunId && typeof marker.index === "number") {
+        applied.add(marker.index);
+      }
+    }
+    for (const edit of edits) {
+      if (ordinal < edit.applyBeforeTrapOrdinal || applied.has(edit.index)) continue;
+      const before = this.runStateFor(runId);
+      const after: RunState = { ...before };
+      for (const [k, v] of Object.entries(edit.patch)) {
+        if (v === null) delete after[k];
+        else after[k] = v;
+      }
+      let validatedAfter: RunState;
+      try {
+        validatedAfter = validateRunState(
+          after,
+          `replay of recorded state edit #${edit.index} (${edit.keys.join(", ")}) from ${sourceRunId} into ${runId}`,
+        );
+      } catch (err) {
+        if (err instanceof StateEditRefusal) {
+          throw new Error(
+            `replay state-edit refused: honoring recorded edit #${edit.index} (${edit.keys.join(", ")}) from ${sourceRunId} in replay ${runId} does not fit the replay's state document — ${err.message}`,
+          );
+        }
+        throw err;
+      }
+      const diff = diffRunState(before, validatedAfter);
+      this.journalEvent(runId, {
+        event: "state-edited",
+        runId,
+        ...(edit.editedBy ? { editedBy: edit.editedBy } : {}),
+        diff,
+        state: validatedAfter,
+        replayedStateEdit: {
+          sourceRunId,
+          sourcePath: edit.path,
+          index: edit.index,
+          keys: edit.keys,
+          applyBeforeTrapOrdinal: edit.applyBeforeTrapOrdinal,
+          ...(Object.keys(diff).length === 0 ? { alreadyReflected: true as const } : {}),
+        },
+      });
+    }
+  }
 
   /**
    * Enqueue a replay of the settled recorded run `srcRunId`.
@@ -14910,6 +15201,11 @@ export class Host {
         `replay refused: a journal already exists for ${newRunId} (${this.journalPath(newRunId)}) — refusing to overwrite recorded history; name this replay with --as — nothing enqueued`,
       );
     }
+    // Recorded held-state edits the replay will honor:
+    // validated now, before anything is frozen or enqueued,
+    // so a malformed/tampered edit refuses named here rather
+    // than failing (or silently vanishing) at drive time.
+    const recordedEdits = this.collectRecordedStateEdits(srcRunId);
     const adapterName = opts.adapter ?? src.adapter;
     // Resolve an explicitly named adapter before enqueue: an
     // unknown adapter is a named refusal here, not a drive-time
@@ -14996,6 +15292,14 @@ export class Host {
       workflowChanged,
       adapter: adapterName,
       recordedTraps: this.collectTrapTree(srcRunId).length,
+      stateEdits: recordedEdits.map((e) => ({
+        path: e.path,
+        index: e.index,
+        keys: e.keys,
+        editedBy: e.editedBy,
+        applyBeforeTrapOrdinal: e.applyBeforeTrapOrdinal,
+      })),
+      editedKeys: [...new Set(recordedEdits.flatMap((e) => e.keys))].sort(),
       status: entry.status === "held" ? ("held" as const) : ("queued" as const),
     };
   }
@@ -15174,16 +15478,100 @@ export class Host {
     const outputMatch =
       outputKind === "same" ||
       (outputKind === "none" && srcRes.status === repRes.status && srcErr === repErr);
+    // Held-state edits: which recorded edits the replay
+    // honored (marker in the corresponding replay journal),
+    // which keys a human edited on the replay itself, and
+    // whether the trees' final state documents match. Pure
+    // journal derivation, like the trap scoring.
+    const recordedEdits = this.collectRecordedStateEdits(srcRunId);
+    const treeJournals = (rootRunId: string): Array<{ path: string; runId: string }> => {
+      const out: Array<{ path: string; runId: string }> = [];
+      const visited = new Set<string>();
+      const visit = (runId: string): void => {
+        if (visited.has(runId)) return;
+        visited.add(runId);
+        const rel =
+          runId === rootRunId
+            ? ""
+            : runId.startsWith(rootRunId + "/")
+              ? runId.slice(rootRunId.length + 1)
+              : runId;
+        out.push({ path: rel, runId });
+        for (const e of this.journal(runId)) {
+          if (e.event === "fork" && Array.isArray(e.childRuns)) {
+            for (const child of e.childRuns) if (typeof child === "string") visit(child);
+          } else if (e.event === "run-child" && typeof e.childRunId === "string") {
+            visit(e.childRunId);
+          }
+        }
+      };
+      visit(rootRunId);
+      return out;
+    };
+    const replayJournals = treeJournals(replayRunId);
+    const honoredMarkers = new Set<string>();
+    const manualEditedKeys = new Set<string>();
+    for (const { path: rel, runId } of replayJournals) {
+      for (const e of this.journal(runId)) {
+        if (e.event !== "state-edited") continue;
+        const marker = e.replayedStateEdit;
+        if (marker && typeof marker.sourceRunId === "string" && typeof marker.index === "number") {
+          honoredMarkers.add(`${rel}#${marker.index}`);
+        } else if (e.diff && typeof e.diff === "object" && !Array.isArray(e.diff)) {
+          for (const k of Object.keys(e.diff)) manualEditedKeys.add(k);
+        }
+      }
+    }
+    const editVerdicts = recordedEdits.map((e) => {
+      const honored = honoredMarkers.has(`${e.path}#${e.index}`);
+      const where = e.path ? `${e.path} ` : "";
+      return {
+        path: e.path,
+        index: e.index,
+        keys: e.keys,
+        editedBy: e.editedBy,
+        applyBeforeTrapOrdinal: e.applyBeforeTrapOrdinal,
+        honored,
+        detail: honored
+          ? `${where}state edit #${e.index} (${e.keys.join(", ")}${e.editedBy ? ` by ${e.editedBy}` : ""}) honored in the replay before trap-${e.applyBeforeTrapOrdinal}`
+          : `${where}state edit #${e.index} (${e.keys.join(", ")}${e.editedBy ? ` by ${e.editedBy}` : ""}) NOT honored — the replay never dispatched trap-${e.applyBeforeTrapOrdinal} in that journal, so the edited fields never reached the replayed workflow`,
+      };
+    });
+    const editedKeys = [...new Set(recordedEdits.flatMap((e) => e.keys))].sort();
+    const finalStateHash = (rootRunId: string): string | null => {
+      const docs: Record<string, RunState> = {};
+      for (const { path: rel, runId } of treeJournals(rootRunId)) {
+        if (this.runStateEvents(runId).length) docs[rel] = this.runStateFor(runId);
+      }
+      return Object.keys(docs).length ? trapArgHash(docs) : null;
+    };
+    const sourceStateHash = finalStateHash(srcRunId);
+    const replayStateHash = finalStateHash(replayRunId);
+    const stateMatch = sourceStateHash === replayStateHash;
+    const editsHonored = editVerdicts.every((e) => e.honored);
     const matched = traps.filter((t) => t.kind === "same").length;
     const total = Math.max(srcTraps.length, repTraps.length);
     const trapScore = total === 0 ? 1 : matched / total;
     const statusMatch = srcRes.status === repRes.status;
-    const identical = statusMatch && outputMatch && traps.every((t) => t.kind === "same");
+    const identical =
+      statusMatch && outputMatch && stateMatch && traps.every((t) => t.kind === "same");
     const first = traps.find((t) => t.kind !== "same") ?? null;
+    const editNote = recordedEdits.length
+      ? editsHonored
+        ? `; recorded state edits honored (${editedKeys.join(", ")})`
+        : `; recorded state edits NOT honored (${editVerdicts.filter((e) => !e.honored).flatMap((e) => e.keys).join(", ")}) — divergence on those fields is the unhonored edit, not the code/model under eval`
+      : "";
+    const stateNote = stateMatch
+      ? ""
+      : `; final state documents differ${editedKeys.length ? ` (edited fields: ${editedKeys.join(", ")})` : ""}`;
     const summary = identical
-      ? `replay ${replayRunId} identical to recorded ${srcRunId}: ${matched}/${total} traps same (score ${trapScore}), status ${srcRes.status}, output ${outputKind === "same" ? "same" : "none (same failure)"}`
+      ? `replay ${replayRunId} identical to recorded ${srcRunId}: ${matched}/${total} traps same (score ${trapScore}), status ${srcRes.status}, output ${outputKind === "same" ? "same" : "none (same failure)"}${editNote}`
       : `replay ${replayRunId} differs from recorded ${srcRunId}: ${matched}/${total} traps same (score ${trapScore}), status ${srcRes.status} -> ${repRes.status}, output ${outputKind}` +
-        (first ? `; first divergence ${first.detail}` : `; trap sequence same, status/output differ`);
+        (first
+          ? `; first divergence ${first.detail}`
+          : `; trap sequence same, status/output${stateMatch ? "" : "/state"} differ`) +
+        editNote +
+        stateNote;
     return {
       sourceRunId: srcRunId,
       replayRunId,
@@ -15216,6 +15604,15 @@ export class Host {
         replayHash: repOut,
         sourceErrorHash: srcErr,
         replayErrorHash: repErr,
+      },
+      stateEdits: {
+        edits: editVerdicts,
+        editedKeys,
+        honored: editsHonored,
+        replayManualEditedKeys: [...manualEditedKeys].sort(),
+        sourceStateHash,
+        replayStateHash,
+        stateMatch,
       },
       summary,
     };

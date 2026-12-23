@@ -1927,10 +1927,12 @@ async function cmdFork(args: string[]): Promise<number> {
 /** Replay/eval (replay slice): enqueue a fresh re-execution of a
  * settled recorded run (new prompt/code via --workflow, new model
  * via --adapter, or the recorded code + source adapter), or score
- * a driven replay against its source with `replay diff`. Diff
- * exits 0 identical / 2 differs (the eval gate) / 1 refusal;
- * refusals are named (HostRefusalError -> REFUSED, nothing
- * enqueued, nothing scored against the wrong golden). */
+ * a driven replay against its source with `replay diff`. Recorded
+ * held-state edits are honored at dispatch and named in both
+ * outputs (stateEdits/editedKeys). Diff exits 0 identical /
+ * 2 differs (the eval gate) / 1 refusal; refusals are named
+ * (HostRefusalError -> REFUSED, nothing enqueued, nothing scored
+ * against the wrong golden). */
 async function cmdReplay(args: string[]): Promise<number> {
   if (args[0] === "diff") {
     const srcId = args[1];

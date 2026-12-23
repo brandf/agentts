@@ -3016,6 +3016,10 @@
       "dynamic read arg: payloadFile",
       "dynamic read arg: workflowPath",
       "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved const path: p = counter.txt",
+      "unresolved path segments: journals/edit-forged.journal",
+      "unresolved path segments: journals/kill-src-replay.journal",
+      "unresolved path segments: queue.json",
       "unresolved read arg: host.journalPath(\"eval-bad-input\")",
       "unresolved read arg: host.journalPath(\"eval-missing-wf\")",
       "unresolved read arg: host.journalPath(\"eval-src\")"

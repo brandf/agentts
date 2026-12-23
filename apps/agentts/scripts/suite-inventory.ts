@@ -180,6 +180,8 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-deadlines.ts": ["core-plugin"],
   "apps/agentts/src/run-state.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-state-edit.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-replay-state-edit-early.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-replay-state-edit-overwrite.ts": ["core-plugin"],
   "apps/agentts/src/memory-store.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-memory-store.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-fanout.ts": ["core-plugin"],

@@ -4289,6 +4289,64 @@ empty, nested, hostile helper + direct-trap, namespace
 inheritance, SIGKILL cross-shift exactly-once, mock leg,
 non-literal workflow extraction refusal).
 
+### 1.57 replay-of-state-edit (next-slices 2026-12-23 slice 1)
+
+**What it does.** Replay/eval (`agentts replay <runId>`,
+`agentts replay diff <runId> <replayId>`) honors the
+held-state edits recorded in the source run (1.54): a human
+correction made while the recorded run was held is part of
+the recording, so the replayed workflow observes the edited
+document at the same point, and the diff names the edited
+fields. Without this, an identical-code replay of an edited
+run diverged and the diff blamed the prompt/model/code under
+eval for a human decision.
+
+```sh
+agentts replay <runId> --state-dir ./.agentts-state   # names stateEdits + editedKeys
+agentts queue run --state-dir ./.agentts-state        # drive (resume its gate as usual)
+agentts replay diff <runId> <runId>-replay --state-dir ./.agentts-state  # exit 0 identical / 2 differs
+```
+
+**Contract.**
+
+- **Honored at dispatch, patch semantics.** Each recorded
+  `state-edited` in the source tree (root, branches, child
+  runs) is re-applied as a patch — set/delete per edited
+  key, other keys keep the replay's values — just before
+  the replay dispatches the trap the source was held at
+  when the edit landed (trap 0 for an edit journaled before
+  any trap). The apply is journaled in the replay as
+  `state-edited` with a `replayedStateEdit` marker before
+  the dispatch, so a driver SIGKILL/restart never
+  double-applies and never loses it; a patch the new code
+  already reflects journals `alreadyReflected`, honored and
+  named, never a silent skip. A patch that no longer fits
+  the state caps fails the dispatch named.
+- **Diff names edited fields.** `replay` returns
+  `stateEdits` (path, keys, editor, apply trap) +
+  `editedKeys`; `replay diff` returns per-edit
+  honored/not-honored verdicts with the fields, keys edited
+  by hand on the replay itself, and the trees' final state
+  documents compared (`stateMatch` — part of `identical`).
+  An edit the new code never reaches (returns/fails before
+  the held trap) is named NOT honored with its fields, so
+  that divergence is attributed to the edit; an edit honored
+  then overwritten diverges with the fields still named.
+  Values stay in the journals; surfaces name keys.
+- **Hostile recordings refuse named.** A malformed or
+  tampered recorded edit (bad diff shape, secret-named key,
+  oversize, illegal recorded document) refuses
+  `agentts replay` named before anything is frozen or
+  enqueued, with no secret value echoed — never honored
+  unvalidated, never silently dropped.
+
+**State.** Tested (`tests/test-replay-eval.ts` H–K, section
+`replay-eval`: edited source replays identical with fields
+named honored, unedited source matches unnamed,
+early-return/overwrite divergence named, SIGKILL
+cross-shift exactly one marker, forged secret-named edit
+refused; all CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
