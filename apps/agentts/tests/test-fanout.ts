@@ -38,6 +38,13 @@
  *      once, no duplicate branch effects.
  *   H. Mock: exec branches + send form host-owned markers.
  *   I. Non-literal workflow path refused at extraction named.
+ *   J. True parallel: rendezvous branches (each waits for all
+ *      wave marks) pass only if branches overlap; one throws
+ *      after the rendezvous, collect keeps the rest.
+ *   K. Bound + hostile cap: maxParallel 2 pair rendezvous,
+ *      wave 2 starts after wave 1 ends; garbage
+ *      AGENTTS_BRANCH_WORKERS refused named nothing spawned;
+ *      cap 1 sequential fallback still exact.
  *
  *   FANOUT_WORKDIR=<dir> bun tests/test-fanout.ts
  *   Exit 0 on PASS, 1 on any mismatch.
@@ -301,10 +308,10 @@ const { fanout } = await import("../src/agentts");
 }
 
 // ---------------------------------------------------------------- e2e helpers
-function cli(args: string[]): { rc: number; out: string; err: string } {
+function cli(args: string[], extraEnv: Record<string, string> = {}): { rc: number; out: string; err: string } {
   const r = spawnSync(BUN, [path.join(ROOT, "src", "cli.ts"), ...args], {
     encoding: "utf8",
-    env: { ...process.env, AGENTTS_WORKER_SERVER: "http://127.0.0.1:9" },
+    env: { ...process.env, AGENTTS_WORKER_SERVER: "http://127.0.0.1:9", ...extraEnv },
   });
   return { rc: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "" };
 }
@@ -351,12 +358,12 @@ function submit(
     "--state-dir", sd,
   ]);
 }
-function drive(sd: string, opts: { adapter?: string; namespace?: string } = {}) {
+function drive(sd: string, opts: { adapter?: string; namespace?: string; env?: Record<string, string> } = {}) {
   return cli([
     "queue", "run", "--adapter", opts.adapter ?? "direct", "--gates", "hold",
     ...(opts.namespace ? ["--namespace", opts.namespace] : []),
     "--state-dir", sd,
-  ]);
+  ], opts.env);
 }
 function result(sd: string, runId: string, namespace?: string): any {
   const r = cli(["result", runId, ...(namespace ? ["--namespace", namespace] : []), "--state-dir", sd]);
@@ -394,7 +401,7 @@ function runMode(
   sd: string,
   runId: string,
   mode: string,
-  opts: { adapter?: string; namespace?: string; items?: unknown } = {},
+  opts: { adapter?: string; namespace?: string; items?: unknown; env?: Record<string, string> } = {},
 ): { result: any; err: string } {
   const s = submit(sd, runId, mode, opts);
   const d = drive(sd, opts);
@@ -417,10 +424,11 @@ function runMode(
   );
   const forks = journalEvents(sd, "fanout-a1").filter((e) => e.event === "fork");
   check(
-    JSON.stringify(counter(sd)) === JSON.stringify(["child-a", "child-b", "child-c", "child-d"]) &&
+    JSON.stringify([...counter(sd).slice(0, 2)].sort()) === JSON.stringify(["child-a", "child-b"]) &&
+      JSON.stringify([...counter(sd).slice(2)].sort()) === JSON.stringify(["child-c", "child-d"]) &&
       forks.length === 2 &&
       forks.every((f) => (f.childRuns ?? []).length === 2 && f.failFast === false),
-    `A OK: each branch ran exactly once; journal forks are two waves of two`,
+    `A OK: each branch ran exactly once (concurrent within wave, wave order kept); journal forks are two waves of two`,
   );
   const q = query(sd, "fanout-a1");
   const fan = (q?.fanouts ?? []).filter((f: any) => f.fanout === "collect-panel");
@@ -459,7 +467,8 @@ function runMode(
       String(r.result?.lines?.[1]).startsWith("s2#1 FAILED child run ") &&
       String(r.result?.lines?.[1]).includes("failed: child s2 exploded") &&
       r.result?.lines?.[2] === "s3#2 ok child-s3=60" &&
-      JSON.stringify(counter(sd)) === JSON.stringify(["child-s1", "child-s2", "child-s3"]),
+      JSON.stringify([...counter(sd).slice(0, 2)].sort()) === JSON.stringify(["child-s1", "child-s2"]) &&
+      counter(sd)[2] === "child-s3",
     `B OK: send form one child run per item, collect-errors, input order (${r.err.slice(0, 200)})`,
   );
   const q = query(sd, "fanout-b1");
@@ -533,6 +542,7 @@ function runMode(
   check(
     JSON.stringify(r.result?.lines) ===
       JSON.stringify(["k1 ok k1", "k2 FAILED k2 exploded", "k3 ok k3"]) &&
+      JSON.stringify([...counter(sd)].sort()) === JSON.stringify(["k1", "k2", "k3"]) &&
       fan[0]?.policy === "collect-errors",
     `D OK: continue policy collects errors, journaled normalized collect-errors`,
   );
@@ -645,9 +655,29 @@ function runMode(
   check(submit(sd, "fanout-g1", "kill").rc === 0, `G OK: kill fanout submitted`);
   const driver = cliAsync(
     ["queue", "run", "--adapter", "direct", "--gates", "hold", "--state-dir", sd], true);
+  // Overlap + deterministic kill point: fast and last branch-ok
+  // RECORDED in their branch journals while slow is still
+  // sleeping (8s). Killing on counter visibility alone races
+  // the trap-result journal write — an effect whose record
+  // has not landed is at-least-once by contract, so the kill
+  // must land after the records, not after the appends.
+  const branchOkRecorded = (branchId: string): boolean => {
+    const dir = path.join(sd, "journals");
+    if (!fs.existsSync(dir)) return false;
+    return fs.readdirSync(dir).some((f) => {
+      try {
+        return fs.readFileSync(path.join(dir, f), "utf8")
+          .includes(`"event":"fanout-branch-ok"`) &&
+          fs.readFileSync(path.join(dir, f), "utf8")
+            .includes(`"branchId":"${branchId}"`);
+      } catch { return false; }
+    });
+  };
   const saw = await waitFor(
-    () => counter(sd).includes("child-slow"), 60_000, "middle branch in flight");
-  check(saw, `G OK: fast branch done, slow branch in flight (counter=${counter(sd).join(",")})`);
+    () => counter(sd).includes("child-slow") &&
+      branchOkRecorded("fast") && branchOkRecorded("last"),
+    60_000, "fast+last recorded done while slow branch still sleeping");
+  check(saw, `G OK: branches overlap — fast+last done while slow still sleeping (counter=${counter(sd).join(",")})`);
   try { process.kill(-driver.pid, "SIGKILL"); } catch { /* already gone */ }
   await driver.done;
   const before = counter(sd);
@@ -659,8 +689,8 @@ function runMode(
       r.value === "kill:3" &&
       JSON.stringify(r.lines) ===
         JSON.stringify(["fast ok 2", "slow ok 4", "last ok 6"]) &&
-      JSON.stringify(counter(sd)) ===
-        JSON.stringify(["child-fast", "child-slow", "child-last"]),
+      JSON.stringify([...counter(sd)].sort()) ===
+        JSON.stringify(["child-fast", "child-last", "child-slow"]),
     `G OK: restart completes fanout exactly once per branch, no duplicate effects (before=${before.join(",")} after=${counter(sd).join(",")})`,
   );
   const q = query(sd, "fanout-g1");
@@ -714,6 +744,93 @@ function runMode(
       combined.includes("fanout workflow must be a string literal") &&
       counter(sd).length === 0,
     `I OK: non-literal fanout workflow refused named at extraction, nothing spawned (submit rc ${s.rc}, drive rc ${d.rc})`,
+  );
+}
+
+// ---------------------------------------------------------------- J. true parallel
+{
+  const sd = stateDirFor("parallel");
+  const t0 = Date.now();
+  const r = runMode(sd, "fanout-j1", "parallel", {
+    items: [
+      { id: "p1", n: 1 },
+      { id: "p2", n: 2 },
+      { id: "p3", n: 3 },
+      { id: "p4", n: 4, fail: true },
+    ],
+  });
+  check(
+    queueStatus(sd, "fanout-j1") === "done" &&
+      r.result?.value === "parallel:4" &&
+      JSON.stringify(r.result?.lines) ===
+        JSON.stringify([
+          "p1 ok p1",
+          "p2 ok p2",
+          "p3 ok p3",
+          "p4 FAILED p4 exploded after rendezvous",
+        ]) &&
+      JSON.stringify([...counter(sd)].sort()) ===
+        JSON.stringify(["p1", "p2", "p3", "p4"]),
+    `J OK: rendezvous branches overlapped (sequential driver times out), hostile branch failure collected, input order kept (${Date.now() - t0}ms, ${r.err.slice(0, 200)})`,
+  );
+  const q = query(sd, "fanout-j1");
+  const fan = (q?.fanouts ?? []).filter((f: any) => f.fanout === "parallel-panel");
+  check(
+    fan[0]?.op === "begin" && fan[0]?.maxParallel === 4 &&
+      fan.filter((f: any) => f.op === "branch-ok").length === 3 &&
+      fan.filter((f: any) => f.op === "branch-failed" && f.branchId === "p4").length === 1 &&
+      fan[fan.length - 1]?.op === "done" &&
+      fan[fan.length - 1]?.succeeded === 3 &&
+      fan[fan.length - 1]?.failed === 1,
+    `J OK: query fanouts record the parallel wave maxParallel 4, branch outcomes, done 3-1`,
+  );
+}
+
+// ---------------------------------------------------------------- K. bound + cap
+{
+  const sd = stateDirFor("parallel-bound");
+  const r = runMode(sd, "fanout-k1", "parallel-bound", {
+    items: [
+      { id: "w1", n: 1 },
+      { id: "w2", n: 2 },
+      { id: "w3", n: 3 },
+      { id: "w4", n: 4 },
+    ],
+  });
+  const c = counter(sd);
+  const wave1 = ["start-w1", "start-w2", "end-w1", "end-w2"];
+  check(
+    queueStatus(sd, "fanout-k1") === "done" &&
+      r.result?.value === "parallel-bound:4" &&
+      JSON.stringify([...c.slice(0, 4)].sort()) === JSON.stringify([...wave1].sort()) &&
+      c.slice(0, 2).every((x) => x.startsWith("start-")) &&
+      JSON.stringify([...c.slice(4)].sort()) ===
+        JSON.stringify(["end-w3", "end-w4", "start-w3", "start-w4"]),
+    `K OK: maxParallel 2 bound — pair rendezvous overlapped, wave 2 started only after wave 1 ended (counter=${c.join(",")})`,
+  );
+  // Hostile cap: garbage AGENTTS_BRANCH_WORKERS refuses named
+  // before any branch spawns.
+  const sd2 = stateDirFor("cap-hostile");
+  const s2 = submit(sd2, "fanout-k2", "collect");
+  const d2 = drive(sd2, { env: { AGENTTS_BRANCH_WORKERS: "garbage" } });
+  check(
+    s2.rc === 0 &&
+      queueStatus(sd2, "fanout-k2") === "failed" &&
+      counter(sd2).length === 0 &&
+      `${d2.out} ${d2.err} ${JSON.stringify(result(sd2, "fanout-k2"))}`.includes("AGENTTS_BRANCH_WORKERS"),
+    `K OK: garbage branch-worker cap refused named, nothing spawned (drive rc ${d2.rc})`,
+  );
+  // Cap 1: sequential in-process fallback, exact order.
+  const sd3 = stateDirFor("cap-one");
+  const r3 = runMode(sd3, "fanout-k3", "collect", {
+    env: { AGENTTS_BRANCH_WORKERS: "1" },
+  });
+  check(
+    queueStatus(sd3, "fanout-k3") === "done" &&
+      r3.result?.value === "collect:4" &&
+      JSON.stringify(counter(sd3)) ===
+        JSON.stringify(["child-a", "child-b", "child-c", "child-d"]),
+    `K OK: AGENTTS_BRANCH_WORKERS=1 sequential fallback exact input order`,
   );
 }
 
