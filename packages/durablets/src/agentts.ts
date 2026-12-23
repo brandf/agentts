@@ -169,6 +169,7 @@ const TRAP_FRAME_NAMES = new Set([
   "semaphore",
   "cache",
   "paginate",
+  "debounce",
   "observe",
   "delegate",
   "checkpoint",
@@ -377,7 +378,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -4104,6 +4105,68 @@ export function paginate(spec: PaginateSpec): PaginateResult {
     );
   }
   return trapAndRefreshBoundLocals("paginate", withTrapSite(toJsonValue(spec, "paginate arg"), captureTrapSite())) as PaginateResult;
+}
+
+
+// --------------------------------------------------------------- debounce
+/**
+ * Debounce trap (PM sequence 2026-12-23h slice 3):
+ * durable named burst coalescing, host-owned and
+ * journaled. `debounce({ name?, op, value?,
+ * quietMs?, maxWaitMs?, force? })` with op "push" |
+ * "flush" | "status": the first push declares
+ * `quietMs` and `maxWaitMs` (maxWaitMs >= quietMs,
+ * fixed per name per run — drift refuses) and
+ * pushes coalesce into a burst due at the earlier
+ * of last-push+quietMs and first-push+maxWaitMs.
+ * Flush before due refuses named unless `force`;
+ * flush with nothing pending refuses named; a push
+ * arriving at or past due auto-flushes the prior
+ * burst first (named in `flushedValues`). Each
+ * flush is journaled exactly once with its reason
+ * (quiet / max-wait / forced). State is
+ * journal-derived (`debounce-pushed` /
+ * `debounce-flushed` / `debounce-status`), exact
+ * across SIGKILL replay, which returns the stored
+ * result exactly once per call. Result: `{name, op,
+ * status, burst, pending, values, flushedValues,
+ * flushDueAt, quietMs, maxWaitMs, reason}`.
+ * Queryable outside the run: `agentts debounce list
+ * <runId> [--name NAME] [--json]`. Bad
+ * op/value/bounds, config drift, early/empty flush,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `DebounceRefusal`, nothing journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface DebounceSpec {
+  name?: string;
+  op: "push" | "flush" | "status";
+  value?: string;
+  quietMs?: number;
+  maxWaitMs?: number;
+  force?: boolean;
+}
+export interface DebounceResult {
+  name: string;
+  op: "push" | "flush" | "status";
+  status: "pending" | "flushed" | "idle";
+  burst: number;
+  pending: number;
+  values: string[];
+  flushedValues: string[];
+  flushDueAt: number | null;
+  quietMs: number | null;
+  maxWaitMs: number | null;
+  reason: "quiet" | "max-wait" | "forced" | null;
+}
+export function debounce(spec: DebounceSpec): DebounceResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `debounce spec ${JSON.stringify(spec)} is invalid — write debounce({ op: "push", value, quietMs, maxWaitMs })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("debounce", withTrapSite(toJsonValue(spec, "debounce arg"), captureTrapSite())) as DebounceResult;
 }
 
 // --------------------------------------------------------------------- job

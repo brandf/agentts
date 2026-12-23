@@ -1042,6 +1042,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "debounce",
+   "file": "tests/test-debounce.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "debounce trap suite (PM 2026-12-23h slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

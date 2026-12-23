@@ -7057,3 +7057,171 @@ export function resolvePaginationTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value: result };
 }
+
+
+// --------------------------------------------------------------- debounce
+export const MAX_DEBOUNCE_QUIET_MS = 3_600_000;
+export const MAX_DEBOUNCE_MAX_WAIT_MS = 86_400_000;
+/** One debounce trap (2026-12-23h slice 3) — see
+ * agentts.ts debounce(). Journal-derived per name
+ * per run: debounce-pushed carries value/burst/atMs
+ * + the declared quietMs/maxWaitMs,
+ * debounce-flushed carries burst/values/reason,
+ * debounce-status the pending shape, so bursts are
+ * exact across SIGKILL. Due is the earlier of
+ * last-push+quietMs and first-push+maxWaitMs; flush
+ * before due refuses named unless forced, a push at
+ * or past due auto-flushes the prior burst in the
+ * same call; replay returns the stored result
+ * exactly once per call. */
+export function resolveDebounceTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "DebounceRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`debounce trap ${trapId} for run ${runId} carries a non-object spec — debounce is {name?, op, value?, quietMs?, maxWaitMs?, force?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "value", "quietMs", "maxWaitMs", "force"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `debounce trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a debounce trap (they would journal); nothing journaled`
+      : `debounce trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`debounce trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`debounce trap ${trapId} name "${name}" is secret-named — name the debounce, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (op !== "push" && op !== "flush" && op !== "status") {
+    return refuse(`debounce "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be "push", "flush", or "status"; nothing journaled`);
+  }
+  if (arg.value !== undefined &&
+      (typeof arg.value !== "string" || arg.value.length > 256)) {
+    return refuse(`debounce "${name}" trap ${trapId} value must be a string of at most 256 chars; nothing journaled`);
+  }
+  if (arg.quietMs !== undefined &&
+      (!Number.isInteger(arg.quietMs) || arg.quietMs < 1 ||
+       arg.quietMs > MAX_DEBOUNCE_QUIET_MS)) {
+    return refuse(`debounce "${name}" trap ${trapId} carries quietMs ${JSON.stringify(arg.quietMs)?.slice(0, 40)} — quietMs must be an integer from 1 to ${MAX_DEBOUNCE_QUIET_MS}; nothing journaled`);
+  }
+  if (arg.maxWaitMs !== undefined &&
+      (!Number.isInteger(arg.maxWaitMs) || arg.maxWaitMs < 1 ||
+       arg.maxWaitMs > MAX_DEBOUNCE_MAX_WAIT_MS)) {
+    return refuse(`debounce "${name}" trap ${trapId} carries maxWaitMs ${JSON.stringify(arg.maxWaitMs)?.slice(0, 40)} — maxWaitMs must be an integer from 1 to ${MAX_DEBOUNCE_MAX_WAIT_MS}; nothing journaled`);
+  }
+  if (arg.force !== undefined && typeof arg.force !== "boolean") {
+    return refuse(`debounce "${name}" trap ${trapId} force must be a boolean; nothing journaled`);
+  }
+  if (op === "push" && arg.value === undefined) {
+    return refuse(`debounce "${name}" trap ${trapId} push without a value — push carries value; nothing journaled`);
+  }
+  if (op !== "push" && arg.value !== undefined) {
+    return refuse(`debounce "${name}" trap ${trapId} op "${op}" carries a value — value belongs to push only; nothing journaled`);
+  }
+  if (op !== "flush" && arg.force !== undefined) {
+    return refuse(`debounce "${name}" trap ${trapId} op "${op}" carries force — force belongs to flush only; nothing journaled`);
+  }
+  if (op !== "push" && (arg.quietMs !== undefined || arg.maxWaitMs !== undefined)) {
+    return refuse(`debounce "${name}" trap ${trapId} op "${op}" carries quietMs/maxWaitMs — bounds belong to push only; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const events = ["debounce-pushed", "debounce-flushed", "debounce-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "debounce", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`debounce "${name}" trap ${trapId} for run ${runId} journaled a debounce transition but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  let quietMs: number | null = null;
+  let maxWaitMs: number | null = null;
+  let burst = 0;
+  let pending: { value: string; atMs: number }[] = [];
+  for (const e of journal) {
+    if (e.name !== name || !events.includes(e.event)) continue;
+    if (e.event === "debounce-pushed") {
+      if (quietMs === null) { quietMs = e.quietMs; maxWaitMs = e.maxWaitMs; }
+      burst = Math.max(burst, e.burst);
+      pending.push({ value: e.value, atMs: e.atMs });
+    } else if (e.event === "debounce-flushed") {
+      burst = Math.max(burst, e.burst);
+      pending = [];
+    }
+  }
+  if (op === "push") {
+    if (quietMs === null) {
+      if (arg.quietMs === undefined || arg.maxWaitMs === undefined) {
+        return refuse(`debounce "${name}" trap ${trapId} first push without quietMs/maxWaitMs — the first push declares both bounds; nothing journaled`);
+      }
+      if (arg.maxWaitMs < arg.quietMs) {
+        return refuse(`debounce "${name}" trap ${trapId} maxWaitMs ${arg.maxWaitMs} is under quietMs ${arg.quietMs} — maxWaitMs must be at least quietMs; nothing journaled`);
+      }
+      quietMs = arg.quietMs; maxWaitMs = arg.maxWaitMs;
+    } else if ((arg.quietMs !== undefined && arg.quietMs !== quietMs) ||
+        (arg.maxWaitMs !== undefined && arg.maxWaitMs !== maxWaitMs)) {
+      return refuse(`debounce "${name}" trap ${trapId} bounds quietMs=${arg.quietMs} maxWaitMs=${arg.maxWaitMs} drifts from the declared quietMs=${quietMs} maxWaitMs=${maxWaitMs} — bounds are fixed per name per run; nothing journaled`);
+    }
+  }
+  const now = host.nowMs(runId);
+  const dueAt = (): number | null => pending.length && quietMs !== null &&
+    maxWaitMs !== null
+    ? Math.min(pending[0].atMs + maxWaitMs,
+        pending[pending.length - 1].atMs + quietMs)
+    : null;
+  const reasonFor = (): "quiet" | "max-wait" | "forced" =>
+    maxWaitMs !== null && pending.length &&
+      now >= pending[0].atMs + maxWaitMs ? "max-wait"
+    : quietMs !== null && pending.length &&
+      now >= pending[pending.length - 1].atMs + quietMs ? "quiet"
+    : "forced";
+  let value: any;
+  if (op === "push") {
+    const flushedValues: string[] = [];
+    const due = dueAt();
+    if (pending.length && due !== null && now >= due) {
+      const auto = { name, op: "flush", status: "flushed", burst,
+        pending: 0, values: pending.map((p) => p.value), flushedValues: [],
+        flushDueAt: due, quietMs, maxWaitMs, reason: reasonFor() };
+      host.journalEvent(runId,
+        { event: "debounce-flushed", runId, trapId, ...auto });
+      flushedValues.push(...auto.values);
+      pending = [];
+    }
+    if (!pending.length) burst += 1;
+    pending.push({ value: arg.value, atMs: now });
+    value = { name, op, status: "pending", burst, pending: pending.length,
+      values: [], flushedValues, flushDueAt: dueAt(), quietMs, maxWaitMs,
+      reason: null, value: arg.value, atMs: now };
+    const { value: _v, atMs: _a, ...result } = value;
+    writeTrapResult(host, "debounce", runId, trapId, result);
+    host.journalEvent(runId, { event: "debounce-pushed", runId, trapId, ...value });
+    return { value: result };
+  }
+  if (op === "flush") {
+    if (!pending.length) {
+      return refuse(`debounce "${name}" trap ${trapId} flush but nothing is pending — no burst to flush; nothing journaled`);
+    }
+    const due = dueAt();
+    if (due !== null && now < due && arg.force !== true) {
+      return refuse(`debounce "${name}" trap ${trapId} flush before the quiet period elapsed — burst ${burst} is due at ${due} (now ${now}), wait or force; nothing journaled`);
+    }
+    value = { name, op, status: "flushed", burst, pending: 0,
+      values: pending.map((p) => p.value), flushedValues: [],
+      flushDueAt: due, quietMs, maxWaitMs, reason: reasonFor() };
+    writeTrapResult(host, "debounce", runId, trapId, value);
+    host.journalEvent(runId, { event: "debounce-flushed", runId, trapId, ...value });
+    return { value };
+  }
+  value = { name, op, status: pending.length ? "pending" : "idle", burst,
+    pending: pending.length, values: [], flushedValues: [],
+    flushDueAt: dueAt(), quietMs, maxWaitMs, reason: null };
+  writeTrapResult(host, "debounce", runId, trapId, value);
+  host.journalEvent(runId, { event: "debounce-status", runId, trapId, ...value });
+  return { value };
+}

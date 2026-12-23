@@ -6472,6 +6472,39 @@ tamper/gap named, hostile + direct refusals,
 SIGKILL cross-shift exactly-once, mock leg; CLI
 cross-process).
 
+
+### 1.110 debounce trap (PM sequence 2026-12-23h slice 3)
+
+**What.** `debounce({ name?, op, value?, quietMs?,
+maxWaitMs?, force? })` coalesces a durable named
+burst per name per run, host-owned and journaled
+(`debounce-pushed` / `debounce-flushed` /
+`debounce-status`; a SIGKILL replay returns the
+stored result exactly once). The first push
+declares quietMs and maxWaitMs (maxWaitMs >=
+quietMs, fixed per name — drift refuses); a burst
+is due at the earlier of last-push+quietMs and
+first-push+maxWaitMs. Flush before due refuses
+named unless forced, flush with nothing pending
+refuses named, and a push at or past due
+auto-flushes the prior burst first. Each flush
+journals exactly once with its reason (quiet /
+max-wait / forced). Result: `{name, op, status,
+burst, pending, values, flushedValues, flushDueAt,
+quietMs, maxWaitMs, reason}`. Queryable with
+`agentts debounce list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad
+op/value/bounds, config drift, secret-named
+name/field, unknown fields, and direct-trap
+garbage refuse named `DebounceRefusal`. Host-owned:
+the mock adapter debounces identically.
+
+**State.** Tested (`tests/test-debounce.ts`,
+section `debounce`: quiet/max-wait/auto/forced
+flush exact, hostile + direct refusals, SIGKILL
+cross-shift exactly-once, mock leg; CLI
+cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
