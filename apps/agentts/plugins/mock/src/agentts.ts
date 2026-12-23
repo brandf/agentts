@@ -150,6 +150,7 @@ const TRAP_FRAME_NAMES = new Set([
   "fallbackChain",
   "consensusVote",
   "reflection",
+  "fileWatch",
   "observe",
   "delegate",
   "checkpoint",
@@ -358,7 +359,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -2917,6 +2918,73 @@ export function reflection(spec: ReflectionSpec): ReflectionResult {
     );
   }
   return trapAndRefreshBoundLocals("reflection", withTrapSite(toJsonValue(spec, "reflection arg"), captureTrapSite())) as ReflectionResult;
+}
+
+// -------------------------------------------------------------- file-watch
+/**
+ * File-watch trap (PM sequence 2026-12-23e slice 5):
+ * wait for a named file to change, host-owned and
+ * journaled. `fileWatch({ name?, path, timeoutMs,
+ * pollMs?, expectedHash?, baselineHash? })` returns
+ * `{name, path, changed, timedOut, reason, exists,
+ * hash, previousHash, size, timeoutMs, pollMs, polls,
+ * waitedMs}`. With `expectedHash` (sha256 hex) it waits
+ * until the file exists with exactly that hash (reason
+ * "hash-matched"); with `baselineHash` it waits until
+ * the hash differs from that baseline (appearance,
+ * edit, or deletion); with neither it captures the
+ * initial state and waits for any change from it.
+ * The wait is bounded by `timeoutMs` (0 = one check):
+ * expiry returns named (`timedOut: true`, reason
+ * "timeout", journaled `file-watch-timeout`), never a
+ * hang. Polling sleeps `pollMs` between checks (no
+ * busy-spin; `polls` is journaled). Start journals
+ * `file-watch-started` with the initial hash and the
+ * deadline, so a SIGKILL mid-wait resumes the SAME
+ * bound on replay — a change made while the driver
+ * was dead is seen, the terminal event journals
+ * exactly once, and a replayed terminal returns its
+ * journaled result. Queryable: `agentts file-watch
+ * list <runId> [--name NAME] [--json]`. Bad path,
+ * directory/non-file, oversized file, timeout/poll
+ * out of range, malformed hash, both hashes,
+ * secret-named name/field/path, unknown fields, spec
+ * drift on replay, and direct-trap garbage refuse
+ * named `FileWatchRefusal`, nothing journaled (a
+ * refusal after start journals no terminal). Caps:
+ * timeoutMs 0-60000, pollMs 10-5000, path 1024 chars,
+ * file 16 MiB. Host-owned: mock included, identical.
+ */
+export interface FileWatchSpec {
+  name?: string;
+  path: string;
+  timeoutMs: number;
+  pollMs?: number;
+  expectedHash?: string;
+  baselineHash?: string;
+}
+export interface FileWatchResult {
+  name: string;
+  path: string;
+  changed: boolean;
+  timedOut: boolean;
+  reason: "changed" | "hash-matched" | "timeout";
+  exists: boolean;
+  hash: string | null;
+  previousHash: string | null;
+  size: number | null;
+  timeoutMs: number;
+  pollMs: number;
+  polls: number;
+  waitedMs: number;
+}
+export function fileWatch(spec: FileWatchSpec): FileWatchResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `fileWatch spec ${JSON.stringify(spec)} is invalid — write fileWatch({ path, timeoutMs })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("fileWatch", withTrapSite(toJsonValue(spec, "fileWatch arg"), captureTrapSite())) as FileWatchResult;
 }
 
 // --------------------------------------------------------------------- job

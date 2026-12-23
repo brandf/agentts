@@ -5836,6 +5836,45 @@ stop named, hostile + direct refusals, SIGKILL
 cross-shift bound exact exactly-once, mock leg; CLI
 cross-process with real exec).
 
+### 1.91 file-watch trap (PM sequence 2026-12-23e slice 5)
+
+**What.** `fileWatch({ name?, path, timeoutMs,
+pollMs?, expectedHash?, baselineHash? })` waits for a
+named file to change, host-owned and journaled. With
+`expectedHash` (sha256 hex) it waits until the file
+exists with exactly that hash (reason
+"hash-matched"); with `baselineHash` until the hash
+differs from the baseline (appearance, edit, or
+deletion); with neither it captures the initial
+state and waits for any change from it. The wait is
+bounded by `timeoutMs` (0 = one check): expiry
+returns named (`timedOut: true`, reason "timeout",
+journaled `file-watch-timeout`), never a hang.
+Polling sleeps `pollMs` between checks — no
+busy-spin, and `polls` is journaled. Start journals
+`file-watch-started` with the initial hash and the
+deadline, so a SIGKILL mid-wait resumes the same
+bound on replay: a change made while the driver was
+dead is seen and the terminal event journals exactly
+once. Every watch is queryable with
+`agentts file-watch list <runId> [--name NAME]
+[--json]` and renders in the timeline in plain
+words. Bad path, directory/non-file, oversized
+file, timeout/poll out of range, malformed hash,
+both hashes, secret-named name/field/path, unknown
+fields, spec drift on replay, and direct-trap
+garbage refuse named `FileWatchRefusal`. Caps:
+timeoutMs 0–60000, pollMs 10–5000, path 1024 chars,
+file 16 MiB. Host-owned: the mock adapter records
+identically.
+
+**State.** Tested (`tests/test-file-watch.ts`,
+section `file-watch`: change + hash-match +
+appearance, timeout named with bounded polls,
+hostile + direct refusals, SIGKILL mid-wait
+cross-shift deadline resume exactly-once, mock leg;
+CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -6,7 +6,7 @@
 // trace-span, feedback, agent-plan, retrieval, memory-recall,
 // budget-alert, checkpoint, delegation, observation,
 // retry-policy, circuit-breaker, fallback-chain,
-// consensus-vote, reflection. Each is a durable
+// consensus-vote, reflection, file-watch. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -4232,4 +4232,157 @@ export function resolveReflectionTrap(
     });
   }
   return { value };
+}
+
+// -------------------------------------------------------------- file-watch
+export const MAX_FILE_WATCH_TIMEOUT_MS = 60_000;
+export const MAX_FILE_WATCH_BYTES = 16 * 1024 * 1024;
+const SHA256_RE = /^[0-9a-f]{64}$/;
+/** One file-watch trap (2026-12-23e slice 5) — see
+ * agentts.ts fileWatch(). file-watch-started journals
+ * the spec, initial hash/exists, and deadline before
+ * waiting; polling sleeps pollMs (Atomics.wait, no
+ * busy-spin) until the hash condition holds or the
+ * deadline passes. Terminal file-watch-changed /
+ * file-watch-timeout journals exactly once; replay
+ * after SIGKILL resumes the journaled deadline and
+ * initial state, a replayed terminal returns the
+ * stored result. */
+export function resolveFileWatchTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "FileWatchRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`file-watch trap ${trapId} for run ${runId} carries a non-object spec — fileWatch is {name?, path, timeoutMs, pollMs?, expectedHash?, baselineHash?}; nothing journaled`);
+  }
+  const allowed = ["name", "path", "timeoutMs", "pollMs", "expectedHash", "baselineHash"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `file-watch trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a file-watch trap (they would journal); nothing journaled`
+      : `file-watch trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`file-watch trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`file-watch trap ${trapId} name "${name}" is secret-named — name the watch, never a credential; nothing journaled`);
+  }
+  const filePath = arg.path;
+  if (typeof filePath !== "string" || filePath.length === 0 || filePath.length > 1024 ||
+      /[\u0000-\u001f\u007f]/.test(filePath)) {
+    return refuse(`file-watch "${name}" trap ${trapId} path must be a string of 1 to 1024 chars without control characters; nothing journaled`);
+  }
+  const base = path.basename(filePath);
+  if (base === ".env" || base.startsWith(".env.") || isSecretStateKey(base.replace(/\.[^.]*$/, ""))) {
+    return refuse(`file-watch "${name}" trap ${trapId} path "${filePath}" is secret-named — its hash would journal; nothing journaled`);
+  }
+  const timeoutMs = arg.timeoutMs;
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > MAX_FILE_WATCH_TIMEOUT_MS) {
+    return refuse(`file-watch "${name}" trap ${trapId} carries timeoutMs ${JSON.stringify(arg.timeoutMs)?.slice(0, 40)} — timeoutMs must be an integer from 0 to ${MAX_FILE_WATCH_TIMEOUT_MS}; nothing journaled`);
+  }
+  const pollMs = arg.pollMs === undefined ? 100 : arg.pollMs;
+  if (!Number.isInteger(pollMs) || pollMs < 10 || pollMs > 5000) {
+    return refuse(`file-watch "${name}" trap ${trapId} carries pollMs ${JSON.stringify(arg.pollMs)?.slice(0, 40)} — pollMs must be an integer from 10 to 5000 (polling sleeps, never busy-spins); nothing journaled`);
+  }
+  for (const k of ["expectedHash", "baselineHash"] as const) {
+    if (arg[k] !== undefined && (typeof arg[k] !== "string" || !SHA256_RE.test(arg[k]))) {
+      return refuse(`file-watch "${name}" trap ${trapId} carries ${k} ${JSON.stringify(arg[k])?.slice(0, 40)} — ${k} must be a lowercase sha256 hex digest (64 chars); nothing journaled`);
+    }
+  }
+  if (arg.expectedHash !== undefined && arg.baselineHash !== undefined) {
+    return refuse(`file-watch "${name}" trap ${trapId} carries both expectedHash and baselineHash — declare one wait condition; nothing journaled`);
+  }
+  const expectedHash: string | null = arg.expectedHash ?? null;
+  const baselineHash: string | null = arg.baselineHash ?? null;
+  const journal = host.journal(runId);
+  const terminal = journal.find((e) =>
+    (e.event === "file-watch-changed" || e.event === "file-watch-timeout") && e.trapId === trapId);
+  if (terminal) {
+    try {
+      const stored = readTrapResult(host, "file-watch", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`file-watch "${name}" trap ${trapId} for run ${runId} journaled ${terminal.event} but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const snap = (): { exists: boolean; hash: string | null; size: number | null } | { error: string } => {
+    let st: fs.Stats;
+    try { st = fs.statSync(filePath); } catch (e: any) {
+      if (e?.code === "ENOENT" || e?.code === "ENOTDIR") return { exists: false, hash: null, size: null };
+      return { error: `file-watch "${name}" trap ${trapId} cannot stat "${filePath}" (${e?.code ?? e}) — nothing journaled` };
+    }
+    if (!st.isFile()) {
+      return { error: `file-watch "${name}" trap ${trapId} path "${filePath}" is not a regular file — fileWatch waits on a named file; nothing journaled` };
+    }
+    if (st.size > MAX_FILE_WATCH_BYTES) {
+      return { error: `file-watch "${name}" trap ${trapId} file "${filePath}" is ${st.size} bytes — the cap is ${MAX_FILE_WATCH_BYTES}; nothing journaled` };
+    }
+    let bytes: Buffer;
+    try { bytes = fs.readFileSync(filePath); } catch (e: any) {
+      if (e?.code === "ENOENT") return { exists: false, hash: null, size: null };
+      return { error: `file-watch "${name}" trap ${trapId} cannot read "${filePath}" (${e?.code ?? e}) — nothing journaled` };
+    }
+    if (bytes.length > MAX_FILE_WATCH_BYTES) {
+      return { error: `file-watch "${name}" trap ${trapId} file "${filePath}" grew past the ${MAX_FILE_WATCH_BYTES}-byte cap while reading; nothing journaled` };
+    }
+    return { exists: true, hash: crypto.createHash("sha256").update(bytes).digest("hex"), size: bytes.length };
+  };
+  const started = journal.find((e) => e.event === "file-watch-started" && e.trapId === trapId);
+  let initialHash: string | null;
+  let initialExists: boolean;
+  let deadlineMs: number;
+  const startMs = Date.now();
+  if (started) {
+    if (started.name !== name || started.path !== filePath ||
+        started.timeoutMs !== timeoutMs || started.pollMs !== pollMs ||
+        (started.expectedHash ?? null) !== expectedHash ||
+        (started.baselineHash ?? null) !== baselineHash) {
+      return refuse(`file-watch "${name}" trap ${trapId} spec drifts from the journaled file-watch-started spec — the wait condition and bound are fixed once started; nothing journaled`);
+    }
+    initialHash = started.initialHash ?? null;
+    initialExists = started.initialExists === true;
+    deadlineMs = Number.isFinite(started.deadlineMs) ? started.deadlineMs : startMs;
+  } else {
+    const first = snap();
+    if ("error" in first) return refuse(first.error);
+    initialHash = first.hash;
+    initialExists = first.exists;
+    deadlineMs = startMs + timeoutMs;
+    host.journalEvent(runId, {
+      event: "file-watch-started", runId, trapId, name, path: filePath,
+      timeoutMs, pollMs, expectedHash, baselineHash,
+      initialHash, initialExists, deadlineMs,
+    });
+  }
+  const previousHash = baselineHash ?? initialHash;
+  let polls = 0;
+  for (;;) {
+    const cur = snap();
+    if ("error" in cur) return refuse(cur.error);
+    polls++;
+    const matched = expectedHash !== null
+      ? cur.exists && cur.hash === expectedHash
+      : baselineHash !== null
+        ? cur.hash !== baselineHash
+        : cur.exists !== initialExists || cur.hash !== initialHash;
+    const now = Date.now();
+    if (matched || now >= deadlineMs) {
+      const reason = matched ? (expectedHash !== null ? "hash-matched" : "changed") : "timeout";
+      const value = {
+        name, path: filePath, changed: matched, timedOut: !matched, reason,
+        exists: cur.exists, hash: cur.hash, previousHash, size: cur.size,
+        timeoutMs, pollMs, polls, waitedMs: Math.max(0, now - (deadlineMs - timeoutMs)),
+      };
+      writeTrapResult(host, "file-watch", runId, trapId, value);
+      host.journalEvent(runId, {
+        event: matched ? "file-watch-changed" : "file-watch-timeout",
+        runId, trapId, ...value,
+      });
+      return { value };
+    }
+    sleepSync(Math.min(pollMs, deadlineMs - now));
+  }
 }

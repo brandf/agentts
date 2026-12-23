@@ -871,6 +871,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "file-watch",
+   "file": "tests/test-file-watch.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "file-watch trap suite (PM 2026-12-23e slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -108,6 +108,7 @@ export const WRAPPER_NAMES = new Set([
   "fallbackChain",
   "consensusVote",
   "reflection",
+  "fileWatch",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -142,6 +143,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   fallbackChain: ["FallbackChainSpec", "FallbackChainResult"],
   consensusVote: ["ConsensusVoteSpec", "ConsensusVoteResult"],
   reflection: ["ReflectionSpec", "ReflectionResult"],
+  fileWatch: ["FileWatchSpec", "FileWatchResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

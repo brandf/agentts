@@ -1041,6 +1041,16 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind === "file-watch-started" || kind === "file-watch-changed" ||
+            kind === "file-watch-timeout") {
+          const line = kind === "file-watch-started"
+            ? `file watch "${clean(str(ev.name) ?? "?", 60)}" waiting on ${clean(str(ev.path) ?? "?", 120)} (bound ${num(ev.timeoutMs) ?? "?"}ms)`
+            : kind === "file-watch-changed"
+              ? `file watch "${clean(str(ev.name) ?? "?", 60)}" ${clean(str(ev.reason) ?? "changed", 60)}: ${clean(str(ev.path) ?? "?", 120)} after ${num(ev.waitedMs) ?? "?"}ms (${num(ev.polls) ?? "?"} polls)`
+              : `file watch "${clean(str(ev.name) ?? "?", 60)}" timed out after ${num(ev.timeoutMs) ?? "?"}ms waiting on ${clean(str(ev.path) ?? "?", 120)} (timeout)`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

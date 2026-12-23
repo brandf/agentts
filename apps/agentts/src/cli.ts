@@ -541,6 +541,7 @@ function usage(): never {
   agentts fallback list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (fallback-chain trap, PM 2026-12-23e slice 2: list a run's journaled fallback attempts/wins/exhaustions — workflows fallbackChain({name?, chain, candidate, outcome:"failed"|"succeeded", error?}) attempt ordered named fallbacks durably, each failure journaled, first success wins, exhaustion named)
   agentts consensus list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (consensus-vote trap, PM 2026-12-23e slice 3: list a run's journaled consensus votes/decisions/parks — workflows consensusVote({name?, voters, quorum, voter, vote:"approve"|"reject", reason?}) cast N named voters against a quorum threshold, votes journaled, quorum passes, tie/no-quorum parks named)
   agentts reflection list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (reflection trap, PM 2026-12-23e slice 4: list a run's journaled reflection rounds/accepts/exhaustions — workflows reflection({name?, maxRounds, round, verdict:"accept"|"revise", critique?, score?}) run bounded self-critique rounds journaled, stop on accept/max-rounds named)
+  agentts file-watch list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (file-watch trap, PM 2026-12-23e slice 5: list a run's journaled file-watch starts/changes/timeouts — workflows fileWatch({name?, path, timeoutMs, pollMs?, expectedHash?, baselineHash?}) wait for a named file change/hash within a bound, timeout named, no busy-spin)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -2788,6 +2789,60 @@ async function cmdReflection(args: string[]): Promise<number> {
           : r.status === "exhausted"
             ? `reflection "${r.name}" stopped at max rounds (${r.round} of ${r.maxRounds}, max-rounds) without acceptance`
             : `reflection "${r.name}" round ${r.round} of ${r.maxRounds}: ${r.verdict}${r.score !== null ? ` (score ${r.score})` : ""}${r.stopped ? ` — stopped (${r.reason})` : ` — ${r.remaining} rounds left`}`);
+      }
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
+/** File-watch list (PM 2026-12-23e slice 5): a run's
+ * journaled file-watch starts/changes/timeouts. Flag
+ * discipline matches reflection. */
+async function cmdFileWatch(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`file-watch refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const watches = host.listFileWatch(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, watches }, null, 2));
+    } else if (!watches.length) {
+      console.log(`no file watches for run ${runId}`);
+    } else {
+      for (const w of watches) {
+        console.log(w.status === "started"
+          ? `file watch "${w.name}" waiting on ${w.path} (bound ${w.timeoutMs}ms)`
+          : w.status === "changed"
+            ? `file watch "${w.name}" ${w.reason}: ${w.path} after ${w.waitedMs}ms (${w.polls} polls)`
+            : `file watch "${w.name}" timed out after ${w.timeoutMs}ms waiting on ${w.path} (timeout)`);
       }
     }
     return 0;
@@ -5100,6 +5155,8 @@ async function main(): Promise<number> {
         return await cmdConsensus(args);
       case "reflection":
         return await cmdReflection(args);
+      case "file-watch":
+        return await cmdFileWatch(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

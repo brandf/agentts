@@ -94,6 +94,7 @@ import {
   resolveFallbackChainTrap,
   resolveConsensusVoteTrap,
   resolveReflectionTrap,
+  resolveFileWatchTrap,
   resolveObserveTrap,
   resolveDelegateTrap,
   resolveCheckpointTrap,
@@ -7857,6 +7858,43 @@ export class Host {
     return out;
   }
 
+  /** Queryable file watches (PM 2026-12-23e slice 5):
+   * journaled starts + changes + timeouts for a run,
+   * optionally filtered by name. */
+  listFileWatch(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`file-watch refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`file-watch refused: no run ${runId} — nothing to list`);
+    }
+    const out: any[] = [];
+    for (const e of events) {
+      if (name !== undefined && e.name !== name) continue;
+      if (e.event === "file-watch-started") {
+        out.push({
+          status: "started", name: e.name, runId, path: e.path,
+          timeoutMs: e.timeoutMs, pollMs: e.pollMs,
+          expectedHash: e.expectedHash ?? null,
+          baselineHash: e.baselineHash ?? null,
+          initialHash: e.initialHash ?? null,
+          initialExists: e.initialExists === true,
+        });
+      } else if (e.event === "file-watch-changed" || e.event === "file-watch-timeout") {
+        out.push({
+          status: e.event === "file-watch-changed" ? "changed" : "timeout",
+          name: e.name, runId, path: e.path, changed: e.changed,
+          timedOut: e.timedOut, reason: e.reason, exists: e.exists,
+          hash: e.hash ?? null, previousHash: e.previousHash ?? null,
+          size: e.size ?? null, timeoutMs: e.timeoutMs,
+          pollMs: e.pollMs, polls: e.polls, waitedMs: e.waitedMs,
+        });
+      }
+    }
+    return out;
+  }
+
   /** Queue a gate answer for a run (consumed by its next gate trap).
    * Host-owned, keyed by run: the direct adapter holds every gate,
    * so the answer cannot live in the adapter. Persisted to disk
@@ -10891,6 +10929,13 @@ export class Host {
         // journaled, stop on accept/max-rounds named
         // (src/agent-traps.ts).
         return resolveReflectionTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "fileWatch": {
+        // File-watch trap (PM 2026-12-23e slice 5):
+        // host-owned bounded wait for a named file
+        // change/hash, timeout named, no busy-spin
+        // (src/agent-traps.ts).
+        return resolveFileWatchTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
