@@ -4994,6 +4994,44 @@ to success + exhaust named, cache hit named tool not
 re-run, hostile + direct-trap refusals, SIGKILL cross-shift
 exactly-once, mock leg; CLI cross-process with real exec).
 
+### 1.67 multi-agent handoff trap (PM sequence 2026-12-23b slice 2)
+
+**What.** `handoff({ to: "./child.ts", agent?, context,
+returnChannel? })` — a run hands off to another
+agent/workflow with a context packet and a return channel,
+as one durable host-owned trap. `to` must be a string
+literal (extraction refuses a non-literal named; the
+literal pins the child file in the parent's frozen closure
+at submit, like `run()`/fanout child form). The child run
+receives `{ handoffId, fromRunId, agent?, context }` as its
+entry input — `handoffId` is the trapId, deterministic, so
+a re-dispatch after a kill resumes the same child
+(`<trapId>/child`), never a second one — and its result
+returns as `{ to, agent?, childRunId, contextHash, result,
+returned: true }`. `agent` names the receiving persona for
+packet/journal. Journal: `handoff-begin`
+(to/agent/contextHash/childRunId; only the context hash
+journals in the parent), then `handoff-return` (resultHash)
+or `handoff-failed`, each exactly once per trap across
+kills. A child held at a gate holds the parent (answerable
+under the child runId / parent inbox held-child item);
+namespace/owner/launchedBy inherit like a `run()` child.
+Child failure rethrows catchable `HandoffFailed` with the
+child's message; secret-named context keys, oversize
+context, bad agent name, unknown `returnChannel` (only
+`"result"` today — anything else refuses rather than
+silently detaching), missing child file, and direct-trap
+garbage refuse named `HandoffRefusal` before anything
+starts. Host-owned: mock included.
+
+**State.** Tested (`tests/test-handoff.ts`, section
+`handoff`: packet + return + journal + timeline, child
+gate holds parent and fresh-process answer returns,
+child failure named, hostile + direct + non-literal
+refusals, SIGKILL cross-shift same child exactly once,
+namespace invisibility, mock leg; CLI cross-process with
+real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

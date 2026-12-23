@@ -131,6 +131,7 @@ const TRAP_FRAME_NAMES = new Set([
   "saga",
   "fanout",
   "toolCall",
+  "handoff",
   "patched",
   "getVersion",
   "deprecatePatch",
@@ -333,7 +334,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -1413,6 +1414,69 @@ export function toolCall(spec: ToolCallSpec): ToolCallResult {
     );
   }
   return trapAndRefreshBoundLocals("toolCall", withTrapSite(toJsonValue(spec, "toolCall arg"), captureTrapSite())) as ToolCallResult;
+}
+
+
+// ----------------------------------------------------------------- handoff
+/**
+ * Multi-agent handoff trap (PM sequence 2026-12-23b slice 2):
+ * a run hands off to another agent/workflow with a context
+ * packet and a return channel, as one durable host-owned
+ * trap. `to` is a child workflow path and MUST be a string
+ * literal (like run()/fanout child form): extraction refuses
+ * a non-literal named, and the literal pins the child file
+ * in the parent's frozen closure at submit. The child run
+ * receives the packet `{ handoffId, fromRunId, agent?,
+ * context }` as its entry input (handoffId is the trapId —
+ * deterministic, so a re-dispatch after a kill resumes the
+ * same child, never a second one) and its result returns
+ * over the return channel as `{ to, agent?, childRunId,
+ * contextHash, result, returned: true }`. `agent` names the
+ * receiving agent persona for the journal/packet (the child
+ * workflow is the code; the agent is who it acts as).
+ * Journal: `handoff-begin` (to/agent/contextHash/childRunId
+ * — the context itself rides the child input, only its hash
+ * journals in the parent), then `handoff-return` (resultHash)
+ * or `handoff-failed` (child failure, rethrown catchable
+ * named HandoffFailed with the child's message). A child
+ * held at a gate holds the parent (the gate is answerable
+ * under the child runId / via the parent's inbox held-child
+ * item); namespace, owner, and launchedBy inherit like a
+ * run() child. Secret-named context keys, oversize context,
+ * a bad agent name, an unknown returnChannel, and a missing
+ * child file refuse named HandoffRefusal before anything
+ * starts. `returnChannel` is `"result"` (the only channel
+ * today; anything else refuses named rather than silently
+ * detaching). Host-owned: mock included.
+ */
+export interface HandoffSpec {
+  to: string;
+  agent?: string;
+  context: JsonObject;
+  returnChannel?: string;
+}
+/** The packet the receiving workflow gets as entry input. */
+export interface HandoffPacket {
+  handoffId: string;
+  fromRunId: string;
+  agent?: string;
+  context: JsonObject;
+}
+export interface HandoffResult {
+  to: string;
+  agent?: string;
+  childRunId: string;
+  contextHash: string;
+  result: JsonValue;
+  returned: boolean;
+}
+export function handoff(spec: HandoffSpec): HandoffResult {
+  if (!spec || typeof spec.to !== "string" || !spec.to) {
+    throw new Error(
+      `handoff to ${JSON.stringify(spec?.to)} is invalid — write handoff({ to: "./child.ts", context: {...} }) with a string-literal child workflow path`,
+    );
+  }
+  return trapAndRefreshBoundLocals("handoff", withTrapSite(toJsonValue(spec, "handoff arg"), captureTrapSite())) as HandoffResult;
 }
 
 // --------------------------------------------------------------------- job

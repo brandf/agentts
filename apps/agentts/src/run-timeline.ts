@@ -768,6 +768,21 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind.startsWith("handoff-")) {
+          const op = kind.slice("handoff-".length);
+          const to = str(ev.to);
+          const agent = str(ev.agent);
+          const detail = str(ev.detail);
+          const plain: Record<string, string> = {
+            begin: "handed off",
+            return: "handoff returned",
+            failed: "handoff FAILED",
+          };
+          const line = `${plain[op] ?? `recorded a handoff event "${clean(op, 40)}"`}${to ? ` to "${clean(to, 120)}"` : ""}${agent ? ` (agent "${clean(agent, 80)}")` : ""}${detail ? ` — ${clean(detail, 200)}` : ""}`;
+          if (op === "failed") { failures++; lastFailure = line; }
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         att.entries.push({ kind: "line", text: `recorded an event of type "${clean(kind, 60)}" (not interpreted here)` });
         break;
       }

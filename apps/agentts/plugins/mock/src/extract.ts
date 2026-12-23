@@ -83,6 +83,7 @@ export const WRAPPER_NAMES = new Set([
   "putArtifact",
   "getArtifact",
   "toolCall",
+  "handoff",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -92,6 +93,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   sleep: ["SleepSpec", "SleepResult"],
   cron: ["CronSpec", "CronResult"],
   toolCall: ["ToolCallSpec", "ToolCallResult"],
+  handoff: ["HandoffSpec", "HandoffResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
@@ -926,6 +928,7 @@ export function collectClosureFiles(entryAbs: string): string[] {
     const probe = ts.createSourceFile(abs, source, ts.ScriptTarget.Latest, false);
     let importsRun = false;
     let importsFanout = false;
+    let importsHandoff = false;
     // Local name -> imported (canonical) wrapper name, so an alias
     // (`import { run as runChild }`) still counts as a run call.
     const wrapperAliases = new Map<string, string>();
@@ -939,6 +942,7 @@ export function collectClosureFiles(entryAbs: string): string[] {
             wrapperAliases.set(el.name.text, el.propertyName?.text ?? el.name.text);
             if ((el.propertyName?.text ?? el.name.text) === "run") importsRun = true;
             if ((el.propertyName?.text ?? el.name.text) === "fanout") importsFanout = true;
+            if ((el.propertyName?.text ?? el.name.text) === "handoff") importsHandoff = true;
           }
         }
       }
@@ -949,7 +953,7 @@ export function collectClosureFiles(entryAbs: string): string[] {
       if (!target || target.includes("node_modules")) continue;
       walk(target);
     }
-    if (!importsRun && !importsFanout) return;
+    if (!importsRun && !importsFanout && !importsHandoff) return;
     const visit = (node: ts.Node): void => {
       if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
         // Resolve an import alias: `run as runChild` is still a run call.
@@ -964,6 +968,15 @@ export function collectClosureFiles(entryAbs: string): string[] {
         // — the literal second argument is a child target exactly
         // like a run() workflow literal, pinned the same way. A
         // non-literal is skipped here; the extractor fails loudly.
+        // Handoff (PM 2026-12-23b slice 2): handoff({ to:
+        // "./child.ts", ... }) — the literal `to` is a child
+        // target exactly like a run() workflow literal.
+        if (resolvedName === "handoff" && node.arguments.length > 0) {
+          const workflow = literalProp(node.arguments[0], "to");
+          if (workflow !== null && (workflow.startsWith(".") || path.isAbsolute(workflow))) {
+            walk(path.resolve(path.dirname(abs), workflow));
+          }
+        }
         if (resolvedName === "fanout" && node.arguments.length > 1) {
           const target = node.arguments[1];
           const workflow =
@@ -1476,6 +1489,22 @@ export function extractWorkflow(
       // the agentts module synthesizes nothing.
       if (name !== null && resolved === "saga" && importedWrappers.has(name)) {
         pushSite(ctx, node, "saga", "saga", "SagaMarkerSpec", "SagaMarkerResult", modulePath, modulePath);
+      }
+      // Handoff (PM 2026-12-23b slice 2): the `to` literal is
+      // what pins the child file in the frozen closure; a
+      // non-literal target refuses here, named, at submit.
+      if (name !== null && resolved === "handoff" && importedWrappers.has(name)) {
+        const where = `${fileAbs}:${loc(sf, node)}`;
+        const to = node.arguments[0] ? literalProp(node.arguments[0], "to") : null;
+        if (to === null) {
+          problems.push(
+            `${where}: handoff to must be a string literal so the host can pin the child file at submit — write handoff({ to: "./child.ts", context: {...} }); the context packet stays runtime data`,
+          );
+        } else if (!to.startsWith("ref:") && !fs.existsSync(path.resolve(path.dirname(fileAbs), to))) {
+          problems.push(
+            `${where}: handoff workflow ${JSON.stringify(to)} does not exist (resolved against ${path.dirname(fileAbs)}) — the child file must exist when the parent run is submitted`,
+          );
+        }
       }
       // Slice 7: a fanout(...) call synthesizes the host-owned
       // marker site (key "fanout", FanoutMarkerSpec ->

@@ -272,3 +272,97 @@ export function resolveToolCallTrap(
     },
   };
 }
+
+// --------------------------------------------------------------- handoff
+/** One handoff trap (slice 2) — see agentts.ts handoff(). The
+ * child drive is the host's run trap (same childRunId =
+ * <trapId>/child, same gate-hold/namespace inheritance); this
+ * layer validates the packet, journals begin/return/failed
+ * exactly once per trap, and wraps the return channel. */
+export function resolveHandoffTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer | typeof HOLD {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "HandoffRefusal", message } });
+  const bad = unknownField(arg, ["to", "agent", "context", "returnChannel"]);
+  if (bad) return refuse(`handoff trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are to, agent, context, returnChannel; nothing started`);
+  const to = arg?.to;
+  if (typeof to !== "string" || !to || to.length > 512) {
+    return refuse(`handoff trap ${trapId} for run ${runId} carries to ${JSON.stringify(to) ?? String(to)} — to must be a child workflow path string (a literal at the call site); nothing started`);
+  }
+  if (arg.agent !== undefined && (typeof arg.agent !== "string" || arg.agent.length > 64 || !AGENT_NAME_RE.test(arg.agent))) {
+    return refuse(`handoff trap ${trapId} carries agent ${JSON.stringify(arg.agent)} — an agent name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing started`);
+  }
+  if (arg.returnChannel !== undefined && arg.returnChannel !== "result") {
+    return refuse(`handoff trap ${trapId} carries returnChannel ${JSON.stringify(arg.returnChannel)} — the only return channel is "result" (a detached handoff is run() with parentClosePolicy); nothing started`);
+  }
+  const context = arg.context;
+  if (!context || typeof context !== "object" || Array.isArray(context)) {
+    return refuse(`handoff trap ${trapId} carries context ${JSON.stringify(context) ?? String(context)} — context must be a JSON object packet; nothing started`);
+  }
+  const contextJson = canonicalJson(context);
+  if (Buffer.byteLength(contextJson, "utf8") > MAX_AGENT_TRAP_JSON_BYTES) {
+    return refuse(`handoff trap ${trapId} context is ${Buffer.byteLength(contextJson, "utf8")} bytes — the cap is ${MAX_AGENT_TRAP_JSON_BYTES}; nothing started`);
+  }
+  const secret = secretKeyPath(context);
+  if (secret) {
+    return refuse(`handoff trap ${trapId} context carries secret-named key "${secret}" — secrets never cross a handoff packet; nothing started`);
+  }
+  const contextHash = sha256Hex(contextJson);
+  const childRunId = `${trapId}/child`;
+  const journal = host.journal(runId);
+  if (!journal.some((e) => e.event === "handoff-begin" && e.trapId === trapId)) {
+    host.journalEvent(runId, {
+      event: "handoff-begin", runId, trapId, to, childRunId, contextHash,
+      ...(arg.agent ? { agent: arg.agent } : {}),
+      returnChannel: "result",
+    });
+  }
+  const packet = {
+    handoffId: trapId, fromRunId: runId,
+    ...(arg.agent ? { agent: arg.agent } : {}),
+    context,
+  };
+  let answer: TrapAnswer | typeof HOLD;
+  try {
+    answer = host.runChild(runId, trapId, { workflow: to, input: packet });
+  } catch (e) {
+    // A missing child file / unfrozen parent surfaces from the
+    // run trap as a plain Error; at the handoff call site it
+    // is a catchable named refusal, nothing started.
+    const message = e instanceof Error ? e.message : String(e);
+    if (!host.journal(runId).some((ev) => ev.event === "handoff-failed" && ev.trapId === trapId)) {
+      host.journalEvent(runId, { event: "handoff-failed", runId, trapId, to, childRunId, detail: message.slice(0, 500) });
+    }
+    return refuse(`handoff to ${JSON.stringify(to)} trap ${trapId} for run ${runId} could not start: ${message}`);
+  }
+  if (answer === HOLD) return HOLD;
+  if ("throw" in answer) {
+    const t = answer.throw as { name?: string; message?: string };
+    if (!host.journal(runId).some((e) => e.event === "handoff-failed" && e.trapId === trapId)) {
+      host.journalEvent(runId, {
+        event: "handoff-failed", runId, trapId, to, childRunId,
+        detail: String(t?.message ?? answer.throw).slice(0, 500),
+      });
+    }
+    return {
+      throw: {
+        name: "HandoffFailed",
+        message: `handoff to ${JSON.stringify(to)}${arg.agent ? ` (agent "${arg.agent}")` : ""} trap ${trapId} for run ${runId}: child ${childRunId} failed: ${String(t?.message ?? answer.throw)}`,
+      },
+    };
+  }
+  const result = answer.value;
+  if (!host.journal(runId).some((e) => e.event === "handoff-return" && e.trapId === trapId)) {
+    host.journalEvent(runId, {
+      event: "handoff-return", runId, trapId, to, childRunId, contextHash,
+      resultHash: sha256Hex(canonicalJson(result ?? null)),
+      ...(arg.agent ? { agent: arg.agent } : {}),
+    });
+  }
+  return {
+    value: {
+      to, childRunId, contextHash, result: result ?? null, returned: true,
+      ...(arg.agent ? { agent: arg.agent } : {}),
+    },
+  };
+}

@@ -74,6 +74,7 @@ import { workerServerUrl, type SystemEvent, type SystemEventType } from "./worke
 import { httpGetSync } from "./worker-http";
 import { atomicWriteFile, CorruptionLog, type CorruptionRecord } from "./corruption";
 import {
+  resolveHandoffTrap,
   resolveToolCallTrap,
   type AgentTrapHost,
 } from "./agent-traps";
@@ -10646,6 +10647,12 @@ export class Host {
         // the registered tool runs host-side, attempts and
         // cache hits journal (src/agent-traps.ts).
         return resolveToolCallTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "handoff": {
+        // Multi-agent handoff trap (PM 2026-12-23b slice 2):
+        // host-owned; the child drive is the run trap, the
+        // packet/return channel journals in agent-traps.ts.
+        return resolveHandoffTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
