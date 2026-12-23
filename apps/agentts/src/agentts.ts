@@ -148,6 +148,7 @@ const TRAP_FRAME_NAMES = new Set([
   "retryPolicy",
   "circuitBreaker",
   "fallbackChain",
+  "consensusVote",
   "observe",
   "delegate",
   "checkpoint",
@@ -356,7 +357,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -2786,6 +2787,69 @@ export function fallbackChain(spec: FallbackChainSpec): FallbackChainResult {
     );
   }
   return trapAndRefreshBoundLocals("fallbackChain", withTrapSite(toJsonValue(spec, "fallbackChain arg"), captureTrapSite())) as FallbackChainResult;
+}
+
+// ----------------------------------------------------------- consensus-vote
+/**
+ * Consensus-vote trap (PM sequence 2026-12-23e slice 3):
+ * N named voters, a quorum threshold, votes journaled, as
+ * one host-owned trap. Each voter casts once, in any
+ * order: `consensusVote({ name?, voters, quorum, voter,
+ * vote: "approve" | "reject", reason? })` returns `{name,
+ * voters, quorum, voter, vote, cast, approvals,
+ * rejections, remaining, decided, passed, parked,
+ * reason}`. Every vote journals `consensus-vote` with the
+ * running tally. Approvals reaching quorum pass at once
+ * (`decided: true, passed: true`, reason "quorum",
+ * journaled `consensus-decided`) and no later voter votes;
+ * once rejections make quorum unreachable the vote parks
+ * named (`parked: true`, reason "tie" when approvals equal
+ * rejections, else "no-quorum", journaled
+ * `consensus-parked`) for a human or a fresh round under a
+ * new name. The voter list and quorum are fixed per name
+ * per run — drift, a repeat vote, a voter outside the
+ * list, a call after the vote settled (passed/parked),
+ * duplicate/empty/oversized voters, quorum outside
+ * 1..voters, bad vote, oversized reason, secret-named
+ * name/voter/field, unknown fields, and direct-trap
+ * garbage refuse named `ConsensusRefusal`, nothing
+ * journaled. Every vote is queryable: `agentts consensus
+ * list <runId> [--name NAME] [--json]`. A replayed vote
+ * returns its journaled decision, so SIGKILL cross-shift
+ * is exactly-once per vote. Caps: voters 1-16 distinct,
+ * reason 512 chars. Host-owned: mock included, identical
+ * checks.
+ */
+export interface ConsensusVoteSpec {
+  name?: string;
+  voters: string[];
+  quorum: number;
+  voter: string;
+  vote: "approve" | "reject";
+  reason?: string;
+}
+export interface ConsensusVoteResult {
+  name: string;
+  voters: string[];
+  quorum: number;
+  voter: string;
+  vote: "approve" | "reject";
+  cast: number;
+  approvals: number;
+  rejections: number;
+  remaining: number;
+  decided: boolean;
+  passed: boolean;
+  parked: boolean;
+  reason: "voting" | "quorum" | "tie" | "no-quorum";
+}
+export function consensusVote(spec: ConsensusVoteSpec): ConsensusVoteResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `consensusVote spec ${JSON.stringify(spec)} is invalid — write consensusVote({ voters, quorum, voter, vote })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("consensusVote", withTrapSite(toJsonValue(spec, "consensusVote arg"), captureTrapSite())) as ConsensusVoteResult;
 }
 
 // --------------------------------------------------------------------- job

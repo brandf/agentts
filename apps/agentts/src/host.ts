@@ -92,6 +92,7 @@ import {
   resolveRetryPolicyTrap,
   resolveCircuitBreakerTrap,
   resolveFallbackChainTrap,
+  resolveConsensusVoteTrap,
   resolveObserveTrap,
   resolveDelegateTrap,
   resolveCheckpointTrap,
@@ -10835,6 +10836,12 @@ export class Host {
         // journaled, first success wins (src/agent-traps.ts).
         return resolveFallbackChainTrap(this.agentTrapHost(), runId, trapId, arg);
       }
+      case "consensusVote": {
+        // Consensus-vote trap (PM 2026-12-23e slice 3):
+        // host-owned N named voters + quorum, votes
+        // journaled, tie/no-quorum parks (src/agent-traps.ts).
+        return resolveConsensusVoteTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
         // direct adapter holds every gate, so without this the run
@@ -15778,6 +15785,46 @@ export class Host {
         out.push({
           status: "exhausted", name: e.name, runId, candidate: e.candidate,
           attempts: e.attempts, total: e.total,
+        });
+      }
+    }
+    return out;
+  }
+
+
+  /** Queryable consensus votes (PM 2026-12-23e slice 3):
+   * journaled votes + decisions + parks for a run,
+   * optionally filtered by name. */
+  listConsensus(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`consensus refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`consensus refused: no run ${runId} — nothing to list`);
+    }
+    const out: any[] = [];
+    for (const e of events) {
+      if (name !== undefined && e.name !== name) continue;
+      if (e.event === "consensus-vote") {
+        out.push({
+          status: "vote", name: e.name, runId, voter: e.voter,
+          vote: e.vote, quorum: e.quorum, cast: e.cast,
+          approvals: e.approvals, rejections: e.rejections,
+          remaining: e.remaining, decided: e.decided,
+          passed: e.passed, parked: e.parked, reason: e.reason,
+          voteReason: e.voteReason ?? null,
+        });
+      } else if (e.event === "consensus-decided") {
+        out.push({
+          status: "decided", name: e.name, runId, quorum: e.quorum,
+          approvals: e.approvals, rejections: e.rejections, cast: e.cast,
+        });
+      } else if (e.event === "consensus-parked") {
+        out.push({
+          status: "parked", name: e.name, runId, quorum: e.quorum,
+          approvals: e.approvals, rejections: e.rejections,
+          cast: e.cast, reason: e.reason,
         });
       }
     }

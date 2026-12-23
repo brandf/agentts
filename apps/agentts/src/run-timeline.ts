@@ -1021,6 +1021,16 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind === "consensus-vote" || kind === "consensus-decided" ||
+            kind === "consensus-parked") {
+          const line = kind === "consensus-decided"
+            ? `consensus vote "${clean(str(ev.name) ?? "?", 60)}" passed — quorum ${num(ev.quorum) ?? "?"} reached (${num(ev.approvals) ?? "?"} approve, ${num(ev.rejections) ?? "?"} reject)`
+            : kind === "consensus-parked"
+              ? `consensus vote "${clean(str(ev.name) ?? "?", 60)}" parked (${clean(str(ev.reason) ?? "?", 60)}) — quorum ${num(ev.quorum) ?? "?"} unreachable (${num(ev.approvals) ?? "?"} approve, ${num(ev.rejections) ?? "?"} reject)`
+              : `consensus vote "${clean(str(ev.name) ?? "?", 60)}" voter "${clean(str(ev.voter) ?? "?", 60)}" voted ${clean(str(ev.vote) ?? "?", 60)} (${num(ev.approvals) ?? "?"} approve, ${num(ev.rejections) ?? "?"} reject, quorum ${num(ev.quorum) ?? "?"})`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

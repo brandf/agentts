@@ -853,6 +853,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "consensus-vote",
+   "file": "tests/test-consensus-vote.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "consensus-vote trap suite (PM 2026-12-23e slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

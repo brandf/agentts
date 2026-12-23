@@ -106,6 +106,7 @@ export const WRAPPER_NAMES = new Set([
   "retryPolicy",
   "circuitBreaker",
   "fallbackChain",
+  "consensusVote",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -138,6 +139,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   retryPolicy: ["RetryPolicySpec", "RetryPolicyResult"],
   circuitBreaker: ["CircuitBreakerSpec", "CircuitBreakerResult"],
   fallbackChain: ["FallbackChainSpec", "FallbackChainResult"],
+  consensusVote: ["ConsensusVoteSpec", "ConsensusVoteResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

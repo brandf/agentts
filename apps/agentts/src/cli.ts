@@ -539,6 +539,7 @@ function usage(): never {
   agentts retry list <runId> [--json] [--namespace NAME] [--state-dir DIR] (retry-policy trap, PM 2026-12-23d slice 7: list a run's journaled retry attempts + exhaustions — workflows retryPolicy({name?, attempt, maxAttempts, baseBackoffMs?, jitterMs?, maxTotalDelayMs?, outcome, error?}) declare bounded retry with backoff/jitter budget journaled per attempt, attempts bounded named max-attempts/delay-budget)
   agentts circuit list <runId> [--key KEY] [--json] [--namespace NAME] [--state-dir DIR] (circuit-breaker trap, PM 2026-12-23e slice 1: list a run's journaled circuit calls/transitions/refusals — workflows circuitBreaker({key?, failureThreshold, cooldownMs, outcome:"check"|"failed"|"succeeded", error?}) keep a durable per-key closed/open/half-open breaker, open refuses named CircuitOpen until cooldown, probe success closes)
   agentts fallback list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (fallback-chain trap, PM 2026-12-23e slice 2: list a run's journaled fallback attempts/wins/exhaustions — workflows fallbackChain({name?, chain, candidate, outcome:"failed"|"succeeded", error?}) attempt ordered named fallbacks durably, each failure journaled, first success wins, exhaustion named)
+  agentts consensus list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (consensus-vote trap, PM 2026-12-23e slice 3: list a run's journaled consensus votes/decisions/parks — workflows consensusVote({name?, voters, quorum, voter, vote:"approve"|"reject", reason?}) cast N named voters against a quorum threshold, votes journaled, quorum passes, tie/no-quorum parks named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -2683,6 +2684,62 @@ async function cmdFallback(args: string[]): Promise<number> {
   }
 }
 
+
+
+/** Consensus list (PM 2026-12-23e slice 3): a run's
+ * journaled consensus votes/decisions/parks. Flag
+ * discipline matches fallback (unknown/duplicated flags
+ * refused named). */
+async function cmdConsensus(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`consensus refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const votes = host.listConsensus(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, votes }, null, 2));
+    } else if (!votes.length) {
+      console.log(`no consensus votes for run ${runId}`);
+    } else {
+      for (const v of votes) {
+        console.log(v.status === "decided"
+          ? `consensus "${v.name}" passed — quorum ${v.quorum} reached (${v.approvals} approve, ${v.rejections} reject)`
+          : v.status === "parked"
+            ? `consensus "${v.name}" parked (${v.reason}) — quorum ${v.quorum} unreachable (${v.approvals} approve, ${v.rejections} reject)`
+            : `consensus "${v.name}" voter "${v.voter}" voted ${v.vote} (${v.approvals} approve, ${v.rejections} reject, quorum ${v.quorum})`);
+      }
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
 
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
@@ -4983,6 +5040,8 @@ async function main(): Promise<number> {
         return await cmdCircuit(args);
       case "fallback":
         return await cmdFallback(args);
+      case "consensus":
+        return await cmdConsensus(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

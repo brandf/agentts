@@ -5767,6 +5767,39 @@ refusal, exhaustion named, hostile + direct refusals,
 SIGKILL cross-shift exactly-once, mock leg; CLI
 cross-process with real exec).
 
+### 1.89 consensus-vote trap (PM sequence 2026-12-23e slice 3)
+
+**What.** `consensusVote({ name?, voters, quorum, voter,
+vote: "approve" | "reject", reason? })` casts N named
+voters against a quorum threshold durably. Each voter
+votes once, in any order; every vote journals
+`consensus-vote` with the running tally. Approvals
+reaching quorum pass at once (`decided: true, passed:
+true`, reason "quorum", journaled `consensus-decided`)
+and no later voter votes; once rejections make quorum
+unreachable the vote parks named (`parked: true`, reason
+"tie" when approvals equal rejections, else "no-quorum",
+journaled `consensus-parked`) for a human or a fresh
+round under a new name. Every vote is queryable with
+`agentts consensus list <runId> [--name NAME] [--json]`
+and renders in the timeline in plain words. The voter
+list and quorum are fixed per name per run — drift, a
+repeat vote, a voter outside the list, a call after the
+vote settled, duplicate/empty/oversized voters, quorum
+outside 1..voters, bad vote, oversized reason,
+secret-named name/voter/field, unknown fields, and
+direct-trap garbage refuse named `ConsensusRefusal`,
+nothing journaled. A replayed vote returns its journaled
+decision, so SIGKILL cross-shift is exactly-once per
+vote. Caps: voters 1–16 distinct, reason 512 chars.
+Host-owned: the mock adapter records identically.
+
+**State.** Tested (`tests/test-consensus-vote.ts`,
+section `consensus-vote`: quorum pass + settled refusal,
+tie and no-quorum parks named, hostile + direct
+refusals, SIGKILL cross-shift exactly-once, mock leg;
+CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

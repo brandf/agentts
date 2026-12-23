@@ -5,7 +5,8 @@
 // guardrail, grounded-answer, approval-escalation,
 // trace-span, feedback, agent-plan, retrieval, memory-recall,
 // budget-alert, checkpoint, delegation, observation,
-// retry-policy, circuit-breaker, fallback-chain. Each is a durable
+// retry-policy, circuit-breaker, fallback-chain,
+// consensus-vote. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -3972,6 +3973,139 @@ export function resolveFallbackChainTrap(
     host.journalEvent(runId, {
       event: "fallback-exhausted", runId, trapId, name, candidate,
       attempts: index + 1, total: chain.length,
+    });
+  }
+  return { value };
+}
+
+// ----------------------------------------------------------- consensus-vote
+export const MAX_CONSENSUS_VOTERS = 16;
+/** One consensusVote trap (2026-12-23e slice 3) — see
+ * agentts.ts consensusVote(). Journal-derived per name
+ * per run: consensus-vote carries the declared voters,
+ * quorum, voter, vote, and running tally; approvals
+ * reaching quorum journal consensus-decided, quorum
+ * unreachable journals consensus-parked (tie/no-quorum);
+ * replay returns the stored decision exactly once per
+ * vote. */
+export function resolveConsensusVoteTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ConsensusRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`consensusVote trap ${trapId} for run ${runId} carries a non-object spec — consensusVote is {name?, voters, quorum, voter, vote, reason?}; nothing journaled`);
+  }
+  const allowed = ["name", "voters", "quorum", "voter", "vote", "reason"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `consensusVote trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a consensus-vote trap (they would journal); nothing journaled`
+      : `consensusVote trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`consensusVote trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`consensusVote trap ${trapId} name "${name}" is secret-named — name the vote, never a credential; nothing journaled`);
+  }
+  const voters = arg.voters;
+  if (!Array.isArray(voters) || voters.length < 1 || voters.length > MAX_CONSENSUS_VOTERS) {
+    return refuse(`consensusVote "${name}" trap ${trapId} carries voters ${JSON.stringify(arg.voters)?.slice(0, 60)} — voters must be an array of 1 to ${MAX_CONSENSUS_VOTERS} voter names; nothing journaled`);
+  }
+  for (const v of voters) {
+    if (typeof v !== "string" || v.length > 64 || !AGENT_NAME_RE.test(v)) {
+      return refuse(`consensusVote "${name}" trap ${trapId} voter ${JSON.stringify(v)?.slice(0, 40)} is invalid — a voter must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+    }
+    if (isSecretStateKey(v)) {
+      return refuse(`consensusVote "${name}" trap ${trapId} voter "${v}" is secret-named — name the voter, never a credential; nothing journaled`);
+    }
+  }
+  if (new Set(voters).size !== voters.length) {
+    return refuse(`consensusVote "${name}" trap ${trapId} voters ${JSON.stringify(voters)} repeats a voter — voters are distinct, each voting at most once; nothing journaled`);
+  }
+  const quorum = arg.quorum;
+  if (!Number.isInteger(quorum) || quorum < 1 || quorum > voters.length) {
+    return refuse(`consensusVote "${name}" trap ${trapId} carries quorum ${JSON.stringify(arg.quorum)?.slice(0, 40)} — quorum must be an integer from 1 to ${voters.length} (the voter count); nothing journaled`);
+  }
+  const voter = arg.voter;
+  if (typeof voter !== "string" || !voters.includes(voter)) {
+    return refuse(`consensusVote "${name}" trap ${trapId} voter ${JSON.stringify(arg.voter)?.slice(0, 40)} is not in the declared voters ${JSON.stringify(voters)}; nothing journaled`);
+  }
+  if (arg.vote !== "approve" && arg.vote !== "reject") {
+    return refuse(`consensusVote "${name}" trap ${trapId} carries vote ${JSON.stringify(arg.vote)?.slice(0, 40)} — vote must be "approve" or "reject"; nothing journaled`);
+  }
+  if (arg.reason !== undefined &&
+      (typeof arg.reason !== "string" || arg.reason.length > 512)) {
+    return refuse(`consensusVote "${name}" trap ${trapId} reason must be a string of at most 512 chars; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  if (journal.some((e) => e.event === "consensus-vote" && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "consensus-vote", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`consensusVote "${name}" trap ${trapId} for run ${runId} journaled consensus-vote but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  let declared: string[] | null = null;
+  let declaredQuorum: number | null = null;
+  let approvals = 0;
+  let rejections = 0;
+  const voted = new Set<string>();
+  let settled: string | null = null;
+  for (const e of journal) {
+    if (e.event !== "consensus-vote" || e.name !== name) continue;
+    if (!declared && Array.isArray(e.voters)) declared = e.voters;
+    if (declaredQuorum === null && Number.isInteger(e.quorum)) declaredQuorum = e.quorum;
+    voted.add(e.voter);
+    if (e.vote === "approve") approvals += 1; else rejections += 1;
+    if (e.passed) settled = `passed at quorum ${e.quorum}`;
+    else if (e.parked) settled = `parked (${e.reason})`;
+  }
+  if (declared && canonicalJson(declared) !== canonicalJson(voters)) {
+    return refuse(`consensusVote "${name}" trap ${trapId} voters drift from the declared voters ${JSON.stringify(declared)} — the voter list is fixed per name per run; nothing journaled`);
+  }
+  if (declaredQuorum !== null && declaredQuorum !== quorum) {
+    return refuse(`consensusVote "${name}" trap ${trapId} quorum ${quorum} drifts from the declared quorum ${declaredQuorum} — the quorum is fixed per name per run; nothing journaled`);
+  }
+  if (settled) {
+    return refuse(`consensusVote "${name}" trap ${trapId} vote is already settled (${settled}) — quorum reached or parked is final, no further voter votes; nothing journaled`);
+  }
+  if (voted.has(voter)) {
+    return refuse(`consensusVote "${name}" trap ${trapId} voter "${voter}" has already voted — each named voter votes at most once; nothing journaled`);
+  }
+  if (arg.vote === "approve") approvals += 1; else rejections += 1;
+  const cast = approvals + rejections;
+  const remaining = voters.length - cast;
+  const passed = approvals >= quorum;
+  const parked = !passed && approvals + remaining < quorum;
+  const reason = passed ? "quorum"
+    : parked ? (approvals === rejections ? "tie" : "no-quorum")
+    : "voting";
+  const value = {
+    name, voters, quorum, voter, vote: arg.vote, cast,
+    approvals, rejections, remaining,
+    decided: passed, passed, parked, reason,
+  };
+  writeTrapResult(host, "consensus-vote", runId, trapId, value);
+  host.journalEvent(runId, {
+    event: "consensus-vote", runId, trapId, name, voters, quorum,
+    voter, vote: arg.vote, cast, approvals, rejections, remaining,
+    decided: passed, passed, parked, reason,
+    ...(arg.reason !== undefined ? { voteReason: arg.reason } : {}),
+  });
+  if (passed) {
+    host.journalEvent(runId, {
+      event: "consensus-decided", runId, trapId, name, quorum,
+      approvals, rejections, cast,
+    });
+  }
+  if (parked) {
+    host.journalEvent(runId, {
+      event: "consensus-parked", runId, trapId, name, quorum,
+      approvals, rejections, cast, reason,
     });
   }
   return { value };
