@@ -160,6 +160,7 @@ const TRAP_FRAME_NAMES = new Set([
   "diff",
   "assertion",
   "routing",
+  "deduplication",
   "observe",
   "delegate",
   "checkpoint",
@@ -368,7 +369,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -3574,6 +3575,56 @@ export function routing(spec: RoutingSpec): RoutingResult {
     );
   }
   return trapAndRefreshBoundLocals("routing", withTrapSite(toJsonValue(spec, "routing arg"), captureTrapSite())) as RoutingResult;
+}
+
+// ---------------------------------------------------------- deduplication
+/**
+ * Deduplication trap (PM sequence 2026-12-23g slice 1):
+ * durable named seen-set, host-owned and journaled.
+ * `deduplication({ name?, item, window? })` passes
+ * the first occurrence of `item` per name per run
+ * and suppresses repeats named `duplicate: true`.
+ * The seen-set is bounded: only the last `window`
+ * distinct items (default 256, cap 1024, fixed per
+ * name — drift refuses) are remembered, oldest
+ * evicted first, so an evicted item passes again as
+ * new (the evicted item is named in the result).
+ * State is journal-derived (`deduplication-seen` /
+ * `deduplication-duplicate`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, item, duplicate,
+ * window, seenCount, duplicateCount, totalCount,
+ * evicted, firstSeenIndex}`. Queryable outside the
+ * run: `agentts deduplication list <runId>
+ * [--name NAME] [--json]`. Bad item/window, window
+ * drift, secret-named name/field/item, unknown
+ * fields, and direct-trap garbage refuse named
+ * `DeduplicationRefusal`, nothing journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface DeduplicationSpec {
+  name?: string;
+  item: string;
+  window?: number;
+}
+export interface DeduplicationResult {
+  name: string;
+  item: string;
+  duplicate: boolean;
+  window: number;
+  seenCount: number;
+  duplicateCount: number;
+  totalCount: number;
+  evicted: string | null;
+  firstSeenIndex: number;
+}
+export function deduplication(spec: DeduplicationSpec): DeduplicationResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `deduplication spec ${JSON.stringify(spec)} is invalid — write deduplication({ item })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("deduplication", withTrapSite(toJsonValue(spec, "deduplication arg"), captureTrapSite())) as DeduplicationResult;
 }
 
 // --------------------------------------------------------------------- job

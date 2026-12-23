@@ -6203,6 +6203,35 @@ target, no-match named, hostile + direct refusals,
 SIGKILL cross-shift exactly-once, mock leg; CLI
 cross-process).
 
+### 1.101 deduplication trap (PM sequence 2026-12-23g slice 1)
+
+**What.** `deduplication({ name?, item, window? })`
+keeps a durable named seen-set per name per run,
+host-owned and journaled (`deduplication-seen` /
+`deduplication-duplicate`; a SIGKILL replay returns
+the stored decision exactly once). The first
+occurrence of `item` passes; a repeat inside the
+bounded window is suppressed named
+`duplicate: true`. Only the last `window` distinct
+items (default 256, cap 1024, fixed per name —
+drift refuses) are remembered, oldest evicted
+first and named, so an evicted item passes again
+as new. Result: `{name, item, duplicate, window,
+seenCount, duplicateCount, totalCount, evicted,
+firstSeenIndex}`. Queryable with `agentts
+deduplication list <runId> [--name NAME] [--json]`;
+timeline plain words. Bad item/window, window
+drift, secret-named name/field/item, unknown
+fields, and direct-trap garbage refuse named
+`DeduplicationRefusal`. Host-owned: the mock
+adapter deduplicates identically.
+
+**State.** Tested (`tests/test-deduplication.ts`,
+section `deduplication`: first-pass/duplicate exact,
+window eviction exact, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI
+cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

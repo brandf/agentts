@@ -14,7 +14,8 @@
 // sampling,
 // diff,
 // assertion,
-// routing. Each is a durable
+// routing,
+// deduplication. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -5798,6 +5799,108 @@ export function resolveRoutingTrap(
       ? { matchedField: rules[matchedRuleIndex].field,
           matchedOp: rules[matchedRuleIndex].op }
       : {}),
+  });
+  return { value };
+}
+
+// ---------------------------------------------------------- deduplication
+export const MAX_DEDUPLICATION_WINDOW = 1024;
+export const DEFAULT_DEDUPLICATION_WINDOW = 256;
+/** One deduplication trap (2026-12-23g slice 1) — see
+ * agentts.ts deduplication(). Journal-derived per
+ * name per run: deduplication-seen/-duplicate carry
+ * item + window + counts, so the bounded seen-set
+ * (the last `window` distinct items, oldest evicted)
+ * is exact across SIGKILL; the first occurrence
+ * passes, a repeat inside the window is suppressed
+ * named duplicate, an item evicted from the window
+ * passes again as new. Replay returns the stored
+ * result exactly once per call. */
+export function resolveDeduplicationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "DeduplicationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`deduplication trap ${trapId} for run ${runId} carries a non-object spec — deduplication is {name?, item, window?}; nothing journaled`);
+  }
+  const allowed = ["name", "item", "window"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `deduplication trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a deduplication trap (they would journal); nothing journaled`
+      : `deduplication trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`deduplication trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`deduplication trap ${trapId} name "${name}" is secret-named — name the deduplicator, never a credential; nothing journaled`);
+  }
+  const item = arg.item;
+  if (typeof item !== "string" || item.length > 128 || !AGENT_NAME_RE.test(item)) {
+    return refuse(`deduplication "${name}" trap ${trapId} item ${JSON.stringify(item)?.slice(0, 40)} is invalid — an item must match ${AGENT_NAME_RE} and be at most 128 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(item)) {
+    return refuse(`deduplication "${name}" trap ${trapId} item "${item}" is secret-named — name the item, never a credential; nothing journaled`);
+  }
+  if (arg.window !== undefined &&
+      (!Number.isInteger(arg.window) || arg.window < 1 ||
+       arg.window > MAX_DEDUPLICATION_WINDOW)) {
+    return refuse(`deduplication "${name}" trap ${trapId} carries window ${JSON.stringify(arg.window)?.slice(0, 40)} — window must be an integer from 1 to ${MAX_DEDUPLICATION_WINDOW}; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const events = ["deduplication-seen", "deduplication-duplicate"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "deduplication", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`deduplication "${name}" trap ${trapId} for run ${runId} journaled a deduplication decision but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  let declaredWindow: number | null = null;
+  const seenOrder: string[] = [];
+  let duplicateCount = 0;
+  let totalCount = 0;
+  for (const e of journal) {
+    if (e.name !== name || !events.includes(e.event)) continue;
+    if (declaredWindow === null && Number.isInteger(e.window)) declaredWindow = e.window;
+    totalCount++;
+    if (e.event === "deduplication-duplicate") duplicateCount++;
+    else if (typeof e.item === "string") {
+      const at = seenOrder.indexOf(e.item);
+      if (at >= 0) seenOrder.splice(at, 1);
+      seenOrder.push(e.item);
+      const w = Number.isInteger(e.window) ? e.window : seenOrder.length;
+      while (seenOrder.length > w) seenOrder.shift();
+    }
+  }
+  const window: number = arg.window === undefined
+    ? (declaredWindow ?? DEFAULT_DEDUPLICATION_WINDOW) : arg.window;
+  if (declaredWindow !== null && arg.window !== undefined &&
+      arg.window !== declaredWindow) {
+    return refuse(`deduplication "${name}" trap ${trapId} window ${arg.window} drifts from the declared window ${declaredWindow} — the window is fixed per name per run; nothing journaled`);
+  }
+  const live = seenOrder.slice(-window);
+  const duplicate = live.includes(item);
+  let seenCount = live.length;
+  let evicted: string | null = null;
+  if (!duplicate) {
+    seenCount = Math.min(live.length + 1, window);
+    if (live.length >= window) evicted = live[0];
+  }
+  const value = {
+    name, item, duplicate, window, seenCount,
+    duplicateCount: duplicateCount + (duplicate ? 1 : 0),
+    totalCount: totalCount + 1, evicted,
+    firstSeenIndex: duplicate ? live.indexOf(item) : seenCount - 1,
+  };
+  writeTrapResult(host, "deduplication", runId, trapId, value);
+  host.journalEvent(runId, {
+    event: duplicate ? "deduplication-duplicate" : "deduplication-seen",
+    runId, trapId, ...value,
   });
   return { value };
 }

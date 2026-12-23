@@ -1168,6 +1168,15 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind === "deduplication-seen" || kind === "deduplication-duplicate") {
+          const line =
+            `deduplication "${clean(str(ev.name) ?? "?", 60)}" ` +
+            `${clean(str(ev.item) ?? "?", 60)} ` +
+            (kind === "deduplication-duplicate" ? "duplicate suppressed" : "first seen") +
+            ` (seen ${num(ev.seenCount) ?? "?"}/${num(ev.window) ?? "?"})`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

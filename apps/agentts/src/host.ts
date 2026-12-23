@@ -104,6 +104,7 @@ import {
   resolveDiffTrap,
   resolveAssertionTrap,
   resolveRoutingTrap,
+  resolveDeduplicationTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -8213,6 +8214,31 @@ export class Host {
       }));
   }
 
+  /** Queryable deduplication (PM 2026-12-23g slice 1):
+   * journaled deduplication-seen, deduplication-duplicate records, optionally filtered by name. */
+  listDeduplication(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`deduplication refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`deduplication refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["deduplication-seen", "deduplication-duplicate"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        item: e.item ?? null,
+        duplicate: e.duplicate ?? null,
+        window: e.window ?? null,
+        seenCount: e.seenCount ?? null,
+        duplicateCount: e.duplicateCount ?? null,
+        totalCount: e.totalCount ?? null,
+        evicted: e.evicted ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -11343,6 +11369,11 @@ export class Host {
         // Routing trap (PM 2026-12-23f slice 7):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveRoutingTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "deduplication": {
+        // Deduplication trap (PM 2026-12-23g slice 1):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveDeduplicationTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
