@@ -5468,6 +5468,39 @@ blocked/skipped/complete, hostile + direct-trap refusals,
 SIGKILL cross-shift plan survival exactly-once, mock leg;
 CLI cross-process with real exec).
 
+
+### 1.80 retrieval trap (PM sequence 2026-12-23d slice 1)
+
+**What.** `retrieve({ retriever, query, topK?, minScore?,
+cache?, timeoutMs? })` is durable document retrieval via an
+operator-registered retriever command per namespace
+(`agentts retriever add NAME --cmd CMD [--arg A ...]`,
+`list`/`remove`; registry `retrievers/<namespace>.json`,
+corrupt fails closed). The host runs the command with
+`{query, topK, minScore?}` JSON on stdin; stdout JSON
+`{hits: [{id, score, text, title?, source?}]}` is the
+result, returned as `{retriever, query, hits, cacheHit,
+attempts}`. Hits journal `retrieval-done` with source ids +
+scores (query as hash, hit text never journals); `minScore`
+also filters host-side. `cache: true` serves a cross-run
+cache hit named `cacheHit` without re-running the command.
+The result is stored per trap, so a SIGKILLed drive resumes
+with the same hits and the command runs exactly once.
+Unknown retriever, bad query/topK/minScore/timeout,
+secret-named or unknown fields, and direct-trap garbage
+refuse named `RetrievalRefusal`, nothing run; a failing,
+garbage-output, duplicate-hit, or timed-out command throws
+`RetrievalFailed` named, journaled `retrieval-failed`.
+Caps: query 4096 chars, topK 1–20 (default 5), hit text
+8192 chars, timeoutMs 1–600000 (default 60000). Host-owned:
+the mock adapter records identically.
+
+**State.** Tested (`tests/test-retrieval.ts`, section
+`retrieval`: registry + namespace + corrupt, hits journaled
+ids/scores + timeline, minScore, cache, hostile + direct
+refusals, garbage/failure named, SIGKILL cross-shift
+exactly-once, mock leg; CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

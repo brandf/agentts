@@ -145,6 +145,7 @@ const TRAP_FRAME_NAMES = new Set([
   "traceSpan",
   "feedback",
   "agentPlan",
+  "retrieve",
   "patched",
   "getVersion",
   "deprecatePatch",
@@ -347,7 +348,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -2266,6 +2267,62 @@ export function agentPlan(spec: AgentPlanSpec): AgentPlanResult {
     );
   }
   return trapAndRefreshBoundLocals("agentPlan", withTrapSite(toJsonValue(spec, "agentPlan arg"), captureTrapSite())) as AgentPlanResult;
+}
+
+
+// --------------------------------------------------------------- retrieval
+/**
+ * Retrieval trap (PM sequence 2026-12-23d slice 1): durable
+ * document retrieval via an operator-registered retriever
+ * command per namespace (`agentts retriever add NAME --cmd
+ * CMD`), as one host-owned trap. `retrieve({ retriever,
+ * query, topK?, minScore?, cache?, timeoutMs? })` runs the
+ * registered command host-side with `{query, topK,
+ * minScore?}` JSON on stdin; stdout JSON `{hits: [{id,
+ * score, text, title?, source?}]}` is the result. Hits are
+ * journaled `retrieval-done` with source ids + scores (the
+ * query journals as a hash, hit text never journals);
+ * `cache: true` serves a cross-run cache hit named
+ * `cacheHit` without re-running the command. The result is
+ * stored per trap, so a SIGKILLed drive resumes with the
+ * same hits and the command runs exactly once. Unknown
+ * retriever, bad query/topK/minScore, secret-named or
+ * unknown fields, and direct-trap garbage refuse named
+ * `RetrievalRefusal`, nothing run; a failing/garbage/
+ * timed-out command throws `RetrievalFailed` named.
+ * Caps: query 4096 chars, topK 1-20 (default 5), hit text
+ * 8192 chars, timeoutMs 1-600000 (default 60000).
+ * Host-owned: mock included, identical checks.
+ */
+export interface RetrievalHit {
+  id: string;
+  score: number;
+  text: string;
+  title?: string;
+  source?: string;
+}
+export interface RetrieveSpec {
+  retriever: string;
+  query: string;
+  topK?: number;
+  minScore?: number;
+  cache?: boolean;
+  timeoutMs?: number;
+}
+export interface RetrieveResult {
+  retriever: string;
+  query: string;
+  hits: RetrievalHit[];
+  cacheHit: boolean;
+  attempts: number;
+}
+export function retrieve(spec: RetrieveSpec): RetrieveResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `retrieve spec ${JSON.stringify(spec)} is invalid — write retrieve({ retriever, query, topK? })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("retrieve", withTrapSite(toJsonValue(spec, "retrieve arg"), captureTrapSite())) as RetrieveResult;
 }
 
 // --------------------------------------------------------------------- job

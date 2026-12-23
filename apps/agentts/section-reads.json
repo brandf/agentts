@@ -921,6 +921,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-replay-eval.ts"
     ],
+    "retrieval": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-retrieval.ts"
+    ],
     "role-loop-fleet-ops": [
       "apps/agentts/run.sh",
       "apps/agentts/scripts/suite-inventory.ts",
@@ -3255,6 +3259,19 @@
       "unresolved read arg: host.journalPath(\"eval-bad-input\")",
       "unresolved read arg: host.journalPath(\"eval-missing-wf\")",
       "unresolved read arg: host.journalPath(\"eval-src\")"
+    ],
+    "retrieval": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: counterFile = count.txt",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "role-loop-fleet-ops": [
       "dynamic read arg: c",

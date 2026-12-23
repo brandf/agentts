@@ -919,6 +919,15 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+
+        if (kind === "retrieval-done" || kind === "retrieval-failed") {
+          const hits = Array.isArray(ev.hits) ? ev.hits : [];
+          const line = kind === "retrieval-done"
+            ? `retrieval finished — retriever "${clean(str(ev.retriever) ?? "?", 60)}", ${hits.length} hit(s)${hits.length ? `: ${hits.map((h: any) => `${clean(String(h?.id ?? "?"), 40)} (${typeof h?.score === "number" ? h.score : "?"})`).join(", ")}` : ""}${ev.cacheHit ? " (cache hit)" : ""}`
+            : `retrieval failed — retriever "${clean(str(ev.retriever) ?? "?", 60)}": ${clean(str(ev.failure) ?? "?", 160)}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

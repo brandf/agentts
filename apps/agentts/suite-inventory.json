@@ -772,6 +772,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "retrieval",
+   "file": "tests/test-retrieval.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "retrieval trap suite (PM 2026-12-23d slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

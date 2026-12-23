@@ -3,7 +3,9 @@
 // prompt/version pinning, structured-output validation,
 // context compaction, agent sandbox exec, model-call,
 // guardrail, grounded-answer, approval-escalation,
-// trace-span, feedback, agent-plan. Each is a durable
+// trace-span, feedback, agent-plan, retrieval, memory-recall,
+// budget-alert, checkpoint, delegation, observation,
+// retry-policy. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -2339,4 +2341,296 @@ export function resolveAgentPlanTrap(
     counts: planResult(plan).counts,
   });
   return { value: planResult(plan) };
+}
+
+
+// --------------------------------------------------------------- retrieval
+export interface RetrieverRecord {
+  name: string;
+  cmd: string;
+  args: string[];
+  createdAt: string;
+}
+function retrieversPath(stateDir: string, namespace: string): string {
+  return path.join(stateDir, "retrievers", `${namespace}.json`);
+}
+export function readRetrievers(stateDir: string, namespace: string): Record<string, RetrieverRecord> {
+  const p = retrieversPath(stateDir, namespace);
+  if (!fs.existsSync(p)) return {};
+  let parsed: any;
+  try {
+    parsed = JSON.parse(fs.readFileSync(p, "utf8"));
+  } catch (e) {
+    throw new AgentTrapRefusal(
+      `retriever registry ${p} is corrupt (${e instanceof Error ? e.message : String(e)}) — refusing to operate until it is repaired by hand; nothing run`,
+    );
+  }
+  if (!parsed || parsed.v !== 1 || typeof parsed.retrievers !== "object" || parsed.retrievers === null || Array.isArray(parsed.retrievers)) {
+    throw new AgentTrapRefusal(
+      `retriever registry ${p} is malformed (expected {v:1, retrievers:{...}}) — refusing to operate until it is repaired by hand; nothing run`,
+    );
+  }
+  const out: Record<string, RetrieverRecord> = {};
+  for (const [name, rec] of Object.entries<any>(parsed.retrievers)) {
+    if (!AGENT_NAME_RE.test(name) || !rec || typeof rec.cmd !== "string" || !rec.cmd ||
+        !Array.isArray(rec.args) || rec.args.some((a: unknown) => typeof a !== "string")) {
+      throw new AgentTrapRefusal(
+        `retriever registry ${p} is malformed (retriever "${name}" is not {cmd, args[]}) — refusing to operate until it is repaired by hand; nothing run`,
+      );
+    }
+    out[name] = { name, cmd: rec.cmd, args: rec.args, createdAt: typeof rec.createdAt === "string" ? rec.createdAt : "" };
+  }
+  return out;
+}
+function writeRetrievers(stateDir: string, namespace: string, retrievers: Record<string, RetrieverRecord>): void {
+  fs.mkdirSync(path.dirname(retrieversPath(stateDir, namespace)), { recursive: true });
+  atomicWriteFile(retrieversPath(stateDir, namespace), JSON.stringify({ v: 1, retrievers }, null, 1) + "\n");
+}
+export function addRetriever(stateDir: string, namespace: string, name: string, cmd: string, args: string[]): RetrieverRecord {
+  if (!AGENT_NAME_RE.test(name) || name.length > 64) {
+    throw new AgentTrapRefusal(`retriever refused: name ${JSON.stringify(name)} is invalid — a retriever name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing written`);
+  }
+  if (!cmd || cmd.length > 512 || /[\u0000-\u001f\u007f]/.test(cmd)) {
+    throw new AgentTrapRefusal(`retriever refused: --cmd must be a non-empty command of at most 512 chars without control characters; nothing written`);
+  }
+  if (args.length > 64 || args.some((a) => a.length > 1024 || /[\u0000]/.test(a))) {
+    throw new AgentTrapRefusal(`retriever refused: at most 64 --arg values of at most 1024 chars each; nothing written`);
+  }
+  const retrievers = readRetrievers(stateDir, namespace);
+  if (retrievers[name]) {
+    throw new AgentTrapRefusal(`retriever refused: retriever "${name}" already exists in namespace "${namespace}" — remove it first: agentts retriever remove ${name}; nothing written`);
+  }
+  if (Object.keys(retrievers).length >= 256) {
+    throw new AgentTrapRefusal(`retriever refused: namespace "${namespace}" already holds 256 retrievers (the cap); nothing written`);
+  }
+  const rec: RetrieverRecord = { name, cmd, args, createdAt: new Date().toISOString() };
+  retrievers[name] = rec;
+  writeRetrievers(stateDir, namespace, retrievers);
+  return rec;
+}
+export function removeRetriever(stateDir: string, namespace: string, name: string): RetrieverRecord {
+  const retrievers = readRetrievers(stateDir, namespace);
+  const rec = retrievers[name];
+  if (!rec) {
+    throw new AgentTrapRefusal(`retriever refused: no retriever ${JSON.stringify(name)} in namespace "${namespace}"; nothing written`);
+  }
+  delete retrievers[name];
+  writeRetrievers(stateDir, namespace, retrievers);
+  return rec;
+}
+
+/** Per-trap result store: a host trap whose result carries
+ * payload the journal deliberately omits (hit text, a
+ * delegated result) stores it here before journaling done,
+ * so a SIGKILLed drive replays the exact result and the
+ * work runs exactly once. Namespace-scoped, keyed by
+ * sha256(runId + trapId); corrupt fails closed named. */
+function trapResultPath(host: AgentTrapHost, kind: string, runId: string, trapId: string): string {
+  return path.join(host.stateDir, "trap-results", kind, host.namespace,
+    `${sha256Hex(`${runId}\n${trapId}`)}.json`);
+}
+export function readTrapResult(host: AgentTrapHost, kind: string, runId: string, trapId: string): any | null {
+  const p = trapResultPath(host, kind, runId, trapId);
+  if (!fs.existsSync(p)) return null;
+  let parsed: any;
+  try {
+    parsed = JSON.parse(fs.readFileSync(p, "utf8"));
+  } catch (e) {
+    throw new AgentTrapRefusal(
+      `${kind} result store ${p} is corrupt (${e instanceof Error ? e.message : String(e)}) — refusing until repaired by hand; nothing run`);
+  }
+  if (!parsed || parsed.v !== 1 || parsed.runId !== runId || parsed.trapId !== trapId || !("value" in parsed)) {
+    throw new AgentTrapRefusal(
+      `${kind} result store ${p} is malformed — refusing until repaired by hand; nothing run`);
+  }
+  return parsed.value;
+}
+export function writeTrapResult(host: AgentTrapHost, kind: string, runId: string, trapId: string, value: unknown): void {
+  const p = trapResultPath(host, kind, runId, trapId);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  atomicWriteFile(p, JSON.stringify({ v: 1, runId, trapId, value }) + "\n");
+}
+
+export const MAX_RETRIEVAL_QUERY_CHARS = 4_096;
+export const MAX_RETRIEVAL_HIT_TEXT_CHARS = 8_192;
+function validRetrievalHits(hits: unknown, topK: number): string | null {
+  if (!Array.isArray(hits)) return "hits is not an array";
+  if (hits.length > topK) return `hits has ${hits.length} entries, more than topK ${topK}`;
+  const seen = new Set<string>();
+  for (const h of hits) {
+    if (!h || typeof h !== "object" || Array.isArray(h)) return "a hit is not an object";
+    const extra = unknownField(h, ["id", "score", "text", "title", "source"]);
+    if (extra) return `a hit carries unknown field "${extra}"`;
+    if (typeof h.id !== "string" || h.id.length > 128 || !TRACE_SPAN_ID_RE.test(h.id)) {
+      return `a hit id ${JSON.stringify(h.id)?.slice(0, 40)} is invalid`;
+    }
+    if (seen.has(h.id)) return `hit id "${h.id}" repeats`;
+    seen.add(h.id);
+    if (typeof h.score !== "number" || !Number.isFinite(h.score)) {
+      return `hit "${h.id}" score is not a finite number`;
+    }
+    if (typeof h.text !== "string" || h.text.length > MAX_RETRIEVAL_HIT_TEXT_CHARS) {
+      return `hit "${h.id}" text must be a string of at most ${MAX_RETRIEVAL_HIT_TEXT_CHARS} chars`;
+    }
+    for (const k of ["title", "source"] as const) {
+      if (h[k] !== undefined && (typeof h[k] !== "string" || h[k].length > 512)) {
+        return `hit "${h.id}" ${k} must be a string of at most 512 chars`;
+      }
+    }
+  }
+  return null;
+}
+/** One retrieve trap (2026-12-23d slice 1) — see agentts.ts
+ * retrieve(). Hits journal with source ids + scores only;
+ * hit text lives in the per-trap result store so replay
+ * after SIGKILL returns the exact hits, command run once. */
+export function resolveRetrieveTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "RetrievalRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`retrieve trap ${trapId} for run ${runId} carries a non-object spec — retrieve is {retriever, query, topK?, minScore?, cache?, timeoutMs?}; nothing run`);
+  }
+  const allowed = ["retriever", "query", "topK", "minScore", "cache", "timeoutMs"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `retrieve trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a retrieval trap (they would journal; the registered retriever command owns its credentials); nothing run`
+      : `retrieve trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing run`);
+  }
+  const retriever = arg.retriever;
+  if (typeof retriever !== "string" || retriever.length > 64 || !AGENT_NAME_RE.test(retriever)) {
+    return refuse(`retrieve trap ${trapId} for run ${runId} carries retriever ${JSON.stringify(retriever) ?? String(retriever)} — a retriever name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing run`);
+  }
+  if (isSecretStateKey(retriever)) {
+    return refuse(`retrieve trap ${trapId} retriever "${retriever}" is secret-named — name the retriever, never a credential; nothing run`);
+  }
+  const query = arg.query;
+  if (typeof query !== "string" || !query || query.length > MAX_RETRIEVAL_QUERY_CHARS) {
+    return refuse(`retrieve "${retriever}" trap ${trapId} query must be a non-empty string of at most ${MAX_RETRIEVAL_QUERY_CHARS} chars; nothing run`);
+  }
+  const topK = arg.topK === undefined ? 5 : arg.topK;
+  if (!Number.isInteger(topK) || topK < 1 || topK > 20) {
+    return refuse(`retrieve "${retriever}" trap ${trapId} carries topK ${JSON.stringify(arg.topK)} — topK must be an integer in [1, 20]; nothing run`);
+  }
+  if (arg.minScore !== undefined &&
+      (typeof arg.minScore !== "number" || !Number.isFinite(arg.minScore))) {
+    return refuse(`retrieve "${retriever}" trap ${trapId} carries minScore ${JSON.stringify(arg.minScore)} — minScore must be a finite number; nothing run`);
+  }
+  if (arg.cache !== undefined && typeof arg.cache !== "boolean") {
+    return refuse(`retrieve "${retriever}" trap ${trapId} carries cache ${JSON.stringify(arg.cache)} — cache must be a boolean; nothing run`);
+  }
+  const timeoutMs = arg.timeoutMs === undefined ? 60_000 : arg.timeoutMs;
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000) {
+    return refuse(`retrieve "${retriever}" trap ${trapId} carries timeoutMs ${JSON.stringify(arg.timeoutMs)} — timeoutMs must be an integer in [1, 600000]; nothing run`);
+  }
+  const journal = host.journal(runId);
+  if (journal.some((e) => e.event === "retrieval-done" && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "retrieval", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`retrieve "${retriever}" trap ${trapId} for run ${runId} journaled retrieval-done but its result store entry is missing — refusing to re-run the retriever; nothing run`);
+  }
+  let record: RetrieverRecord | undefined;
+  try {
+    record = readRetrievers(host.stateDir, host.namespace)[retriever];
+  } catch (e) {
+    return refuse(e instanceof Error ? e.message : String(e));
+  }
+  if (!record) {
+    return refuse(`retrieve trap ${trapId} for run ${runId} names retriever "${retriever}", which is not registered in namespace "${host.namespace}" — register it first: agentts retriever add ${retriever} --cmd CMD; nothing run`);
+  }
+  const queryHash = sha256Hex(query);
+  const request: Record<string, unknown> = { query, topK };
+  if (arg.minScore !== undefined) request.minScore = arg.minScore;
+  const cacheKey = sha256Hex(canonicalJson({
+    namespace: host.namespace, retriever, cmd: record.cmd, args: record.args, request,
+  }));
+  const cachePath = path.join(host.stateDir, "retrieval-cache", host.namespace, `${cacheKey}.json`);
+  const finish = (hits: any[], cacheHit: boolean, attempts: number, wallMs?: number): TrapAnswer => {
+    const value = { retriever, query, hits, cacheHit, attempts };
+    writeTrapResult(host, "retrieval", runId, trapId, value);
+    host.journalEvent(runId, {
+      event: "retrieval-done", runId, trapId, retriever, queryHash,
+      queryChars: query.length, topK,
+      ...(arg.minScore !== undefined ? { minScore: arg.minScore } : {}),
+      cacheHit, attempts, ...(wallMs !== undefined ? { wallMs } : {}),
+      hitCount: hits.length,
+      hits: hits.map((h) => ({ id: h.id, score: h.score })),
+    });
+    return { value, ...(cacheHit ? { cacheHit: true, cacheKey } : {}) };
+  };
+  if (arg.cache === true && fs.existsSync(cachePath)) {
+    try {
+      const hit = JSON.parse(fs.readFileSync(cachePath, "utf8"));
+      if (hit && hit.retriever === retriever && validRetrievalHits(hit.hits, topK) === null) {
+        return finish(hit.hits, true, 0);
+      }
+      throw new Error("malformed cache entry");
+    } catch {
+      host.journalEvent(runId, {
+        event: "retrieval-cache-corrupt", runId, trapId, retriever, cacheKey,
+        detail: "cache entry unreadable/malformed — treated as a miss, retriever runs",
+      });
+    }
+  }
+  const started = Date.now();
+  const r = spawnSync(record.cmd, record.args, {
+    input: canonicalJson(request), encoding: "utf8", timeout: timeoutMs,
+    maxBuffer: 4 * 1024 * 1024,
+    env: {
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      AGENTTS_RETRIEVER: retriever, AGENTTS_NAMESPACE: host.namespace,
+    },
+  });
+  const wallMs = Date.now() - started;
+  let hits: any[] | undefined;
+  let failure: string | null = null;
+  if (r.error) {
+    failure = (r.error as NodeJS.ErrnoException).code === "ETIMEDOUT"
+      ? `timed out after ${timeoutMs}ms`
+      : `spawn failed: ${r.error.message}`;
+  } else if (r.status !== 0) {
+    failure = `exit ${r.status}${r.signal ? ` signal ${r.signal}` : ""}${r.stderr ? `: ${String(r.stderr).slice(0, 300)}` : ""}`;
+  } else {
+    const stdout = String(r.stdout ?? "").trim();
+    let parsed: any;
+    try { parsed = JSON.parse(stdout); }
+    catch { failure = `stdout is not JSON: ${stdout.slice(0, 200)}`; }
+    if (failure === null) {
+      const extra = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? unknownField(parsed, ["hits"]) : null;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || extra) {
+        failure = `stdout JSON is not {hits}${extra ? ` (unknown field "${extra}")` : ""}: ${stdout.slice(0, 200)}`;
+      } else {
+        const invalid = validRetrievalHits(parsed.hits, topK);
+        if (invalid) failure = `stdout hits invalid: ${invalid}`;
+        else hits = parsed.hits;
+      }
+    }
+  }
+  if (failure !== null || !hits) {
+    host.journalEvent(runId, {
+      event: "retrieval-failed", runId, trapId, retriever, queryHash, topK,
+      wallMs, failure: failure ?? "no hits",
+    });
+    return {
+      throw: {
+        name: "RetrievalFailed",
+        message: `retrieve "${retriever}" trap ${trapId} for run ${runId} failed: ${failure}`,
+      },
+    };
+  }
+  const kept = arg.minScore === undefined
+    ? hits : hits.filter((h) => h.score >= arg.minScore);
+  if (arg.cache === true) {
+    fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+    atomicWriteFile(cachePath, JSON.stringify({
+      retriever, cacheKey, hits: kept, cachedAt: new Date().toISOString(),
+    }) + "\n");
+  }
+  return finish(kept, false, 1, wallMs);
 }
