@@ -937,6 +937,18 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+
+        if (kind === "budget-alert" || kind === "budget-parked" || kind === "budget-raised") {
+          const spend = `$${typeof ev.costUsd === "number" ? ev.costUsd : "?"} / ${num(ev.tokens) ?? "?"} tokens`;
+          const caps = `cap $${typeof ev.capUsd === "number" ? ev.capUsd : "—"} / ${num(ev.capTokens) ?? "—"} tokens`;
+          const line = kind === "budget-alert"
+            ? `budget "${clean(str(ev.name) ?? "?", 60)}" warning (${clean(str(ev.kind) ?? "?", 30)}) — spent ${spend}, ${caps}`
+            : kind === "budget-parked"
+              ? `budget "${clean(str(ev.name) ?? "?", 60)}" hard cap reached — parked held, spent ${spend}, ${caps}`
+              : `budget "${clean(str(ev.name) ?? "?", 60)}" cap raised by ${clean(str(ev.by) ?? "operator", 40)} — spent ${spend}, ${caps}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

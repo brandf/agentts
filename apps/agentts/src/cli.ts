@@ -524,6 +524,9 @@ function usage(): never {
   agentts retriever list [--json] [--namespace NAME] [--state-dir DIR]
   agentts retriever remove <name> [--namespace NAME] [--state-dir DIR]
   agentts memory list [--json] [--namespace NAME] [--state-dir DIR] (memory-recall trap, PM 2026-12-23d slice 2: list this namespace's remembered memories with provenance — memoryId/key/tags/source run; workflows memoryRecall({op:"remember", key?, text, tags?}) store and memoryRecall({op:"recall", query, topK?, minScore?}) recall prior runs' memories ranked by token overlap, provenance journaled, no cross-namespace leak)
+  agentts memory list [--json] [--namespace NAME] [--state-dir DIR] (memory-recall trap, PM 2026-12-23d slice 2: list this namespace's remembered memories with provenance — memoryId/key/tags/source run; workflows memoryRecall({op:"remember", key?, text, tags?}) store and memoryRecall({op:"recall", query, topK?, minScore?}) recall prior runs' memories ranked by token overlap, provenance journaled, no cross-namespace leak)
+  agentts budget-alert give <runId> --raise-usd N | --raise-tokens N [--by NAME] [--namespace NAME] [--state-dir DIR] (budget-alert trap, PM 2026-12-23d slice 3: raise the hard cap of a run parked at budgetAlert({name?, costUsd?, tokens?, warnUsd?, capUsd?, warnTokens?, capTokens?}) — warn thresholds journal budget-alert once, hard cap parks held budget-parked, raise validated against parked spend before anything queues, then queue run resumes it budget-raised)
+  agentts budget-alert list <runId> [--json] [--namespace NAME] [--state-dir DIR] (alerts + parks + raises for a run, from its journal)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -2249,6 +2252,82 @@ async function cmdMemory(args: string[]): Promise<number> {
         console.log(`${m.memoryId}${m.key ? ` "${m.key}"` : ""} — ${m.text.length} chars, from run ${m.runId}${m.tags.length ? `, tags: ${m.tags.join(", ")}` : ""} (${m.createdAt})`);
       }
     }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
+
+
+/** Budget-alert verbs (PM 2026-12-23d slice 3): give an
+ * operator cap raise to a run parked at budgetAlert(),
+ * list alerts/parks/raises from the run journal. Flag
+ * discipline matches feedback (unknown/duplicated flags
+ * refused named, nothing queued). */
+async function cmdBudgetAlert(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`budget-alert refused: ${msg} — nothing queued`);
+    return 1;
+  };
+  if (sub !== "give" && sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use give|list`);
+  }
+  const known = new Set(["--raise-usd", "--raise-tokens", "--by", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --raise-usd/--raise-tokens/--by/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`${sub} needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    if (sub === "list") {
+      if (seen.has("--raise-usd") || seen.has("--raise-tokens") || seen.has("--by")) {
+        return refuse(`list takes no --raise-usd/--raise-tokens/--by`);
+      }
+      const alerts = host.listBudgetAlerts(runId);
+      if (seen.has("--json")) console.log(JSON.stringify({ runId, alerts }, null, 2));
+      else if (!alerts.length) console.log(`no budget alerts for run ${runId}`);
+      else for (const a of alerts) {
+        console.log(a.status === "alert"
+          ? `budget "${a.name}" warning (${a.kind}) — spent $${a.costUsd} / ${a.tokens} tokens, cap $${a.capUsd ?? "—"} / ${a.capTokens ?? "—"} tokens`
+          : a.status === "parked"
+            ? `budget "${a.name}" parked at hard cap — spent $${a.costUsd} / ${a.tokens} tokens, cap $${a.capUsd ?? "—"} / ${a.capTokens ?? "—"} tokens`
+            : `budget "${a.name}" cap raised by ${a.by} — spent $${a.costUsd} / ${a.tokens} tokens, cap $${a.capUsd ?? "—"} / ${a.capTokens ?? "—"} tokens`);
+      }
+      return 0;
+    }
+    if (seen.has("--json")) return refuse(`--json is list-only`);
+    if (!seen.has("--raise-usd") && !seen.has("--raise-tokens")) {
+      return refuse(`give needs --raise-usd N and/or --raise-tokens N`);
+    }
+    const num = (raw: string): unknown => {
+      const n = Number(raw);
+      return Number.isFinite(n) && raw.trim() !== "" ? n : raw;
+    };
+    const answer = host.deliverBudgetRaise(runId, {
+      ...(seen.has("--raise-usd") ? { raiseUsd: num(flag(args, "--raise-usd")!) } : {}),
+      ...(seen.has("--raise-tokens") ? { raiseTokens: num(flag(args, "--raise-tokens")!) } : {}),
+      ...(seen.has("--by") ? { by: flag(args, "--by")! } : {}),
+    });
+    console.log(JSON.stringify({
+      runId, ...answer,
+      next: `agentts queue run --state-dir ${host.stateDir}`,
+    }, null, 2));
     return 0;
   } catch (e) {
     console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
@@ -4542,6 +4621,8 @@ async function main(): Promise<number> {
         return await cmdRetriever(args);
       case "memory":
         return await cmdMemory(args);
+      case "budget-alert":
+        return await cmdBudgetAlert(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

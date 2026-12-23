@@ -89,9 +89,11 @@ import {
   resolveTraceSpanTrap,
   resolveFeedbackTrap,
   resolveAgentPlanTrap,
+  resolveBudgetAlertTrap,
   resolveMemoryRecallTrap,
   resolveRetrieveTrap,
   validateFeedbackAnswer,
+  validateBudgetRaiseAnswer,
   type AgentTrapHost,
 } from "./agent-traps";
 import {
@@ -10785,6 +10787,12 @@ export class Host {
         // (src/agent-traps.ts).
         return resolveMemoryRecallTrap(this.agentTrapHost(), runId, trapId, arg);
       }
+      case "budgetAlert": {
+        // Budget-alert trap (PM 2026-12-23d slice 3): host-owned
+        // warn alerts journaled, hard cap parks named until an
+        // operator raise (src/agent-traps.ts).
+        return resolveBudgetAlertTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
         // direct adapter holds every gate, so without this the run
@@ -13488,7 +13496,7 @@ export class Host {
         ? { value: cachedValue, cacheHit: true, cacheKey: cacheKey! }
         : this.resolveAnswer(type, arg, runId, trapId, ordinal, site);
     if (answer === HOLD) {
-      if (type === "evalHarness" || type === "structuredOutput" || type === "groundedAnswer" || type === "approvalEscalation" || type === "feedback") {
+      if (type === "evalHarness" || type === "structuredOutput" || type === "groundedAnswer" || type === "approvalEscalation" || type === "feedback" || type === "budgetAlert") {
         // Agent-trap park (eval below threshold / structured
         // output exhausted / grounded answer uncited): the
         // resolver journaled the park record (eval-parked /
@@ -15289,7 +15297,7 @@ export class Host {
       } else if (
         (e.event === "eval-parked" || e.event === "structured-parked" || e.event === "grounded-answer-parked" ||
           e.event === "approval-parked" || e.event === "approval-escalated" ||
-          e.event === "feedback-parked") &&
+          e.event === "feedback-parked" || e.event === "budget-parked") &&
         lastTrap !== null &&
         e.trapId === lastTrap.trapId
       ) {
@@ -15305,7 +15313,7 @@ export class Host {
           e.event === "structured-accepted" || e.event === "structured-failed" ||
           e.event === "grounded-answer-overridden" || e.event === "grounded-answer-failed" ||
           e.event === "approval-approved" || e.event === "approval-rejected" ||
-          e.event === "approval-expired" || e.event === "feedback-recorded") &&
+          e.event === "approval-expired" || e.event === "feedback-recorded" || e.event === "budget-raised") &&
         agentPark !== null &&
         e.trapId === agentPark.trapId
       ) {
@@ -15314,7 +15322,7 @@ export class Host {
     }
     if (lastTrap === null || resolvedAfter) return null;
     if (lastTrap.type === "gate") return lastTrap;
-    if ((lastTrap.type === "evalHarness" || lastTrap.type === "structuredOutput" || lastTrap.type === "groundedAnswer" || lastTrap.type === "approvalEscalation" || lastTrap.type === "feedback") && agentPark !== null) {
+    if ((lastTrap.type === "evalHarness" || lastTrap.type === "structuredOutput" || lastTrap.type === "groundedAnswer" || lastTrap.type === "approvalEscalation" || lastTrap.type === "feedback" || lastTrap.type === "budgetAlert") && agentPark !== null) {
       return {
         ...lastTrap,
         arg: {
@@ -15534,6 +15542,78 @@ export class Host {
           rating: e.rating, comment: e.comment ?? "", by: e.by ?? "operator",
           outputHash: e.outputHash, outputChars: e.outputChars,
           minRating: e.minRating, maxRating: e.maxRating,
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Budget raise (PM 2026-12-23d slice 3): validate an
+   * operator cap raise against the parked budget trap's
+   * spend/caps and queue it — a raise that does not clear
+   * refuses named before anything queues, run stays held. */
+  deliverBudgetRaise(runId: string, input: { raiseUsd?: unknown; raiseTokens?: unknown; by?: unknown }): { raiseUsd: number | null; raiseTokens: number | null; by: string } {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`budget-alert refused: no budget park pending for ${runId} — nothing queued`);
+    }
+    const pending = this.pendingGateTrap(runId);
+    if (!pending || pending.type !== "budgetAlert") {
+      throw new HostRefusalError(
+        `budget-alert refused: run ${runId} is not parked at a budget-alert trap — nothing queued`,
+      );
+    }
+    const parked = [...this.journal(runId)].reverse()
+      .find((e) => e.event === "budget-parked" && e.trapId === pending.trapId);
+    if (!parked) {
+      throw new HostRefusalError(
+        `budget-alert refused: run ${runId} has no budget-parked journal event — nothing queued`,
+      );
+    }
+    let answer: { raiseUsd: number | null; raiseTokens: number | null; by: string };
+    try {
+      answer = validateBudgetRaiseAnswer(input, parked);
+    } catch (e) {
+      throw new HostRefusalError(
+        `budget-alert refused: ${e instanceof Error ? e.message : String(e)} — nothing queued, run ${runId} stays held`,
+      );
+    }
+    this.deliverGateAnswer(runId, { answer: "budget-raise", ...answer });
+    return answer;
+  }
+
+  /** Queryable budget alerts (PM 2026-12-23d slice 3):
+   * alerts + parks + raises for a run, from its journal. */
+  listBudgetAlerts(runId: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`budget-alert refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`budget-alert refused: no run ${runId} — nothing to list`);
+    }
+    const raisedTraps = new Set(
+      events.filter((e) => e.event === "budget-raised").map((e) => e.trapId),
+    );
+    const out: any[] = [];
+    for (const e of events) {
+      if (e.event === "budget-alert") {
+        out.push({
+          status: "alert", name: e.name, kind: e.kind, runId,
+          costUsd: e.costUsd, tokens: e.tokens,
+          capUsd: e.capUsd ?? null, capTokens: e.capTokens ?? null,
+        });
+      } else if (e.event === "budget-parked" && !raisedTraps.has(e.trapId)) {
+        out.push({
+          status: "parked", name: e.name, runId,
+          costUsd: e.costUsd, tokens: e.tokens,
+          capUsd: e.capUsd ?? null, capTokens: e.capTokens ?? null,
+          question: e.question ?? null,
+        });
+      } else if (e.event === "budget-raised") {
+        out.push({
+          status: "raised", name: e.name, runId, by: e.by ?? "operator",
+          costUsd: e.costUsd, tokens: e.tokens,
+          capUsd: e.capUsd ?? null, capTokens: e.capTokens ?? null,
         });
       }
     }

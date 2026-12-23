@@ -2822,3 +2822,234 @@ export function resolveMemoryRecallTrap(
   });
   return { value };
 }
+
+
+// ------------------------------------------------------------ budget-alert
+/** Validate an operator budget raise against the parked
+ * spend/caps; shared by the resolver (queued answer) and
+ * Host.deliverBudgetRaise (the `budget-alert give` verb,
+ * validated before anything queues). Throws
+ * AgentTrapRefusal named. */
+export function validateBudgetRaiseAnswer(
+  input: any, parked: any,
+): { raiseUsd: number | null; raiseTokens: number | null; by: string } {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new AgentTrapRefusal(
+      `budget raise answer must be {raiseUsd?, raiseTokens?, by?} — give it with: agentts budget-alert give <runId> --raise-usd N`,
+    );
+  }
+  const bad = unknownField(input, ["answer", "raiseUsd", "raiseTokens", "by"]);
+  if (bad) {
+    throw new AgentTrapRefusal(isSecretStateKey(bad)
+      ? `budget raise answer carries secret-named field "${bad}" — secrets never cross a budget trap (they would journal)`
+      : `budget raise answer carries unknown field "${bad}" — allowed fields are raiseUsd, raiseTokens, by`);
+  }
+  const raiseUsd = input.raiseUsd === undefined || input.raiseUsd === null ? null : input.raiseUsd;
+  const raiseTokens = input.raiseTokens === undefined || input.raiseTokens === null ? null : input.raiseTokens;
+  if (raiseUsd === null && raiseTokens === null) {
+    throw new AgentTrapRefusal(
+      `budget raise needs --raise-usd N and/or --raise-tokens N — nothing queued`);
+  }
+  if (raiseUsd !== null &&
+      (typeof raiseUsd !== "number" || !Number.isFinite(raiseUsd) || raiseUsd <= 0)) {
+    throw new AgentTrapRefusal(
+      `budget raise --raise-usd ${JSON.stringify(raiseUsd)?.slice(0, 40)} must be a positive number — nothing queued`);
+  }
+  if (raiseTokens !== null &&
+      (!Number.isInteger(raiseTokens) || raiseTokens <= 0)) {
+    throw new AgentTrapRefusal(
+      `budget raise --raise-tokens ${JSON.stringify(raiseTokens)?.slice(0, 40)} must be a positive integer — nothing queued`);
+  }
+  const capUsd = typeof parked?.capUsd === "number" ? parked.capUsd : null;
+  const capTokens = typeof parked?.capTokens === "number" ? parked.capTokens : null;
+  const costUsd = typeof parked?.costUsd === "number" ? parked.costUsd : 0;
+  const tokens = typeof parked?.tokens === "number" ? parked.tokens : 0;
+  if (capUsd !== null && costUsd >= capUsd &&
+      (raiseUsd === null || raiseUsd <= costUsd)) {
+    throw new AgentTrapRefusal(
+      `budget raise does not clear the park: spent $${costUsd} at cap $${capUsd} — --raise-usd must exceed $${costUsd} — nothing queued`);
+  }
+  if (capTokens !== null && tokens >= capTokens &&
+      (raiseTokens === null || raiseTokens <= tokens)) {
+    throw new AgentTrapRefusal(
+      `budget raise does not clear the park: spent ${tokens} tokens at cap ${capTokens} — --raise-tokens must exceed ${tokens} — nothing queued`);
+  }
+  if (raiseUsd !== null && capUsd !== null && raiseUsd <= capUsd) {
+    throw new AgentTrapRefusal(
+      `budget raise --raise-usd ${raiseUsd} does not exceed the current cap $${capUsd} — nothing queued`);
+  }
+  if (raiseTokens !== null && capTokens !== null && raiseTokens <= capTokens) {
+    throw new AgentTrapRefusal(
+      `budget raise --raise-tokens ${raiseTokens} does not exceed the current cap ${capTokens} — nothing queued`);
+  }
+  const by = input.by === undefined ? "operator" : input.by;
+  if (typeof by !== "string" || by.length > 64 || !AGENT_NAME_RE.test(by)) {
+    throw new AgentTrapRefusal(
+      `budget raise by-name must match ${AGENT_NAME_RE} and be at most 64 chars — nothing queued`);
+  }
+  if (isSecretStateKey(by)) {
+    throw new AgentTrapRefusal(
+      `budget raise by-name "${by}" is secret-named — name the human, never a credential; nothing queued`);
+  }
+  return { raiseUsd, raiseTokens, by };
+}
+/** One budgetAlert trap (2026-12-23d slice 3) — see
+ * agentts.ts budgetAlert(). Warn crossings journal
+ * budget-alert once per threshold; a hard cap parks held
+ * (budget-parked) until a validated operator raise
+ * journals budget-raised and resumes. State is derived
+ * from the run journal, so SIGKILL cross-shift replays
+ * exactly: a checked/raised trap returns its stored
+ * result, a parked trap stays parked, nothing twice. */
+export function resolveBudgetAlertTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer | typeof HOLD {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BudgetRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`budgetAlert trap ${trapId} for run ${runId} carries a non-object spec — budgetAlert is {name?, costUsd?, tokens?, warnUsd?, capUsd?, warnTokens?, capTokens?}; nothing journaled`);
+  }
+  const allowed = ["name", "costUsd", "tokens", "warnUsd", "capUsd", "warnTokens", "capTokens"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `budgetAlert trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a budget trap (they would journal); nothing journaled`
+      : `budgetAlert trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`budgetAlert trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`budgetAlert trap ${trapId} name "${name}" is secret-named — name the budget, never a credential; nothing journaled`);
+  }
+  const costUsd = arg.costUsd === undefined ? 0 : arg.costUsd;
+  const tokens = arg.tokens === undefined ? 0 : arg.tokens;
+  if (typeof costUsd !== "number" || !Number.isFinite(costUsd) || costUsd < 0) {
+    return refuse(`budgetAlert "${name}" trap ${trapId} carries costUsd ${JSON.stringify(arg.costUsd)?.slice(0, 40)} — costUsd must be a non-negative number; nothing journaled`);
+  }
+  if (!Number.isInteger(tokens) || tokens < 0) {
+    return refuse(`budgetAlert "${name}" trap ${trapId} carries tokens ${JSON.stringify(arg.tokens)?.slice(0, 40)} — tokens must be a non-negative integer; nothing journaled`);
+  }
+  const capUsd = arg.capUsd === undefined ? null : arg.capUsd;
+  const capTokens = arg.capTokens === undefined ? null : arg.capTokens;
+  const warnUsd = arg.warnUsd === undefined ? null : arg.warnUsd;
+  const warnTokens = arg.warnTokens === undefined ? null : arg.warnTokens;
+  if (capUsd === null && capTokens === null) {
+    return refuse(`budgetAlert "${name}" trap ${trapId} declares no hard cap — give capUsd and/or capTokens; nothing journaled`);
+  }
+  if (capUsd !== null && (typeof capUsd !== "number" || !Number.isFinite(capUsd) || capUsd <= 0)) {
+    return refuse(`budgetAlert "${name}" trap ${trapId} carries capUsd ${JSON.stringify(arg.capUsd)?.slice(0, 40)} — capUsd must be a positive number; nothing journaled`);
+  }
+  if (capTokens !== null && (!Number.isInteger(capTokens) || capTokens <= 0)) {
+    return refuse(`budgetAlert "${name}" trap ${trapId} carries capTokens ${JSON.stringify(arg.capTokens)?.slice(0, 40)} — capTokens must be a positive integer; nothing journaled`);
+  }
+  if (warnUsd !== null && (capUsd === null || typeof warnUsd !== "number" ||
+      !Number.isFinite(warnUsd) || warnUsd <= 0 || warnUsd >= capUsd)) {
+    return refuse(`budgetAlert "${name}" trap ${trapId} warnUsd ${JSON.stringify(arg.warnUsd)?.slice(0, 40)} must be positive and below capUsd ${JSON.stringify(arg.capUsd)?.slice(0, 40)}; nothing journaled`);
+  }
+  if (warnTokens !== null && (capTokens === null || !Number.isInteger(warnTokens) ||
+      warnTokens <= 0 || warnTokens >= capTokens)) {
+    return refuse(`budgetAlert "${name}" trap ${trapId} warnTokens ${JSON.stringify(arg.warnTokens)?.slice(0, 40)} must be a positive integer below capTokens ${JSON.stringify(arg.capTokens)?.slice(0, 40)}; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  // Replay: a settled check/raise returns its stored result.
+  if (journal.some((e) =>
+      (e.event === "budget-checked" || e.event === "budget-raised") && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "budget-alert", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`budgetAlert "${name}" trap ${trapId} for run ${runId} journaled a settled check but its result store entry is missing — refusing to re-check; nothing journaled`);
+  }
+  // Derive prior state for this budget name from the journal.
+  let declared: any = null;
+  let raisedCapUsd: number | null = null;
+  let raisedCapTokens: number | null = null;
+  let maxCostUsd = 0;
+  let maxTokens = 0;
+  const alerted = new Set<string>();
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "budget-checked" || e.event === "budget-parked" || e.event === "budget-raised") {
+      if (!declared && e.declared) declared = e.declared;
+      if (typeof e.costUsd === "number") maxCostUsd = Math.max(maxCostUsd, e.costUsd);
+      if (typeof e.tokens === "number") maxTokens = Math.max(maxTokens, e.tokens);
+    }
+    if (e.event === "budget-raised") {
+      if (typeof e.capUsd === "number") raisedCapUsd = e.capUsd;
+      if (typeof e.capTokens === "number") raisedCapTokens = e.capTokens;
+    }
+    if (e.event === "budget-alert") alerted.add(e.kind);
+  }
+  const declaredNow = { warnUsd, capUsd, warnTokens, capTokens };
+  if (declared && canonicalJson(declared) !== canonicalJson(declaredNow)) {
+    return refuse(`budgetAlert "${name}" trap ${trapId} thresholds drift from the declared budget ${canonicalJson(declared)} — thresholds are fixed per run; only an operator raise (agentts budget-alert give) moves a cap; nothing journaled`);
+  }
+  const parked = journal.find((e) => e.event === "budget-parked" && e.trapId === trapId);
+  if (!parked) {
+    if (costUsd < maxCostUsd || tokens < maxTokens) {
+      return refuse(`budgetAlert "${name}" trap ${trapId} spend decreases ($${costUsd}/${tokens} tokens after $${maxCostUsd}/${maxTokens}) — spend is cumulative and monotonic; nothing journaled`);
+    }
+  }
+  const effCapUsd = raisedCapUsd ?? capUsd;
+  const effCapTokens = raisedCapTokens ?? capTokens;
+  const overUsd = effCapUsd !== null && costUsd >= effCapUsd;
+  const overTokens = effCapTokens !== null && tokens >= effCapTokens;
+  if (overUsd || overTokens) {
+    if (!parked) {
+      host.journalEvent(runId, {
+        event: "budget-parked", runId, trapId, name, costUsd, tokens,
+        capUsd: effCapUsd, capTokens: effCapTokens, declared: declaredNow,
+        question: `budget "${name}" hard cap reached (spent $${costUsd} / ${tokens} tokens, cap $${effCapUsd ?? "—"} / ${effCapTokens ?? "—"} tokens) — raise it with: agentts budget-alert give ${runId} --raise-usd N --raise-tokens N`,
+        options: ["budget-raise"],
+      });
+      return HOLD;
+    }
+    const delivered = host.takeGateAnswer(runId);
+    if (!delivered.found) return HOLD;
+    let answer: { raiseUsd: number | null; raiseTokens: number | null; by: string };
+    try {
+      answer = validateBudgetRaiseAnswer(delivered.value, parked);
+    } catch (e) {
+      return refuse(`budgetAlert "${name}" trap ${trapId} for run ${runId}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    const newCapUsd = answer.raiseUsd ?? effCapUsd;
+    const newCapTokens = answer.raiseTokens ?? effCapTokens;
+    const value = {
+      name, status: "raised", costUsd, tokens,
+      capUsd: newCapUsd, capTokens: newCapTokens, alerts: [] as string[],
+    };
+    writeTrapResult(host, "budget-alert", runId, trapId, value);
+    host.journalEvent(runId, {
+      event: "budget-raised", runId, trapId, name, costUsd, tokens,
+      capUsd: newCapUsd, capTokens: newCapTokens, by: answer.by,
+      declared: declaredNow,
+    });
+    return { value };
+  }
+  const alerts: string[] = [];
+  if (warnUsd !== null && costUsd >= warnUsd && !alerted.has("warn-usd")) alerts.push("warn-usd");
+  if (warnTokens !== null && tokens >= warnTokens && !alerted.has("warn-tokens")) alerts.push("warn-tokens");
+  const status = (warnUsd !== null && costUsd >= warnUsd) ||
+      (warnTokens !== null && tokens >= warnTokens) ? "warn" : "ok";
+  const value = {
+    name, status, costUsd, tokens,
+    capUsd: effCapUsd, capTokens: effCapTokens, alerts,
+  };
+  writeTrapResult(host, "budget-alert", runId, trapId, value);
+  for (const kind of alerts) {
+    host.journalEvent(runId, {
+      event: "budget-alert", runId, trapId, name, kind, costUsd, tokens,
+      capUsd: effCapUsd, capTokens: effCapTokens,
+      warnUsd, warnTokens,
+    });
+  }
+  host.journalEvent(runId, {
+    event: "budget-checked", runId, trapId, name, costUsd, tokens,
+    capUsd: effCapUsd, capTokens: effCapTokens, status, alerts,
+    declared: declaredNow,
+  });
+  return { value };
+}

@@ -99,6 +99,7 @@ export const WRAPPER_NAMES = new Set([
   "agentPlan",
   "retrieve",
   "memoryRecall",
+  "budgetAlert",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -124,6 +125,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   agentPlan: ["AgentPlanSpec", "AgentPlanResult"],
   retrieve: ["RetrieveSpec", "RetrieveResult"],
   memoryRecall: ["MemoryRecallSpec", "MemoryRecallResult"],
+  budgetAlert: ["BudgetAlertSpec", "BudgetAlertResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

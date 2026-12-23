@@ -5533,6 +5533,39 @@ namespace isolation, hostile + direct refusals, SIGKILL
 cross-shift exactly-once, mock leg; CLI cross-process
 with real exec).
 
+
+### 1.82 budget-alert trap (PM sequence 2026-12-23d slice 3)
+
+**What.** `budgetAlert({ name?, costUsd?, tokens?,
+warnUsd?, capUsd?, warnTokens?, capTokens? })` reports
+cumulative spend for a named budget (default `default`)
+against declared warn/cap thresholds. Crossing a warn
+threshold journals `budget-alert` once per threshold and
+returns status `warn`; reaching a hard cap journals
+`budget-parked` and parks held until an operator raises
+the cap with `agentts budget-alert give <runId>
+--raise-usd N | --raise-tokens N [--by NAME]`, validated
+against the parked spend before anything queues (a raise
+that does not clear the cap and the spend refuses named,
+run stays held), then resumes status `raised` journaled
+`budget-raised`. Otherwise status `ok`. Every check
+journals `budget-checked`; `agentts budget-alert list
+<runId> [--json]` queries alerts/parks/raises. Spend is
+cumulative and monotonic per budget name and declared
+thresholds cannot drift mid-run — a self-raise refuses
+named, only the operator verb raises a cap. No cap, warn
+inverted, negative/decreasing spend, secret-named or
+unknown fields, queued garbage answer, and direct-trap
+garbage refuse named `BudgetRefusal`, nothing journaled.
+State is journal-derived, so SIGKILL cross-shift replays
+exactly. Host-owned: the mock adapter parks identically.
+
+**State.** Tested (`tests/test-budget-alert.ts`, section
+`budget-alert`: ok/warn/alert-once, hard-cap park + wrong
+raise refused + raise resume + list, hostile + direct
+refusals, SIGKILL cross-shift exactly-once, mock park
+leg; CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

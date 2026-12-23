@@ -145,6 +145,7 @@ const TRAP_FRAME_NAMES = new Set([
   "traceSpan",
   "feedback",
   "agentPlan",
+  "budgetAlert",
   "memoryRecall",
   "retrieve",
   "patched",
@@ -349,7 +350,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -2386,6 +2387,66 @@ export function memoryRecall(spec: MemoryRecallSpec): MemoryRecallResult {
     );
   }
   return trapAndRefreshBoundLocals("memoryRecall", withTrapSite(toJsonValue(spec, "memoryRecall arg"), captureTrapSite())) as MemoryRecallResult;
+}
+
+
+// ------------------------------------------------------------ budget-alert
+/**
+ * Budget-alert trap (PM sequence 2026-12-23d slice 3):
+ * cost/token budget thresholds journal alerts and park
+ * named at the hard cap, as one host-owned trap.
+ * `budgetAlert({ name?, costUsd?, tokens?, warnUsd?,
+ * capUsd?, warnTokens?, capTokens? })` reports cumulative
+ * spend for a named budget (default "default") against
+ * declared warn/cap thresholds. Crossing a warn threshold
+ * journals `budget-alert` once per threshold and returns
+ * status "warn"; reaching a hard cap journals
+ * `budget-parked` and parks held until an operator raises
+ * the cap with `agentts budget-alert give <runId>
+ * --raise-usd N | --raise-tokens N [--by NAME]` (validated
+ * against the parked spend before anything queues — a
+ * raise that does not clear the cap and the spend refuses
+ * named, run stays held), then resumes status "raised"
+ * journaled `budget-raised`. Otherwise status "ok". Every
+ * check journals `budget-checked`; alerts/parks/raises
+ * are queryable with `agentts budget-alert list <runId>
+ * [--json]`. Spend is cumulative and monotonic per budget
+ * name, and declared thresholds cannot drift mid-run (a
+ * self-raise is refused named — only the operator verb
+ * raises). No cap, warn without/with cap inverted,
+ * negative spend, decreasing spend, threshold drift,
+ * secret-named or unknown fields, queued garbage answer,
+ * and direct-trap garbage refuse named `BudgetRefusal`,
+ * nothing journaled. Result: `{name, status, costUsd,
+ * tokens, capUsd, capTokens, alerts}` (caps null when
+ * undeclared, alerts = thresholds crossed by this call).
+ * Host-owned: mock included, identical checks.
+ */
+export interface BudgetAlertSpec {
+  name?: string;
+  costUsd?: number;
+  tokens?: number;
+  warnUsd?: number;
+  capUsd?: number;
+  warnTokens?: number;
+  capTokens?: number;
+}
+export interface BudgetAlertResult {
+  name: string;
+  status: "ok" | "warn" | "raised";
+  costUsd: number;
+  tokens: number;
+  capUsd: number | null;
+  capTokens: number | null;
+  alerts: string[];
+}
+export function budgetAlert(spec: BudgetAlertSpec): BudgetAlertResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `budgetAlert spec ${JSON.stringify(spec)} is invalid — write budgetAlert({ costUsd, capUsd, warnUsd? })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("budgetAlert", withTrapSite(toJsonValue(spec, "budgetAlert arg"), captureTrapSite())) as BudgetAlertResult;
 }
 
 // --------------------------------------------------------------------- job

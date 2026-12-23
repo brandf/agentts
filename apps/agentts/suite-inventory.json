@@ -790,6 +790,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "budget-alert",
+   "file": "tests/test-budget-alert.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "budget-alert trap suite (PM 2026-12-23d slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
