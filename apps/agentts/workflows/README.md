@@ -5800,6 +5800,42 @@ tie and no-quorum parks named, hostile + direct
 refusals, SIGKILL cross-shift exactly-once, mock leg;
 CLI cross-process with real exec).
 
+### 1.90 reflection trap (PM sequence 2026-12-23e slice 4)
+
+**What.** `reflection({ name?, maxRounds, round,
+verdict: "accept" | "revise", critique?, score? })` runs
+bounded self-critique rounds durably. Each round is
+declared in exact sequence 1..maxRounds; every round
+journals `reflection-round` with its critique/score.
+"revise" requires a critique and continues while rounds
+remain (`reason: "continue"`, `nextRound` names the next
+round); "accept" stops at once (`stopped: true,
+accepted: true`, reason "accepted", journaled
+`reflection-accepted`) and no later round runs; a
+"revise" on the last allowed round stops named
+(`exhausted: true`, reason "max-rounds", journaled
+`reflection-exhausted`) for a human or a fresh loop
+under a new name. Every round is queryable with
+`agentts reflection list <runId> [--name NAME] [--json]`
+and renders in the timeline in plain words. maxRounds
+is fixed per name per run — drift, a repeat/skip/
+out-of-bound round, a call after the loop stopped,
+maxRounds outside 1–16, bad verdict, a revise without
+critique, oversized critique, score outside integer
+0–100, secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `ReflectionRefusal`,
+nothing journaled. A replayed round returns its
+journaled result, so SIGKILL cross-shift keeps the
+bound exact, exactly once per round. Caps: maxRounds
+1–16, critique 1024 chars. Host-owned: the mock adapter
+records identically.
+
+**State.** Tested (`tests/test-reflection.ts`, section
+`reflection`: accept stop + settled refusal, max-rounds
+stop named, hostile + direct refusals, SIGKILL
+cross-shift bound exact exactly-once, mock leg; CLI
+cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -6,7 +6,7 @@
 // trace-span, feedback, agent-plan, retrieval, memory-recall,
 // budget-alert, checkpoint, delegation, observation,
 // retry-policy, circuit-breaker, fallback-chain,
-// consensus-vote. Each is a durable
+// consensus-vote, reflection. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -4106,6 +4106,129 @@ export function resolveConsensusVoteTrap(
     host.journalEvent(runId, {
       event: "consensus-parked", runId, trapId, name, quorum,
       approvals, rejections, cast, reason,
+    });
+  }
+  return { value };
+}
+
+// -------------------------------------------------------------- reflection
+export const MAX_REFLECTION_ROUNDS = 16;
+/** One reflection trap (2026-12-23e slice 4) — see
+ * agentts.ts reflection(). Journal-derived per name
+ * per run: reflection-round carries the declared
+ * maxRounds, round, verdict, critique, and score;
+ * accept journals reflection-accepted, a revise on the
+ * last round journals reflection-exhausted
+ * (max-rounds); replay returns the stored result
+ * exactly once per round, so the bound is exact
+ * across SIGKILL. */
+export function resolveReflectionTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ReflectionRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`reflection trap ${trapId} for run ${runId} carries a non-object spec — reflection is {name?, maxRounds, round, verdict, critique?, score?}; nothing journaled`);
+  }
+  const allowed = ["name", "maxRounds", "round", "verdict", "critique", "score"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `reflection trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a reflection trap (they would journal); nothing journaled`
+      : `reflection trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`reflection trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`reflection trap ${trapId} name "${name}" is secret-named — name the reflection loop, never a credential; nothing journaled`);
+  }
+  const maxRounds = arg.maxRounds;
+  if (!Number.isInteger(maxRounds) || maxRounds < 1 || maxRounds > MAX_REFLECTION_ROUNDS) {
+    return refuse(`reflection "${name}" trap ${trapId} carries maxRounds ${JSON.stringify(arg.maxRounds)?.slice(0, 40)} — maxRounds must be an integer from 1 to ${MAX_REFLECTION_ROUNDS}; nothing journaled`);
+  }
+  const round = arg.round;
+  if (!Number.isInteger(round) || round < 1) {
+    return refuse(`reflection "${name}" trap ${trapId} carries round ${JSON.stringify(arg.round)?.slice(0, 40)} — round must be a positive integer in exact sequence; nothing journaled`);
+  }
+  if (arg.verdict !== "accept" && arg.verdict !== "revise") {
+    return refuse(`reflection "${name}" trap ${trapId} carries verdict ${JSON.stringify(arg.verdict)?.slice(0, 40)} — verdict must be "accept" or "revise"; nothing journaled`);
+  }
+  if (arg.critique !== undefined &&
+      (typeof arg.critique !== "string" || arg.critique.length > 1024)) {
+    return refuse(`reflection "${name}" trap ${trapId} critique must be a string of at most 1024 chars; nothing journaled`);
+  }
+  if (arg.verdict === "revise" &&
+      (typeof arg.critique !== "string" || arg.critique.trim().length === 0)) {
+    return refuse(`reflection "${name}" trap ${trapId} verdict "revise" carries no critique — a revise round must journal what to fix; nothing journaled`);
+  }
+  if (arg.score !== undefined &&
+      (!Number.isInteger(arg.score) || arg.score < 0 || arg.score > 100)) {
+    return refuse(`reflection "${name}" trap ${trapId} carries score ${JSON.stringify(arg.score)?.slice(0, 40)} — score must be an integer from 0 to 100; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  if (journal.some((e) => e.event === "reflection-round" && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "reflection", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`reflection "${name}" trap ${trapId} for run ${runId} journaled reflection-round but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  let declaredMax: number | null = null;
+  let roundsUsed = 0;
+  let settled: string | null = null;
+  for (const e of journal) {
+    if (e.event !== "reflection-round" || e.name !== name) continue;
+    if (declaredMax === null && Number.isInteger(e.maxRounds)) declaredMax = e.maxRounds;
+    roundsUsed += 1;
+    if (e.accepted) settled = `accepted on round ${e.round}`;
+    else if (e.exhausted) settled = `stopped at max rounds (${e.round} of ${e.maxRounds})`;
+  }
+  if (declaredMax !== null && declaredMax !== maxRounds) {
+    return refuse(`reflection "${name}" trap ${trapId} maxRounds ${maxRounds} drifts from the declared maxRounds ${declaredMax} — the round bound is fixed per name per run; nothing journaled`);
+  }
+  if (settled) {
+    return refuse(`reflection "${name}" trap ${trapId} loop is already stopped (${settled}) — accept/max-rounds is final, no further round runs; nothing journaled`);
+  }
+  if (round > maxRounds) {
+    return refuse(`reflection "${name}" trap ${trapId} round ${round} exceeds the bound maxRounds ${maxRounds} — the loop is bounded exact; nothing journaled`);
+  }
+  const expected = roundsUsed + 1;
+  if (round !== expected) {
+    return refuse(`reflection "${name}" trap ${trapId} round ${round} is out of sequence — the next round is ${expected} of ${maxRounds} (rounds are exact sequence, never repeat/skip); nothing journaled`);
+  }
+  roundsUsed = round;
+  const remaining = maxRounds - round;
+  const accepted = arg.verdict === "accept";
+  const exhausted = !accepted && round === maxRounds;
+  const stopped = accepted || exhausted;
+  const reason = accepted ? "accepted" : exhausted ? "max-rounds" : "continue";
+  const value = {
+    name, maxRounds, round, verdict: arg.verdict,
+    critique: arg.critique ?? null, score: arg.score ?? null,
+    roundsUsed, remaining, stopped, accepted, exhausted,
+    reason, nextRound: stopped ? null : round + 1,
+  };
+  writeTrapResult(host, "reflection", runId, trapId, value);
+  host.journalEvent(runId, {
+    event: "reflection-round", runId, trapId, name, maxRounds,
+    round, verdict: arg.verdict,
+    critique: arg.critique ?? null, score: arg.score ?? null,
+    roundsUsed, remaining, stopped, accepted, exhausted, reason,
+    nextRound: value.nextRound,
+  });
+  if (accepted) {
+    host.journalEvent(runId, {
+      event: "reflection-accepted", runId, trapId, name,
+      maxRounds, round, roundsUsed, reason,
+    });
+  }
+  if (exhausted) {
+    host.journalEvent(runId, {
+      event: "reflection-exhausted", runId, trapId, name,
+      maxRounds, round, roundsUsed, reason,
     });
   }
   return { value };

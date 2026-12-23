@@ -1031,6 +1031,16 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind === "reflection-round" || kind === "reflection-accepted" ||
+            kind === "reflection-exhausted") {
+          const line = kind === "reflection-accepted"
+            ? `reflection "${clean(str(ev.name) ?? "?", 60)}" accepted on round ${num(ev.round) ?? "?"} of ${num(ev.maxRounds) ?? "?"} — stopped (accepted)`
+            : kind === "reflection-exhausted"
+              ? `reflection "${clean(str(ev.name) ?? "?", 60)}" stopped at max rounds (${num(ev.round) ?? "?"} of ${num(ev.maxRounds) ?? "?"}, max-rounds) without acceptance`
+              : `reflection "${clean(str(ev.name) ?? "?", 60)}" round ${num(ev.round) ?? "?"} of ${num(ev.maxRounds) ?? "?"}: ${clean(str(ev.verdict) ?? "?", 60)}${ev.score !== null && ev.score !== undefined ? ` (score ${num(ev.score) ?? "?"})` : ""}${ev.stopped ? ` — stopped (${clean(str(ev.reason) ?? "?", 60)})` : ` — ${num(ev.remaining) ?? "?"} rounds left`}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

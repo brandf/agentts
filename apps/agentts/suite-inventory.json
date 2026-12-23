@@ -862,6 +862,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "reflection",
+   "file": "tests/test-reflection.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "reflection trap suite (PM 2026-12-23e slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

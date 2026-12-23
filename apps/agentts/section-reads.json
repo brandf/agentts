@@ -949,6 +949,10 @@
       "packages/durablets/plugin/driver.ts",
       "packages/durablets/src/durablets.c"
     ],
+    "reflection": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-reflection.ts"
+    ],
     "replay-eval": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-replay-eval.ts"
@@ -3375,6 +3379,18 @@
       "unresolved read arg: path.join(WORKDIR, prefixFor(\"run-trap-types\") + \".out\")",
       "unresolved read arg: path.join(WORKDIR, prefixFor(runId) + \".out\")",
       "unresolved read arg: r.parentOut"
+    ],
+    "reflection": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "replay-eval": [
       "dynamic read arg: c",

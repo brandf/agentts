@@ -93,6 +93,7 @@ import {
   resolveCircuitBreakerTrap,
   resolveFallbackChainTrap,
   resolveConsensusVoteTrap,
+  resolveReflectionTrap,
   resolveObserveTrap,
   resolveDelegateTrap,
   resolveCheckpointTrap,
@@ -7814,6 +7815,48 @@ export class Host {
   setDefaultRepairHandler(fn: RepairHandler): void {
     this.defaultRepair = fn;
   }
+
+  /** Queryable reflection rounds (PM 2026-12-23e slice 4):
+   * journaled rounds + accepts + exhaustions for a run,
+   * optionally filtered by name. */
+  listReflection(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`reflection refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`reflection refused: no run ${runId} — nothing to list`);
+    }
+    const out: any[] = [];
+    for (const e of events) {
+      if (name !== undefined && e.name !== name) continue;
+      if (e.event === "reflection-round") {
+        out.push({
+          status: "round", name: e.name, runId,
+          maxRounds: e.maxRounds, round: e.round,
+          verdict: e.verdict, critique: e.critique ?? null,
+          score: e.score ?? null, roundsUsed: e.roundsUsed,
+          remaining: e.remaining, stopped: e.stopped,
+          accepted: e.accepted, exhausted: e.exhausted,
+          reason: e.reason, nextRound: e.nextRound ?? null,
+        });
+      } else if (e.event === "reflection-accepted") {
+        out.push({
+          status: "accepted", name: e.name, runId,
+          maxRounds: e.maxRounds, round: e.round,
+          roundsUsed: e.roundsUsed, reason: e.reason,
+        });
+      } else if (e.event === "reflection-exhausted") {
+        out.push({
+          status: "exhausted", name: e.name, runId,
+          maxRounds: e.maxRounds, round: e.round,
+          roundsUsed: e.roundsUsed, reason: e.reason,
+        });
+      }
+    }
+    return out;
+  }
+
   /** Queue a gate answer for a run (consumed by its next gate trap).
    * Host-owned, keyed by run: the direct adapter holds every gate,
    * so the answer cannot live in the adapter. Persisted to disk
@@ -10841,6 +10884,13 @@ export class Host {
         // host-owned N named voters + quorum, votes
         // journaled, tie/no-quorum parks (src/agent-traps.ts).
         return resolveConsensusVoteTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "reflection": {
+        // Reflection trap (PM 2026-12-23e slice 4):
+        // host-owned bounded self-critique rounds
+        // journaled, stop on accept/max-rounds named
+        // (src/agent-traps.ts).
+        return resolveReflectionTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

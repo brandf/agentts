@@ -149,6 +149,7 @@ const TRAP_FRAME_NAMES = new Set([
   "circuitBreaker",
   "fallbackChain",
   "consensusVote",
+  "reflection",
   "observe",
   "delegate",
   "checkpoint",
@@ -357,7 +358,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -2850,6 +2851,72 @@ export function consensusVote(spec: ConsensusVoteSpec): ConsensusVoteResult {
     );
   }
   return trapAndRefreshBoundLocals("consensusVote", withTrapSite(toJsonValue(spec, "consensusVote arg"), captureTrapSite())) as ConsensusVoteResult;
+}
+
+// -------------------------------------------------------------- reflection
+/**
+ * Reflection trap (PM sequence 2026-12-23e slice 4):
+ * bounded self-critique rounds, journaled, as one
+ * host-owned trap. Each round is declared in exact
+ * sequence: `reflection({ name?, maxRounds, round,
+ * verdict: "accept" | "revise", critique?, score? })`
+ * returns `{name, maxRounds, round, verdict, critique,
+ * score, roundsUsed, remaining, stopped, accepted,
+ * exhausted, reason, nextRound}`. Every round journals
+ * `reflection-round` with its critique/score. "revise"
+ * requires a critique and continues while rounds remain
+ * (`reason: "continue"`, `nextRound` names the next
+ * round); "accept" stops at once (`stopped: true,
+ * accepted: true`, reason "accepted", journaled
+ * `reflection-accepted`) and no later round runs; a
+ * "revise" on the last allowed round stops named
+ * (`exhausted: true`, reason "max-rounds", journaled
+ * `reflection-exhausted`) for a human or a fresh loop
+ * under a new name. maxRounds is fixed per name per run
+ * and rounds are exact sequence 1..maxRounds — drift, a
+ * repeat/skip/out-of-bound round, a call after the loop
+ * stopped, maxRounds outside 1..16, bad verdict, a
+ * revise without critique, oversized critique, score
+ * outside integer 0..100, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse named
+ * `ReflectionRefusal`, nothing journaled. Every round is
+ * queryable: `agentts reflection list <runId>
+ * [--name NAME] [--json]`. A replayed round returns its
+ * journaled result, so SIGKILL cross-shift keeps the
+ * bound exact, exactly once per round. Caps: maxRounds
+ * 1-16, critique 1024 chars. Host-owned: mock included,
+ * identical checks.
+ */
+export interface ReflectionSpec {
+  name?: string;
+  maxRounds: number;
+  round: number;
+  verdict: "accept" | "revise";
+  critique?: string;
+  score?: number;
+}
+export interface ReflectionResult {
+  name: string;
+  maxRounds: number;
+  round: number;
+  verdict: "accept" | "revise";
+  critique: string | null;
+  score: number | null;
+  roundsUsed: number;
+  remaining: number;
+  stopped: boolean;
+  accepted: boolean;
+  exhausted: boolean;
+  reason: "continue" | "accepted" | "max-rounds";
+  nextRound: number | null;
+}
+export function reflection(spec: ReflectionSpec): ReflectionResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `reflection spec ${JSON.stringify(spec)} is invalid — write reflection({ maxRounds, round, verdict })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("reflection", withTrapSite(toJsonValue(spec, "reflection arg"), captureTrapSite())) as ReflectionResult;
 }
 
 // --------------------------------------------------------------------- job
