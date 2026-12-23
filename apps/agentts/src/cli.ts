@@ -118,6 +118,28 @@
  *           joins explicitly)
  *   agentts pool list [--json] [--state-dir DIR]
  *   agentts pool remove|enable|disable <name> [--state-dir DIR]
+ *   agentts webhook add <name> --run <workflow>
+ *           [--event-type T] [--require field:type,...]
+ *           [--input JSON | --input-file FILE]
+ *           [--secret-env HOST_VAR] [--adapter NAME]
+ *           [--owner SESSION] [--keep] [--state-dir DIR]
+ *           (webhook event triggers: an external delivery —
+ *           CLI deliver or worker-server POST /webhook/<name>
+ *           — validates the payload (JSON object, event type,
+ *           required typed fields, HMAC-SHA256 signature over
+ *           the raw bytes keyed by the named host env var,
+ *           value never stored) and starts the workflow
+ *           exactly once per event id; duplicate delivery
+ *           returns the existing run named, same id with a
+ *           different payload conflicts named, bad payload
+ *           refused named nothing started; default input is
+ *           the payload, --input templates carry {{webhook}}
+ *           {{eventId}} {{eventType}} {{payload.<path>}})
+ *   agentts webhook list [--json] [--state-dir DIR]
+ *   agentts webhook deliver <name> '<payload-json>'
+ *           [--payload-file FILE] [--event-id ID]
+ *           [--signature HEX] [--state-dir DIR]
+ *   agentts webhook remove|enable|disable <name> [--state-dir DIR]
  *   agentts budget <runId> [--max-tokens N] [--max-wall-ms N]
  *           [--state-dir DIR]
  *           (show a run's cost cap + journal-derived usage as
@@ -351,7 +373,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { Host, HostRefusalError, AutomationRefusal, AssetRefusal, NamespaceRefusal, PoolRefusal, ScheduleRefusal, defaultAdapterName, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateIdempotencyKey, type Asset, type AssetOutcome, type Schedule, type ScheduleOutcome, type AutomationRule, type Pool, type RepairReport } from "./host";
+import { Host, HostRefusalError, AutomationRefusal, AssetRefusal, NamespaceRefusal, PoolRefusal, ScheduleRefusal, WebhookRefusal, defaultAdapterName, flushNotifications, loadWorkersConfig, validateConcurrencyGroup, validateIdempotencyKey, type Asset, type AssetOutcome, type Schedule, type ScheduleOutcome, type AutomationRule, type Pool, type RepairReport, type Webhook } from "./host";
 import { MockAdapter } from "../plugins/mock/src/mock-adapter";
 import { DirectAdapter } from "../plugins/direct/src/direct-adapter";
 import {
@@ -384,6 +406,7 @@ import { serverConfigFromArgs, WorkerServer } from "./agentts-worker";
 import { checkWatchdog, DEFAULT_WATCHDOG_STALE_MINUTES } from "./watchdog";
 import { namespaceExists, readNamespaces, validateNamespaceName } from "./namespaces";
 import { parsePoolWindow, validatePoolName } from "./pools";
+import { parseWebhookRequire } from "./webhooks";
 import { summarizeRun, type RunSummaryInput } from "./run-summary";
 import { renderRunTimeline } from "./run-timeline";
 import {
@@ -445,6 +468,10 @@ function usage(): never {
   agentts pool list [--json] [--state-dir DIR]
   agentts pool remove|enable|disable <name> [--state-dir DIR] (remove refused while live runs reference it; disable pauses new starts, queued runs wait named)
   agentts run <workflow> --pool NAME [...] (join a concurrency pool explicitly; a type-bound pool joins automatically without the flag)
+  agentts webhook add <name> --run <workflow> [--event-type T] [--require field:type,...] [--input JSON|--input-file FILE] [--secret-env HOST_VAR] [--adapter NAME] [--owner SESSION] [--keep] [--state-dir DIR] (webhook triggers: external delivery validates payload + optional HMAC signature and starts the workflow exactly once per event id; duplicate named, conflict/bad payload refused named)
+  agentts webhook list [--json] [--state-dir DIR]
+  agentts webhook deliver <name> '<payload-json>' [--payload-file FILE] [--event-id ID] [--signature HEX] [--state-dir DIR] (deliver one external event; then queue run)
+  agentts webhook remove|enable|disable <name> [--state-dir DIR]
   agentts budget <runId> [--max-tokens N] [--max-wall-ms N] [--state-dir DIR] (show/set/raise a run's cost cap + usage as JSON; parked run re-queues only when it fits, else exit 2 still parked)
   agentts deliver-result <runId> [--state-dir DIR]
   agentts deliveries [--state-dir DIR] [--json]
@@ -2585,6 +2612,178 @@ async function cmdPool(args: string[]): Promise<number> {
   }
 }
 
+
+/** Webhook event triggers (next-slices slice 2): external
+ * deliveries validate + start exactly once. The CLI manages
+ * endpoints and can deliver; the worker server's
+ * POST /webhook/<name> is the HTTP delivery path — both call
+ * Host.deliverWebhook. Flag discipline matches automations. */
+function webhookFlag(args: string[], name: string): string | undefined {
+  const count = args.filter((a) => a === name).length;
+  if (count > 1) {
+    throw new WebhookRefusal(
+      `webhook refused: ${name} given ${count} times — give it once; nothing written`,
+    );
+  }
+  const value = flag(args, name);
+  if (count === 1 && (value === undefined || value.startsWith("--"))) {
+    throw new WebhookRefusal(`webhook refused: ${name} needs a value — nothing written`);
+  }
+  return value;
+}
+
+function printWebhook(webhook: Webhook): void {
+  console.log(
+    `${webhook.enabled ? "enabled" : "disabled"} ${webhook.name}: run ${webhook.workflowPath}` +
+      `${webhook.eventType ? ` event-type=${webhook.eventType}` : ""}` +
+      `${webhook.require ? ` require=${Object.entries(webhook.require).map(([k, v]) => `${k}:${v}`).join(",")}` : ""}` +
+      `${webhook.secretEnv ? ` secret-env=${webhook.secretEnv}` : ""}` +
+      `${webhook.adapter ? ` adapter=${webhook.adapter}` : ""}${webhook.keep ? " keep" : ""}` +
+      ` deliveries=${webhook.fireCount}` +
+      `${webhook.lastTriggeredRunId ? ` last=${webhook.lastTriggeredRunId}` : ""}` +
+      `${webhook.lastError ? ` lastError=${JSON.stringify(webhook.lastError)}` : ""}`,
+  );
+}
+
+async function cmdWebhook(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  try {
+    if (sub === "list") {
+      const host = await makeHost(rest);
+      const webhooks = host.listWebhooks();
+      if (has(rest, "--json")) {
+        console.log(JSON.stringify(webhooks, null, 2));
+        return 0;
+      }
+      if (!webhooks.length) {
+        console.log(`no webhooks in ${host.stateDir}`);
+        return 0;
+      }
+      for (const webhook of webhooks) printWebhook(webhook);
+      return 0;
+    }
+    if (sub === "add") {
+      const name = rest[0];
+      if (!name || name.startsWith("--")) {
+        console.error(`webhook refused: add needs a webhook name — nothing written`);
+        return 1;
+      }
+      const workflowPath = webhookFlag(rest, "--run");
+      if (!workflowPath) {
+        console.error(`webhook refused: add needs --run <workflow> — nothing written`);
+        return 1;
+      }
+      const inputInline = webhookFlag(rest, "--input");
+      const inputFile = webhookFlag(rest, "--input-file");
+      if (inputInline && inputFile) {
+        console.error(`webhook refused: --input and --input-file conflict: give exactly one input source — nothing written`);
+        return 1;
+      }
+      let input: unknown;
+      if (inputInline) {
+        try {
+          input = JSON.parse(inputInline);
+        } catch (e) {
+          console.error(`webhook refused: --input is not valid JSON: ${e instanceof Error ? e.message : String(e)} — nothing written`);
+          return 1;
+        }
+      }
+      if (inputFile) {
+        try {
+          input = JSON.parse(fs.readFileSync(inputFile, "utf8"));
+        } catch (e) {
+          console.error(`webhook refused: --input-file ${inputFile} is not readable JSON: ${e instanceof Error ? e.message : String(e)} — nothing written`);
+          return 1;
+        }
+      }
+      const requireRaw = webhookFlag(rest, "--require");
+      const host = await makeHost(rest);
+      const webhook = host.addWebhook({
+        name,
+        workflowPath,
+        eventType: webhookFlag(rest, "--event-type"),
+        require: requireRaw !== undefined ? parseWebhookRequire(requireRaw) : undefined,
+        input,
+        secretEnv: webhookFlag(rest, "--secret-env"),
+        adapter: webhookFlag(rest, "--adapter"),
+        owner: webhookFlag(rest, "--owner"),
+        keep: has(rest, "--keep"),
+      });
+      console.log(
+        `webhook ${JSON.stringify(webhook.name)}: run ${webhook.workflowPath}` +
+          `${webhook.eventType ? ` on event type ${JSON.stringify(webhook.eventType)}` : ""}` +
+          `${webhook.secretEnv ? `, signature required (secret from $${webhook.secretEnv})` : ""}` +
+          ` — deliver with agentts webhook deliver ${webhook.name} '<payload-json>' or POST /webhook/${webhook.name} (state dir ${host.stateDir})`,
+      );
+      return 0;
+    }
+    if (sub === "deliver") {
+      const name = rest[0];
+      if (!name || name.startsWith("--")) {
+        console.error(`webhook refused: deliver needs a webhook name — nothing started`);
+        return 1;
+      }
+      const payloadFile = webhookFlag(rest, "--payload-file");
+      const inline = rest[1] && !rest[1].startsWith("--") ? rest[1] : undefined;
+      if ((inline === undefined) === (payloadFile === undefined)) {
+        console.error(`webhook refused: deliver needs exactly one payload source ('<payload-json>' or --payload-file FILE) — nothing started`);
+        return 1;
+      }
+      let raw: string;
+      if (payloadFile) {
+        try {
+          raw = fs.readFileSync(payloadFile, "utf8");
+        } catch (e) {
+          console.error(`webhook refused: --payload-file ${payloadFile} is not readable: ${e instanceof Error ? e.message : String(e)} — nothing started`);
+          return 1;
+        }
+      } else {
+        raw = inline!;
+      }
+      const host = await makeHost(rest);
+      const result = host.deliverWebhook(name, raw, {
+        eventId: webhookFlag(rest, "--event-id"),
+        signature: webhookFlag(rest, "--signature"),
+      });
+      console.log(
+        result.duplicate
+          ? `webhook ${JSON.stringify(name)}: event ${JSON.stringify(result.eventId)} already delivered as run ${result.runId} (status ${result.status}) — duplicate delivery, nothing started`
+          : `webhook ${JSON.stringify(name)}: event ${JSON.stringify(result.eventId)} started ${result.runId} (status ${result.status})`,
+      );
+      return 0;
+    }
+    if (sub === "remove" || sub === "enable" || sub === "disable") {
+      const name = rest[0];
+      if (!name || name.startsWith("--")) {
+        console.error(`webhook refused: ${sub} needs a webhook name — nothing changed`);
+        return 1;
+      }
+      const host = await makeHost(rest);
+      const webhook =
+        sub === "remove"
+          ? host.removeWebhook(name)
+          : host.setWebhookEnabled(name, sub === "enable");
+      console.log(
+        sub === "remove"
+          ? `webhook ${JSON.stringify(webhook.name)} removed (was run ${webhook.workflowPath}, deliveries=${webhook.fireCount})`
+          : `webhook ${JSON.stringify(webhook.name)} ${sub === "enable" ? "enabled" : "disabled"} (run ${webhook.workflowPath})`,
+      );
+      return 0;
+    }
+    console.error(
+      `webhook refused: unknown subcommand ${JSON.stringify(sub ?? "")} — use add|list|deliver|remove|enable|disable`,
+    );
+    return 1;
+  } catch (e) {
+    if (e instanceof WebhookRefusal || e instanceof HostRefusalError) {
+      console.error(`REFUSED: ${e.message}`);
+      return 1;
+    }
+    throw e;
+  }
+}
+
 /** Event-bus automations (backlog slice 11): persisted rules
  * that start a workflow when a run lifecycle event fires — the
  * done event starts the next agent action, no polling. The CLI
@@ -3087,6 +3286,8 @@ async function main(): Promise<number> {
         return await cmdAutomation(args);
       case "pool":
         return await cmdPool(args);
+      case "webhook":
+        return await cmdWebhook(args);
       case "asset":
         return await cmdAsset(args);
       case "schedule":
@@ -3132,7 +3333,7 @@ async function main(): Promise<number> {
         usage();
     }
   } catch (e) {
-    if (e instanceof HostRefusalError || e instanceof NamespaceRefusal || e instanceof PoolRefusal) {
+    if (e instanceof HostRefusalError || e instanceof NamespaceRefusal || e instanceof PoolRefusal || e instanceof WebhookRefusal) {
       console.error(`REFUSED: ${e.message}`);
       return 1;
     }

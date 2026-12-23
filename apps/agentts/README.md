@@ -91,6 +91,8 @@ bun src/cli.ts status <runId> --state-dir ./.agentts-state
 bun src/cli.ts timeline <runId> --state-dir ./.agentts-state
 bun src/cli.ts pool add <name> --limit N [--rate N --per 1h] [--workflow PATH] --state-dir ./.agentts-state
 bun src/cli.ts pool list --state-dir ./.agentts-state
+bun src/cli.ts webhook add <name> --run <workflow> [--event-type T] [--require id:string] [--secret-env HOST_VAR] --state-dir ./.agentts-state
+bun src/cli.ts webhook deliver <name> '<payload-json>' --state-dir ./.agentts-state
 bun src/cli.ts queue list --state-dir ./.agentts-state
 bun src/cli.ts queue run --state-dir ./.agentts-state
 bun src/cli.ts queue repair [--force] --state-dir ./.agentts-state

@@ -583,6 +583,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "webhooks",
+   "file": "tests/test-webhooks.ts",
+   "tier": 1,
+   "estSeconds": 180,
+   "label": "webhook event triggers suite (next-slices slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

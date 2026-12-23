@@ -3898,6 +3898,61 @@ disable/remove, hostile flags + corrupt store, namespace
 scoping, SIGKILL mid-exec cross-shift with no start
 recount, mock leg, `--wait` exit 2).
 
+
+### 1.51 webhook event triggers (next-slices slice 2)
+
+**What it does.** An external system delivers a JSON event
+and a workflow starts — validated, exactly once per event.
+Automations chain internal lifecycle events; webhooks are
+the inbound edge for everything outside (CI, alerts,
+another agent system).
+
+```sh
+agentts webhook add ci --run workflows/triage.ts \
+  --event-type ci.failed --require id:string,repo:string \
+  --secret-env CI_WEBHOOK_SECRET --state-dir ./.agentts-state
+agentts webhook deliver ci '{"type":"ci.failed","id":"evt-1","repo":"x"}' \
+  --signature <hmac-sha256-hex> --state-dir ./.agentts-state
+# or: POST /webhook/ci on the worker server, raw JSON body,
+# X-AgentTS-Event-Id / X-AgentTS-Signature headers
+agentts webhook list [--json] --state-dir ./.agentts-state
+agentts webhook remove|enable|disable <name> --state-dir ./.agentts-state
+```
+
+**Contract.**
+
+- **One delivery path.** CLI `deliver` and worker-server
+  `POST /webhook/<name>` (201 started / 200 duplicate /
+  400 refused) share `Host.deliverWebhook`; semantics
+  cannot drift. Delivery submits; the run drives on the
+  next queue run like every triggered run. The worker
+  server delivers into the default namespace.
+- **Validated, refused named.** Payload must be a JSON
+  object ≤64KiB; `--event-type` pins `payload.type`;
+  `--require field:type,...` pins required typed fields
+  (nested paths with dots); the workflow input type is the
+  final validator. Default input is the payload itself;
+  `--input` templates carry `{{webhook}}` `{{eventId}}`
+  `{{eventType}}` `{{payload.<path>}}` (missing path
+  refuses). `--secret-env HOST_VAR` requires an
+  HMAC-SHA256 signature over the raw bytes keyed by that
+  env var — value read at delivery, never stored or
+  journaled; unset var fails closed.
+- **Idempotent.** Event id from `--event-id` / header,
+  else `payload.id`/`eventId`/`idempotencyKey`, else the
+  payload hash. The deterministic runId + queue-entry
+  provenance are the exactly-once record: duplicate
+  delivery returns the existing run named; same id with a
+  different payload conflicts named. Refusals record
+  `lastError` on the webhook. Per-namespace like rules.
+
+**State.** Tested (`tests/test-webhooks.ts`, section
+`webhooks`: CLI + HTTP delivery, template/payload input,
+dedup + conflict, signature good/missing/wrong/unset with
+secret absent from the state dir, hostile payloads +
+creation flags + corrupt store, namespace scoping,
+SIGKILL cross-shift, mock leg).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -206,6 +206,25 @@ import {
 export type { Pool, PoolWait } from "./pools";
 export { PoolRefusal } from "./pools";
 import {
+  MAX_WEBHOOKS,
+  WebhookRefusal,
+  readWebhooks,
+  substituteWebhookInput,
+  validateWebhook,
+  validateWebhookName,
+  validateWebhookPayload,
+  verifyWebhookSignature,
+  webhookEventId,
+  webhookPayloadHash,
+  webhookRunId,
+  writeWebhooks,
+  type Webhook,
+  type WebhookFieldType,
+  type WebhookProvenance,
+} from "./webhooks";
+export type { Webhook, WebhookProvenance } from "./webhooks";
+export { WebhookRefusal } from "./webhooks";
+import {
   MAX_PROGRESS_LINE_CHARS,
   readProgress,
   type ProgressEvent,
@@ -625,6 +644,13 @@ export interface QueueEntry {
    * journal at start, so this entry field is the durable
    * admission record. */
   poolAdmittedAt?: string;
+  /** Webhook provenance (next-slices slice 2): present when
+   * an external event delivery started this run — webhook,
+   * event id, payload hash. The deterministic runId + this
+   * record are the exactly-once key: a duplicate delivery
+   * finds it and starts nothing; the same event id with a
+   * different payload conflicts named. */
+  webhook?: WebhookProvenance;
 }
 
 /** Continue-as-new provenance on a queue entry (slice 19). */
@@ -946,6 +972,9 @@ export interface RunQuery {
   poolWait: PoolWait | null;
   /** When the pool admitted this run, or null. */
   poolAdmittedAt: string | null;
+  /** Webhook provenance when an external event started this
+   * run, else null. */
+  webhook: WebhookProvenance | null;
   /** Who superseded this run (slice 8), else null. */
   supersededBy: { runId: string; group: string } | null;
   /** Older runs this run superseded (slice 8), oldest first. */
@@ -2381,6 +2410,8 @@ export class Host {
       if (artifacts) held.push(`${artifacts} artifact(s)`);
       const pools = readPools(this.stateDir).filter((r) => namespaceOf(r) === valid).length;
       if (pools) held.push(`${pools} pool(s)`);
+      const webhooks = readWebhooks(this.stateDir).filter((r) => namespaceOf(r) === valid).length;
+      if (webhooks) held.push(`${webhooks} webhook(s)`);
       if (held.length) {
         throw new NamespaceRefusal(
           `namespace refused: namespace ${JSON.stringify(valid)} still holds ${held.join(", ")} — clear them first (the history is the record; removing the boundary must not strand it); nothing written`,
@@ -3432,7 +3463,7 @@ export class Host {
    * is a named conflict refusal. The check is first inside the
    * queue lock, so concurrent duplicates still create one run
    * and a retry cancels nothing. */
-  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; child?: ChildProvenance; schedule?: ScheduleProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean; searchAttributes?: SearchAttributes; continuedFrom?: ContinuedFromProvenance; namespace?: string; pool?: string } = {}): QueueEntry {
+  enqueue(workflowPath: string, runId: string, opts: { adapter?: string; taskId?: string; priority?: number; launchedBy?: string; owner?: string; keep?: boolean; input?: unknown; frozenHash?: string; frozenPath?: string; engineVersion?: string; trapPin?: TrapPin; tokensEst?: number; splittable?: boolean; costBudget?: RunCostBudget; forkedFrom?: { runId: string; trapOrdinal: number }; replayOf?: { runId: string }; chatWorkflow?: { hash: string; title: string; gated: boolean }; automation?: AutomationProvenance; asset?: AssetProvenance; child?: ChildProvenance; schedule?: ScheduleProvenance; concurrencyGroup?: string; cancelInProgress?: boolean; idempotencyKey?: string; runIdWasExplicit?: boolean; searchAttributes?: SearchAttributes; continuedFrom?: ContinuedFromProvenance; namespace?: string; pool?: string; webhook?: WebhookProvenance } = {}): QueueEntry {
     // Run-level cost budget (backlog slice 4): validate the cap
     // before anything is written — a garbage cap refused named at
     // submit, never silently dropped (a dropped cap is an
@@ -3506,6 +3537,7 @@ export class Host {
         searchAttributes: searchAttributes ?? null,
         continuedFrom: opts.continuedFrom ?? null,
         pool: opts.pool ?? null,
+        webhook: opts.webhook ?? null,
         // Slice 20: keys are scoped per namespace, so the
         // fingerprint names it too (a same-key submit in
         // another namespace never even reaches this compare —
@@ -3669,6 +3701,7 @@ export class Host {
       ...(opts.asset ? { asset: opts.asset } : {}),
       ...(opts.child ? { child: opts.child } : {}),
       ...(opts.schedule ? { schedule: opts.schedule } : {}),
+      ...(opts.webhook ? { webhook: opts.webhook } : {}),
       ...(searchAttributes ? { searchAttributes } : {}),
       ...(opts.continuedFrom ? { continuedFrom: opts.continuedFrom } : {}),
       ...(pool ? { pool } : {}),
@@ -4775,6 +4808,208 @@ export class Host {
       return true;
     });
   }
+
+  // ------------------------------------------- webhooks (next-slices slice 2)
+  /** List webhooks (fresh read — cross-shift). Corrupt store
+   * refuses named (WebhookRefusal), never an empty list. */
+  listWebhooks(): Webhook[] {
+    return readWebhooks(this.stateDir).filter((r) => this.inNamespace(r));
+  }
+
+  /** Create a webhook endpoint. Validated named before
+   * anything is written; duplicate name refused. */
+  addWebhook(input: {
+    name: string;
+    workflowPath: string;
+    eventType?: string;
+    require?: Record<string, WebhookFieldType>;
+    input?: unknown;
+    secretEnv?: string;
+    adapter?: string;
+    owner?: string;
+    keep?: boolean;
+  }): Webhook {
+    const fields = validateWebhook(input);
+    return this.withQueueLock(() => {
+      const webhooks = readWebhooks(this.stateDir);
+      if (webhooks.some((r) => r.name === fields.name && this.inNamespace(r))) {
+        throw new WebhookRefusal(
+          `webhook refused: webhook ${JSON.stringify(fields.name)} already exists — remove it first or pick another name; nothing written`,
+        );
+      }
+      const mine = webhooks.filter((r) => this.inNamespace(r)).length;
+      if (mine >= MAX_WEBHOOKS) {
+        throw new WebhookRefusal(
+          `webhook refused: ${mine} webhooks already exist in namespace ${JSON.stringify(this.namespace)} (max ${MAX_WEBHOOKS}) — remove one first; nothing written`,
+        );
+      }
+      const webhook: Webhook = {
+        ...fields,
+        ...(this.namespace !== DEFAULT_NAMESPACE ? { namespace: this.namespace } : {}),
+        enabled: true,
+        createdAt: new Date().toISOString(),
+        fireCount: 0,
+      };
+      webhooks.push(webhook);
+      writeWebhooks(this.stateDir, webhooks);
+      return webhook;
+    });
+  }
+
+  /** Remove a webhook. Unknown refused named. Triggered runs
+   * and their provenance stay — removal stops future
+   * deliveries, it does not rewrite history. */
+  removeWebhook(name: string): Webhook {
+    validateWebhookName(name);
+    return this.withQueueLock(() => {
+      const webhooks = readWebhooks(this.stateDir);
+      const i = webhooks.findIndex((r) => r.name === name && this.inNamespace(r));
+      if (i < 0) {
+        throw new WebhookRefusal(
+          `webhook refused: no webhook ${JSON.stringify(name)} in ${this.stateDir} — nothing removed`,
+        );
+      }
+      const [removed] = webhooks.splice(i, 1);
+      writeWebhooks(this.stateDir, webhooks);
+      return removed;
+    });
+  }
+
+  /** Enable/disable a webhook. A disabled webhook refuses
+   * deliveries named and starts nothing. */
+  setWebhookEnabled(name: string, enabled: boolean): Webhook {
+    validateWebhookName(name);
+    return this.withQueueLock(() => {
+      const webhooks = readWebhooks(this.stateDir);
+      const webhook = webhooks.find((r) => r.name === name && this.inNamespace(r));
+      if (!webhook) {
+        throw new WebhookRefusal(
+          `webhook refused: no webhook ${JSON.stringify(name)} in ${this.stateDir} — nothing changed`,
+        );
+      }
+      webhook.enabled = enabled;
+      writeWebhooks(this.stateDir, webhooks);
+      return webhook;
+    });
+  }
+
+  /** Deliver one external event to a webhook (next-slices
+   * slice 2): verify signature, validate payload, dedupe by
+   * event id, start the workflow exactly once. Shared by
+   * the CLI verb and the worker server's POST /webhook/<name>
+   * so semantics cannot drift. Every refusal is
+   * WebhookRefusal, named, with nothing started, and is
+   * recorded as the webhook's lastError. A duplicate
+   * delivery returns the existing run named as a duplicate
+   * (not an error — redelivery is normal webhook behavior);
+   * the same event id with a different payload conflicts. */
+  deliverWebhook(
+    name: string,
+    rawPayload: string,
+    opts: { eventId?: string; signature?: string } = {},
+  ): { runId: string; eventId: string; duplicate: boolean; status: string } {
+    validateWebhookName(name);
+    const webhook = readWebhooks(this.stateDir).find(
+      (r) => r.name === name && this.inNamespace(r),
+    );
+    if (!webhook) {
+      throw new WebhookRefusal(
+        `webhook refused: no webhook ${JSON.stringify(name)} in namespace ${JSON.stringify(this.namespace)} — nothing started`,
+      );
+    }
+    const recordError = (error: string): void => {
+      try {
+        this.withQueueLock(() => {
+          const fresh = readWebhooks(this.stateDir);
+          const w = fresh.find((r) => r.name === name && this.inNamespace(r));
+          if (w) {
+            w.lastError = error;
+            writeWebhooks(this.stateDir, fresh);
+          }
+        });
+      } catch {
+        /* the refusal itself is the record the caller gets */
+      }
+    };
+    try {
+      if (!webhook.enabled) {
+        throw new WebhookRefusal(
+          `webhook refused: webhook ${JSON.stringify(name)} is disabled — nothing started`,
+        );
+      }
+      verifyWebhookSignature(webhook, rawPayload, opts.signature);
+      const { payload, eventType } = validateWebhookPayload(webhook, rawPayload);
+      const payloadHash = webhookPayloadHash(payload);
+      const eventId = webhookEventId(opts.eventId, payload, payloadHash);
+      const runId = webhookRunId(name, eventId, this.namespace);
+      const provenance: WebhookProvenance = {
+        webhook: name,
+        eventId,
+        payloadHash,
+        ...(eventType ? { eventType } : {}),
+      };
+      const existing = this.latestQueueEntry(this.readQueue(), runId);
+      if (existing) {
+        const prov = existing.webhook;
+        if (prov && prov.webhook === name && prov.eventId === eventId) {
+          if (prov.payloadHash !== payloadHash) {
+            throw new WebhookRefusal(
+              `webhook refused: event ${JSON.stringify(eventId)} for webhook ${JSON.stringify(name)} was already delivered as run ${runId} with a different payload — an event id must name one event; nothing started`,
+            );
+          }
+          return { runId, eventId, duplicate: true, status: existing.status };
+        }
+        throw new WebhookRefusal(
+          `webhook refused: triggered runId ${runId} already exists without this webhook's provenance (status ${existing.status}) — nothing started`,
+        );
+      }
+      const input = webhook.input !== undefined
+        ? substituteWebhookInput(webhook.input, { webhook: name, eventId, eventType, payload })
+        : payload;
+      let submitted: { runId: string; status: string };
+      try {
+        submitted = this.submit(webhook.workflowPath, {
+          runId,
+          input,
+          adapter: webhook.adapter,
+          launchedBy: `webhook:${name}`,
+          ...(webhook.owner ? { owner: webhook.owner } : {}),
+          keep: webhook.keep ? true : undefined,
+          webhook: provenance,
+        });
+      } catch (e) {
+        // A concurrent duplicate delivery may have won the
+        // enqueue between the check above and submit: if the
+        // run now exists with this provenance + payload, this
+        // delivery IS the duplicate, not a failure.
+        const raced = this.latestQueueEntry(this.readQueue(), runId);
+        if (raced?.webhook?.webhook === name && raced.webhook.eventId === eventId &&
+          raced.webhook.payloadHash === payloadHash) {
+          return { runId, eventId, duplicate: true, status: raced.status };
+        }
+        throw new WebhookRefusal(
+          `webhook refused: delivery of event ${JSON.stringify(eventId)} to webhook ${JSON.stringify(name)} failed to start: ${e instanceof Error ? e.message : String(e)} — nothing started`,
+        );
+      }
+      this.withQueueLock(() => {
+        const fresh = readWebhooks(this.stateDir);
+        const w = fresh.find((r) => r.name === name && this.inNamespace(r));
+        if (w) {
+          w.fireCount += 1;
+          w.lastDeliveredAt = new Date().toISOString();
+          w.lastEventId = eventId;
+          w.lastTriggeredRunId = submitted.runId;
+          delete w.lastError;
+          writeWebhooks(this.stateDir, fresh);
+        }
+      });
+      return { runId: submitted.runId, eventId, duplicate: false, status: submitted.status };
+    } catch (e) {
+      if (e instanceof WebhookRefusal) recordError(e.message);
+      throw e;
+    }
+  }
+
   // ------------------------------------------- assets (slice 12)
   /** List assets (fresh read — cross-shift). Corrupt store
    * refuses named (AssetRefusal), never an empty list. */
@@ -7720,6 +7955,9 @@ export class Host {
        * Absent = join the workflow-type-bound pool if one
        * exists, else unpooled. Validated before freeze. */
       pool?: string;
+      /** Webhook provenance (next-slices slice 2): set only
+       * by deliverWebhook, recorded on the queue entry. */
+      webhook?: WebhookProvenance;
     } = {},
   ): { runId: string; supersededRunIds: string[]; idempotentDuplicate: boolean; status: string; namespace: string; pool: string | null } {
     // Slice 8: validate the group before freezing anything — a
@@ -7782,6 +8020,7 @@ export class Host {
       searchAttributes: opts.searchAttributes,
       continuedFrom: opts.continuedFrom,
       pool: opts.pool,
+      webhook: opts.webhook,
       // Slice 9: an auto-generated runId must not conflict with
       // the existing keyed run — only an explicitly requested
       // runId that differs from it is a conflict (see enqueue).
@@ -12534,6 +12773,7 @@ export class Host {
       pool: queueEntry?.pool ?? null,
       poolWait: queueEntry?.poolWait ?? null,
       poolAdmittedAt: queueEntry?.poolAdmittedAt ?? null,
+      webhook: queueEntry?.webhook ?? null,
       cancelInProgress: queueEntry?.cancelInProgress === true,
       supersededBy: queueEntry?.supersededBy ?? null,
       supersededRunIds: queueEntry?.supersededRunIds ?? [],

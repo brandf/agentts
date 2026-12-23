@@ -34,6 +34,11 @@
 //   GET  /deliveries      {deliveries}                — deliveries
 //   POST /escalate         {kind, runId?, reason, detail?} -> {path}
 //   POST /deliver-gate     {runId, answer} -> {ok, runId}
+//   POST /webhook/<name>   raw JSON payload -> {runId, eventId,
+//                          duplicate, status} (next-slices slice 2:
+//                          external event trigger; X-AgentTS-Event-Id
+//                          + X-AgentTS-Signature headers; 201 started,
+//                          200 duplicate, 400 refused named)
 //
 // Host lifecycle (decided BRA-116, see makeDriverHost in host.ts):
 // a fresh Host is constructed PER REQUEST, exactly like the CLI does
@@ -2040,6 +2045,36 @@ export class WorkerServer {
     }
   }
 
+
+  /** Deliver an external webhook event (next-slices slice 2),
+   * mirroring `agentts webhook deliver`: the raw body is the
+   * payload (signature verification needs the exact bytes),
+   * X-AgentTS-Event-Id / X-AgentTS-Signature carry the id +
+   * HMAC. Same Host.deliverWebhook as the CLI — validation,
+   * dedup, and refusal semantics cannot drift. 201 started,
+   * 200 duplicate (redelivery is normal), 400 refused named.
+   * Delivers into the default namespace (the worker server's
+   * stated namespace limit, slice 20). */
+  private async deliverWebhook(
+    name: string,
+    raw: string,
+    headers: Headers,
+  ): Promise<{ status: number; body: unknown }> {
+    if (!name || name.includes("/")) {
+      return { status: 400, body: { error: `webhook refused: POST /webhook/<name> needs one webhook name — nothing started` } };
+    }
+    const host = await this.driverHost();
+    try {
+      const result = host.deliverWebhook(name, raw, {
+        eventId: headers.get("x-agentts-event-id") ?? undefined,
+        signature: headers.get("x-agentts-signature") ?? undefined,
+      });
+      return { status: result.duplicate ? 200 : 201, body: result };
+    } catch (e) {
+      return { status: 400, body: { error: e instanceof Error ? e.message : String(e) } };
+    }
+  }
+
   // ------------------------------------------------------------ tick (BRA-65)
   /**
    * The tick agent's blocking long-poll. Holds until a system event
@@ -2279,6 +2314,12 @@ export class WorkerServer {
           const body = await this.readJson(req);
           if (body === null) return json({ error: "deliver-gate body must be JSON" }, 400);
           const r = await this.deliverGate(body);
+          return json(r.body, r.status);
+        }
+        if (req.method === "POST" && url.pathname.startsWith("/webhook/")) {
+          const name = decodeURIComponent(url.pathname.slice("/webhook/".length));
+          const raw = await req.text();
+          const r = await this.deliverWebhook(name, raw, req.headers);
           return json(r.body, r.status);
         }
         if (req.method === "POST" && url.pathname === "/event") {
