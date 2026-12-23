@@ -164,6 +164,7 @@ const TRAP_FRAME_NAMES = new Set([
   "batching",
   "aggregation",
   "ranking",
+  "joinPairs",
   "observe",
   "delegate",
   "checkpoint",
@@ -372,7 +373,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -3805,6 +3806,69 @@ export function ranking(spec: RankingSpec): RankingResult {
     );
   }
   return trapAndRefreshBoundLocals("ranking", withTrapSite(toJsonValue(spec, "ranking arg"), captureTrapSite())) as RankingResult;
+}
+
+// ------------------------------------------------------------------- join
+/**
+ * Join trap (PM sequence 2026-12-23g slice 5):
+ * durable named left/right arrivals joined on key,
+ * host-owned and journaled. `joinPairs({ name?, side,
+ * key?, item? })` with side "left" | "right" |
+ * "close" | "status": a left/right arrival records
+ * `item` under `key` for that side; when both
+ * sides have arrived on a key the pair emits
+ * exactly once (`matched: true`, `partnerItem`,
+ * `leftItem`, `rightItem` named, `join-joined`
+ * journaled). Side "close" ends the join and names
+ * the unmatched left/right keys; side "status"
+ * reports pending keys. Duplicate arrival on a
+ * side+key, arrival on an already-joined key,
+ * arrival after close, and a second close refuse
+ * named. State is journal-derived (`join-arrived`
+ * / `join-joined` / `join-closed` / `join-status`),
+ * exact across SIGKILL replay, which returns the
+ * stored result exactly once per call — a pair
+ * never joins twice. Cap: 256 keys per side.
+ * Result: `{name, side, key, item, matched,
+ * partnerItem, leftItem, rightItem, pendingLeft,
+ * pendingRight, unmatchedLeft, unmatchedRight,
+ * closed, matchedCount}`. Queryable outside the
+ * run: `agentts join list <runId> [--name NAME]
+ * [--json]`. Bad side/key/item, key/item on
+ * close/status, secret-named name/field/key/item,
+ * unknown fields, and direct-trap garbage refuse
+ * named `JoinRefusal`, nothing journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface JoinPairsSpec {
+  name?: string;
+  side: "left" | "right" | "close" | "status";
+  key?: string;
+  item?: string;
+}
+export interface JoinPairsResult {
+  name: string;
+  side: "left" | "right" | "close" | "status";
+  key: string | null;
+  item: string | null;
+  matched: boolean;
+  partnerItem: string | null;
+  leftItem: string | null;
+  rightItem: string | null;
+  pendingLeft: string[];
+  pendingRight: string[];
+  unmatchedLeft: string[];
+  unmatchedRight: string[];
+  closed: boolean;
+  matchedCount: number;
+}
+export function joinPairs(spec: JoinPairsSpec): JoinPairsResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `joinPairs spec ${JSON.stringify(spec)} is invalid — write joinPairs({ side: "left", key, item })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("joinPairs", withTrapSite(toJsonValue(spec, "joinPairs arg"), captureTrapSite())) as JoinPairsResult;
 }
 
 // --------------------------------------------------------------------- job

@@ -6320,6 +6320,36 @@ the mock adapter ranks identically.
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.105 join trap (PM sequence 2026-12-23g slice 5)
+
+**What.** `joinPairs({ name?, side, key?, item? })`
+records durable named left/right arrivals per name
+per run and emits joined pairs on key match
+exactly once, host-owned and journaled
+(`join-arrived` / `join-joined` / `join-closed` /
+`join-status`; a SIGKILL replay returns the stored
+result exactly once, a pair never joins twice).
+Side `"close"` ends the join and names the
+unmatched left/right keys; `"status"` reports
+pending keys. Duplicate arrival on a side+key,
+arrival on an already-joined key, arrival after
+close, and a second close refuse named. Cap: 256
+keys per side. Result: `{name, side, key, item,
+matched, partnerItem, leftItem, rightItem,
+pendingLeft, pendingRight, unmatchedLeft,
+unmatchedRight, closed, matchedCount}`. Queryable
+with `agentts join list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad side/key/
+item, secret-named name/field/key/item, unknown
+fields, and direct-trap garbage refuse named
+`JoinRefusal`. Host-owned: the mock adapter joins
+identically.
+
+**State.** Tested (`tests/test-join.ts`, section
+`join`: pairs exact, unmatched at close named,
+hostile + direct refusals, SIGKILL cross-shift
+exactly-once, mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

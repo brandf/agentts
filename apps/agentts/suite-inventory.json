@@ -997,6 +997,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "join",
+   "file": "tests/test-join.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "join trap suite (PM 2026-12-23g slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

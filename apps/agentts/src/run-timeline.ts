@@ -1209,6 +1209,26 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind.startsWith("join-")) {
+          const keys = (v: unknown): string => Array.isArray(v)
+            ? v.map((a: any) => clean(str(a) ?? "?", 60)).join(", ")
+            : "?";
+          const line =
+            `join "${clean(str(ev.name) ?? "?", 60)}" ` +
+            (kind === "join-joined"
+              ? `joined ${clean(str(ev.key) ?? "?", 60)}: ` +
+                `${clean(str(ev.leftItem) ?? "?", 60)}+${clean(str(ev.rightItem) ?? "?", 60)}`
+              : kind === "join-arrived"
+                ? `${clean(str(ev.side) ?? "?", 20)} ${clean(str(ev.key) ?? "?", 60)}=` +
+                  `${clean(str(ev.item) ?? "?", 60)}${ev.matched ? " matched" : ""}`
+                : kind === "join-closed"
+                  ? `closed unmatchedLeft=[${keys(ev.unmatchedLeft)}] ` +
+                    `unmatchedRight=[${keys(ev.unmatchedRight)}]`
+                  : `status pendingLeft=[${keys(ev.pendingLeft)}] ` +
+                    `pendingRight=[${keys(ev.pendingRight)}]`);
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

@@ -18,7 +18,8 @@
 // deduplication,
 // batching,
 // aggregation,
-// ranking. Each is a durable
+// ranking,
+// join. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -6323,5 +6324,156 @@ export function resolveRankingTrap(
   host.journalEvent(runId, {
     event: "ranking-ranked", runId, trapId, ...value,
   });
+  return { value };
+}
+
+// ------------------------------------------------------------------- join
+export const MAX_JOIN_KEYS = 256;
+/** One join trap (2026-12-23g slice 5) — see
+ * agentts.ts joinPairs(). Journal-derived per name per
+ * run: join-arrived carries side/key/item,
+ * join-joined carries the matched pair exactly
+ * once when both sides have arrived on a key,
+ * join-closed names the unmatched left/right keys
+ * at close, join-status reports pending. Duplicate
+ * arrival on a side+key, arrival on an
+ * already-joined key, arrival after close, and a
+ * second close refuse named; replay returns the
+ * stored result exactly once per call, so a pair
+ * never joins twice across SIGKILL. */
+export function resolveJoinTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "JoinRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`join trap ${trapId} for run ${runId} carries a non-object spec — join is {name?, side, key?, item?}; nothing journaled`);
+  }
+  const allowed = ["name", "side", "key", "item"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `join trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a join trap (they would journal); nothing journaled`
+      : `join trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`join trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`join trap ${trapId} name "${name}" is secret-named — name the join, never a credential; nothing journaled`);
+  }
+  const side = arg.side;
+  if (side !== "left" && side !== "right" && side !== "close" &&
+      side !== "status") {
+    return refuse(`join "${name}" trap ${trapId} carries side ${JSON.stringify(side)?.slice(0, 40)} — side must be "left", "right", "close", or "status"; nothing journaled`);
+  }
+  if (side === "left" || side === "right") {
+    for (const [what, v] of [["key", arg.key], ["item", arg.item]] as const) {
+      if (typeof v !== "string" || v.length > 128 || !AGENT_NAME_RE.test(v)) {
+        return refuse(`join "${name}" trap ${trapId} ${what} ${JSON.stringify(v)?.slice(0, 40)} is invalid — a ${what} must match ${AGENT_NAME_RE} and be at most 128 chars; nothing journaled`);
+      }
+      if (isSecretStateKey(v)) {
+        return refuse(`join "${name}" trap ${trapId} ${what} "${v}" is secret-named — name the ${what}, never a credential; nothing journaled`);
+      }
+    }
+  } else if (arg.key !== undefined || arg.item !== undefined) {
+    return refuse(`join "${name}" trap ${trapId} side "${side}" carries key/item — key/item belong to left/right arrivals only; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const events = ["join-arrived", "join-joined", "join-closed", "join-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "join", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`join "${name}" trap ${trapId} for run ${runId} journaled a join transition but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const left = new Map<string, string>();
+  const right = new Map<string, string>();
+  const joinedKeys = new Set<string>();
+  let closed = false;
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "join-arrived" && typeof e.key === "string") {
+      if (e.side === "left") left.set(e.key, e.item);
+      else if (e.side === "right") right.set(e.key, e.item);
+    } else if (e.event === "join-joined" && typeof e.key === "string") {
+      joinedKeys.add(e.key);
+    } else if (e.event === "join-closed") closed = true;
+  }
+  const pendingLeft = [...left.keys()].filter((k) => !joinedKeys.has(k));
+  const pendingRight = [...right.keys()].filter((k) => !joinedKeys.has(k));
+  if (side === "status") {
+    const value = {
+      name, side, key: null, item: null, matched: false,
+      partnerItem: null, leftItem: null, rightItem: null,
+      pendingLeft, pendingRight,
+      unmatchedLeft: closed ? pendingLeft : [],
+      unmatchedRight: closed ? pendingRight : [],
+      closed, matchedCount: joinedKeys.size,
+    };
+    writeTrapResult(host, "join", runId, trapId, value);
+    host.journalEvent(runId, { event: "join-status", runId, trapId, ...value });
+    return { value };
+  }
+  if (side === "close") {
+    if (closed) {
+      return refuse(`join "${name}" trap ${trapId} close but the join is already closed — unmatched were named at the first close; nothing journaled`);
+    }
+    const value = {
+      name, side, key: null, item: null, matched: false,
+      partnerItem: null, leftItem: null, rightItem: null,
+      pendingLeft, pendingRight,
+      unmatchedLeft: pendingLeft, unmatchedRight: pendingRight,
+      closed: true, matchedCount: joinedKeys.size,
+    };
+    writeTrapResult(host, "join", runId, trapId, value);
+    host.journalEvent(runId, { event: "join-closed", runId, trapId, ...value });
+    return { value };
+  }
+  if (closed) {
+    return refuse(`join "${name}" trap ${trapId} ${side} arrival on key "${arg.key}" but the join is closed — arrivals after close refuse; nothing journaled`);
+  }
+  if (joinedKeys.has(arg.key)) {
+    return refuse(`join "${name}" trap ${trapId} ${side} arrival on key "${arg.key}" but that key already joined — a pair joins exactly once; nothing journaled`);
+  }
+  const mine = side === "left" ? left : right;
+  const theirs = side === "left" ? right : left;
+  if (mine.has(arg.key)) {
+    return refuse(`join "${name}" trap ${trapId} duplicate ${side} arrival on key "${arg.key}" (already arrived as "${mine.get(arg.key)}") — one arrival per side per key; nothing journaled`);
+  }
+  if (left.size + right.size >= MAX_JOIN_KEYS * 2) {
+    return refuse(`join "${name}" trap ${trapId} arrival on key "${arg.key}" exceeds the cap of ${MAX_JOIN_KEYS} keys per side; nothing journaled`);
+  }
+  mine.set(arg.key, arg.item);
+  const matched = theirs.has(arg.key);
+  const partnerItem = matched ? theirs.get(arg.key)! : null;
+  if (matched) joinedKeys.add(arg.key);
+  const nextPendingLeft = [...left.keys()].filter((k) => !joinedKeys.has(k));
+  const nextPendingRight = [...right.keys()].filter((k) => !joinedKeys.has(k));
+  const value = {
+    name, side, key: arg.key, item: arg.item, matched, partnerItem,
+    leftItem: matched ? left.get(arg.key)! : null,
+    rightItem: matched ? right.get(arg.key)! : null,
+    pendingLeft: nextPendingLeft, pendingRight: nextPendingRight,
+    unmatchedLeft: [], unmatchedRight: [],
+    closed: false, matchedCount: joinedKeys.size,
+  };
+  writeTrapResult(host, "join", runId, trapId, value);
+  host.journalEvent(runId, {
+    event: "join-arrived", runId, trapId, name, side,
+    key: arg.key, item: arg.item, matched, partnerItem,
+    pendingLeft: nextPendingLeft, pendingRight: nextPendingRight,
+    matchedCount: joinedKeys.size,
+  });
+  if (matched) {
+    host.journalEvent(runId, {
+      event: "join-joined", runId, trapId, name, side, key: arg.key,
+      leftItem: value.leftItem, rightItem: value.rightItem,
+      matchedCount: joinedKeys.size,
+    });
+  }
   return { value };
 }
