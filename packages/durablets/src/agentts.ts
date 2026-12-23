@@ -664,10 +664,15 @@ export function toJsonValue(value: unknown, what = "value"): unknown {
  *   - `maxParallel: N` bounds the branches in flight: cells run
  *     in waves of at most N branches (one `all()` fork per wave,
  *     so the journal's fork childRuns length is the proof), and
- *     the next wave starts only after the previous joins. The
- *     host drives branches sequentially today, so the bound is on
- *     fork width / in-flight branches, not a wall-clock
- *     concurrency claim. Absent = one wave, every cell (the
+ *     the next wave starts only after the previous joins.
+ *     Collect-all waves drive branches CONCURRENTLY (one
+ *     branch-worker process per branch, up to the wave width
+ *     bounded by the host worker cap, default 8,
+ *     $AGENTTS_BRANCH_WORKERS) on the direct/muse adapters;
+ *     fail-fast waves and the mock adapter drive sequentially
+ *     (fail-fast cancels siblings before they start; mock
+ *     canned answers are process-local). Absent = one wave,
+ *     every cell (the
  *     `all()` default). N larger than the cell count is one wave.
  *   - `failFast: false` (the default, like `all()`) is
  *     collect-all: every cell runs, and the result is one
@@ -958,9 +963,14 @@ export function matrix(axes: unknown, fn: unknown, options?: unknown): unknown {
  *
  * `maxParallel: N` bounds branches in flight in waves of at
  * most N (one all() fork per wave, like matrix). Absent = one
- * wave, every branch. The host drives branches sequentially
- * today, so the bound is on fork width / in-flight branches,
- * not a wall-clock concurrency claim.
+ * wave, every branch. Collect-errors waves execute branches
+ * CONCURRENTLY up to N (one branch-worker process per branch,
+ * bounded by the host worker cap, default 8,
+ * $AGENTTS_BRANCH_WORKERS; results still return in input
+ * order) on the direct/muse adapters. Fail-fast waves drive
+ * sequentially — first failure in input order, siblings
+ * cancelled before they start — as do mock-adapter runs
+ * (canned answers are process-local).
  *
  * Branch ids: `options.id(item, index)` when given (it runs
  * before anything spawns and must be pure), else the item's own

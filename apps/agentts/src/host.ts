@@ -39,7 +39,7 @@
  * TypeScript, Bun. No C. The C host binary is invoked per run-slice
  * (v0 shape, same as the core's reference driver).
  */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
@@ -1424,6 +1424,9 @@ export interface RunQuery {
     fanout: string;
     count: number | null;
     policy: string | null;
+    /** Wave width bound on the begin event (null = unbounded
+     * wave / not a begin event). */
+    maxParallel: number | null;
     branchIds: string[] | null;
     branchId: string | null;
     index: number | null;
@@ -1917,6 +1920,51 @@ export interface HostConfig {
 }
 
 export const prefixFor = (runId: string): string => runId.replace(/\//g, "_");
+
+/**
+ * One concurrently driven fork branch, handed to a branch-worker
+ * process (src/branch-worker.ts) as a spec JSON file. Carries
+ * everything the worker needs to build the same Host the parent
+ * drives with (stateDir, namespace, adapter by name, clock,
+ * workers-config, registry dir, C host binary) plus the branch
+ * identity startBranch needs. Written under slices/ by
+ * doAllJoin's concurrent collect driver; the worker answers by
+ * writing { rc } | { error } to resultPath as its last act.
+ */
+export interface BranchWorkerSpec {
+  stateDir: string;
+  namespace: string;
+  adapterName: string;
+  clock: "virtual" | "real";
+  initialTimeMs: number;
+  workersConfig: Record<string, string>;
+  maxRepairAttempts: number;
+  maxDecisionsPerSec: number;
+  workflowRegistryDir?: string;
+  hostPath: string;
+  child: string;
+  index: number;
+  snap: string;
+  env: Record<string, string>;
+  forkId: string;
+  parentRunId: string;
+  resultPath: string;
+}
+
+/** Hard cap on branch-worker processes one fork drives at once
+ * (fanout-parallel slice). The fork width (fanout/matrix
+ * maxParallel wave) is the concurrency the author asked for;
+ * this cap is the host's resource bound on top of it — a
+ * 256-branch wave must not spawn 256 host processes. Branches
+ * beyond the cap start as earlier ones complete, still inside
+ * the same fork/join. $AGENTTS_BRANCH_WORKERS overrides
+ * (integer 1..64; 1 forces the sequential in-process driver). */
+const MAX_BRANCH_WORKERS = 8;
+/** Nested concurrent forks: a branch worker may itself drive a
+ * collect fork concurrently one level down; deeper forks drive
+ * sequentially in-process, so worker processes cannot multiply
+ * without bound (cap^depth). Depth travels in the worker env. */
+const MAX_BRANCH_WORKER_DEPTH = 1;
 const shaBuf = (b: Buffer): string => crypto.createHash("sha256").update(b).digest("hex");
 
 /** Stable JSON for hashing: object keys sorted recursively, so two
@@ -2613,6 +2661,12 @@ export class Host {
    * deliberately NOT readonly; the swap is restored in a finally. */
   adapter: Adapter;
   readonly maxRepairAttempts: number;
+  /** Decide quota as configured (see HostConfig.maxDecisionsPerSec),
+   * kept so a branch worker builds the same quota tracker. The
+   * quota itself is per process: concurrent branch workers each
+   * enforce it independently (named residual — the bound is on
+   * decide rate per driver, and branches are separate drivers). */
+  readonly maxDecisionsPerSec: number;
   private initialClockMs: number;
   private clocks = new Map<string, number>();
   /** In-memory journals, keyed by EXACT run id — populated lazily
@@ -2823,9 +2877,10 @@ export class Host {
     // finally resolves.
     this.wireJobEvents(this.adapter);
     this.maxRepairAttempts = config.maxRepairAttempts ?? 3;
+    this.maxDecisionsPerSec =
+      config.maxDecisionsPerSec ?? Number(process.env.AGENTTS_MAX_DECISIONS_PER_SEC ?? 0);
     this.decideQuotas = new QuotaTracker({
-      maxDecisionsPerSec:
-        config.maxDecisionsPerSec ?? Number(process.env.AGENTTS_MAX_DECISIONS_PER_SEC ?? 0),
+      maxDecisionsPerSec: this.maxDecisionsPerSec,
     });
     this.initialClockMs =
       typeof config.initialTime === "number"
@@ -14010,9 +14065,22 @@ export class Host {
     parentRunId: string,
   ): { outcome: any; outcomePath: string } {
     const child = children[i];
-    const cprefix = prefixFor(child);
     this.startBranch(child, snap, i, env, forkId, parentRunId);
     const rc = this.driveToCompletion(child);
+    return this.finishBranch(child, i, rc);
+  }
+
+  /** The shared branch tail: a non-zero branch rc is a loud
+   * named error (heartbeat park named as such); rc 0 reads the
+   * branch outcome the C host wrote and persists it as the
+   * join's outcome file. Used by the sequential driver and by
+   * the concurrent driver after its workers report. */
+  private finishBranch(
+    child: string,
+    i: number,
+    rc: number,
+  ): { outcome: any; outcomePath: string } {
+    const cprefix = prefixFor(child);
     if (rc !== 0) {
       const hb = this.heartbeatParkFor(child);
       throw new Error(
@@ -14026,6 +14094,250 @@ export class Host {
     const outcomePath = path.join(this.workdir, cprefix + ".outcome.json");
     fs.writeFileSync(outcomePath, JSON.stringify(toJsonValue(outcome, "branch outcome")));
     return { outcome, outcomePath };
+  }
+
+  /**
+   * Drive ONE fork branch to completion — the branch-worker's
+   * entry (src/branch-worker.ts). The worker's Host is a fresh
+   * process over the same stateDir; the parent run's registry
+   * entry (namespace, frozen closure, workflow path) loads from
+   * disk, so startBranch inherits exactly what the sequential
+   * in-process driver would. Returns the branch rc; the caller
+   * flushes durability and reports it to the parent.
+   */
+  driveForkBranch(spec: BranchWorkerSpec): number {
+    this.startBranch(spec.child, spec.snap, spec.index, spec.env, spec.forkId, spec.parentRunId);
+    return this.driveToCompletion(spec.child);
+  }
+
+  /** Worker cap for one fork (see MAX_BRANCH_WORKERS). An
+   * invalid $AGENTTS_BRANCH_WORKERS refuses named BEFORE any
+   * branch spawns — a typo'd cap silently ignored would be a
+   * resource bound not honored. */
+  private branchWorkerCap(): number {
+    const raw = process.env.AGENTTS_BRANCH_WORKERS;
+    if (raw === undefined) return MAX_BRANCH_WORKERS;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 1 || n > 64) {
+      throw new Error(
+        `branch workers refused: AGENTTS_BRANCH_WORKERS=${JSON.stringify(raw)} — the concurrent branch cap must be an integer in [1, 64] (1 = sequential in-process driver); no branch spawned`,
+      );
+    }
+    return n;
+  }
+
+  /**
+   * May this fork's collect branches drive concurrently in
+   * branch-worker processes? Only when a fresh worker process
+   * can faithfully rebuild this Host's driving state:
+   *  - width > 1 and the worker cap allows > 1;
+   *  - nesting depth within MAX_BRANCH_WORKER_DEPTH;
+   *  - the adapter is reconstructible by name and stateless
+   *    across processes (direct: real exec/workers-config;
+   *    muse: job state lives in the worker server). A canned
+   *    adapter (mock) carries queued answers/handlers in this
+   *    process only — its branches stay sequential, which is
+   *    also what keeps mock/virtual-clock runs deterministic;
+   *  - no in-process repair handlers (a worker cannot see them).
+   *    Likewise a direct adapter's in-process registerWorker
+   *    calls beyond the Host workers-config are not carried
+   *    into workers (named residual: register via
+   *    --workers-config, which is carried).
+   * Fail-fast / any / race forks never reach here: their
+   * semantics are input-order first-failure with siblings
+   * cancelled before they start, which concurrency would
+   * break — they stay sequential by design (named residual).
+   */
+  private concurrentBranchWidth(children: string[]): number {
+    if (children.length < 2) return 1;
+    const depth = Number(process.env.AGENTTS_BRANCH_DEPTH ?? 0);
+    if (!Number.isInteger(depth) || depth < 0 || depth > MAX_BRANCH_WORKER_DEPTH) return 1;
+    if (this.adapter.name !== "direct" && this.adapter.name !== "muse") return 1;
+    if (isCannedAdapter(this.adapter)) return 1;
+    if (this.repairHandlers.size > 0 || this.defaultRepair) return 1;
+    return Math.min(children.length, this.branchWorkerCap());
+  }
+
+  /** Is a branch-worker pid still running? A zombie counts as
+   * dead: the parent drive loop is synchronous, so exited
+   * workers are not reaped until it yields — /proc state is
+   * the liveness truth on Linux, kill(pid, 0) the fallback. */
+  private static pidRunning(pid: number): boolean {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+      const state = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
+      return state !== "Z" && state !== "X";
+    } catch {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  }
+
+  /**
+   * Bounded concurrent collect driver (fanout-parallel slice):
+   * drive every branch of a collect-errors fork in its own
+   * branch-worker process, at most `width` at a time (width =
+   * fork width bounded by the worker cap; fanout/matrix waves
+   * make the fork width the author's maxParallel). Results are
+   * collected in INPUT order regardless of completion order —
+   * the join record is byte-identical in shape to the
+   * sequential driver's. A worker-level failure (branch rc != 0
+   * is handled by finishBranch; a thrown host error or a worker
+   * that died without reporting) stops new spawns, lets
+   * in-flight branches settle, then throws the first failure
+   * in input order, named — never a silent partial join.
+   *
+   * The parent blocks polling result files (the drive loop is
+   * synchronous; there is no event loop to await on). Workers
+   * are children of this process, so a SIGKILL of the driver
+   * group takes them with it, and the restart replays each
+   * branch from its journal — exactly once per branch, the
+   * same fork-journal guarantee as the sequential driver.
+   */
+  private runBranchesConcurrent(
+    children: string[],
+    snap: string,
+    env: Record<string, string>,
+    forkId: string,
+    parentRunId: string,
+    width: number,
+  ): { outcome: any; outcomePath: string }[] {
+    const depth = Number(process.env.AGENTTS_BRANCH_DEPTH ?? 0);
+    const workerScript = path.join(path.dirname(new URL(import.meta.url).pathname), "branch-worker.ts");
+    interface InFlight {
+      index: number;
+      pid: number;
+      resultPath: string;
+      specPath: string;
+      logPath: string;
+    }
+    const inFlight = new Map<number, InFlight>();
+    const rcs = new Map<number, number>();
+    const errors = new Map<number, Error>();
+    let next = 0;
+    const spawnBranch = (i: number): void => {
+      const child = children[i];
+      const cprefix = prefixFor(child);
+      const resultPath = path.join(this.workdir, `${cprefix}.branch-result.json`);
+      const specPath = path.join(this.workdir, `${cprefix}.branch-spec.json`);
+      const logPath = path.join(this.workdir, `${cprefix}.branch-worker.log`);
+      for (const p of [resultPath, specPath, logPath]) {
+        try { fs.rmSync(p); } catch { /* absent is fine */ }
+      }
+      const spec: BranchWorkerSpec = {
+        stateDir: this.stateDir,
+        namespace: this.namespace,
+        adapterName: this.adapter.name,
+        clock: this.clockMode,
+        initialTimeMs: this.initialClockMs,
+        workersConfig: this.workersConfig,
+        maxRepairAttempts: this.maxRepairAttempts,
+        maxDecisionsPerSec: this.maxDecisionsPerSec,
+        ...(this.workflowRegistryDirOverride
+          ? { workflowRegistryDir: this.workflowRegistryDirOverride }
+          : {}),
+        hostPath: this.hostPath,
+        child,
+        index: i,
+        snap,
+        env,
+        forkId,
+        parentRunId,
+        resultPath,
+      };
+      fs.writeFileSync(specPath, JSON.stringify(spec));
+      const logFd = fs.openSync(logPath, "w");
+      let pid: number;
+      try {
+        const proc = spawn(process.execPath, [workerScript, specPath], {
+          env: { ...process.env, AGENTTS_BRANCH_DEPTH: String(depth + 1) },
+          stdio: ["ignore", logFd, logFd],
+        });
+        pid = proc.pid ?? -1;
+        proc.unref();
+      } finally {
+        fs.closeSync(logFd);
+      }
+      if (pid <= 0) {
+        errors.set(i, new Error(`branch ${child} worker failed to spawn`));
+        return;
+      }
+      inFlight.set(i, { index: i, pid, resultPath, specPath, logPath });
+    };
+    while (next < children.length || inFlight.size > 0) {
+      while (errors.size === 0 && next < children.length && inFlight.size < width) {
+        spawnBranch(next);
+        next++;
+      }
+      if (inFlight.size === 0) break;
+      let progressed = false;
+      for (const w of [...inFlight.values()]) {
+        let reported: { rc?: unknown; error?: { name?: unknown; message?: unknown } } | null = null;
+        try {
+          reported = JSON.parse(fs.readFileSync(w.resultPath, "utf8"));
+        } catch {
+          reported = null;
+        }
+        if (reported && typeof reported.rc === "number") {
+          rcs.set(w.index, reported.rc);
+          inFlight.delete(w.index);
+          progressed = true;
+        } else if (reported && reported.error) {
+          const err = new Error(
+            `branch ${children[w.index]} worker failed: ${String(reported.error.message ?? reported.error)}`,
+          );
+          if (typeof reported.error.name === "string" && reported.error.name) {
+            err.name = reported.error.name;
+          }
+          errors.set(w.index, err);
+          inFlight.delete(w.index);
+          progressed = true;
+        } else if (!Host.pidRunning(w.pid)) {
+          // Died without reporting (SIGKILL/OOM/segfault): the
+          // branch journal is the recovery record on restart;
+          // here it is a loud named failure, never a hang.
+          let tail = "";
+          try {
+            tail = fs.readFileSync(w.logPath, "utf8").trim().slice(-500);
+          } catch { /* no log */ }
+          errors.set(
+            w.index,
+            new Error(
+              `branch ${children[w.index]} worker (pid ${w.pid}) died without reporting a result — the branch journal is intact for restart replay${tail ? `; worker log tail: ${tail}` : ""}`,
+            ),
+          );
+          inFlight.delete(w.index);
+          progressed = true;
+        }
+      }
+      if (!progressed) Bun.sleepSync(5);
+    }
+    // Workers wrote the branch subtrees; this process's caches
+    // for them are stale (journals loaded before the fork,
+    // registry entries from a prior drive). Drop the subtree
+    // caches so later reads in this process see disk truth.
+    for (const child of children) {
+      for (const id of [...this.journals.keys()]) {
+        if (id === child || id.startsWith(child + "/")) this.journals.delete(id);
+      }
+      for (const id of [...this.registry.keys()]) {
+        if (id === child || id.startsWith(child + "/")) this.registry.delete(id);
+      }
+      if (rcs.get(children.indexOf(child)) === 0) this.finished.set(child, 0);
+    }
+    if (errors.size > 0) {
+      const first = Math.min(...errors.keys());
+      throw errors.get(first);
+    }
+    const results: { outcome: any; outcomePath: string }[] = [];
+    for (let i = 0; i < children.length; i++) {
+      results.push(this.finishBranch(children[i], i, rcs.get(i) ?? 1));
+    }
+    return results;
   }
 
   private snapUntouched(snap: string, before: string): boolean {
@@ -14097,7 +14409,20 @@ export class Host {
     let failedBranch: number | null = null;
     let failedError: any = null;
     const cancelled: number[] = [];
-    for (let i = 0; i < children.length; i++) {
+    // Collect-errors forks drive branches concurrently in
+    // branch-worker processes up to the fork width (the
+    // fanout/matrix maxParallel wave) bounded by the worker
+    // cap — see runBranchesConcurrent. Fail-fast stays
+    // sequential: its contract is first failure in input
+    // order with later siblings cancelled before they start.
+    const width = failFast ? 1 : this.concurrentBranchWidth(children);
+    if (width > 1) {
+      for (const r of this.runBranchesConcurrent(children, snap, env, forkId, fork.runId, width)) {
+        completed.push(r.outcome);
+        outcomes.push(r.outcomePath);
+      }
+    }
+    for (let i = 0; width <= 1 && i < children.length; i++) {
       const r = this.runOneBranch(children, i, snap, env, forkId, fork.runId);
       completed.push(r.outcome);
       outcomes.push(r.outcomePath);
@@ -15348,6 +15673,7 @@ export class Host {
           fanout: e.fanout,
           count: typeof e.count === "number" ? e.count : null,
           policy: typeof e.policy === "string" ? e.policy : null,
+          maxParallel: typeof e.maxParallel === "number" ? e.maxParallel : null,
           branchIds: Array.isArray(e.branchIds) ? e.branchIds : null,
           branchId: typeof e.branchId === "string" ? e.branchId : null,
           index: typeof e.index === "number" ? e.index : null,

@@ -4250,6 +4250,30 @@ const outcomes = fanout<TaskInput, TaskResult>(
   starting later waves. A `CancellationError` rethrows
   unwrapped under both. `maxParallel` bounds waves of
   branches in flight (fork width, like matrix).
+- **True parallel collect branches.** A collect-errors wave
+  executes its branches concurrently — one branch-worker
+  process per branch (the drive loop is synchronous, so
+  concurrency is process-level), up to the wave width bounded
+  by the host worker cap (default 8, `$AGENTTS_BRANCH_WORKERS`
+  integer 1..64, garbage refused named before anything
+  spawns; 1 forces sequential). Results still return in
+  input order. This applies to every collect `all()` fork
+  (fanout, matrix collect-all, hand-rolled) on the direct and
+  muse adapters. Named residuals: fail-fast waves drive
+  sequentially (first failure in input order, siblings
+  cancelled before they start — concurrency would break that
+  contract), as do any/race and mock-adapter runs (canned
+  answers are process-local; mock stays deterministic), and
+  forks nested deeper than one concurrent level, and
+  in-process `registerWorker` calls beyond `--workers-config`
+  (the config is carried into workers; ad-hoc registrations
+  are not). Concurrent
+  branches share the state dir through the already
+  cross-process-safe records (per-run journals/entries/blobs,
+  queue-locked queue/store writes, content-addressed frozen/
+  trap-cache); per-process bounds (decide quota, cost-cap
+  check at dispatch) apply per branch worker, so in-flight
+  branches can overshoot a cost cap by their in-flight traps.
 - **Empty is a result.** `fanout([], …)` returns `[]` and
   spawns nothing (begin/done journaled with count 0) — an
   agent that decided "nothing to do" is not a bug.
@@ -4290,8 +4314,10 @@ const outcomes = fanout<TaskInput, TaskResult>(
 unit markers/policy/ids/hostile, runtime-plan collect,
 send + send-values, fail-fast cancellation, continue alias,
 empty, nested, hostile helper + direct-trap, namespace
-inheritance, SIGKILL cross-shift exactly-once, mock leg,
-non-literal workflow extraction refusal).
+inheritance, SIGKILL cross-shift exactly-once with branches
+overlapping at the kill, mock leg, non-literal workflow
+extraction refusal, rendezvous overlap proof + maxParallel
+bound + hostile worker-cap refusal + cap-1 fallback).
 
 ### 1.57 replay-of-state-edit (next-slices 2026-12-23 slice 1)
 

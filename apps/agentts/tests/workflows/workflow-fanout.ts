@@ -30,6 +30,15 @@
 //                 the parent's namespace.
 //   mock        — exec branches + child-workflow form under the
 //                 mock adapter (marker trap host-owned).
+//   parallel    — rendezvous: 4 collect branches each mark
+//                 started, then wait until ALL 4 marks exist
+//                 before appending done; one then throws. A
+//                 sequential driver can never pass (branch 1
+//                 waits for branches that never start) — this
+//                 is the overlap proof, no timing involved.
+//   parallel-bound — maxParallel 2, 4 branches rendezvous in
+//                 pairs, appending start/end around the wait:
+//                 wave 2 starts only after wave 1 ends.
 declare function trap<I, O>(type: string, arg: unknown): O;
 import { exec, fanout, run as runChild } from "../../src/agentts";
 import type { FanoutMarkerResult, FanoutMarkerSpec } from "../../src/agentts";
@@ -232,7 +241,7 @@ export default function run(input: FanoutInput): FanoutResult {
     const outcomes = fanout<FanoutChildInput, FanoutChildResult>(
       [
         { id: "fast", counterFile: cf, n: 1 },
-        { id: "slow", counterFile: cf, n: 2, slowSeconds: 3 },
+        { id: "slow", counterFile: cf, n: 2, slowSeconds: 8 },
         { id: "last", counterFile: cf, n: 3 },
       ],
       "./workflow-fanout-child.ts",
@@ -407,6 +416,40 @@ export default function run(input: FanoutInput): FanoutResult {
       name: "clean-panel",
     });
     out.value = `hostile-done:${clean.length}:${clean[0].ok ? clean[0].value : "failed"}`;
+    return out;
+  }
+
+  if (input.mode === "parallel" || input.mode === "parallel-bound") {
+    const bound = input.mode === "parallel-bound";
+    const marks = `${cf}.marks`;
+    const outcomes = fanout(
+      items,
+      (item, ctx) => {
+        // Rendezvous exec: mark started, wait for the whole
+        // wave's marks (all branches, or the maxParallel pair),
+        // then append. Bounded wait so a sequential driver
+        // fails named instead of hanging the suite.
+        const need = bound ? 2 : items.length;
+        const script = bound
+          ? 'mkdir -p "$1"; printf "start-%s\\n" "$2" >> "$4"; touch "$1/$2"; i=0; while [ ! -e "$1/$3" ]; do i=$((i+1)); if [ $i -gt 600 ]; then echo rendezvous-timeout >&2; exit 3; fi; sleep 0.05; done; printf "end-%s\\n" "$2" >> "$4"; printf "%s" "$2"'
+          : 'mkdir -p "$1"; touch "$1/$2"; i=0; while [ "$(ls "$1" | wc -l)" -lt "$3" ]; do i=$((i+1)); if [ $i -gt 600 ]; then echo rendezvous-timeout >&2; exit 3; fi; sleep 0.05; done; printf "%s\\n" "$2" >> "$4"; printf "%s" "$2"';
+        const pair = items[ctx.index ^ 1]?.id ?? item.id;
+        const r = exec({
+          cmd: "sh",
+          args: ["-c", script, "sh", marks, item.id, bound ? pair : String(need), cf],
+        });
+        if (r.exitCode !== 0) {
+          throw new Error(`branch ${item.id} rendezvous failed: exit ${r.exitCode} ${(r.stderr ?? "").trim()}`);
+        }
+        if (item.fail === true) throw new Error(`${item.id} exploded after rendezvous`);
+        return r.stdout.trim();
+      },
+      { name: bound ? "parallel-bound-panel" : "parallel-panel", maxParallel: bound ? 2 : items.length },
+    );
+    for (const o of outcomes) {
+      out.lines.push(o.ok ? `${o.id} ok ${o.value}` : `${o.id} FAILED ${errorMessage(o.error)}`);
+    }
+    out.value = `${input.mode}:${outcomes.length}`;
     return out;
   }
 

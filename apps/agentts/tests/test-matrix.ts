@@ -381,7 +381,8 @@ function runMode(
   );
   const forks = forksOf(sd, "matrix-a1");
   check(
-    JSON.stringify(counterLines(sd)) === JSON.stringify(["a/x", "a/y", "b/x", "b/y"]) &&
+    JSON.stringify([...counterLines(sd).slice(0, 2)].sort()) === JSON.stringify(["a/x", "a/y"]) &&
+      JSON.stringify([...counterLines(sd).slice(2)].sort()) === JSON.stringify(["b/x", "b/y"]) &&
       forks.length === 2 &&
       forks.every((f) => (f.childRuns ?? []).length === 2 && f.failFast === false),
     `A OK: each cell ran exactly once; journal forks are two waves of two, failFast false (forks ${JSON.stringify(forks.map((f) => (f.childRuns ?? []).length))})`,

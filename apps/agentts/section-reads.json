@@ -691,6 +691,7 @@
       "apps/agentts/src/artifacts.ts",
       "apps/agentts/src/assets.ts",
       "apps/agentts/src/automations.ts",
+      "apps/agentts/src/branch-worker.ts",
       "apps/agentts/src/chat-workflow.ts",
       "apps/agentts/src/checker.ts",
       "apps/agentts/src/cli.ts",
