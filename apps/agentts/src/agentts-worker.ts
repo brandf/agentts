@@ -397,7 +397,7 @@ export class WorkerServer {
   }
   /** The quota tracker for one namespace, created with the
    * server's configured caps on first use (slice 4). */
-  private quotaFor(ns: string): QuotaTracker {
+  private quotaFor(ns: string = DEFAULT_NAMESPACE): QuotaTracker {
     let tracker = this.quotasByNamespace.get(ns);
     if (!tracker) {
       tracker = new QuotaTracker();
@@ -472,13 +472,13 @@ export class WorkerServer {
   }
   /** Conditional stamp: non-default only, so default records
    * stay byte-identical to pre-slice-4 records. */
-  private nsStamp(ns: string): { namespace?: string } {
+  private nsStamp(ns: string = DEFAULT_NAMESPACE): { namespace?: string } {
     return ns !== DEFAULT_NAMESPACE ? { namespace: ns } : {};
   }
   /** A job visible to this namespace, or null — a
    * cross-namespace jobId answers exactly like an unknown
    * one, so callers return their usual 404 text. */
-  private jobInNamespace(jobId: string, ns: string): Job | null {
+  private jobInNamespace(jobId: string, ns: string = DEFAULT_NAMESPACE): Job | null {
     const job = this.store.jobs[jobId];
     return job && namespaceOf(job) === ns ? job : null;
   }
@@ -491,7 +491,7 @@ export class WorkerServer {
    * jobs name runs this state dir may not hold). */
   private runNamespaceRefusal(
     runId: string,
-    ns: string,
+    ns: string = DEFAULT_NAMESPACE,
   ): { status: number; body: unknown } | null {
     if (!runId) return null;
     const recorded = recordedRunNamespace(this.config.stateDir, runId);
@@ -1013,7 +1013,7 @@ export class WorkerServer {
   }
 
   // ------------------------------------------------------------ handlers
-  private enqueue(body: any, ns: string): { status: number; body: unknown } {
+  private enqueue(body: any, ns: string = DEFAULT_NAMESPACE): { status: number; body: unknown } {
     const spec = body?.spec;
     if (typeof spec !== "string" || !spec) {
       return { status: 400, body: { error: "enqueue requires a string spec" } };
@@ -1254,7 +1254,7 @@ export class WorkerServer {
    * lastSeenAt is null). `leaseExpiredRequeues` counts the owner's
    * jobs whose requeueReason is "lease-expired".
    */
-  private listOwners(ns: string): { status: number; body: unknown } {
+  private listOwners(ns: string = DEFAULT_NAMESPACE): { status: number; body: unknown } {
     const byOwner = new Map<string, OwnerLiveness>();
     const ensure = (owner: string): OwnerLiveness => {
       let o = byOwner.get(owner);
@@ -1307,7 +1307,7 @@ export class WorkerServer {
    * and parked get-job waiters are woken — the new owner's workers
    * are waiting for exactly these jobs.
    */
-  private async reassignRun(body: any, ns: string): Promise<{ status: number; body: unknown }> {
+  private async reassignRun(body: any, ns: string = DEFAULT_NAMESPACE): Promise<{ status: number; body: unknown }> {
     const runId = body?.runId;
     const newOwner = body?.newOwner;
     if (typeof runId !== "string" || !runId) {
@@ -1436,7 +1436,7 @@ export class WorkerServer {
    * record as an additive `name` field (null when no name was
    * given).
    */
-  private registerWorker(body: any, ns: string): { status: number; body: unknown } {
+  private registerWorker(body: any, ns: string = DEFAULT_NAMESPACE): { status: number; body: unknown } {
     let v: { workerId: string; ownerSession: string };
     try {
       v = validateRegistration(body?.workerId, body?.ownerSession);
@@ -1515,7 +1515,7 @@ export class WorkerServer {
    * with status "closed" — the record is history, not a live
    * name.
    */
-  private listNames(ns: string): { status: number; body: unknown } {
+  private listNames(ns: string = DEFAULT_NAMESPACE): { status: number; body: unknown } {
     const names = buildNameRegistry(
       Object.fromEntries(Object.entries(this.store.names).filter(([, r]) => namespaceOf(r) === ns)),
       Object.values(this.store.workers).filter((w) => namespaceOf(w) === ns),
@@ -1533,7 +1533,7 @@ export class WorkerServer {
    * closed — is a 404 (a closed name never resolves, so the host
    * refuses it loudly at enqueue on this 404).
    */
-  private getName(name: string, ns: string): { status: number; body: unknown } {
+  private getName(name: string, ns: string = DEFAULT_NAMESPACE): { status: number; body: unknown } {
     const record = this.store.names[name];
     if (!record || namespaceOf(record) !== ns) {
       return { status: 404, body: { error: `no named agent "${name}"` } };
@@ -1556,7 +1556,7 @@ export class WorkerServer {
    * session keep it, and the reassign rewrite lists the name as
    * unresolved rather than inventing a new session.
    */
-  private closeName(body: any, ns: string): { status: number; body: unknown } {
+  private closeName(body: any, ns: string = DEFAULT_NAMESPACE): { status: number; body: unknown } {
     const name = body?.name;
     if (typeof name !== "string" || !name) {
       return { status: 400, body: { error: "close-name requires a name string" } };
@@ -1584,7 +1584,7 @@ export class WorkerServer {
    * Closed workers stay listed with status "closed" — the record
    * is history, not a live worker.
    */
-  private listWorkers(ownerFilter: string | null, ns: string): { status: number; body: unknown } {
+  private listWorkers(ownerFilter: string | null, ns: string = DEFAULT_NAMESPACE): { status: number; body: unknown } {
     const entries = buildRegistry(
       Object.values(this.store.workers).filter((w) => namespaceOf(w) === ns),
       Object.values(this.store.jobs).filter((j) => namespaceOf(j) === ns),
@@ -1606,7 +1606,7 @@ export class WorkerServer {
    * error). No system event is emitted: closing needs no tick
    * action, and the registry entry is the audit record.
    */
-  private closeWorker(body: any, ns: string): { status: number; body: unknown } {
+  private closeWorker(body: any, ns: string = DEFAULT_NAMESPACE): { status: number; body: unknown } {
     const workerId = body?.workerId;
     if (typeof workerId !== "string" || !workerId) {
       return { status: 400, body: { error: "close-worker requires a workerId string" } };
@@ -1784,7 +1784,7 @@ export class WorkerServer {
    * the check: a parked wait re-checks every second, and logging
    * each re-check would spam scheduler.log.
    */
-  private async getJob(url: URL, ns: string, signal?: AbortSignal): Promise<{ status: number; body: unknown }> {
+  private async getJob(url: URL, ns: string = DEFAULT_NAMESPACE, signal?: AbortSignal): Promise<{ status: number; body: unknown }> {
     const workerId = url.searchParams.get("workerId") ?? "";
     if (!workerId) return { status: 400, body: { error: "get-job requires ?workerId=" } };
     const waitMs = WorkerServer.clampLongPoll(url.searchParams.get("waitMs"), DEFAULT_GET_JOB_WAIT_MS);
@@ -1880,7 +1880,7 @@ export class WorkerServer {
     }
   }
 
-  private completeJob(body: any, ns: string): { status: number; body: unknown } {
+  private completeJob(body: any, ns: string = DEFAULT_NAMESPACE): { status: number; body: unknown } {
     const jobId = body?.jobId;
     const workerId = body?.workerId;
     if (typeof jobId !== "string" || typeof workerId !== "string") {
@@ -1994,7 +1994,7 @@ export class WorkerServer {
    * life: it updates lastHeartbeatAt, so a heartbeating worker is
    * never "silent" — only long-running, which the nudge already
    * named. */
-  private heartbeat(body: any, ns: string): { status: number; body: unknown } {
+  private heartbeat(body: any, ns: string = DEFAULT_NAMESPACE): { status: number; body: unknown } {
     const jobId = body?.jobId;
     const workerId = body?.workerId;
     if (typeof jobId !== "string" || typeof workerId !== "string") {
@@ -2029,7 +2029,7 @@ export class WorkerServer {
     return { status: 200, body: { ok: true, cancelled: false, closed, leaseUntil: job.leaseUntil, ...(nudge ? { nudge } : {}) } };
   }
 
-  private cancelJob(body: any, ns: string): { status: number; body: unknown } {
+  private cancelJob(body: any, ns: string = DEFAULT_NAMESPACE): { status: number; body: unknown } {
     const jobId = body?.jobId;
     if (typeof jobId !== "string") return { status: 400, body: { error: "cancel-job requires jobId" } };
     const now = Date.now();
@@ -2049,7 +2049,7 @@ export class WorkerServer {
     return { status: 200, body: { ok: true, status: "cancelled" as JobStatus } };
   }
 
-  private jobStatus(url: URL, ns: string): { status: number; body: unknown } {
+  private jobStatus(url: URL, ns: string = DEFAULT_NAMESPACE): { status: number; body: unknown } {
     const jobId = url.searchParams.get("jobId") ?? "";
     if (!this.jobInNamespace(jobId, ns)) {
       return { status: 404, body: { error: `no job ${jobId}` } };
@@ -2112,7 +2112,7 @@ export class WorkerServer {
    * REFUSED: line on the child's stderr means the lock (409).
    * A missing repair file means the child died before runQueue
    * returned — the drive never completed (500). */
-  private async driveQueue(ns: string): Promise<{ status: number; body: unknown }> {
+  private async driveQueue(ns: string = DEFAULT_NAMESPACE): Promise<{ status: number; body: unknown }> {
     const reportPath = path.join(
       process.env.TMPDIR ?? os.tmpdir(),
       `agentts-driver-repair-${process.pid}-${crypto.randomUUID()}.json`,
@@ -2226,7 +2226,7 @@ export class WorkerServer {
    * deliver) — both loud, never a silent empty record. `deliveredBy`
    * is optional (default "tick-agent", as the CLI); the test
    * standin passes its own name so the record names the driver. */
-  private async deliverResult(body: any, ns: string): Promise<{ status: number; body: unknown }> {
+  private async deliverResult(body: any, ns: string = DEFAULT_NAMESPACE): Promise<{ status: number; body: unknown }> {
     const runId = body?.runId;
     if (typeof runId !== "string" || !runId) {
       return { status: 400, body: { error: "deliver-result requires a runId" } };
@@ -2247,11 +2247,11 @@ export class WorkerServer {
   /** Queue list / deliveries, mirroring `agentts queue list` and
    * `agentts deliveries --json`: the current queue entries and the
    * outbox records, as JSON. */
-  private async queueList(ns: string): Promise<{ status: number; body: unknown }> {
+  private async queueList(ns: string = DEFAULT_NAMESPACE): Promise<{ status: number; body: unknown }> {
     const host = await this.driverHost(ns);
     return { status: 200, body: { entries: host.visibleEntries(), ...this.nsStamp(ns) } };
   }
-  private async deliveries(ns: string): Promise<{ status: number; body: unknown }> {
+  private async deliveries(ns: string = DEFAULT_NAMESPACE): Promise<{ status: number; body: unknown }> {
     const host = await this.driverHost(ns);
     return { status: 200, body: { deliveries: host.listDeliveries(), ...this.nsStamp(ns) } };
   }
@@ -2259,7 +2259,7 @@ export class WorkerServer {
   /** Escalate, mirroring `agentts escalate '<json>'`: kind + a
    * non-empty reason are required (400 otherwise); the record lands
    * in <stateDir>/escalations/ and the watchdog surfaces it. */
-  private async escalate(body: any, ns: string): Promise<{ status: number; body: unknown }> {
+  private async escalate(body: any, ns: string = DEFAULT_NAMESPACE): Promise<{ status: number; body: unknown }> {
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return { status: 400, body: { error: `escalate: expected a JSON object {"kind","runId"?,"reason","detail"?}` } };
     }
@@ -2287,7 +2287,7 @@ export class WorkerServer {
    * is a 404 (the CLI's "no suspended run" refusal); no gate
    * pending is a 400. The answer is any JSON value — including null
    * — so presence is checked by key, not by truthiness. */
-  private async deliverGate(body: any, ns: string): Promise<{ status: number; body: unknown }> {
+  private async deliverGate(body: any, ns: string = DEFAULT_NAMESPACE): Promise<{ status: number; body: unknown }> {
     const runId = body?.runId;
     if (typeof runId !== "string" || !runId || !body || !("answer" in body)) {
       return { status: 400, body: { error: "deliver-gate requires a runId and an answer" } };
@@ -2321,7 +2321,7 @@ export class WorkerServer {
     name: string,
     raw: string,
     headers: Headers,
-    ns: string,
+    ns: string = DEFAULT_NAMESPACE,
   ): Promise<{ status: number; body: unknown }> {
     if (!name || name.includes("/")) {
       return { status: 400, body: { error: `webhook refused: POST /webhook/<name> needs one webhook name — nothing started` } };
@@ -2351,7 +2351,7 @@ export class WorkerServer {
    * watchdog reads; a tick agent that stops calling is presumed
    * dead once the file goes stale.
    */
-  private async tick(url: URL, ns: string, signal?: AbortSignal): Promise<{ status: number; body: unknown }> {
+  private async tick(url: URL, ns: string = DEFAULT_NAMESPACE, signal?: AbortSignal): Promise<{ status: number; body: unknown }> {
     const timeoutMs = WorkerServer.clampLongPoll(url.searchParams.get("timeoutMs"), DEFAULT_TICK_TIMEOUT_MS);
     if (this.tickPending.has(ns)) {
       return {
@@ -2410,7 +2410,7 @@ export class WorkerServer {
    * no runId pass through as before. Best-effort by design: the
    * caller swallows failures, and the tick agent's timeout +
    * catch-up sweep bound the damage of a dropped event. */
-  private async ingestEvent(body: any, ns: string): Promise<{ status: number; body: unknown }> {
+  private async ingestEvent(body: any, ns: string = DEFAULT_NAMESPACE): Promise<{ status: number; body: unknown }> {
     const type = body?.type;
     if (typeof type !== "string" || !(SYSTEM_EVENT_TYPES as string[]).includes(type)) {
       return { status: 400, body: { error: `unknown event type ${JSON.stringify(type)} (expected one of ${SYSTEM_EVENT_TYPES.join(", ")})` } };
