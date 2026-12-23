@@ -872,6 +872,22 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind.startsWith("approval-")) {
+          const op = kind.slice("approval-".length);
+          const who = clean(str(ev.approver) ?? "?", 80);
+          const chain = Array.isArray(ev.chain) ? ev.chain.join(" -> ") : "?";
+          const plain: Record<string, string> = {
+            parked: `approval requested from ${who} (chain ${clean(chain, 160)}) — approve or reject?`,
+            escalated: `approval ESCALATED from ${clean(str(ev.fromApprover) ?? "?", 80)} to ${who} (level ${num(ev.level) ?? "?"}) — no answer in time`,
+            approved: `approval APPROVED by ${who} (level ${num(ev.level) ?? "?"}, ${num(ev.escalations) ?? 0} escalation(s))`,
+            rejected: `approval REJECTED by ${who} (level ${num(ev.level) ?? "?"})`,
+            expired: `approval EXPIRED with no decision (last approver ${who}, level ${num(ev.level) ?? "?"}) — did not pass`,
+          };
+          const line = plain[op] ?? `recorded an approval event "${clean(op, 40)}"`;
+          if (op === "expired" || op === "rejected") { failures++; lastFailure = line; }
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

@@ -6,6 +6,10 @@
       "apps/agentts/scripts/alarm-check-watchdog.ts",
       "apps/agentts/tests/test-alarm-check-watchdog.ts"
     ],
+    "approval-escalation": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-approval-escalation.ts"
+    ],
     "artifacts": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-artifacts.ts"
@@ -1127,6 +1131,18 @@
       "dynamic read arg: f",
       "unresolved read arg: args.dir",
       "unresolved read arg: path.join(args.dir, f)"
+    ],
+    "approval-escalation": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "artifacts": [
       "dynamic read arg: c",

@@ -2,7 +2,8 @@
 // 2026-12-23b): tool-call, multi-agent handoff, eval harness,
 // prompt/version pinning, structured-output validation,
 // context compaction, agent sandbox exec, model-call,
-// guardrail, grounded-answer. Each is a durable
+// guardrail, grounded-answer, approval-escalation. Each
+// is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -1704,5 +1705,155 @@ export function resolveGroundedAnswerTrap(
     question: `Grounded answer not grounded: ${detail} — override or fail?`,
     options: ["override", "fail"],
   });
+  return HOLD;
+}
+
+// -------------------------------------------------- approval-escalation
+export const MAX_APPROVAL_QUESTION_CHARS = 4_096;
+export const MAX_APPROVAL_CHAIN = 16;
+export const MAX_APPROVAL_NAME_CHARS = 64;
+export const MAX_APPROVAL_INTERVAL_MS = 30 * 24 * 60 * 60 * 1000;
+/** One approvalEscalation trap (2026-12-23c slice 4) — see
+ * agentts.ts approvalEscalation(). Parks held; the current
+ * approver is chain[min(last, floor(elapsed/escalateAfterMs))]
+ * derived from the journaled approval-parked requestedAtMs,
+ * so escalation survives process exits and a queue-run sweep
+ * (host.ts) re-drives held approvals past their wakeAtMs.
+ * Expiry wins over a late queued answer (discarded, named).
+ * Events carry chain + approver + level + question hash +
+ * instants — the question text lives only in the inbox
+ * question field of parked/escalated events. */
+export function resolveApprovalEscalationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer | typeof HOLD {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ApprovalRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`approvalEscalation trap ${trapId} for run ${runId} carries a non-object spec — approvalEscalation is {question, chain, escalateAfterMs, expiresAfterMs, onExpire?}; nothing asked`);
+  }
+  const allowed = ["question", "chain", "escalateAfterMs", "expiresAfterMs", "onExpire"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `approvalEscalation trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross an approvalEscalation trap (they would journal); nothing asked`
+      : `approvalEscalation trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing asked`);
+  }
+  if (arg.onExpire !== undefined && arg.onExpire !== "throw" && arg.onExpire !== "reject") {
+    return refuse(`approvalEscalation trap ${trapId} carries onExpire ${JSON.stringify(arg.onExpire)?.slice(0, 40)} — onExpire must be "throw" or "reject"; nothing asked`);
+  }
+  const question = arg.question;
+  if (typeof question !== "string" || question.length === 0 ||
+      question.length > MAX_APPROVAL_QUESTION_CHARS) {
+    return refuse(`approvalEscalation trap ${trapId} question must be a non-empty string of at most ${MAX_APPROVAL_QUESTION_CHARS} chars; nothing asked`);
+  }
+  if (!Array.isArray(arg.chain) || arg.chain.length === 0 ||
+      arg.chain.length > MAX_APPROVAL_CHAIN) {
+    return refuse(`approvalEscalation trap ${trapId} chain must be an array of 1-${MAX_APPROVAL_CHAIN} approver names; nothing asked`);
+  }
+  const chain: string[] = [];
+  for (const name of arg.chain) {
+    if (typeof name !== "string" || name.length > MAX_APPROVAL_NAME_CHARS ||
+        !AGENT_NAME_RE.test(name)) {
+      return refuse(`approvalEscalation trap ${trapId} carries an invalid approver name — a name must match ${AGENT_NAME_RE} and be at most ${MAX_APPROVAL_NAME_CHARS} chars; nothing asked`);
+    }
+    if (isSecretStateKey(name)) {
+      return refuse(`approvalEscalation trap ${trapId} approver "${name}" is secret-named — name the approver, never a credential; nothing asked`);
+    }
+    if (chain.includes(name)) {
+      return refuse(`approvalEscalation trap ${trapId} repeats approver "${name}" — chain names are unique; nothing asked`);
+    }
+    chain.push(name);
+  }
+  for (const field of ["escalateAfterMs", "expiresAfterMs"] as const) {
+    const v = arg[field];
+    if (!Number.isInteger(v) || v < 1 || v > MAX_APPROVAL_INTERVAL_MS) {
+      return refuse(`approvalEscalation trap ${trapId} carries ${field} ${JSON.stringify(v)?.slice(0, 40)} — ${field} must be an integer in [1, ${MAX_APPROVAL_INTERVAL_MS}] ms; nothing asked`);
+    }
+  }
+  if (chain.length > 1 && arg.expiresAfterMs <= arg.escalateAfterMs) {
+    return refuse(`approvalEscalation trap ${trapId} expiresAfterMs ${arg.expiresAfterMs} does not outlive escalateAfterMs ${arg.expiresAfterMs} — with a chain of ${chain.length} the approval would expire before it could escalate; nothing asked`);
+  }
+  const journal = host.journal(runId);
+  const settled = journal.find((e) =>
+    (e.event === "approval-approved" || e.event === "approval-rejected" ||
+     e.event === "approval-expired") && e.trapId === trapId);
+  const parked = journal.find((e) => e.event === "approval-parked" && e.trapId === trapId);
+  const now = Date.now();
+  const requestedAtMs = parked && Number.isFinite(parked.requestedAtMs)
+    ? parked.requestedAtMs : now;
+  const expiresAtMs = requestedAtMs + arg.expiresAfterMs;
+  const elapsedMs = Math.max(0, now - requestedAtMs);
+  const level = Math.min(chain.length - 1, Math.floor(elapsedMs / arg.escalateAfterMs));
+  const approver = chain[level];
+  const questionHash = sha256Hex(question);
+  const record = {
+    chain, level, approver, escalations: level, questionHash,
+    requestedAtMs, expiresAtMs,
+    escalateAfterMs: arg.escalateAfterMs, expiresAfterMs: arg.expiresAfterMs,
+  };
+  const result = (approved: boolean, expired: boolean, rejected: boolean) => ({
+    approved, approver, level, escalations: level, expired, rejected,
+    chain, questionHash,
+    requestedAt: new Date(requestedAtMs).toISOString(),
+    decidedAt: new Date(now).toISOString(),
+  });
+  if (settled) {
+    if (settled.event === "approval-approved") return { value: result(true, false, false) };
+    if (settled.event === "approval-rejected") return { value: result(false, false, true) };
+    if (arg.onExpire === "reject") return { value: result(false, true, false) };
+    return { throw: { name: "ApprovalExpired", message: settled.message } };
+  }
+  const journalOnce = (event: any): void => {
+    if (!host.journal(runId).some((e) =>
+      e.event === event.event && e.trapId === trapId &&
+      (event.event !== "approval-escalated" || e.level === event.level))) {
+      host.journalEvent(runId, event);
+    }
+  };
+  const ask = (lvl: number) =>
+    `Approval needed from ${chain[lvl]} (level ${lvl} of ${chain.length - 1}, chain ${chain.join(" -> ")}): ${question} — approve or reject? (expires ${new Date(expiresAtMs).toISOString()})`;
+  if (!parked) {
+    journalOnce({
+      event: "approval-parked", runId, trapId, ...record, level: 0,
+      approver: chain[0], escalations: 0,
+      wakeAtMs: Math.min(expiresAtMs,
+        chain.length > 1 ? requestedAtMs + arg.escalateAfterMs : expiresAtMs),
+      question: ask(0), options: ["approve", "reject"],
+    });
+    return HOLD;
+  }
+  for (let lvl = 1; lvl <= level; lvl++) {
+    journalOnce({
+      event: "approval-escalated", runId, trapId, ...record,
+      level: lvl, approver: chain[lvl], escalations: lvl,
+      fromApprover: chain[lvl - 1], toApprover: chain[lvl],
+      wakeAtMs: Math.min(expiresAtMs,
+        lvl < chain.length - 1 ? requestedAtMs + (lvl + 1) * arg.escalateAfterMs : expiresAtMs),
+      question: ask(lvl), options: ["approve", "reject"],
+    });
+  }
+  const delivered = host.takeGateAnswer(runId);
+  const answer = delivered.found
+    ? (typeof delivered.value === "string" ? delivered.value : (delivered.value as any)?.answer)
+    : undefined;
+  if (now >= expiresAtMs) {
+    const message = `approvalEscalation trap ${trapId} for run ${runId} EXPIRED after ${arg.expiresAfterMs}ms with no decision (chain ${chain.join(" -> ")}, last approver ${approver} at level ${level}, expiresAt ${new Date(expiresAtMs).toISOString()}) — the approval did not pass`;
+    journalOnce({
+      event: "approval-expired", runId, trapId, ...record,
+      elapsedMs, message,
+      ...(delivered.found ? { lateAnswerDiscarded: String(answer ?? "unparseable") } : {}),
+    });
+    if (arg.onExpire === "reject") return { value: result(false, true, false) };
+    return { throw: { name: "ApprovalExpired", message } };
+  }
+  if (answer === "approve" || answer === "reject") {
+    journalOnce({
+      event: answer === "approve" ? "approval-approved" : "approval-rejected",
+      runId, trapId, ...record, elapsedMs,
+    });
+    return { value: result(answer === "approve", false, answer === "reject") };
+  }
+  if (delivered.found) {
+    return refuse(`approvalEscalation trap ${trapId} parked answer ${JSON.stringify(delivered.value)} is neither "approve" nor "reject" — answer with: agentts inbox resume ${runId} '{"answer":"approve"}'`);
+  }
   return HOLD;
 }

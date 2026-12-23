@@ -93,6 +93,7 @@ export const WRAPPER_NAMES = new Set([
   "modelCall",
   "guardrail",
   "groundedAnswer",
+  "approvalEscalation",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -112,6 +113,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   modelCall: ["ModelCallSpec", "ModelCallResult"],
   guardrail: ["GuardrailSpec", "GuardrailResult"],
   groundedAnswer: ["GroundedAnswerSpec", "GroundedAnswerResult"],
+  approvalEscalation: ["ApprovalEscalationSpec", "ApprovalEscalationResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

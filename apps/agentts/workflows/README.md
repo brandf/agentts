@@ -5328,6 +5328,47 @@ from event/question/throw, onFail throw named, hostile +
 direct-trap refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process with real exec).
 
+### 1.76 approval-escalation trap (PM sequence 2026-12-23c slice 4)
+
+**What.** `approvalEscalation({ question, chain,
+escalateAfterMs, expiresAfterMs, onExpire? })` — a timed
+human approval with an escalation chain, as one durable
+host-owned trap. It parks held named: `approval-parked`
+journals the chain, current approver, question hash, and
+the requested/expiry/next-wake instants (the question text
+lives in the inbox question for the human). The inbox offers
+approve/reject for the CURRENT approver — approve returns
+`{ approved: true, approver, level, escalations, expired:
+false, rejected: false, chain, questionHash, requestedAt,
+decidedAt }` journaled `approval-approved`; reject returns
+`approved: false, rejected: true` journaled
+`approval-rejected`. Each `escalateAfterMs` interval with no
+answer escalates to the next name in `chain`
+(`approval-escalated` journaled per level, question
+re-aimed); a `queue run` drive sweeps held approvals whose
+wake instant passed and re-drives them, so escalation and
+expiry fire across process exits with no polling daemon. At
+`expiresAfterMs` the approval expires named:
+`approval-expired` journaled, catchable `ApprovalExpired`
+thrown (a late queued answer is discarded, named in the
+event), or `onExpire: "reject"` returns `approved: false,
+expired: true`. Empty/duplicate/secret-named chain names,
+bad intervals, an expiry that cannot outlive the first
+escalation (chain longer than one), bad onExpire,
+secret-named or unknown fields, oversize question, and
+direct-trap garbage refuse named `ApprovalRefusal`, nothing
+asked. Caps, all named refusals: question 4096 chars, chain
+16 names of 64 chars, intervals integer ms in
+[1, 2592000000] (30d). Host-owned: the mock adapter parks
+identically.
+
+**State.** Tested (`tests/test-approval-escalation.ts`,
+section `approval-escalation`: approve/reject round-trip,
+escalation across process exits via the wake sweep, expiry
+throw + onExpire reject + late-answer discard, hostile +
+direct-trap refusals, SIGKILL cross-shift exactly-once,
+mock park leg; CLI cross-process with real exec).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

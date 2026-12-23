@@ -141,6 +141,7 @@ const TRAP_FRAME_NAMES = new Set([
   "modelCall",
   "guardrail",
   "groundedAnswer",
+  "approvalEscalation",
   "patched",
   "getVersion",
   "deprecatePatch",
@@ -343,7 +344,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -2013,6 +2014,71 @@ export function groundedAnswer(spec: GroundedAnswerSpec): GroundedAnswerResult {
     );
   }
   return trapAndRefreshBoundLocals("groundedAnswer", withTrapSite(toJsonValue(spec, "groundedAnswer arg"), captureTrapSite())) as GroundedAnswerResult;
+}
+
+// --------------------------------------------------- approval-escalation
+/**
+ * Approval-escalation trap (PM sequence 2026-12-23c slice 4):
+ * a timed human approval with an escalation chain, as one
+ * durable host-owned trap. `approvalEscalation({ question,
+ * chain, escalateAfterMs, expiresAfterMs, onExpire? })`
+ * parks held named (`approval-parked` journaled with the
+ * chain, current approver, question hash, requested/expiry
+ * instants, and the next wake instant; the inbox question
+ * carries the question text for the human). The inbox offers
+ * approve/reject for the CURRENT approver — approve returns
+ * `{ approved: true, approver, level, escalations,
+ * expired: false, rejected: false, chain, questionHash,
+ * requestedAt, decidedAt }` journaled `approval-approved`,
+ * reject returns the same shape with `approved: false,
+ * rejected: true` journaled `approval-rejected`. While it
+ * waits, each `escalateAfterMs` interval with no answer
+ * escalates to the next name in `chain` (`approval-escalated`
+ * journaled per level, question re-aimed at the new
+ * approver); a `queue run` drive sweeps held approvals whose
+ * wake instant passed and re-drives them, so escalation and
+ * expiry fire with no polling daemon, across process exits.
+ * At `expiresAfterMs` the approval EXPIRES named:
+ * `approval-expired` journaled and catchable
+ * `ApprovalExpired` thrown (a late queued answer is
+ * discarded, named in the event), or with
+ * `onExpire: "reject"` the result returns `approved: false,
+ * expired: true`. Empty/duplicate/secret-named chain names,
+ * non-positive or out-of-range intervals, an expiry that
+ * cannot outlive the first escalation (chain longer than
+ * one), bad onExpire, secret-named or unknown fields,
+ * oversize question, and direct-trap garbage refuse named
+ * `ApprovalRefusal` and nothing is asked. Caps, all named
+ * refusals: question 4096 chars, chain 16 names of 64
+ * chars, intervals integer ms in [1, 2592000000] (30d).
+ * Host-owned: mock included, identical checks.
+ */
+export interface ApprovalEscalationSpec {
+  question: string;
+  chain: string[];
+  escalateAfterMs: number;
+  expiresAfterMs: number;
+  onExpire?: "throw" | "reject";
+}
+export interface ApprovalEscalationResult {
+  approved: boolean;
+  approver: string;
+  level: number;
+  escalations: number;
+  expired: boolean;
+  rejected: boolean;
+  chain: string[];
+  questionHash: string;
+  requestedAt: string;
+  decidedAt: string;
+}
+export function approvalEscalation(spec: ApprovalEscalationSpec): ApprovalEscalationResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `approvalEscalation spec ${JSON.stringify(spec)} is invalid — write approvalEscalation({ question, chain: ["alice", "bob"], escalateAfterMs, expiresAfterMs })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("approvalEscalation", withTrapSite(toJsonValue(spec, "approvalEscalation arg"), captureTrapSite())) as ApprovalEscalationResult;
 }
 
 // --------------------------------------------------------------------- job

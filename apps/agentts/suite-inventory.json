@@ -736,6 +736,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "approval-escalation",
+   "file": "tests/test-approval-escalation.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "approval-escalation trap suite (PM 2026-12-23c slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

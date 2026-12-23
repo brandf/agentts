@@ -85,6 +85,7 @@ import {
   resolveModelCallTrap,
   resolveGuardrailTrap,
   resolveGroundedAnswerTrap,
+  resolveApprovalEscalationTrap,
   type AgentTrapHost,
 } from "./agent-traps";
 import {
@@ -7362,6 +7363,36 @@ export class Host {
           `parent-close reconcile failed before drive: ${e instanceof Error ? e.message : String(e)} — driving the queue anyway`,
         );
       }
+      // Approval-escalation wake sweep (PM 2026-12-23c slice
+      // 4): a held approval whose wakeAtMs (next escalation
+      // or expiry, journaled on approval-parked/-escalated)
+      // has passed is re-queued so THIS drive re-dispatches
+      // the trap and the resolver escalates/expires it named
+      // — no polling daemon, the deadline survives process
+      // exits in the journal. A sweep failure never breaks
+      // the drive (the next drive retries).
+      try {
+        const nowMs = Date.now();
+        for (const entry of this.readQueue()) {
+          if (entry.status !== "held" || !this.inNamespace(entry)) continue;
+          let wake: any = null;
+          for (const e of this.journal(entry.runId)) {
+            if (e.event === "approval-parked" || e.event === "approval-escalated") wake = e;
+            else if ((e.event === "approval-approved" || e.event === "approval-rejected" ||
+                      e.event === "approval-expired") && wake && e.trapId === wake.trapId) wake = null;
+            else if ((e.event === "trap-result" || e.event === "trap-error") && wake && e.trapId === wake.trapId) wake = null;
+          }
+          if (wake && Number.isFinite(wake.wakeAtMs) && wake.wakeAtMs <= nowMs) {
+            this.updateQueueEntry(entry.runId, (e) => {
+              if (e.status === "held") e.status = "queued";
+            });
+          }
+        }
+      } catch (e) {
+        console.error(
+          `approval wake sweep failed before drive: ${e instanceof Error ? e.message : String(e)} — driving the queue anyway`,
+        );
+      }
       // Automations (slice 11): a lifecycle event during this
       // drive starts the rule's run synchronously; that triggered
       // run is driven in a follow-up pass of THIS drive, so the
@@ -10711,6 +10742,12 @@ export class Host {
         // (src/agent-traps.ts).
         return resolveGroundedAnswerTrap(this.agentTrapHost(), runId, trapId, arg);
       }
+      case "approvalEscalation": {
+        // Approval-escalation trap (PM 2026-12-23c slice 4):
+        // host-owned timed approval — parks held, escalates
+        // along the chain, expires named (src/agent-traps.ts).
+        return resolveApprovalEscalationTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
         // direct adapter holds every gate, so without this the run
@@ -13414,7 +13451,7 @@ export class Host {
         ? { value: cachedValue, cacheHit: true, cacheKey: cacheKey! }
         : this.resolveAnswer(type, arg, runId, trapId, ordinal, site);
     if (answer === HOLD) {
-      if (type === "evalHarness" || type === "structuredOutput" || type === "groundedAnswer") {
+      if (type === "evalHarness" || type === "structuredOutput" || type === "groundedAnswer" || type === "approvalEscalation") {
         // Agent-trap park (eval below threshold / structured
         // output exhausted / grounded answer uncited): the
         // resolver journaled the park record (eval-parked /
@@ -15213,7 +15250,8 @@ export class Host {
       ) {
         envGate = null;
       } else if (
-        (e.event === "eval-parked" || e.event === "structured-parked" || e.event === "grounded-answer-parked") &&
+        (e.event === "eval-parked" || e.event === "structured-parked" || e.event === "grounded-answer-parked" ||
+          e.event === "approval-parked" || e.event === "approval-escalated") &&
         lastTrap !== null &&
         e.trapId === lastTrap.trapId
       ) {
@@ -15227,7 +15265,9 @@ export class Host {
       } else if (
         (e.event === "eval-overridden" || e.event === "eval-failed" ||
           e.event === "structured-accepted" || e.event === "structured-failed" ||
-          e.event === "grounded-answer-overridden" || e.event === "grounded-answer-failed") &&
+          e.event === "grounded-answer-overridden" || e.event === "grounded-answer-failed" ||
+          e.event === "approval-approved" || e.event === "approval-rejected" ||
+          e.event === "approval-expired") &&
         agentPark !== null &&
         e.trapId === agentPark.trapId
       ) {
@@ -15236,7 +15276,7 @@ export class Host {
     }
     if (lastTrap === null || resolvedAfter) return null;
     if (lastTrap.type === "gate") return lastTrap;
-    if ((lastTrap.type === "evalHarness" || lastTrap.type === "structuredOutput" || lastTrap.type === "groundedAnswer") && agentPark !== null) {
+    if ((lastTrap.type === "evalHarness" || lastTrap.type === "structuredOutput" || lastTrap.type === "groundedAnswer" || lastTrap.type === "approvalEscalation") && agentPark !== null) {
       return {
         ...lastTrap,
         arg: {
@@ -15352,7 +15392,7 @@ export class Host {
     // nothing (the resolver also refuses a queued garbage
     // answer named, for direct queue writes).
     const agentTrap = this.pendingGateTrap(runId);
-    if (agentTrap && (agentTrap.type === "evalHarness" || agentTrap.type === "structuredOutput" || agentTrap.type === "groundedAnswer")) {
+    if (agentTrap && (agentTrap.type === "evalHarness" || agentTrap.type === "structuredOutput" || agentTrap.type === "groundedAnswer" || agentTrap.type === "approvalEscalation")) {
       const value =
         typeof answer === "string"
           ? answer
