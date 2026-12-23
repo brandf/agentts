@@ -118,6 +118,12 @@ function stepSubject(type: string, arg: unknown): string {
     const changeId = str(arg.changeId);
     if (op) return ` ${clean(op, 60)}${changeId ? ` "${clean(changeId, 80)}"` : ""}`;
   }
+  if (type === "fanout") {
+    const fanoutName = str(arg.fanout);
+    const op = str(arg.op);
+    const branchId = str(arg.branchId);
+    if (fanoutName) return ` "${clean(fanoutName, 80)}"${op ? ` ${clean(op, 40)}` : ""}${branchId ? ` branch "${clean(branchId, 80)}"` : ""}`;
+  }
   const environment = str(arg.environment);
   const workflow = str(arg.workflow) ?? str(arg.workflowPath) ?? str(arg.path);
   if (workflow) return ` "${clean(workflow, 160)}"`;
@@ -670,6 +676,27 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           };
           const line = `${plain[op] ?? `recorded a rollback event "${clean(op, 40)}"`}${sagaName ? ` in "${clean(sagaName, 80)}"` : ""}${stepName ? ` (step "${clean(stepName, 80)}")` : ""}${detail ? ` — ${clean(detail, 200)}` : ""}`;
           if (op === "compensation-failed" || op === "failed") { failures++; lastFailure = line; }
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
+        if (kind.startsWith("fanout-")) {
+          const op = kind.slice("fanout-".length);
+          const fanoutName = str(ev.fanout);
+          const branchId = str(ev.branchId);
+          const count = num(ev.count);
+          const policy = str(ev.policy);
+          const succeeded = num(ev.succeeded);
+          const failedCount = num(ev.failed);
+          const detail = str(ev.detail);
+          const plain: Record<string, string> = {
+            begin: `fanned out into ${count ?? "?"} parallel branch${count === 1 ? "" : "es"}${policy ? ` (${clean(policy, 40)})` : ""}`,
+            "branch-ok": "a fanout branch finished",
+            "branch-failed": "a fanout branch FAILED",
+            done: `the fanout finished (${succeeded ?? "?"} ok, ${failedCount ?? "?"} failed)`,
+            failed: "the fanout failed fast",
+          };
+          const line = `${plain[op] ?? `recorded a fanout event "${clean(op, 40)}"`}${fanoutName ? ` in "${clean(fanoutName, 80)}"` : ""}${branchId ? ` (branch "${clean(branchId, 80)}")` : ""}${detail ? ` — ${clean(detail, 200)}` : ""}`;
+          if (op === "branch-failed" || op === "failed") { failures++; lastFailure = line; }
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }

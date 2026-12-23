@@ -628,6 +628,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "fanout",
+   "file": "tests/test-fanout.ts",
+   "tier": 1,
+   "estSeconds": 180,
+   "label": "dynamic fanout (Send) suite (next-slices slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

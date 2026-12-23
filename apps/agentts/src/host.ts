@@ -1174,6 +1174,25 @@ export interface RunQuery {
     tags: string[];
     trapId: string;
   }[];
+  /** Dynamic fanouts this run journaled (next-slices slice
+   * 7), journal-derived from fanout-* events, oldest first —
+   * begin (count + partial-failure policy + branch ids),
+   * branch-ok / branch-failed per branch, done (succeeded /
+   * failed counts) or failed (fail-fast). Empty when the run
+   * fanned out nothing. */
+  fanouts: {
+    op: string;
+    fanout: string;
+    count: number | null;
+    policy: string | null;
+    branchIds: string[] | null;
+    branchId: string | null;
+    index: number | null;
+    succeeded: number | null;
+    failed: number | null;
+    detail: string | null;
+    trapId: string;
+  }[];
 }
 
 /** What `agentts state edit <runId> '<patch>'` returns
@@ -2315,6 +2334,15 @@ export class Host {
    * the run's closure is frozen (submit / startRun). The frozen
    * copy is the execution path from then on; see freezeWorkflow. */
   private frozenCopies = new Map<string, { hash: string; entryPath: string }>();
+  /** runId -> namespace for runs started inside a drive (sync
+   * children, fork branches — slice 7 fanout branches hit
+   * this): their lifecycle-started event is ingested before
+   * their registry entry exists, so enrichRunStart needs the
+   * inherited namespace recorded up front or the journal stamp
+   * reads "default" and a settled child in a non-default
+   * namespace answers like an unknown run. The journal stamp
+   * is the durable record; this map is process-local. */
+  private runNamespaceHints = new Map<string, string>();
   /** runId -> trap-code pin (BRA-89), set when the run's pin is
    * computed (submit / startRun). The durable record is the queue
    * entry + the run entry (like the frozen copy); this map is the
@@ -2465,6 +2493,8 @@ export class Host {
     if (qe) return namespaceOf(qe);
     const reg = this.registry.get(runId);
     if (reg) return namespaceOf(reg);
+    const hint = this.runNamespaceHints.get(runId);
+    if (hint) return hint;
     let sawJournal = false;
     for (const e of this.loadJournal(runId)) {
       sawJournal = true;
@@ -3037,6 +3067,18 @@ export class Host {
     const q = this.latestQueueEntry(this.readQueue(), runId);
     if (q?.frozenHash && q?.frozenPath) {
       return this.requireFrozen({ hash: q.frozenHash, entryPath: q.frozenPath }, runId);
+    }
+    // A fork branch runs the parent's frozen closure (its code
+    // is the parent's workflow): a run() trap inside a branch
+    // (dynamic fanout child branches, slice 7) resolves the
+    // child against the parent's frozen entry. Branches started
+    // by startBranch inherit the fields directly; this fallback
+    // covers a branch registry entry loaded cross-shift that
+    // predates the inheritance — parentForkId is
+    // "<parentRunId>/fork-<n>".
+    if (reg?.parentForkId) {
+      const parentRunId = reg.parentForkId.replace(/\/fork-\d+$/, "");
+      if (parentRunId && parentRunId !== runId) return this.frozenFor(parentRunId);
     }
     return null;
   }
@@ -7924,8 +7966,13 @@ export class Host {
     if (q?.enqueuedAt) ev.submittedAt = q.enqueuedAt;
     // Slice 20: stamp the run's namespace on its start
     // event, so a journal-only record (settled sync child,
-    // collected queue entry) still names its boundary.
-    ev.namespace = q ? namespaceOf(q) : namespaceOf(this.registry.get(runId));
+    // collected queue entry) still names its boundary. A run
+    // started inside a drive (sync child / fork branch) has
+    // no queue entry and no registry entry yet at ingest —
+    // its inherited namespace rides runNamespaceHints.
+    ev.namespace = q
+      ? namespaceOf(q)
+      : (this.runNamespaceHints.get(runId) ?? namespaceOf(this.registry.get(runId)));
     const pin = this.bundlePins.get(runId);
     if (pin) {
       ev.bundlePath = pin.bundlePath;
@@ -9390,13 +9437,14 @@ export class Host {
     // Continue-as-new (slice 19): once this run has
     // continued, its history is closed — any later trap
     // dispatch refuses named instead of doing work in a
-    // run whose successor already started. Saga markers
-    // are exempt (bookkeeping for a saga the CAN returned
-    // through), and the CAN trap itself is exempt by
-    // trapId (crash re-dispatch reuses the one successor).
-    // Recorded answers never reach resolveAnswer, so
-    // replayed pre-CAN history is unaffected.
-    if (type !== "saga") {
+    // run whose successor already started. Saga and fanout
+    // markers are exempt (bookkeeping for a saga/fanout the
+    // CAN returned through), and the CAN trap itself is
+    // exempt by trapId (crash re-dispatch reuses the one
+    // successor). Recorded answers never reach
+    // resolveAnswer, so replayed pre-CAN history is
+    // unaffected.
+    if (type !== "saga" && type !== "fanout") {
       const continued = this.journal(runId).find(
         (e) => e.event === "continued-as-new" && e.trapId !== trapId,
       );
@@ -9551,6 +9599,16 @@ export class Host {
         // normally. A malformed marker refuses named
         // SagaRefusal, nothing journaled as a transition.
         return this.resolveSagaTrap(runId, trapId, arg);
+      }
+      case "fanout": {
+        // Dynamic fanout (next-slices slice 7): host-owned
+        // marker trap like saga — the adapter never sees it,
+        // so every adapter (mock included) journals the same
+        // fanout-* transitions. The branches themselves are
+        // workflow code / child runs; their traps dispatch
+        // normally. A malformed marker refuses named
+        // FanoutRefusal, nothing journaled as a transition.
+        return this.resolveFanoutTrap(runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
@@ -10021,6 +10079,138 @@ export class Host {
     };
   }
 
+
+  /** One fanout marker trap (next-slices slice 7) — see the
+   * resolveAnswer case. Validates the marker shape exactly (a
+   * direct trap("fanout", ...) bypassing fanout() gets the
+   * same named refusals), journals fanout-<op>, returns the
+   * marker ack. The branch work itself is never dispatched
+   * here — markers are provenance, not execution. */
+  private resolveFanoutTrap(runId: string, trapId: string, arg: any): TrapAnswer {
+    const refuse = (message: string): TrapAnswer => ({
+      throw: { name: "FanoutRefusal", message },
+    });
+    const ops = ["begin", "branch-ok", "branch-failed", "done", "failed"];
+    const op = arg?.op;
+    if (typeof op !== "string" || !ops.includes(op)) {
+      return refuse(
+        `fanout trap ${trapId} for run ${runId} carries op ${JSON.stringify(op) ?? String(op)} — op must be one of ${ops.join("|")} (use fanout() from the agentts module); no transition journaled, nothing spawned`,
+      );
+    }
+    const nameRe = /^[A-Za-z][A-Za-z0-9_-]*$/;
+    if (typeof arg?.fanout !== "string" || arg.fanout.length > 128 || !nameRe.test(arg.fanout)) {
+      return refuse(
+        `fanout trap ${trapId} for run ${runId} carries fanout name ${JSON.stringify(arg?.fanout) ?? String(arg?.fanout)} — a fanout name must match ${nameRe} and be at most 128 chars; no transition journaled, nothing spawned`,
+      );
+    }
+    const allowed: Record<string, string[]> = {
+      begin: ["op", "fanout", "count", "policy", "maxParallel", "branchIds"],
+      "branch-ok": ["op", "fanout", "branchId", "index"],
+      "branch-failed": ["op", "fanout", "branchId", "index", "detail"],
+      done: ["op", "fanout", "succeeded", "failed"],
+      failed: ["op", "fanout", "detail"],
+    };
+    for (const k of Object.keys(arg ?? {})) {
+      if (!allowed[op].includes(k)) {
+        return refuse(
+          `fanout "${arg.fanout}" ${op} trap ${trapId} carries unknown field "${k}" — allowed fields are ${allowed[op].join(", ")}; no transition journaled, nothing spawned`,
+        );
+      }
+    }
+    const idRe = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+    const isCount = (v: unknown, max: number): boolean =>
+      typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= max;
+    if (op === "begin") {
+      if (!isCount(arg.count, 256)) {
+        return refuse(
+          `fanout "${arg.fanout}" begin trap ${trapId} carries count ${JSON.stringify(arg.count) ?? String(arg.count)} — count must be an integer in [0, 256] (the branch cap); no transition journaled, nothing spawned`,
+        );
+      }
+      if (arg.policy !== "fail-fast" && arg.policy !== "collect-errors") {
+        return refuse(
+          `fanout "${arg.fanout}" begin trap ${trapId} carries policy ${JSON.stringify(arg.policy) ?? String(arg.policy)} — policy must be "fail-fast" or "collect-errors" ("continue" normalizes to collect-errors in fanout()); no transition journaled, nothing spawned`,
+        );
+      }
+      if (
+        arg.maxParallel !== undefined &&
+        (typeof arg.maxParallel !== "number" || !Number.isInteger(arg.maxParallel) || arg.maxParallel < 1)
+      ) {
+        return refuse(
+          `fanout "${arg.fanout}" begin trap ${trapId} carries maxParallel ${JSON.stringify(arg.maxParallel)} — maxParallel must be an integer >= 1; no transition journaled, nothing spawned`,
+        );
+      }
+      if (!Array.isArray(arg.branchIds) || arg.branchIds.length !== arg.count) {
+        return refuse(
+          `fanout "${arg.fanout}" begin trap ${trapId} carries branchIds ${JSON.stringify(arg.branchIds) ?? String(arg.branchIds)} — branchIds must be an array of exactly count (${arg.count}) branch ids; no transition journaled, nothing spawned`,
+        );
+      }
+      const seen = new Set<string>();
+      for (const id of arg.branchIds) {
+        if (typeof id !== "string" || id.length > 128 || !idRe.test(id)) {
+          return refuse(
+            `fanout "${arg.fanout}" begin trap ${trapId} carries branch id ${JSON.stringify(id) ?? String(id)} — a branch id must match ${idRe} and be at most 128 chars; no transition journaled, nothing spawned`,
+          );
+        }
+        if (seen.has(id)) {
+          return refuse(
+            `fanout "${arg.fanout}" begin trap ${trapId} repeats branch id ${JSON.stringify(id)} — branch ids are unique within a fanout; no transition journaled, nothing spawned`,
+          );
+        }
+        seen.add(id);
+      }
+    }
+    if (op === "branch-ok" || op === "branch-failed") {
+      if (typeof arg.branchId !== "string" || arg.branchId.length > 128 || !idRe.test(arg.branchId)) {
+        return refuse(
+          `fanout "${arg.fanout}" ${op} trap ${trapId} carries branchId ${JSON.stringify(arg.branchId) ?? String(arg.branchId)} — a branch id must match ${idRe} and be at most 128 chars; no transition journaled`,
+        );
+      }
+      if (!isCount(arg.index, 255)) {
+        return refuse(
+          `fanout "${arg.fanout}" ${op} trap ${trapId} carries index ${JSON.stringify(arg.index) ?? String(arg.index)} — index must be an integer in [0, 255]; no transition journaled`,
+        );
+      }
+    }
+    if (op === "done") {
+      if (!isCount(arg.succeeded, 256) || !isCount(arg.failed, 256) || arg.succeeded + arg.failed > 256) {
+        return refuse(
+          `fanout "${arg.fanout}" done trap ${trapId} carries succeeded ${JSON.stringify(arg.succeeded) ?? String(arg.succeeded)} / failed ${JSON.stringify(arg.failed) ?? String(arg.failed)} — both must be integers in [0, 256] summing to at most 256; no transition journaled`,
+        );
+      }
+    }
+    if (arg.detail !== undefined && (typeof arg.detail !== "string" || arg.detail.length > 500)) {
+      return refuse(
+        `fanout "${arg.fanout}" ${op} trap ${trapId} carries a detail that is not a string of at most 500 chars; no transition journaled`,
+      );
+    }
+    this.journalEvent(runId, {
+      event: `fanout-${op}`,
+      runId,
+      trapId,
+      fanout: arg.fanout,
+      ...(op === "begin"
+        ? {
+            count: arg.count,
+            policy: arg.policy,
+            ...(arg.maxParallel !== undefined ? { maxParallel: arg.maxParallel } : {}),
+            branchIds: arg.branchIds,
+          }
+        : {}),
+      ...(op === "branch-ok" || op === "branch-failed"
+        ? { branchId: arg.branchId, index: arg.index }
+        : {}),
+      ...(op === "done" ? { succeeded: arg.succeeded, failed: arg.failed } : {}),
+      ...(arg.detail !== undefined ? { detail: arg.detail } : {}),
+    });
+    return {
+      value: {
+        ok: true,
+        op,
+        fanout: arg.fanout,
+        ...(op === "branch-ok" || op === "branch-failed" ? { branchId: arg.branchId } : {}),
+      },
+    };
+  }
 
   // ------------------------------------- run lifecycle (slice 19)
   //
@@ -11528,6 +11718,14 @@ export class Host {
     const driverPath = this.driverFor(childRunId);
     const bundlePath = this.bundleSync(driverPath, `bundle-${prefixFor(childRunId)}.js`);
     this.pinBundle(childRunId, bundlePath);
+    // The child inherits the parent's namespace (slice 20);
+    // record it before the first slice so the journal start
+    // stamp names it (see runNamespaceHints).
+    const parentEntryForNs = this.registry.get(parentRunId);
+    this.runNamespaceHints.set(
+      childRunId,
+      parentEntryForNs ? namespaceOf(parentEntryForNs) : this.namespace,
+    );
     this.startRunFrom(bundlePath, childRunId);
     const entry = this.registry.get(childRunId);
     if (entry) {
@@ -12493,6 +12691,14 @@ export class Host {
     // the fork-point checkpoint is a delta. The chain env is merged
     // into the slice env only; cenv stays the plain child env.
     const branchSliceEnv = { ...cenv, ...this.chainEnvFor(parentRunId) };
+    // The branch inherits the parent's namespace (slice 20);
+    // record it before the first slice so the journal start
+    // stamp names it (see runNamespaceHints).
+    const branchParentForNs = this.registry.get(parentRunId);
+    this.runNamespaceHints.set(
+      child,
+      branchParentForNs ? namespaceOf(branchParentForNs) : this.namespace,
+    );
     // G1 (BRA-74): same as startRunFrom — a branch's first slice has no blob yet, so a C-host
     // crash here is retried as a fresh branch start (no trap dispatched yet). Bounded: 3 attempts.
     let rc = -1;
@@ -12553,6 +12759,16 @@ export class Host {
     // Slice 20: a fork branch stays in its parent's namespace.
     const branchNs = branchParent ? namespaceOf(branchParent) : this.namespace;
     if (branchNs !== DEFAULT_NAMESPACE) entry.namespace = branchNs;
+    // Slice 7: a fork branch runs the parent's frozen closure —
+    // inherit the frozen copy so a run() trap inside the branch
+    // (a dynamic-fanout child branch) resolves its child file
+    // against the parent's frozen entry, cross-shift included.
+    const parentFrozen = this.frozenFor(parentRunId);
+    if (parentFrozen) {
+      entry.frozenHash = parentFrozen.hash;
+      entry.frozenPath = parentFrozen.entryPath;
+      this.frozenCopies.set(child, parentFrozen);
+    }
     this.refresh(entry);
     const parentExtraction = this.extractions.get(parentRunId);
     if (parentExtraction) this.extractions.set(child, parentExtraction);
@@ -13525,6 +13741,56 @@ export class Host {
     });
   }
 
+  /** Every fanout-* event of a run, including the branch-ok /
+   * branch-failed markers journaled inside fork branch runs
+   * (next-slices slice 7): begin/done/failed land in the
+   * parent's journal, per-branch outcomes in the branch
+   * journals — query aggregates the whole tree so one record
+   * names the fanout and each branch's outcome. Fork
+   * descendants are walked recursively (nested fanouts);
+   * events dedupe by trapId and order by wallTs, then op rank
+   * (begin < branch < done/failed), then branch index. */
+  private fanoutEventsFor(runId: string): any[] {
+    const out: any[] = [];
+    const seenRuns = new Set<string>();
+    const seenTraps = new Set<string>();
+    const walk = (id: string): void => {
+      if (seenRuns.has(id)) return;
+      seenRuns.add(id);
+      for (const e of this.journal(id)) {
+        if (typeof e.event === "string" && e.event.startsWith("fanout-")) {
+          const key = typeof e.trapId === "string" ? e.trapId : null;
+          if (key && seenTraps.has(key)) continue;
+          if (key) seenTraps.add(key);
+          out.push(e);
+        }
+        if (e.event === "fork" && Array.isArray(e.childRuns)) {
+          for (const child of e.childRuns) {
+            if (typeof child === "string") walk(child);
+          }
+        }
+      }
+    };
+    walk(runId);
+    const rank = (e: any): number =>
+      e.event === "fanout-begin" ? 0 : e.event === "fanout-done" || e.event === "fanout-failed" ? 2 : 1;
+    return out
+      .map((e, i) => ({ e, i }))
+      .sort((a, b) => {
+        const ta = typeof a.e.wallTs === "string" ? a.e.wallTs : "";
+        const tb = typeof b.e.wallTs === "string" ? b.e.wallTs : "";
+        if (ta !== tb) return ta < tb ? -1 : 1;
+        const ra = rank(a.e);
+        const rb = rank(b.e);
+        if (ra !== rb) return ra - rb;
+        const ia = typeof a.e.index === "number" ? a.e.index : -1;
+        const ib = typeof b.e.index === "number" ? b.e.index : -1;
+        if (ia !== ib) return ia - ib;
+        return a.i - b.i;
+      })
+      .map(({ e }) => e);
+  }
+
   /**
    * Read a run's state mid-flight (signals + queries slice) —
    * `agentts query <runId> [name]`. Journal + queue derived, drives
@@ -13673,6 +13939,20 @@ export class Host {
           key: e.key,
           revision: e.revision,
           tags: Array.isArray(e.tags) ? e.tags : [],
+          trapId: e.trapId,
+        })),
+      fanouts: this.fanoutEventsFor(runId)
+        .map((e) => ({
+          op: e.event.slice("fanout-".length),
+          fanout: e.fanout,
+          count: typeof e.count === "number" ? e.count : null,
+          policy: typeof e.policy === "string" ? e.policy : null,
+          branchIds: Array.isArray(e.branchIds) ? e.branchIds : null,
+          branchId: typeof e.branchId === "string" ? e.branchId : null,
+          index: typeof e.index === "number" ? e.index : null,
+          succeeded: typeof e.succeeded === "number" ? e.succeeded : null,
+          failed: typeof e.failed === "number" ? e.failed : null,
+          detail: typeof e.detail === "string" ? e.detail : null,
           trapId: e.trapId,
         })),
     };

@@ -68,6 +68,7 @@ export function plainStepType(type: string): string {
     case "run": return "child run";
     case "artifact": return "named output pass";
     case "saga": return "rollback checkpoint";
+    case "fanout": return "parallel fanout checkpoint";
     case "lifecycle": return "run lifecycle step";
     default: return `step of recorded type "${type}"`;
   }

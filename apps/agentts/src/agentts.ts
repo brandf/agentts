@@ -56,9 +56,11 @@
 //
 // The combinators (all / any / race) are core builtins, re-exported
 // here for convenience. trap itself stays the low-level core global.
-// matrix (fanout over axis combinations, fail-fast/max-parallel)
-// and decisionCascade (BRA-47) are workflow-side helpers built on
-// the combinators/wrappers — see their sections below.
+// matrix (fanout over axis combinations, fail-fast/max-parallel),
+// fanout (dynamic Send: runtime items -> parallel branches /
+// child runs, partial-failure policy) and decisionCascade
+// (BRA-47) are workflow-side helpers built on the
+// combinators/wrappers — see their sections below.
 //
 // Trap-boundary JSON rule (Brandon, 19:39 PST). Everything crossing a
 // trap boundary must be clean JSON data. Every wrapper below runs the
@@ -127,6 +129,7 @@ const TRAP_FRAME_NAMES = new Set([
   "putArtifact",
   "getArtifact",
   "saga",
+  "fanout",
   "patched",
   "getVersion",
   "deprecatePatch",
@@ -234,7 +237,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout";
 
 /**
  * Any clean JSON value — the type of "arbitrary data that may cross a
@@ -734,6 +737,446 @@ export function matrix(axes: unknown, fn: unknown, options?: unknown): unknown {
       }
     }
   }
+  return results;
+}
+
+// ------------------------------------------------------------------ fanout
+/**
+ * Dynamic fanout / Send (next-slices slice 7): the branch count
+ * and the branch inputs come from RUNTIME data — typically an
+ * agent's output — not from axes written in the workflow.
+ *
+ *   // Branch function form: one parallel branch per item; the
+ *   // function usually starts a child run (or a job/exec) per item.
+ *   const outcomes = fanout(plan.tasks, (task) =>
+ *     run<TaskInput, TaskResult>({
+ *       workflow: "./task.ts",
+ *       input: { counterFile, ...task },
+ *     }),
+ *   );
+ *
+ *   // Child-workflow form (Send): one child run per item, the
+ *   // item IS the child's entry input. Supply both type
+ *   // arguments; the workflow path must be a string literal so
+ *   // the host can pin the child file with the parent's frozen
+ *   // closure and extract the run contract (like run()).
+ *   const outcomes = fanout<TaskInput, TaskResult>(
+ *     plan.tasks, "./task.ts", { partialFailure: "collect-errors" });
+ *
+ * Results come back in INPUT order, never completion order, one
+ * entry per item carrying its branch id + index + a copy of the
+ * item. An empty items array is an empty result (no branch
+ * spawns; the fanout still journals begin/done with count 0) —
+ * an agent that decided "nothing to do" is a result, not a bug
+ * (contrast matrix, whose axes are authored and must be
+ * non-empty).
+ *
+ * Partial-failure policy (`options.partialFailure`):
+ *   - "collect-errors" (the default; "continue" is an accepted
+ *     alias, normalized to collect-errors in the journal):
+ *     every branch runs; the result is one FanoutOutcome per
+ *     item — `{ id, index, item, ok: true, value }` or
+ *     `{ id, index, item, ok: false, error }`. One bad branch
+ *     never hides the rest.
+ *   - "fail-fast": success returns bare FanoutBranchResults;
+ *     the FIRST branch failure (input order within its wave)
+ *     throws at the call site, named
+ *     `fanout "<name>" branch "<id>" failed: <message>` with
+ *     the original error name preserved. Siblings after the
+ *     failure in its wave are cancelled by the host (the join
+ *     journal records them) and later waves never start.
+ * A CancellationError is rethrown unwrapped under both
+ * policies: cancelling the run is not a branch failure.
+ *
+ * `maxParallel: N` bounds branches in flight in waves of at
+ * most N (one all() fork per wave, like matrix). Absent = one
+ * wave, every branch. The host drives branches sequentially
+ * today, so the bound is on fork width / in-flight branches,
+ * not a wall-clock concurrency claim.
+ *
+ * Branch ids: `options.id(item, index)` when given (it runs
+ * before anything spawns and must be pure), else the item's own
+ * `id` field when the item is a plain object carrying a string
+ * or number id, else the index. Ids must match
+ * /^[A-Za-z0-9][A-Za-z0-9._/-]*$/, at most 128 chars, and be
+ * UNIQUE within the fanout — a duplicate id would make the
+ * per-branch journal record ambiguous, so it refuses named
+ * before anything spawns.
+ *
+ * Caps + validation, all BEFORE any marker trap, fork, or
+ * child: items must be an array of JSON-clean values, at most
+ * `maxBranches` of them (default and hard cap 256; maxBranches
+ * itself an integer in [1, 256]), items JSON at most 1 MiB;
+ * the branch must be a function or a non-empty workflow path
+ * string; options must be a plain object carrying only name /
+ * partialFailure / maxParallel / maxBranches / id, each
+ * well-typed (an unknown key is refused named — a typo'd
+ * `partialFailur` silently ignored would be policy NOT
+ * honored); name matches /^[A-Za-z][A-Za-z0-9_-]*$/. Every
+ * refusal throws FanoutRefusal naming the defect; nothing has
+ * spawned when it throws.
+ *
+ * Journal / query visibility: every transition fires a
+ * host-owned marker trap (begin with count + policy + branch
+ * ids, branch-ok / branch-failed per branch, done with
+ * succeeded/failed counts, failed under fail-fast) — the host
+ * journals fanout-* events (begin/done/failed in the parent
+ * journal, per-branch outcomes in the branch journals) and
+ * `agentts query` aggregates the tree and lists them, so
+ * the fanout shape the agent chose and each branch's outcome
+ * are provenance in the run record, on every adapter, mock
+ * included. A fanout(...) call synthesizes the marker site at
+ * extraction (see extract.ts), like saga; the child-workflow
+ * form also synthesizes the run:<workflow> site from the
+ * literal + type arguments, and the literal target joins the
+ * frozen closure. Branch child runs are ordinary synchronous
+ * children: deterministic `<trapId>/child` runIds, the
+ * parent's namespace inherited, a held child holds the branch.
+ *
+ * Durability is the fork journal's: a driver killed mid-fanout
+ * replays completed branches from their recorded outcomes (a
+ * completed branch's effects do not re-run), resumes the
+ * in-flight branch from its recorded traps, and starts the
+ * branches that never started — exactly once per branch, as
+ * far as trap recording reaches (a trap re-dispatched after a
+ * crash between its effect and its journal record is
+ * at-least-once, as exec/job/run already are).
+ */
+export type FanoutPartialFailure = "fail-fast" | "collect-errors" | "continue";
+
+/** What a branch function learns about its branch. */
+export interface FanoutBranchContext {
+  /** The fanout's name (options.name, default "fanout"). */
+  name: string;
+  /** This branch's id (see the id rules above). */
+  id: string;
+  /** This branch's index in the items array. */
+  index: number;
+  /** Total branches in this fanout. */
+  count: number;
+}
+
+export interface FanoutOptions<Item> {
+  /** Fanout name for the journal/query record. Default "fanout". */
+  name?: string;
+  /** Partial-failure policy. Default "collect-errors". */
+  partialFailure?: FanoutPartialFailure;
+  /** Max branches in flight (wave width). Absent = all branches. */
+  maxParallel?: number;
+  /** Refuse more than this many items. Integer in [1, 256], default 256. */
+  maxBranches?: number;
+  /** Branch id per item; must be pure (runs before anything spawns). */
+  id?: (item: Item, index: number) => string | number;
+}
+
+/** One successful branch (the fail-fast return shape). */
+export interface FanoutBranchResult<Item, T> {
+  id: string;
+  index: number;
+  item: Item;
+  value: T;
+}
+
+/** One branch outcome (the collect-errors return shape). */
+export type FanoutOutcome<Item, T> =
+  | { id: string; index: number; item: Item; ok: true; value: T }
+  | { id: string; index: number; item: Item; ok: false; error: JsonValue };
+
+export type FanoutBranchFn<Item, T> = (item: Item, ctx: FanoutBranchContext) => T;
+
+export type FanoutMarkerOp = "begin" | "branch-ok" | "branch-failed" | "done" | "failed";
+
+/** The host-owned fanout marker trap's arg (see fanout()). */
+export interface FanoutMarkerSpec {
+  op: FanoutMarkerOp;
+  fanout: string;
+  count?: number;
+  policy?: string;
+  maxParallel?: number;
+  branchIds?: string[];
+  branchId?: string;
+  index?: number;
+  succeeded?: number;
+  failed?: number;
+  detail?: string;
+}
+
+/** What the host returns for a fanout marker trap. */
+export interface FanoutMarkerResult {
+  ok: boolean;
+  op: FanoutMarkerOp;
+  fanout: string;
+  branchId?: string;
+}
+
+const MAX_FANOUT_BRANCHES = 256;
+const MAX_FANOUT_ITEMS_JSON = 1024 * 1024;
+const FANOUT_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
+const FANOUT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+
+function fanoutRefusal(detail: string): Error {
+  const err = new Error(`fanout refused: ${detail} — nothing spawned`);
+  err.name = "FanoutRefusal";
+  return err;
+}
+
+function fanoutMarker(spec: FanoutMarkerSpec): void {
+  trap(
+    "fanout",
+    withTrapSite(toJsonValue(spec, "fanout marker arg"), captureTrapSite()),
+  );
+}
+
+export function fanout<Item, T>(
+  items: readonly Item[],
+  branch: FanoutBranchFn<Item, T>,
+  options: FanoutOptions<Item> & { partialFailure: "fail-fast" },
+): FanoutBranchResult<Item, T>[];
+export function fanout<Item, T>(
+  items: readonly Item[],
+  branch: FanoutBranchFn<Item, T>,
+  options?: FanoutOptions<Item> & { partialFailure?: "collect-errors" | "continue" },
+): FanoutOutcome<Item, T>[];
+export function fanout<Item, T>(
+  items: readonly Item[],
+  workflow: string,
+  options: FanoutOptions<Item> & { partialFailure: "fail-fast" },
+): FanoutBranchResult<Item, T>[];
+export function fanout<Item, T>(
+  items: readonly Item[],
+  workflow: string,
+  options?: FanoutOptions<Item> & { partialFailure?: "collect-errors" | "continue" },
+): FanoutOutcome<Item, T>[];
+export function fanout(items: unknown, branchOrWorkflow: unknown, options?: unknown): unknown {
+  const refuse = (detail: string): never => {
+    throw fanoutRefusal(detail);
+  };
+  // ---- options (validated first: the caps gate the items) ----
+  let name = "fanout";
+  let policy: "fail-fast" | "collect-errors" = "collect-errors";
+  let maxParallel: number | undefined;
+  let maxBranches = MAX_FANOUT_BRANCHES;
+  let idFn: ((item: unknown, index: number) => unknown) | undefined;
+  if (options !== undefined) {
+    if (!matrixPlainObject(options)) {
+      refuse(
+        `options must be a plain object { name?, partialFailure?, maxParallel?, maxBranches?, id? } (got ${options === null ? "null" : Array.isArray(options) ? "an array" : typeof options})`,
+      );
+    }
+    const o = options as Record<string, unknown>;
+    for (const k of Object.keys(o)) {
+      if (k !== "name" && k !== "partialFailure" && k !== "maxParallel" && k !== "maxBranches" && k !== "id") {
+        refuse(`unknown option "${k}" — the only options are name, partialFailure, maxParallel, maxBranches and id (a typo here would silently drop the policy)`);
+      }
+    }
+    if (o.name !== undefined) {
+      if (typeof o.name !== "string" || o.name.length > 128 || !FANOUT_NAME_RE.test(o.name)) {
+        refuse(`name ${JSON.stringify(o.name) ?? String(o.name)} is invalid — a fanout name must match ${FANOUT_NAME_RE} and be at most 128 chars (e.g. "judge-panel")`);
+      }
+      name = o.name as string;
+    }
+    if (o.partialFailure !== undefined) {
+      if (o.partialFailure !== "fail-fast" && o.partialFailure !== "collect-errors" && o.partialFailure !== "continue") {
+        refuse(
+          `partialFailure must be "fail-fast", "collect-errors" or "continue" (got ${JSON.stringify(o.partialFailure) ?? String(o.partialFailure)}) — the policy is named, never guessed`,
+        );
+      }
+      policy = o.partialFailure === "fail-fast" ? "fail-fast" : "collect-errors";
+    }
+    if (o.maxParallel !== undefined) {
+      if (typeof o.maxParallel !== "number" || !Number.isInteger(o.maxParallel) || o.maxParallel < 1) {
+        refuse(`maxParallel must be an integer >= 1 (got ${JSON.stringify(o.maxParallel) ?? String(o.maxParallel)})`);
+      }
+      maxParallel = o.maxParallel as number;
+    }
+    if (o.maxBranches !== undefined) {
+      if (
+        typeof o.maxBranches !== "number" ||
+        !Number.isInteger(o.maxBranches) ||
+        o.maxBranches < 1 ||
+        o.maxBranches > MAX_FANOUT_BRANCHES
+      ) {
+        refuse(`maxBranches must be an integer in [1, ${MAX_FANOUT_BRANCHES}] (got ${JSON.stringify(o.maxBranches) ?? String(o.maxBranches)})`);
+      }
+      maxBranches = o.maxBranches as number;
+    }
+    if (o.id !== undefined) {
+      if (typeof o.id !== "function") {
+        refuse(`id must be a function (item, index) => string | number (got ${o.id === null ? "null" : typeof o.id})`);
+      }
+      idFn = o.id as (item: unknown, index: number) => unknown;
+    }
+  }
+  // ---- branch target ----
+  const workflow = typeof branchOrWorkflow === "string" ? branchOrWorkflow : null;
+  if (workflow !== null) {
+    if (!workflow || workflow.length > 512 || /[\u0000-\u001f\u007f]/.test(workflow)) {
+      refuse(`workflow path ${JSON.stringify(workflow)} is invalid — a child-workflow fanout needs a non-empty path string literal (e.g. "./task.ts")`);
+    }
+  } else if (typeof branchOrWorkflow !== "function") {
+    refuse(
+      `the branch must be a function (item, ctx) => value or a child workflow path string literal (got ${branchOrWorkflow === null ? "null" : Array.isArray(branchOrWorkflow) ? "an array" : typeof branchOrWorkflow})`,
+    );
+  }
+  // ---- items ----
+  if (!Array.isArray(items)) {
+    refuse(
+      `items must be an array — the branch count comes from the data (got ${items === null ? "null" : typeof items}); wrap a single item in [item], or pass [] for no branches`,
+    );
+  }
+  const itemList = items as unknown[];
+  if (itemList.length > maxBranches) {
+    refuse(
+      `${itemList.length} items exceeds the cap of ${maxBranches} branches (maxBranches${maxBranches === MAX_FANOUT_BRANCHES ? `, hard cap ${MAX_FANOUT_BRANCHES}` : ""}) — split the fanout or raise maxBranches up to ${MAX_FANOUT_BRANCHES}`,
+    );
+  }
+  const cleanItems: unknown[] = [];
+  for (let i = 0; i < itemList.length; i++) {
+    try {
+      cleanItems.push(toJsonValue(itemList[i], `fanout item ${i}`));
+    } catch (e) {
+      refuse(`item ${i} is not JSON-clean (${e instanceof Error ? e.message : String(e)})`);
+    }
+  }
+  const itemsJson = JSON.stringify(cleanItems);
+  if (itemsJson.length > MAX_FANOUT_ITEMS_JSON) {
+    refuse(`items JSON is ${itemsJson.length} chars, over the cap of ${MAX_FANOUT_ITEMS_JSON} — pass references (artifact/store keys), not payloads, as branch inputs`);
+  }
+  // ---- branch ids ----
+  const branchIds: string[] = [];
+  const seenIds = new Map<string, number>();
+  for (let i = 0; i < cleanItems.length; i++) {
+    let rawId: unknown;
+    if (idFn) {
+      try {
+        rawId = idFn(toJsonValue(cleanItems[i], `fanout item ${i}`), i);
+      } catch (e) {
+        refuse(`id(item, ${i}) threw (${e instanceof Error ? e.message : String(e)}) — the id function runs before anything spawns and must be pure`);
+      }
+    } else if (matrixPlainObject(cleanItems[i])) {
+      const own = (cleanItems[i] as Record<string, unknown>).id;
+      rawId = typeof own === "string" || typeof own === "number" ? own : i;
+    } else {
+      rawId = i;
+    }
+    if (typeof rawId !== "string" && typeof rawId !== "number") {
+      refuse(`branch id for item ${i} must be a string or number (got ${rawId === null ? "null" : typeof rawId})`);
+    }
+    const id = String(rawId);
+    if (id.length > 128 || !FANOUT_ID_RE.test(id)) {
+      refuse(`branch id ${JSON.stringify(id)} for item ${i} is invalid — a branch id must match ${FANOUT_ID_RE} and be at most 128 chars`);
+    }
+    const first = seenIds.get(id);
+    if (first !== undefined) {
+      refuse(`duplicate branch id ${JSON.stringify(id)} (items ${first} and ${i}) — branch ids are unique within a fanout so the per-branch record is unambiguous; pass options.id to disambiguate`);
+    }
+    seenIds.set(id, i);
+    branchIds.push(id);
+  }
+  if (typeof all !== "function") {
+    refuse("the core all() combinator is not available — fanout runs inside a workflow on the engine, not in a plain host process");
+  }
+
+  const failFast = policy === "fail-fast";
+  fanoutMarker({
+    op: "begin",
+    fanout: name,
+    count: cleanItems.length,
+    policy,
+    ...(maxParallel !== undefined ? { maxParallel } : {}),
+    branchIds,
+  });
+
+  const branchFn = workflow === null ? (branchOrWorkflow as (item: unknown, ctx: FanoutBranchContext) => unknown) : null;
+  const thunkFor = (index: number) => () => {
+    const id = branchIds[index];
+    try {
+      const itemCopy = toJsonValue(cleanItems[index], `fanout item ${index}`);
+      const raw =
+        workflow !== null
+          ? trap(
+              "run",
+              withTrapSite(
+                toJsonValue({ workflow, input: itemCopy }, "fanout child run arg"),
+                captureTrapSite(),
+              ),
+            )
+          : (branchFn as (item: unknown, ctx: FanoutBranchContext) => unknown)(itemCopy, {
+              name,
+              id,
+              index,
+              count: cleanItems.length,
+            });
+      const value = toJsonValue(raw, `fanout "${name}" branch "${id}" result`);
+      fanoutMarker({ op: "branch-ok", fanout: name, branchId: id, index });
+      return { id, index, item: toJsonValue(cleanItems[index], `fanout item ${index}`), value };
+    } catch (e) {
+      const rec = (typeof e === "object" && e !== null ? e : {}) as { name?: unknown; message?: unknown };
+      if (rec.name === "CancellationError") throw e;
+      const msg =
+        e instanceof Error
+          ? e.message
+          : typeof rec.message === "string"
+            ? rec.message
+            : typeof e === "string"
+              ? e
+              : (JSON.stringify(e) ?? String(e));
+      fanoutMarker({
+        op: "branch-failed",
+        fanout: name,
+        branchId: id,
+        index,
+        detail: msg.slice(0, 500),
+      });
+      if (!failFast) throw e;
+      const wrapped = new Error(`fanout "${name}" branch "${id}" failed: ${msg}`);
+      if (typeof rec.name === "string" && rec.name && rec.name !== "Error") wrapped.name = rec.name;
+      throw wrapped;
+    }
+  };
+
+  const results: unknown[] = [];
+  let succeeded = 0;
+  let failed = 0;
+  try {
+    const waveSize = maxParallel ?? Math.max(cleanItems.length, 1);
+    for (let start = 0; start < cleanItems.length; start += waveSize) {
+      const waveIndexes: number[] = [];
+      for (let i = start; i < Math.min(start + waveSize, cleanItems.length); i++) waveIndexes.push(i);
+      const thunks = waveIndexes.map((i) => thunkFor(i));
+      if (failFast) {
+        const values = all(thunks, true);
+        for (let i = 0; i < waveIndexes.length; i++) {
+          results.push(values[i]);
+          succeeded++;
+        }
+      } else {
+        const outcomes = all(thunks, false);
+        for (let i = 0; i < waveIndexes.length; i++) {
+          const index = waveIndexes[i];
+          const o = outcomes[i];
+          if (o.ok) {
+            succeeded++;
+            results.push({ id: branchIds[index], index, item: toJsonValue(cleanItems[index], `fanout item ${index}`), ok: true, value: o.value.value });
+          } else {
+            failed++;
+            results.push({ id: branchIds[index], index, item: toJsonValue(cleanItems[index], `fanout item ${index}`), ok: false, error: o.error });
+          }
+        }
+      }
+    }
+  } catch (e) {
+    const rec = (typeof e === "object" && e !== null ? e : {}) as { name?: unknown };
+    if (rec.name !== "CancellationError") {
+      fanoutMarker({
+        op: "failed",
+        fanout: name,
+        detail: (e instanceof Error ? e.message : String(e)).slice(0, 500),
+      });
+    }
+    throw e;
+  }
+  fanoutMarker({ op: "done", fanout: name, succeeded, failed });
   return results;
 }
 

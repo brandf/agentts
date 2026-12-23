@@ -574,6 +574,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-environments.ts"
     ],
+    "fanout": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-fanout.ts"
+    ],
     "fork-trap": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/fixtures/judge-fix-loop-input.json",
@@ -2597,6 +2601,18 @@
       "unresolved const path: file = cost-actuals.jsonl",
       "unresolved path segments: environments.json",
       "unresolved read arg: path.join(dir, f)"
+    ],
+    "fanout": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved const path: p = counter.txt",
+      "unresolved path segments: queue.json"
     ],
     "fork-trap": [
       "dynamic read arg: c",

@@ -868,7 +868,9 @@ export function collectWorkflowFiles(entryAbs: string): string[] {
 /**
  * The frozen closure (BRA-105): the workflow's transitive relative
  * imports (collectWorkflowFiles) PLUS the transitive literal targets
- * of `run({ workflow: "..." })` calls — a child workflow is code
+ * of `run({ workflow: "..." })` calls and of the child-workflow
+ * fanout form `fanout(items, "...")` (next-slices slice 7) — a
+ * child workflow is code
  * the parent may execute, so it is pinned with the parent at submit
  * (BRA-71) exactly like an imported library file: an edit of the
  * child after the parent is submitted cannot change what the child
@@ -898,6 +900,7 @@ export function collectClosureFiles(entryAbs: string): string[] {
     const source = fs.readFileSync(abs, "utf8");
     const probe = ts.createSourceFile(abs, source, ts.ScriptTarget.Latest, false);
     let importsRun = false;
+    let importsFanout = false;
     // Local name -> imported (canonical) wrapper name, so an alias
     // (`import { run as runChild }`) still counts as a run call.
     const wrapperAliases = new Map<string, string>();
@@ -910,6 +913,7 @@ export function collectClosureFiles(entryAbs: string): string[] {
           for (const el of clause.namedBindings.elements) {
             wrapperAliases.set(el.name.text, el.propertyName?.text ?? el.name.text);
             if ((el.propertyName?.text ?? el.name.text) === "run") importsRun = true;
+            if ((el.propertyName?.text ?? el.name.text) === "fanout") importsFanout = true;
           }
         }
       }
@@ -920,18 +924,30 @@ export function collectClosureFiles(entryAbs: string): string[] {
       if (!target || target.includes("node_modules")) continue;
       walk(target);
     }
-    if (!importsRun) return;
+    if (!importsRun && !importsFanout) return;
     const visit = (node: ts.Node): void => {
-      if (
-        ts.isCallExpression(node) &&
-        ts.isIdentifier(node.expression) &&
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
         // Resolve an import alias: `run as runChild` is still a run call.
-        (wrapperAliases.get(node.expression.text) ?? node.expression.text) === "run" &&
-        node.arguments.length > 0
-      ) {
-        const workflow = literalProp(node.arguments[0], "workflow");
-        if (workflow !== null && (workflow.startsWith(".") || path.isAbsolute(workflow))) {
-          walk(path.resolve(path.dirname(abs), workflow));
+        const resolvedName = wrapperAliases.get(node.expression.text) ?? node.expression.text;
+        if (resolvedName === "run" && node.arguments.length > 0) {
+          const workflow = literalProp(node.arguments[0], "workflow");
+          if (workflow !== null && (workflow.startsWith(".") || path.isAbsolute(workflow))) {
+            walk(path.resolve(path.dirname(abs), workflow));
+          }
+        }
+        // Child-workflow fanout (slice 7): fanout(items, "./child.ts")
+        // — the literal second argument is a child target exactly
+        // like a run() workflow literal, pinned the same way. A
+        // non-literal is skipped here; the extractor fails loudly.
+        if (resolvedName === "fanout" && node.arguments.length > 1) {
+          const target = node.arguments[1];
+          const workflow =
+            ts.isStringLiteral(target) || ts.isNoSubstitutionTemplateLiteral(target)
+              ? target.text
+              : null;
+          if (workflow !== null && (workflow.startsWith(".") || path.isAbsolute(workflow))) {
+            walk(path.resolve(path.dirname(abs), workflow));
+          }
         }
       }
       ts.forEachChild(node, visit);
@@ -1430,6 +1446,66 @@ export function extractWorkflow(
       // the agentts module synthesizes nothing.
       if (name !== null && resolved === "saga" && importedWrappers.has(name)) {
         pushSite(ctx, node, "saga", "saga", "SagaMarkerSpec", "SagaMarkerResult", modulePath, modulePath);
+      }
+      // Slice 7: a fanout(...) call synthesizes the host-owned
+      // marker site (key "fanout", FanoutMarkerSpec ->
+      // FanoutMarkerResult from the module) for the same reason
+      // as saga. The child-workflow form fanout<In, Out>(items,
+      // "./child.ts") ALSO synthesizes the run:<workflow> site
+      // from the literal + the two type arguments — the run
+      // trap inside fanout() never extracts on its own, and the
+      // dispatch key (siteKeyFor on the runtime arg) must match
+      // this static key. A string-typed but non-literal second
+      // argument is refused here, like a non-literal run()
+      // workflow: the branch COUNT and inputs are runtime data,
+      // the child CODE is pinned at submit. The branch-function
+      // form synthesizes only the marker; the function's traps
+      // extract at their own call sites. A fanout that is NOT
+      // imported from the agentts module synthesizes nothing.
+      if (name !== null && resolved === "fanout" && importedWrappers.has(name)) {
+        pushSite(ctx, node, "fanout", "fanout", "FanoutMarkerSpec", "FanoutMarkerResult", modulePath, modulePath);
+        const target = node.arguments[1];
+        const where = `${fileAbs}:${loc(sf, node)}`;
+        if (
+          target &&
+          (ts.isStringLiteral(target) || ts.isNoSubstitutionTemplateLiteral(target))
+        ) {
+          const workflow = target.text;
+          const typeArgs = node.typeArguments ?? [];
+          if (typeArgs.length !== 2) {
+            problems.push(
+              `${where}: fanout child-workflow form has ${typeArgs.length} type argument(s) — it must carry exactly two, <Item, Output>, both concrete, named types (the item is the child's entry input)`,
+            );
+          }
+          const inputType = readTypeArg(typeArgs[0], "input", where, problems);
+          const outputType = readTypeArg(typeArgs[1], "output", where, problems);
+          if (!fs.existsSync(path.resolve(path.dirname(fileAbs), workflow))) {
+            problems.push(
+              `${where}: fanout workflow ${JSON.stringify(workflow)} does not exist (resolved against ${path.dirname(fileAbs)}) — the child file must exist when the parent run is submitted`,
+            );
+          }
+          if (inputType && outputType) {
+            pushSite(ctx, node, `run:${workflow}`, "run", inputType, outputType, fileAbs, fileAbs, typeArgs[0], typeArgs[1]);
+          }
+        } else if (target) {
+          // A string-typed second argument that is not a literal
+          // would dispatch run traps with no extracted site and
+          // no pinned child — refuse at extraction, named.
+          const checker = program.getTypeChecker();
+          const t = checker.getTypeAtLocation(target);
+          const stringLike =
+            (t.flags & (ts.TypeFlags.String | ts.TypeFlags.StringLiteral | ts.TypeFlags.TemplateLiteral)) !== 0 ||
+            (t.isUnion() &&
+              t.types.every(
+                (u) =>
+                  (u.flags & (ts.TypeFlags.String | ts.TypeFlags.StringLiteral | ts.TypeFlags.TemplateLiteral)) !== 0,
+              ));
+          if (stringLike) {
+            problems.push(
+              `${where}: fanout workflow must be a string literal so the host can map the child run traps to their contract (run:<workflow>) and pin the child file at submit — write fanout<...>(${`items, "./child.ts"`}); the branch count and inputs stay runtime data`,
+            );
+          }
+        }
       }
       // Slice 19: a patched / getVersion / deprecatePatch /
       // continueAsNew / upsertSearchAttributes call (slice 5:

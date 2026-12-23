@@ -4210,6 +4210,85 @@ hostile CLI/workflow/direct-trap, corrupt + tampered fail
 closed, parallel-put concurrency, SIGKILL cross-shift,
 mock leg).
 
+### 1.56 dynamic fanout (Send) (next-slices slice 7)
+
+**What it does.** The branch count and branch inputs come
+from runtime data — typically an agent's output — not from
+axes written in the workflow (that is `matrix`, 1.38). One
+parallel branch per item, results in input order.
+
+```ts
+// Branch function: usually one child run per item.
+const outcomes = fanout(plan.tasks, (task) =>
+  run<TaskInput, TaskResult>({
+    workflow: "./task.ts",
+    input: { counterFile, ...task },
+  }),
+  { name: "judge-panel", maxParallel: 2 });
+
+// Child-workflow form (Send): the item IS the child's entry
+// input. The path is a string literal — pinned with the
+// parent's frozen closure, contract extracted like run().
+const outcomes = fanout<TaskInput, TaskResult>(
+  plan.tasks, "./task.ts", { partialFailure: "collect-errors" });
+```
+
+**Contract.**
+
+- **Partial-failure policy, named.** `partialFailure:
+  "collect-errors"` (default; `"continue"` is an alias,
+  journaled normalized) runs every branch and returns one
+  outcome per item — `{id, index, item, ok, value|error}`.
+  `"fail-fast"` returns bare branch results on success and
+  throws the first branch failure named
+  (`fanout "<name>" branch "<id>" failed: …`, original error
+  name preserved), cancelling wave siblings and never
+  starting later waves. A `CancellationError` rethrows
+  unwrapped under both. `maxParallel` bounds waves of
+  branches in flight (fork width, like matrix).
+- **Empty is a result.** `fanout([], …)` returns `[]` and
+  spawns nothing (begin/done journaled with count 0) — an
+  agent that decided "nothing to do" is not a bug.
+- **Branch ids.** `options.id(item, index)` (pure, runs
+  before anything spawns), else the item's own string/number
+  `id` field, else the index. Ids match
+  `/^[A-Za-z0-9][A-Za-z0-9._/-]*$/` and are unique within
+  the fanout — duplicates refuse named before anything
+  spawns, so the per-branch record is unambiguous.
+- **Caps + validation, fail closed.** At most `maxBranches`
+  items (default and hard cap 256), items JSON-clean and at
+  most 1 MiB, options a plain object with only known keys
+  (a typo'd policy key refuses, never silently drops the
+  policy). Non-array items, oversize, bad policy/name/id, a
+  non-function/non-literal branch target — all refuse named
+  `FanoutRefusal` with nothing spawned; direct marker-trap
+  garbage refuses the same way host-side. A non-literal
+  child-workflow path refuses at extraction: count/inputs
+  are runtime data, child code is pinned at submit.
+- **Journal / query.** A host-owned marker trap journals
+  `fanout-begin` (count, policy, branch ids),
+  `fanout-branch-ok` / `fanout-branch-failed` per branch
+  (branch journals), and `fanout-done` (succeeded/failed)
+  or `fanout-failed` (fail-fast) in the parent journal;
+  `agentts query` aggregates the tree into `fanouts`, and
+  the timeline names it in plain words. Every adapter, mock
+  included. Child branches are ordinary synchronous child
+  runs: deterministic runIds, parent namespace inherited.
+- **Durability.** A driver killed mid-fanout replays
+  completed branches from recorded outcomes, resumes the
+  in-flight branch from its recorded traps, and starts the
+  rest — exactly once per branch as far as trap recording
+  reaches (a trap re-dispatched after a crash between its
+  effect and its journal record is at-least-once, as
+  exec/job/run already are).
+
+**State.** Tested (`tests/test-fanout.ts`, section `fanout`:
+unit markers/policy/ids/hostile, runtime-plan collect,
+send + send-values, fail-fast cancellation, continue alias,
+empty, nested, hostile helper + direct-trap, namespace
+inheritance, SIGKILL cross-shift exactly-once, mock leg,
+non-literal workflow extraction refusal).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
