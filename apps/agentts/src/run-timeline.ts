@@ -1199,6 +1199,16 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind === "ranking-ranked") {
+          const ranked = Array.isArray(ev.ranked)
+            ? ev.ranked.map((r: any) =>
+                `${num(r?.rank) ?? "?"}:${clean(str(r?.name) ?? "?", 60)}=${num(r?.score) ?? "?"}`).join(" ")
+            : "?";
+          const line =
+            `ranking "${clean(str(ev.name) ?? "?", 60)}" ${ranked}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

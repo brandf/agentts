@@ -988,6 +988,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "ranking",
+   "file": "tests/test-ranking.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "ranking trap suite (PM 2026-12-23g slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

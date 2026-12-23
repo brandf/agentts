@@ -17,7 +17,8 @@
 // routing,
 // deduplication,
 // batching,
-// aggregation. Each is a durable
+// aggregation,
+// ranking. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -6210,6 +6211,117 @@ export function resolveAggregationTrap(
   host.journalEvent(runId, {
     event: "aggregation-computed", runId, trapId, ...value,
     itemNames: items.map((it: any) => it.name),
+  });
+  return { value };
+}
+
+// ---------------------------------------------------------------- ranking
+export const MAX_RANKING_ITEMS = 256;
+export const MAX_RANKING_SCORE = 1e15;
+/** One ranking trap (2026-12-23g slice 4) — see
+ * agentts.ts ranking(). Deterministic score ranking
+ * with a stable tie-break (equal scores keep input
+ * order, named tieBreak "input-order"); tied items
+ * share a competition rank (1, 2, 2, 4).
+ * ranking-ranked journals the ranked list, order,
+ * limit, and ranking hash per name per run.
+ * Oversized/bad scores, duplicate items, and bad
+ * limit/order refuse named, nothing journaled;
+ * replay returns the stored result exactly once. */
+export function resolveRankingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "RankingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`ranking trap ${trapId} for run ${runId} carries a non-object spec — ranking is {name?, items, limit?, order?}; nothing journaled`);
+  }
+  const allowed = ["name", "items", "limit", "order"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `ranking trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a ranking trap (they would journal); nothing journaled`
+      : `ranking trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`ranking trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`ranking trap ${trapId} name "${name}" is secret-named — name the ranking, never a credential; nothing journaled`);
+  }
+  const order = arg.order === undefined ? "desc" : arg.order;
+  if (order !== "desc" && order !== "asc") {
+    return refuse(`ranking "${name}" trap ${trapId} carries order ${JSON.stringify(arg.order)?.slice(0, 40)} — order must be "desc" or "asc"; nothing journaled`);
+  }
+  const items = arg.items;
+  if (!Array.isArray(items) || items.length < 1 ||
+      items.length > MAX_RANKING_ITEMS) {
+    return refuse(`ranking "${name}" trap ${trapId} items must be an array of 1 to ${MAX_RANKING_ITEMS} scored items — empty ranking refused; nothing journaled`);
+  }
+  const seenNames = new Set<string>();
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (!it || typeof it !== "object" || Array.isArray(it)) {
+      return refuse(`ranking "${name}" trap ${trapId} item ${i} is not an object — an item is {name, score}; nothing journaled`);
+    }
+    const badItem = unknownField(it, ["name", "score"]);
+    if (badItem) {
+      return refuse(isSecretStateKey(badItem)
+        ? `ranking "${name}" trap ${trapId} item ${i} carries secret-named field "${badItem}" — secrets never cross a ranking trap; nothing journaled`
+        : `ranking "${name}" trap ${trapId} item ${i} carries unknown field "${badItem}" — allowed item fields are name, score; nothing journaled`);
+    }
+    if (typeof it.name !== "string" || it.name.length > 64 ||
+        !AGENT_NAME_RE.test(it.name)) {
+      return refuse(`ranking "${name}" trap ${trapId} item ${i} name ${JSON.stringify(it.name)?.slice(0, 40)} is invalid — an item name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+    }
+    if (isSecretStateKey(it.name)) {
+      return refuse(`ranking "${name}" trap ${trapId} item "${it.name}" is secret-named — name the item, never a credential; nothing journaled`);
+    }
+    if (seenNames.has(it.name)) {
+      return refuse(`ranking "${name}" trap ${trapId} item "${it.name}" repeats — item names are distinct; nothing journaled`);
+    }
+    seenNames.add(it.name);
+    if (typeof it.score !== "number" || !Number.isFinite(it.score) ||
+        Math.abs(it.score) > MAX_RANKING_SCORE) {
+      return refuse(`ranking "${name}" trap ${trapId} item "${it.name}" score ${JSON.stringify(it.score)?.slice(0, 40)} is bad or oversized — a score must be a finite number with absolute value at most ${MAX_RANKING_SCORE}; nothing journaled`);
+    }
+  }
+  const limit = arg.limit === undefined ? items.length : arg.limit;
+  if (!Number.isInteger(limit) || limit < 1 || limit > items.length) {
+    return refuse(`ranking "${name}" trap ${trapId} carries limit ${JSON.stringify(arg.limit)?.slice(0, 40)} — limit must be an integer from 1 to ${items.length} (the item count); nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  if (journal.some((e) => e.event === "ranking-ranked" && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "ranking", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`ranking "${name}" trap ${trapId} for run ${runId} journaled ranking-ranked but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const sorted = items
+    .map((it: any, index: number) => ({ name: it.name, score: it.score, index }))
+    .sort((a: any, b: any) =>
+      (order === "desc" ? b.score - a.score : a.score - b.score) ||
+      a.index - b.index);
+  const rankedAll = sorted.map((it: any, pos: number) => ({
+    name: it.name, score: it.score,
+    rank: pos > 0 && sorted[pos - 1].score === it.score
+      ? null : pos + 1,
+  }));
+  for (let i = 1; i < rankedAll.length; i++) {
+    if (rankedAll[i].rank === null) rankedAll[i].rank = rankedAll[i - 1].rank;
+  }
+  const ranked = rankedAll.slice(0, limit);
+  const value = {
+    name, ranked, count: items.length, limit, order,
+    tieBreak: "input-order",
+    rankingHash: sha256Hex(canonicalJson(ranked)),
+  };
+  writeTrapResult(host, "ranking", runId, trapId, value);
+  host.journalEvent(runId, {
+    event: "ranking-ranked", runId, trapId, ...value,
   });
   return { value };
 }

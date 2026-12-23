@@ -6292,6 +6292,34 @@ and negatives, hostile + direct refusals, SIGKILL
 cross-shift exactly-once, mock leg; CLI
 cross-process).
 
+### 1.104 ranking trap (PM sequence 2026-12-23g slice 4)
+
+**What.** `ranking({ name?, items, limit?, order? })`
+ranks scored items (`{name, score}`, 1..256
+distinct names, finite scores with |score| <=
+1e15) deterministically, host-owned and journaled
+(`ranking-ranked` carries the ranked list, order,
+limit, and ranking hash; a SIGKILL replay returns
+the stored result exactly once). `order` is
+`"desc"` (default) or `"asc"`; equal scores keep
+input order (stable tie-break, named
+`tieBreak: "input-order"`) and share a competition
+rank (1, 2, 2, 4); `limit` truncates after
+ranking. Result: `{name, ranked: [{name, score,
+rank}], count, limit, order, tieBreak,
+rankingHash}`. Queryable with `agentts ranking
+list <runId> [--name NAME] [--json]`; timeline
+plain words. Empty/duplicate/oversized items, bad
+or oversized scores, bad limit/order, secret-named
+name/field/item, unknown fields, and direct-trap
+garbage refuse named `RankingRefusal`. Host-owned:
+the mock adapter ranks identically.
+
+**State.** Tested (`tests/test-ranking.ts`, section
+`ranking`: order/ties/limit/asc exact, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

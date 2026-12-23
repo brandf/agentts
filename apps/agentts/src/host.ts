@@ -107,6 +107,7 @@ import {
   resolveDeduplicationTrap,
   resolveBatchingTrap,
   resolveAggregationTrap,
+  resolveRankingTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -8293,6 +8294,30 @@ export class Host {
       }));
   }
 
+  /** Queryable ranking (PM 2026-12-23g slice 4):
+   * journaled ranking-ranked records, optionally filtered by name. */
+  listRanking(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`ranking refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`ranking refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["ranking-ranked"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        ranked: e.ranked ?? null,
+        count: e.count ?? null,
+        limit: e.limit ?? null,
+        order: e.order ?? null,
+        tieBreak: e.tieBreak ?? null,
+        rankingHash: e.rankingHash ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -11438,6 +11463,11 @@ export class Host {
         // Aggregation trap (PM 2026-12-23g slice 3):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveAggregationTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "ranking": {
+        // Ranking trap (PM 2026-12-23g slice 4):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveRankingTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

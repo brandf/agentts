@@ -163,6 +163,7 @@ const TRAP_FRAME_NAMES = new Set([
   "deduplication",
   "batching",
   "aggregation",
+  "ranking",
   "observe",
   "delegate",
   "checkpoint",
@@ -371,7 +372,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -3744,6 +3745,66 @@ export function aggregation(spec: AggregationSpec): AggregationResult {
     );
   }
   return trapAndRefreshBoundLocals("aggregation", withTrapSite(toJsonValue(spec, "aggregation arg"), captureTrapSite())) as AggregationResult;
+}
+
+// ---------------------------------------------------------------- ranking
+/**
+ * Ranking trap (PM sequence 2026-12-23g slice 4):
+ * deterministic score ranking, host-owned and
+ * journaled. `ranking({ name?, items, limit?,
+ * order? })` where each item is `{name, score}`
+ * (1..256 distinct names, finite scores,
+ * |score| <= 1e15) sorts by score (`order` "desc"
+ * default, or "asc") with a stable tie-break:
+ * equal scores keep input order (named
+ * `tieBreak: "input-order"`) and share a
+ * competition rank (1, 2, 2, 4). `limit` (1..item
+ * count) truncates the ranked list after ranking.
+ * The journal record `ranking-ranked` carries the
+ * ranked list, order, limit, and `rankingHash` per
+ * name per run; a SIGKILL replay returns the
+ * stored result exactly once. Result: `{name,
+ * ranked: [{name, score, rank}], count, limit,
+ * order, tieBreak, rankingHash}`. Queryable
+ * outside the run: `agentts ranking list <runId>
+ * [--name NAME] [--json]`. Empty/duplicate/
+ * oversized items, bad or oversized scores, bad
+ * limit/order, secret-named name/field/item,
+ * unknown fields, and direct-trap garbage refuse
+ * named `RankingRefusal`, nothing journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface RankingItem {
+  name: string;
+  score: number;
+}
+export interface RankingSpec {
+  name?: string;
+  items: RankingItem[];
+  limit?: number;
+  order?: "desc" | "asc";
+}
+export interface RankedItem {
+  name: string;
+  score: number;
+  rank: number;
+}
+export interface RankingResult {
+  name: string;
+  ranked: RankedItem[];
+  count: number;
+  limit: number;
+  order: "desc" | "asc";
+  tieBreak: string;
+  rankingHash: string;
+}
+export function ranking(spec: RankingSpec): RankingResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `ranking spec ${JSON.stringify(spec)} is invalid — write ranking({ items })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("ranking", withTrapSite(toJsonValue(spec, "ranking arg"), captureTrapSite())) as RankingResult;
 }
 
 // --------------------------------------------------------------------- job
