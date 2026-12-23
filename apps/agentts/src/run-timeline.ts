@@ -1249,6 +1249,16 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+
+        if (kind.startsWith("cache-")) {
+          const line =
+            `cache "${clean(str(ev.name) ?? "?", 60)}" ` +
+            `${clean(str(ev.key) ?? "?", 60)} ${kind.slice(6)} ` +
+            `${clean(str(ev.status) ?? "?", 60)} ` +
+            `version=${num(ev.version) ?? "?"}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

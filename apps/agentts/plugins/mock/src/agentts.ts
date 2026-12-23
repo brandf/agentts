@@ -167,6 +167,7 @@ const TRAP_FRAME_NAMES = new Set([
   "joinPairs",
   "windowCounter",
   "semaphore",
+  "cache",
   "observe",
   "delegate",
   "checkpoint",
@@ -375,7 +376,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -3986,6 +3987,64 @@ export function semaphore(spec: SemaphoreSpec): SemaphoreResult {
     );
   }
   return trapAndRefreshBoundLocals("semaphore", withTrapSite(toJsonValue(spec, "semaphore arg"), captureTrapSite())) as SemaphoreResult;
+}
+
+
+// ------------------------------------------------------------------ cache
+/**
+ * Cache trap (PM sequence 2026-12-23h slice 1):
+ * durable named entries, host-owned and journaled.
+ * `cache({ name?, key, op, value?, ttlMs?,
+ * version? })` with op "set" | "get" |
+ * "invalidate" | "status": set stores `value`
+ * (JSON, secret-named keys refused) under key with
+ * optional `ttlMs` (1..86400000) and `version`
+ * (positive int; a version at or below the stored
+ * one refuses named stale, omitted auto-increments).
+ * Get returns hit with the value, miss when absent,
+ * expired (value withheld, version named) at or
+ * past the TTL boundary. Invalidate is exact:
+ * invalidating an absent key refuses named. State
+ * is journal-derived (`cache-set` / `cache-hit` /
+ * `cache-miss` / `cache-expired` /
+ * `cache-invalidated` / `cache-status`), exact
+ * across SIGKILL replay, which returns the stored
+ * result exactly once per call. Result: `{name,
+ * key, op, status, value, version, expiresAt,
+ * ttlMs}`. Queryable outside the run: `agentts
+ * cache list <runId> [--name NAME] [--json]`. Bad
+ * key/op/ttl/version, stale version, set without
+ * value, value/ttl/version on get/invalidate/
+ * status, secret-named name/key/field/value,
+ * unknown fields, and direct-trap garbage refuse
+ * named `CacheRefusal`, nothing journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface CacheSpec {
+  name?: string;
+  key: string;
+  op: "set" | "get" | "invalidate" | "status";
+  value?: JsonValue;
+  ttlMs?: number;
+  version?: number;
+}
+export interface CacheResult {
+  name: string;
+  key: string;
+  op: "set" | "get" | "invalidate" | "status";
+  status: "stored" | "hit" | "miss" | "expired" | "invalidated" | "fresh" | "missing";
+  value: JsonValue;
+  version: number | null;
+  expiresAt: number | null;
+  ttlMs: number | null;
+}
+export function cache(spec: CacheSpec): CacheResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `cache spec ${JSON.stringify(spec)} is invalid — write cache({ key, op: "set", value })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("cache", withTrapSite(toJsonValue(spec, "cache arg"), captureTrapSite())) as CacheResult;
 }
 
 // --------------------------------------------------------------------- job

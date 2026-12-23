@@ -6412,6 +6412,35 @@ and non-holder release named, hostile + direct
 refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
+
+### 1.108 cache trap (PM sequence 2026-12-23h slice 1)
+
+**What.** `cache({ name?, key, op, value?, ttlMs?,
+version? })` keeps durable named entries per name
+per run, host-owned and journaled (`cache-set` /
+`cache-hit` / `cache-miss` / `cache-expired` /
+`cache-invalidated` / `cache-status`; a SIGKILL
+replay returns the stored result exactly once).
+Set stores a JSON value with optional TTL and
+version (a version at or below the stored one
+refuses named stale; omitted auto-increments).
+Get is hit/miss, or expired with the value
+withheld at or past the TTL boundary. Invalidate
+is exact — an absent key refuses named. Result:
+`{name, key, op, status, value, version,
+expiresAt, ttlMs}`. Queryable with `agentts cache
+list <runId> [--name NAME] [--json]`; timeline
+plain words. Bad key/op/ttl/version, stale
+version, set without value, secret-named
+name/key/field/value, unknown fields, and
+direct-trap garbage refuse named `CacheRefusal`.
+Host-owned: the mock adapter caches identically.
+
+**State.** Tested (`tests/test-cache.ts`, section
+`cache`: set/hit/expired/invalidate exact, hostile
++ direct refusals, SIGKILL cross-shift
+exactly-once, mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

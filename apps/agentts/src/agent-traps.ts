@@ -21,7 +21,8 @@
 // ranking,
 // join,
 // window-counter,
-// semaphore. Each is a durable
+// semaphore,
+// cache. Each is a durable
 // trap the HOST resolves (like saga/fanout/lifecycle): the
 // adapter never sees it, so every adapter (mock included)
 // behaves identically and the journal is the record. The
@@ -6762,6 +6763,149 @@ export function resolveSemaphoreTrap(
     event = "semaphore-released";
   }
   writeTrapResult(host, "semaphore", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
+
+
+// ------------------------------------------------------------------ cache
+export const MAX_CACHE_TTL_MS = 86_400_000;
+export const MAX_CACHE_VALUE_BYTES = 65_536;
+/** One cache trap (2026-12-23h slice 1) — see
+ * agentts.ts cache(). Journal-derived per name+key
+ * per run: cache-set/-hit/-miss/-expired/
+ * -invalidated/-status carry value/version/
+ * expiresAt, so entries are exact across SIGKILL.
+ * Set with a version at or below the stored one
+ * refuses named stale; get at or past expiresAt is
+ * expired with the value withheld; invalidate of
+ * an absent key refuses named; replay returns the
+ * stored result exactly once per call. */
+export function resolveCacheTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "CacheRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`cache trap ${trapId} for run ${runId} carries a non-object spec — cache is {name?, key, op, value?, ttlMs?, version?}; nothing journaled`);
+  }
+  const allowed = ["name", "key", "op", "value", "ttlMs", "version"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `cache trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a cache trap (they would journal); nothing journaled`
+      : `cache trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`cache trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`cache trap ${trapId} name "${name}" is secret-named — name the cache, never a credential; nothing journaled`);
+  }
+  const key = arg.key;
+  if (typeof key !== "string" || key.length > 64 || !AGENT_NAME_RE.test(key)) {
+    return refuse(`cache "${name}" trap ${trapId} key ${JSON.stringify(key)?.slice(0, 40)} is invalid — a key must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(key)) {
+    return refuse(`cache "${name}" trap ${trapId} key "${key}" is secret-named — name the entry, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (op !== "set" && op !== "get" && op !== "invalidate" && op !== "status") {
+    return refuse(`cache "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be "set", "get", "invalidate", or "status"; nothing journaled`);
+  }
+  if (arg.ttlMs !== undefined &&
+      (!Number.isInteger(arg.ttlMs) || arg.ttlMs < 1 ||
+       arg.ttlMs > MAX_CACHE_TTL_MS)) {
+    return refuse(`cache "${name}" trap ${trapId} carries ttlMs ${JSON.stringify(arg.ttlMs)?.slice(0, 40)} — ttlMs must be an integer from 1 to ${MAX_CACHE_TTL_MS}; nothing journaled`);
+  }
+  if (arg.version !== undefined &&
+      (!Number.isInteger(arg.version) || arg.version < 1)) {
+    return refuse(`cache "${name}" trap ${trapId} carries version ${JSON.stringify(arg.version)?.slice(0, 40)} — version must be a positive integer; nothing journaled`);
+  }
+  if (op === "set" && !Object.prototype.hasOwnProperty.call(arg, "value")) {
+    return refuse(`cache "${name}" trap ${trapId} set key "${key}" without a value — set carries value; nothing journaled`);
+  }
+  if (op !== "set" && (arg.value !== undefined || arg.ttlMs !== undefined ||
+      arg.version !== undefined)) {
+    return refuse(`cache "${name}" trap ${trapId} op "${op}" carries value/ttlMs/version — those belong to set only; nothing journaled`);
+  }
+  if (op === "set") {
+    const secret = secretKeyPath(arg.value);
+    if (secret) {
+      return refuse(`cache "${name}" trap ${trapId} set key "${key}" value carries secret-named key "${secret}" — secrets never journal; nothing journaled`);
+    }
+    if (canonicalJson(arg.value).length > MAX_CACHE_VALUE_BYTES) {
+      return refuse(`cache "${name}" trap ${trapId} set key "${key}" value exceeds ${MAX_CACHE_VALUE_BYTES} bytes canonical JSON; nothing journaled`);
+    }
+  }
+  const journal = host.journal(runId);
+  const events = ["cache-set", "cache-hit", "cache-miss", "cache-expired",
+    "cache-invalidated", "cache-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "cache", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`cache "${name}" trap ${trapId} for run ${runId} journaled a cache transition but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  let entry: { value: unknown; version: number; expiresAt: number | null;
+    ttlMs: number | null } | null = null;
+  for (const e of journal) {
+    if (e.name !== name || e.key !== key || !events.includes(e.event)) continue;
+    if (e.event === "cache-set") {
+      entry = { value: e.value ?? null, version: e.version,
+        expiresAt: e.expiresAt ?? null, ttlMs: e.ttlMs ?? null };
+    } else if (e.event === "cache-invalidated") {
+      entry = null;
+    }
+  }
+  const now = host.nowMs(runId);
+  const expired = entry !== null && entry.expiresAt !== null &&
+    now >= entry.expiresAt;
+  let value: any;
+  let event: string;
+  if (op === "set") {
+    if (entry && arg.version !== undefined && arg.version <= entry.version) {
+      return refuse(`cache "${name}" trap ${trapId} set key "${key}" version ${arg.version} is stale — stored version is ${entry.version}, a set must carry a higher version; nothing journaled`);
+    }
+    const version = arg.version ?? ((entry?.version ?? 0) + 1);
+    const ttlMs = arg.ttlMs ?? null;
+    value = { name, key, op, status: "stored", value: arg.value, version,
+      expiresAt: ttlMs === null ? null : now + ttlMs, ttlMs };
+    event = "cache-set";
+  } else if (op === "get") {
+    if (!entry) {
+      value = { name, key, op, status: "miss", value: null, version: null,
+        expiresAt: null, ttlMs: null };
+      event = "cache-miss";
+    } else if (expired) {
+      value = { name, key, op, status: "expired", value: null,
+        version: entry.version, expiresAt: entry.expiresAt,
+        ttlMs: entry.ttlMs };
+      event = "cache-expired";
+    } else {
+      value = { name, key, op, status: "hit", value: entry.value,
+        version: entry.version, expiresAt: entry.expiresAt,
+        ttlMs: entry.ttlMs };
+      event = "cache-hit";
+    }
+  } else if (op === "invalidate") {
+    if (!entry) {
+      return refuse(`cache "${name}" trap ${trapId} invalidate key "${key}" but no entry exists — invalidate is exact, nothing to invalidate; nothing journaled`);
+    }
+    value = { name, key, op, status: "invalidated", value: null,
+      version: entry.version, expiresAt: entry.expiresAt, ttlMs: entry.ttlMs };
+    event = "cache-invalidated";
+  } else {
+    value = { name, key, op,
+      status: !entry ? "missing" : expired ? "expired" : "fresh",
+      value: null, version: entry?.version ?? null,
+      expiresAt: entry?.expiresAt ?? null, ttlMs: entry?.ttlMs ?? null };
+    event = "cache-status";
+  }
+  writeTrapResult(host, "cache", runId, trapId, value);
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
