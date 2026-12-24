@@ -191,6 +191,7 @@ const TRAP_FRAME_NAMES = new Set([
   "countMinSketch",
   "reservoir",
   "gossip",
+  "antiEntropy",
   "observe",
   "delegate",
   "checkpoint",
@@ -399,7 +400,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -5347,6 +5348,62 @@ export function gossip(
     );
   }
   return trapAndRefreshBoundLocals("gossip", withTrapSite(toJsonValue(spec, "gossip arg"), captureTrapSite())) as GossipResult;
+}
+
+// ------------------------------------------------------- anti-entropy
+/**
+ * Anti-entropy trap (PM sequence 2026-12-23k
+ * slice 4): durable named digest compare and repair,
+ * host-owned and journaled. `antiEntropy({
+ * name?, op, key?, version?, peer? })` with op
+ * "record" | "compare" | "repair" | "status". Record sets one local key version (regression refused named); compare against a peer digest map names the exact pull/push divergence; repair pulls the peer's newer entries exact, leaving only the push side divergent.
+ * Journaled
+ * (`anti-entropy-recorded` /
+`anti-entropy-compared` /
+`anti-entropy-repaired` /
+`anti-entropy-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * key, version, entries, digest, peerDigest, pull, push, divergent, repaired}`. Queryable outside
+ * the run: `agentts anti-entropy list <runId>
+ * [--name NAME] [--json]`. Bad op/key/version/peer, version regression,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `AntiEntropyRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface AntiEntropySpec {
+  name?: string;
+  op: "record" | "compare" | "repair" | "status";
+  key?: string;
+  version?: number;
+  peer?: Record<string, number>;
+}
+export interface AntiEntropyResult {
+  name: string;
+  op: "record" | "compare" | "repair" | "status";
+  status: "recorded" | "compared" | "repaired" | "status" | "empty";
+  key: string | null;
+  version: number | null;
+  entries: number;
+  digest: string;
+  peerDigest: string | null;
+  pull: string[];
+  push: string[];
+  divergent: number | null;
+  repaired: number;
+  entriesAfter?: Record<string, number>;
+}
+export function antiEntropy(
+  spec: AntiEntropySpec,
+): AntiEntropyResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `antiEntropy spec ${JSON.stringify(spec)} is invalid — write antiEntropy({ op: "record", key: "alpha", version: 1 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("antiEntropy", withTrapSite(toJsonValue(spec, "antiEntropy arg"), captureTrapSite())) as AntiEntropyResult;
 }
 
 // --------------------------------------------------------------------- job

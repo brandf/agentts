@@ -9790,3 +9790,143 @@ export function resolveGossipTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- anti-entropy
+/** One anti-entropy trap (2026-12-23k slice 4)
+ * — see agentts.ts antiEntropy(). Journal-derived per
+ * name per run (anti-entropy-recorded, anti-entropy-compared, anti-entropy-repaired, anti-entropy-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveAntiEntropyTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "AntiEntropyRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`anti-entropy trap ${trapId} for run ${runId} carries a non-object spec — antiEntropy is {name?, op, key?, version?, peer?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "key", "version", "peer"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `anti-entropy trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a anti-entropy trap (they would journal); nothing journaled`
+      : `anti-entropy trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`anti-entropy trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`anti-entropy trap ${trapId} name "${name}" is secret-named — name the anti-entropy, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["record", "compare", "repair", "status"].includes(op)) {
+    return refuse(`anti-entropy "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"record\", \"compare\", \"repair\", \"status\"]; nothing journaled`);
+  }
+  const validKey = (v: any) => typeof v === "string" && v.length <= 64 &&
+    AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validPeer = (v: any) => v && typeof v === "object" &&
+    !Array.isArray(v) && Object.keys(v).length <= 64 &&
+    Object.entries(v).every(([k, val]) => validKey(k) &&
+      Number.isInteger(val) && (val as number) >= 1);
+  if (op === "record") {
+    if (!validKey(arg.key)) {
+      return refuse(`anti-entropy "${name}" trap ${trapId} key must be a valid non-secret key name; nothing journaled`);
+    }
+    if (!Number.isInteger(arg.version) || arg.version < 1) {
+      return refuse(`anti-entropy "${name}" trap ${trapId} version must be a positive integer; nothing journaled`);
+    }
+    if (arg.peer !== undefined) {
+      return refuse(`anti-entropy "${name}" trap ${trapId} record carries peer — record takes key/version only; nothing journaled`);
+    }
+  }
+  if (op === "compare" || op === "repair") {
+    if (!validPeer(arg.peer)) {
+      return refuse(`anti-entropy "${name}" trap ${trapId} peer must map valid non-secret keys to positive integer versions; nothing journaled`);
+    }
+    if (arg.key !== undefined || arg.version !== undefined) {
+      return refuse(`anti-entropy "${name}" trap ${trapId} ${op} carries key/version — ${op} takes peer only; nothing journaled`);
+    }
+  }
+  if (op === "status" && (arg.key !== undefined ||
+      arg.version !== undefined || arg.peer !== undefined)) {
+    return refuse(`anti-entropy "${name}" trap ${trapId} status carries key/version/peer — status takes none; nothing journaled`);
+  }
+
+  const journal = host.journal(runId);
+  const events = ["anti-entropy-recorded", "anti-entropy-compared", "anti-entropy-repaired", "anti-entropy-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "anti-entropy", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`anti-entropy "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const local: Record<string, number> = {};
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "anti-entropy-recorded") local[e.key] = e.version;
+    else if (e.event === "anti-entropy-repaired") {
+      for (const [k, v] of Object.entries(e.entriesAfter ?? {}) as [string, number][]) {
+        local[k] = v;
+      }
+    }
+  }
+  const digestOf = (entries: Record<string, number>): string => {
+    const text = Object.keys(entries).sort()
+      .map((k) => `${k}=${entries[k]}`).join(",");
+    let h = 2166136261;
+    for (let i = 0; i < text.length; i++) {
+      h ^= text.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h.toString(16).padStart(8, "0");
+  };
+  const divergence = (peer: Record<string, number>) => {
+    const pull = Object.keys(peer).sort()
+      .filter((k) => (local[k] ?? 0) < peer[k]);
+    const push = Object.keys(local).sort()
+      .filter((k) => local[k] > (peer[k] ?? 0));
+    return { pull, push, divergent: pull.length + push.length };
+  };
+  let value: any;
+  let event: string;
+  if (op === "record") {
+    if ((local[arg.key] ?? 0) > arg.version) {
+      return refuse(`anti-entropy "${name}" trap ${trapId} key "${arg.key}" version ${arg.version} regresses below the recorded version ${local[arg.key]} — versions never regress; nothing journaled`);
+    }
+    local[arg.key] = arg.version;
+    value = { name, op, status: "recorded", key: arg.key,
+      version: arg.version, entries: Object.keys(local).length,
+      digest: digestOf(local), peerDigest: null, pull: [], push: [],
+      divergent: null, repaired: 0 };
+    event = "anti-entropy-recorded";
+  } else if (op === "compare") {
+    const d = divergence(arg.peer);
+    value = { name, op, status: "compared", key: null, version: null,
+      entries: Object.keys(local).length, digest: digestOf(local),
+      peerDigest: digestOf(arg.peer), ...d, repaired: 0 };
+    event = "anti-entropy-compared";
+  } else if (op === "repair") {
+    const before = divergence(arg.peer);
+    for (const k of before.pull) local[k] = arg.peer[k];
+    const after = divergence(arg.peer);
+    value = { name, op, status: "repaired", key: null, version: null,
+      entries: Object.keys(local).length, digest: digestOf(local),
+      peerDigest: digestOf(arg.peer), ...after,
+      repaired: before.pull.length, entriesAfter: { ...local } };
+    event = "anti-entropy-repaired";
+  } else {
+    value = { name, op,
+      status: Object.keys(local).length === 0 ? "empty" : "status",
+      key: null, version: null, entries: Object.keys(local).length,
+      digest: digestOf(local), peerDigest: null, pull: [], push: [],
+      divergent: null, repaired: 0 };
+    event = "anti-entropy-status";
+  }
+
+  writeTrapResult(host, "anti-entropy", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

@@ -7095,6 +7095,32 @@ section `gossip`: merge exact, stale named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.132 anti-entropy trap (PM sequence 2026-12-23k slice 4)
+
+**What.** `antiEntropy({ name?, op, key?, version?, peer? })`
+durable named digest compare and repair per name
+per run, host-owned and journaled
+(`anti-entropy-recorded` /
+`anti-entropy-compared` /
+`anti-entropy-repaired` /
+`anti-entropy-status`;
+a SIGKILL replay returns the stored result exactly
+once). Record sets one local key version (regression refused named); compare against a peer digest map names the exact pull/push divergence; repair pulls the peer's newer entries exact, leaving only the push side divergent.
+Result: `{name, op,
+status, key, version, entries, digest, peerDigest, pull, push, divergent, repaired}`. Queryable with
+`agentts anti-entropy list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/key/version/peer, version regression,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `AntiEntropyRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-anti-entropy.ts`,
+section `anti-entropy`: repair exact, divergence named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

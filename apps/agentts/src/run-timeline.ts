@@ -1418,6 +1418,12 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind.startsWith("anti-entropy-")) {
+          const line =
+            `anti-entropy "${clean(str(ev.name) ?? "?", 60)}" ${kind.slice(13)} entries=${num(ev.entries) ?? "null"} digest=${str(ev.digest) ?? "null"} divergent=${num(ev.divergent) ?? "null"}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`
