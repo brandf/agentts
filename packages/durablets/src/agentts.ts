@@ -224,6 +224,7 @@ const TRAP_FRAME_NAMES = new Set([
   "pageRank",
   "singleflight",
   "editDistance",
+  "intervalScheduling",
   "observe",
   "delegate",
   "checkpoint",
@@ -432,7 +433,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -7030,6 +7031,55 @@ export function editDistance(
     );
   }
   return trapAndRefreshBoundLocals("editDistance", withTrapSite(toJsonValue(spec, "editDistance arg"), captureTrapSite())) as EditDistanceResult;
+}
+
+// ------------------------------------------------------- interval-scheduling
+/**
+ * Interval-scheduling trap (PM sequence 2026-12-23p
+ * slice 2): durable named add-interval/select/status, greedy-by-finish maximum set of non-overlapping tasks exact so the most work packs into a window, duplicate task/start-not-before-end refused named,
+ * host-owned and journaled. `intervalScheduling({name?, op, task?, start?, end?})` with op
+ * "add-interval" | "select" | "status". Add-interval registers a task window (bounded 64); select runs greedy-by-finish (earliest end, then start, then task) and returns a maximum-cardinality set of non-overlapping tasks in items with value their total duration — the most work an agent can pack into a window, exact. Status reports one task or every interval. Intervals carries task=start:end sorted by task, selected carries the last selection in finish order.
+ * Journaled
+ * (`interval-scheduling-interval-added` / `interval-scheduling-selected` / `interval-scheduling-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, intervals, selected}`. Queryable outside
+ * the run: `agentts interval-scheduling list <runId>
+ * [--name NAME] [--json]`. Bad op/task/start/end, duplicate task, start not before end, select over no intervals, unknown task,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `IntervalSchedulingRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface IntervalSchedulingSpec {
+  name?: string;
+  op: "add-interval" | "select" | "status";
+  task?: string;
+  start?: number;
+  end?: number;
+}
+export interface IntervalSchedulingResult {
+  name: string;
+  op: "add-interval" | "select" | "status";
+  status: "added" | "selected" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  intervals: string[];
+  selected: string[];
+}
+export function intervalScheduling(
+  spec: IntervalSchedulingSpec,
+): IntervalSchedulingResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `intervalScheduling spec ${JSON.stringify(spec)} is invalid — write intervalScheduling({ op: "add-interval", task: "ann", start: 0, end: 3 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("intervalScheduling", withTrapSite(toJsonValue(spec, "intervalScheduling arg"), captureTrapSite())) as IntervalSchedulingResult;
 }
 
 // --------------------------------------------------------------------- job

@@ -1537,6 +1537,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "interval-scheduling",
+   "file": "tests/test-interval-scheduling.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "interval-scheduling trap suite (PM sequence 2026-12-23p slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -13708,3 +13708,122 @@ export function resolveEditDistanceTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- interval-scheduling
+/** One interval-scheduling trap (2026-12-23p slice 2)
+ * — see agentts.ts intervalScheduling(). Journal-derived per
+ * name per run (interval-scheduling-interval-added, interval-scheduling-selected, interval-scheduling-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveIntervalSchedulingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "IntervalSchedulingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`interval-scheduling trap ${trapId} for run ${runId} carries a non-object spec — interval-scheduling is {name?, op, task?, start?, end?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "task", "start", "end"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `interval-scheduling trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a interval-scheduling trap (they would journal); nothing journaled`
+      : `interval-scheduling trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`interval-scheduling trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`interval-scheduling trap ${trapId} name "${name}" is secret-named — name the interval-scheduling, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-interval", "select", "status"].includes(op)) {
+    return refuse(`interval-scheduling "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-interval", "select", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`interval-scheduling "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-interval") {
+    if (!validName(arg.task) || !validInt(arg.start, 0, 100000) || !validInt(arg.end, 0, 100000))
+      return refuse(`interval-scheduling "${name}" trap ${trapId} task must be a non-secret name and start/end integers 0..100000; nothing journaled`);
+  }
+  if (op === "select") {
+    if ((w = wrongOp(present("task", "start", "end"), "no fields"))) return w;
+  }
+  if (op === "status") {
+    if (arg.task !== undefined && !validName(arg.task))
+      return refuse(`interval-scheduling "${name}" trap ${trapId} task must be a non-secret name; nothing journaled`);
+    if ((w = wrongOp(present("start", "end"), "task only"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["interval-scheduling-interval-added", "interval-scheduling-selected", "interval-scheduling-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "intervalScheduling", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`interval-scheduling "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let intervals: string[] = [...((last?.intervals ?? []) as string[])];
+  let selected: string[] = [...((last?.selected ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: intervals.length, count: selected.length, changed,
+    intervals: [...intervals], selected: [...selected] });
+  const parse = (s: string) => {
+    const eq = s.indexOf("="); const [start, end] = s.slice(eq + 1).split(":").map(Number);
+    return { task: s.slice(0, eq), start, end };
+  };
+  if (op === "add-interval") {
+    if (intervals.some((s) => parse(s).task === arg.task))
+      return refuse(`interval-scheduling "${name}" trap ${trapId} duplicate task "${arg.task}" — the plan already holds it; nothing journaled`);
+    if (arg.start >= arg.end)
+      return refuse(`interval-scheduling "${name}" trap ${trapId} interval "${arg.task}" start ${arg.start} must be before end ${arg.end}; nothing journaled`);
+    if (intervals.length >= 64)
+      return refuse(`interval-scheduling "${name}" trap ${trapId} already holds 64 intervals — interval bound reached; nothing journaled`);
+    intervals.push(`${arg.task}=${arg.start}:${arg.end}`);
+    intervals.sort();
+    value = base("added", arg.task, arg.end - arg.start, [arg.task], 1);
+    event = "interval-scheduling-interval-added";
+  } else if (op === "select") {
+    if (!intervals.length)
+      return refuse(`interval-scheduling "${name}" trap ${trapId} select with no intervals — add-interval first; nothing journaled`);
+    const sorted = intervals.map(parse)
+      .sort((x, y) => x.end - y.end || x.start - y.start || (x.task < y.task ? -1 : 1));
+    const chosen: typeof sorted = [];
+    let lastEnd = -1;
+    for (const iv of sorted) {
+      if (iv.start >= lastEnd) { chosen.push(iv); lastEnd = iv.end; }
+    }
+    selected = chosen.map((iv) => `${iv.task}=${iv.start}:${iv.end}`);
+    value = base("selected", null, chosen.reduce((s, iv) => s + iv.end - iv.start, 0),
+      chosen.map((iv) => iv.task), chosen.length);
+    event = "interval-scheduling-selected";
+  } else {
+    if (arg.task !== undefined) {
+      const hit = intervals.find((s) => parse(s).task === arg.task);
+      if (!hit)
+        return refuse(`interval-scheduling "${name}" trap ${trapId} status of unknown task "${arg.task}"; nothing journaled`);
+      const iv = parse(hit);
+      value = base("status", arg.task, iv.end - iv.start, [hit], 0);
+    } else {
+      value = base(intervals.length ? "status" : "empty", null, intervals.length, [...intervals], 0);
+    }
+    event = "interval-scheduling-status";
+  }
+  writeTrapResult(host, "intervalScheduling", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

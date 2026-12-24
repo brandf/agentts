@@ -7836,6 +7836,28 @@ section `edit-distance`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.165 interval-scheduling trap (PM sequence 2026-12-23p slice 2)
+
+**What.** `intervalScheduling({name?, op, task?, start?, end?})`
+durable named add-interval/select/status, greedy-by-finish maximum set of non-overlapping tasks exact so the most work packs into a window, duplicate task/start-not-before-end refused named per name
+per run, host-owned and journaled
+(`interval-scheduling-interval-added` / `interval-scheduling-selected` / `interval-scheduling-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-interval registers a task window (bounded 64); select runs greedy-by-finish (earliest end, then start, then task) and returns a maximum-cardinality set of non-overlapping tasks in items with value their total duration — the most work an agent can pack into a window, exact. Status reports one task or every interval. Intervals carries task=start:end sorted by task, selected carries the last selection in finish order.
+Result: `{name, op, status, key, value, items, total, count, changed, intervals, selected}`. Queryable with
+`agentts interval-scheduling list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/task/start/end, duplicate task, start not before end, select over no intervals, unknown task,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `IntervalSchedulingRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-interval-scheduling.ts`,
+section `interval-scheduling`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
