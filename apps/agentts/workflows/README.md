@@ -9392,6 +9392,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.237 sieve trap (PM sequence 2026-12-23z slice 4)
+
+**What.** `sieve({name?, op, limit?})`
+durable named configure/compute/status, exact prime list/count/sum up to configured limit (Sieve of Eratosthenes) so an agent enumerates primes deterministically, reconfigure / compute-before-configure / bad limit refused named per name
+per run, host-owned and journaled
+(`sieve-configured` / `sieve-computed` / `sieve-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records a limit (bad limit and reconfigure refused); compute runs the Sieve of Eratosthenes: limit=50 gives the 15 primes 2..47 with sum=328 (compute before configure refused). Status reports the limit or empty. Config carries a limit= entry, computation history carries count=/sum=/limit= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts sieve list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `SieveRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-sieve.ts`,
+section `sieve`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
