@@ -1261,6 +1261,10 @@
       "apps/agentts/run.sh",
       "apps/agentts/tests/test-tmp-hygiene.ts"
     ],
+    "token-bucket": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-token-bucket.ts"
+    ],
     "tool-call": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-tool-call.ts"
@@ -4474,6 +4478,18 @@
       "unresolved read arg: Bun.env.CHUNK_FILE",
       "unresolved read arg: Bun.env.REPORT",
       "unresolved read arg: Bun.env.SECTIONS_FILE"
+    ],
+    "token-bucket": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "tool-call": [
       "dynamic read arg: c",

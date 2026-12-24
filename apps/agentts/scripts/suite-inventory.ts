@@ -272,6 +272,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-log-replication.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-crdt-counter.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-bulkhead.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-token-bucket.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

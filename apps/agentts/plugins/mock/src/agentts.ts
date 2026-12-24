@@ -196,6 +196,7 @@ const TRAP_FRAME_NAMES = new Set([
   "logReplication",
   "crdtCounter",
   "bulkhead",
+  "tokenBucket",
   "observe",
   "delegate",
   "checkpoint",
@@ -404,7 +405,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -5611,6 +5612,56 @@ export function bulkhead(
     );
   }
   return trapAndRefreshBoundLocals("bulkhead", withTrapSite(toJsonValue(spec, "bulkhead arg"), captureTrapSite())) as BulkheadResult;
+}
+
+// ------------------------------------------------------- token-bucket
+/**
+ * Token-bucket trap (PM sequence 2026-12-23l
+ * slice 2): durable named refill/consume, over-consume refused named, time exact,
+ * host-owned and journaled. `tokenBucket({
+ * name?, capacity?, rate?, tokens?, ticks? })` with op
+ * "open" | "consume" | "status". Open creates the bucket full at capacity with a refill rate per tick; consume first refills rate*ticks capped at capacity (time is explicit ticks, exact — no wall clock), then deducts tokens, and consuming more than the refilled balance refuses named. Items encode capacity and rate; total is the balance, count is tokens consumed in all, value is capacity on open and tokens on consume.
+ * Journaled
+ * (`token-bucket-opened` / `token-bucket-consumed` / `token-bucket-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * key, value, items, total, count, changed}`. Queryable outside
+ * the run: `agentts token-bucket list <runId>
+ * [--name NAME] [--json]`. Bad op/capacity/rate/tokens/ticks, over-consume, consuming before open, reopening,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `TokenBucketRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface TokenBucketSpec {
+  name?: string;
+  op: "open" | "consume" | "status";
+  capacity?: number;
+  rate?: number;
+  tokens?: number;
+  ticks?: number;
+}
+export interface TokenBucketResult {
+  name: string;
+  op: "open" | "consume" | "status";
+  status: "opened" | "consumed" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+}
+export function tokenBucket(
+  spec: TokenBucketSpec,
+): TokenBucketResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `tokenBucket spec ${JSON.stringify(spec)} is invalid — write tokenBucket({ op: "open", capacity: 10, rate: 2 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("tokenBucket", withTrapSite(toJsonValue(spec, "tokenBucket arg"), captureTrapSite())) as TokenBucketResult;
 }
 
 // --------------------------------------------------------------------- job

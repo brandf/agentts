@@ -10397,3 +10397,95 @@ export function resolveBulkheadTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- token-bucket
+/** One token-bucket trap (2026-12-23l slice 2)
+ * — see agentts.ts tokenBucket(). Journal-derived per
+ * name per run (token-bucket-opened, token-bucket-consumed, token-bucket-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveTokenBucketTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "TokenBucketRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`token-bucket trap ${trapId} for run ${runId} carries a non-object spec — tokenBucket is {name?, capacity?, rate?, tokens?, ticks?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "capacity", "rate", "tokens", "ticks"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `token-bucket trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a token-bucket trap (they would journal); nothing journaled`
+      : `token-bucket trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`token-bucket trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`token-bucket trap ${trapId} name "${name}" is secret-named — name the token-bucket, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["open", "consume", "status"].includes(op)) {
+    return refuse(`token-bucket "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["open", "consume", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+
+  const intIn = (v: any, lo: number, hi: number) => Number.isInteger(v) && v >= lo && v <= hi;
+  if (op === "open") {
+    if (!intIn(arg.capacity, 1, 1000000)) return refuse(`token-bucket "${name}" trap ${trapId} capacity must be an integer in 1..1000000; nothing journaled`);
+    if (!intIn(arg.rate, 0, 1000000)) return refuse(`token-bucket "${name}" trap ${trapId} rate must be an integer in 0..1000000; nothing journaled`);
+    if (arg.tokens !== undefined || arg.ticks !== undefined) return refuse(`token-bucket "${name}" trap ${trapId} open carries tokens/ticks — open takes capacity/rate only; nothing journaled`);
+  }
+  if (op === "consume") {
+    if (!intIn(arg.tokens, 1, 1000000)) return refuse(`token-bucket "${name}" trap ${trapId} tokens must be an integer in 1..1000000; nothing journaled`);
+    if (arg.ticks !== undefined && !intIn(arg.ticks, 0, 1000000)) return refuse(`token-bucket "${name}" trap ${trapId} ticks must be an integer in 0..1000000; nothing journaled`);
+    if (arg.capacity !== undefined || arg.rate !== undefined) return refuse(`token-bucket "${name}" trap ${trapId} consume carries capacity/rate — consume takes tokens/ticks only; nothing journaled`);
+  }
+  if (op === "status" && (arg.capacity !== undefined || arg.rate !== undefined || arg.tokens !== undefined || arg.ticks !== undefined)) return refuse(`token-bucket "${name}" trap ${trapId} status carries capacity/rate/tokens/ticks — status takes none; nothing journaled`);
+  const journal = host.journal(runId);
+  const events = ["token-bucket-opened", "token-bucket-consumed", "token-bucket-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "token-bucket", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`token-bucket "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let capacity = 0; let rate = 0; let balance = 0; let consumed = 0;
+  if (last) {
+    for (const it of (last.items ?? []) as string[]) {
+      const m = /^(capacity|rate)=(\d+)$/.exec(it);
+      if (m && m[1] === "capacity") capacity = Number(m[2]);
+      if (m && m[1] === "rate") rate = Number(m[2]);
+    }
+    balance = last.total ?? 0; consumed = last.count ?? 0;
+  }
+  const items = () => capacity ? [`capacity=${capacity}`, `rate=${rate}`] : [];
+  let value: any; let event: string;
+  if (op === "open") {
+    if (last) return refuse(`token-bucket "${name}" trap ${trapId} is already open (capacity=${capacity} rate=${rate}) — buckets open exactly once; nothing journaled`);
+    capacity = arg.capacity; rate = arg.rate; balance = capacity;
+    value = { name, op, status: "opened", key: null, value: capacity, items: items(), total: balance, count: 0, changed: 1 };
+    event = "token-bucket-opened";
+  } else if (op === "consume") {
+    if (!last) return refuse(`token-bucket "${name}" trap ${trapId} consume before open — open the bucket first; nothing journaled`);
+    const ticks = arg.ticks ?? 0;
+    const available = Math.min(capacity, balance + rate * ticks);
+    if (arg.tokens > available) return refuse(`token-bucket "${name}" trap ${trapId} consume ${arg.tokens} exceeds the refilled balance ${available} (balance=${balance} rate=${rate} ticks=${ticks} capacity=${capacity}) — over-consume refused; nothing journaled`);
+    balance = available - arg.tokens; consumed += arg.tokens;
+    value = { name, op, status: "consumed", key: null, value: arg.tokens, items: items(), total: balance, count: consumed, changed: 1 };
+    event = "token-bucket-consumed";
+  } else {
+    value = { name, op, status: last ? "status" : "empty", key: null, value: null, items: items(), total: balance, count: consumed, changed: 0 };
+    event = "token-bucket-status";
+  }
+  writeTrapResult(host, "token-bucket", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

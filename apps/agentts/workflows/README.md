@@ -7220,6 +7220,28 @@ section `bulkhead`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.137 token-bucket trap (PM sequence 2026-12-23l slice 2)
+
+**What.** `tokenBucket({ name?, capacity?, rate?, tokens?, ticks? })`
+durable named refill/consume, over-consume refused named, time exact per name
+per run, host-owned and journaled
+(`token-bucket-opened` / `token-bucket-consumed` / `token-bucket-status`;
+a SIGKILL replay returns the stored result exactly
+once). Open creates the bucket full at capacity with a refill rate per tick; consume first refills rate*ticks capped at capacity (time is explicit ticks, exact — no wall clock), then deducts tokens, and consuming more than the refilled balance refuses named. Items encode capacity and rate; total is the balance, count is tokens consumed in all, value is capacity on open and tokens on consume.
+Result: `{name, op,
+status, key, value, items, total, count, changed}`. Queryable with
+`agentts token-bucket list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/capacity/rate/tokens/ticks, over-consume, consuming before open, reopening,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `TokenBucketRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-token-bucket.ts`,
+section `token-bucket`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
