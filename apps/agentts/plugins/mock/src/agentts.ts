@@ -199,6 +199,7 @@ const TRAP_FRAME_NAMES = new Set([
   "tokenBucket",
   "consistentHash",
   "quorumRead",
+  "shardMap",
   "observe",
   "delegate",
   "checkpoint",
@@ -407,7 +408,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -5764,6 +5765,55 @@ export function quorumRead(
     );
   }
   return trapAndRefreshBoundLocals("quorumRead", withTrapSite(toJsonValue(spec, "quorumRead arg"), captureTrapSite())) as QuorumReadResult;
+}
+
+// ------------------------------------------------------- shard-map
+/**
+ * Shard-map trap (PM sequence 2026-12-23l
+ * slice 5): durable named shard assignment/rebalance, move plan exact, unassigned refused named,
+ * host-owned and journaled. `shardMap({
+ * name?, shard?, node?, nodes? })` with op
+ * "assign" | "rebalance" | "status". Assign places one shard on one node exactly once; rebalance deals the sorted shards round-robin over the sorted target nodes (counts differ by at most one), returns the exact move plan as key (shard:from>to joined, or none) and applies it journaled; rebalancing with no shards or no nodes refuses unassigned named. Items encode the assignment as shard=node sorted; total is shards, count is distinct nodes (target nodes on rebalance), value is moves on rebalance.
+ * Journaled
+ * (`shard-map-assigned` / `shard-map-rebalanced` / `shard-map-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * key, value, items, total, count, changed}`. Queryable outside
+ * the run: `agentts shard-map list <runId>
+ * [--name NAME] [--json]`. Bad op/shard/node/nodes, duplicate shard, duplicate or empty target nodes, rebalance with nothing assigned,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `ShardMapRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface ShardMapSpec {
+  name?: string;
+  op: "assign" | "rebalance" | "status";
+  shard?: string;
+  node?: string;
+  nodes?: string[];
+}
+export interface ShardMapResult {
+  name: string;
+  op: "assign" | "rebalance" | "status";
+  status: "assigned" | "rebalanced" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+}
+export function shardMap(
+  spec: ShardMapSpec,
+): ShardMapResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `shardMap spec ${JSON.stringify(spec)} is invalid — write shardMap({ op: "assign", shard: "s1", node: "ada" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("shardMap", withTrapSite(toJsonValue(spec, "shardMap arg"), captureTrapSite())) as ShardMapResult;
 }
 
 // --------------------------------------------------------------------- job

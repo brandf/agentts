@@ -10682,3 +10682,95 @@ export function resolveQuorumReadTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- shard-map
+/** One shard-map trap (2026-12-23l slice 5)
+ * — see agentts.ts shardMap(). Journal-derived per
+ * name per run (shard-map-assigned, shard-map-rebalanced, shard-map-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveShardMapTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ShardMapRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`shard-map trap ${trapId} for run ${runId} carries a non-object spec — shardMap is {name?, shard?, node?, nodes?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "shard", "node", "nodes"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `shard-map trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a shard-map trap (they would journal); nothing journaled`
+      : `shard-map trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`shard-map trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`shard-map trap ${trapId} name "${name}" is secret-named — name the shard-map, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["assign", "rebalance", "status"].includes(op)) {
+    return refuse(`shard-map "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["assign", "rebalance", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+
+  if (op === "assign") {
+    if (!validName(arg.shard)) return refuse(`shard-map "${name}" trap ${trapId} shard must be a valid non-secret shard name; nothing journaled`);
+    if (!validName(arg.node)) return refuse(`shard-map "${name}" trap ${trapId} node must be a valid non-secret node name; nothing journaled`);
+    if (arg.nodes !== undefined) return refuse(`shard-map "${name}" trap ${trapId} assign carries nodes — assign takes shard/node only; nothing journaled`);
+  }
+  if (op === "rebalance") {
+    if (!Array.isArray(arg.nodes) || arg.nodes.length < 1 || arg.nodes.length > 64 || !arg.nodes.every((n: any) => validName(n))) return refuse(`shard-map "${name}" trap ${trapId} nodes must be 1..64 valid non-secret node names — an empty target set leaves shards unassigned; nothing journaled`);
+    if (new Set(arg.nodes).size !== arg.nodes.length) return refuse(`shard-map "${name}" trap ${trapId} nodes carries a duplicate node — each target node once; nothing journaled`);
+    if (arg.shard !== undefined || arg.node !== undefined) return refuse(`shard-map "${name}" trap ${trapId} rebalance carries shard/node — rebalance takes nodes only; nothing journaled`);
+  }
+  if (op === "status" && (arg.shard !== undefined || arg.node !== undefined || arg.nodes !== undefined)) return refuse(`shard-map "${name}" trap ${trapId} status carries shard/node/nodes — status takes none; nothing journaled`);
+  const journal = host.journal(runId);
+  const events = ["shard-map-assigned", "shard-map-rebalanced", "shard-map-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "shard-map", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`shard-map "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  const assignment = new Map<string, string>();
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  for (const it of (last?.items ?? []) as string[]) {
+    const m = /^(.+)=(.+)$/.exec(it);
+    if (m) assignment.set(m[1], m[2]);
+  }
+  const items = () => [...assignment.keys()].sort().map((s) => `${s}=${assignment.get(s)}`);
+  const nodeCount = () => new Set(assignment.values()).size;
+  let value: any; let event: string;
+  if (op === "assign") {
+    const cur = assignment.get(arg.shard);
+    if (cur !== undefined) return refuse(`shard-map "${name}" trap ${trapId} shard "${arg.shard}" is already assigned to "${cur}" — shards assign exactly once, rebalance to move; nothing journaled`);
+    assignment.set(arg.shard, arg.node);
+    value = { name, op, status: "assigned", key: arg.shard, value: null, items: items(), total: assignment.size, count: nodeCount(), changed: 1 };
+    event = "shard-map-assigned";
+  } else if (op === "rebalance") {
+    if (assignment.size === 0) return refuse(`shard-map "${name}" trap ${trapId} rebalance with no shards assigned — assign shards first, nothing to plan; nothing journaled`);
+    const targets = [...arg.nodes].sort();
+    const moves: string[] = [];
+    [...assignment.keys()].sort().forEach((shard, i) => {
+      const to = targets[i % targets.length];
+      const from = assignment.get(shard)!;
+      if (from !== to) { moves.push(`${shard}:${from}>${to}`); assignment.set(shard, to); }
+    });
+    value = { name, op, status: "rebalanced", key: moves.length ? moves.join(";") : "none", value: moves.length, items: items(), total: assignment.size, count: targets.length, changed: moves.length };
+    event = "shard-map-rebalanced";
+  } else {
+    value = { name, op, status: assignment.size === 0 ? "empty" : "status", key: null, value: null, items: items(), total: assignment.size, count: nodeCount(), changed: 0 };
+    event = "shard-map-status";
+  }
+  writeTrapResult(host, "shard-map", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

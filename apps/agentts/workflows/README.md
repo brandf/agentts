@@ -7286,6 +7286,28 @@ section `quorum-read`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.140 shard-map trap (PM sequence 2026-12-23l slice 5)
+
+**What.** `shardMap({ name?, shard?, node?, nodes? })`
+durable named shard assignment/rebalance, move plan exact, unassigned refused named per name
+per run, host-owned and journaled
+(`shard-map-assigned` / `shard-map-rebalanced` / `shard-map-status`;
+a SIGKILL replay returns the stored result exactly
+once). Assign places one shard on one node exactly once; rebalance deals the sorted shards round-robin over the sorted target nodes (counts differ by at most one), returns the exact move plan as key (shard:from>to joined, or none) and applies it journaled; rebalancing with no shards or no nodes refuses unassigned named. Items encode the assignment as shard=node sorted; total is shards, count is distinct nodes (target nodes on rebalance), value is moves on rebalance.
+Result: `{name, op,
+status, key, value, items, total, count, changed}`. Queryable with
+`agentts shard-map list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/shard/node/nodes, duplicate shard, duplicate or empty target nodes, rebalance with nothing assigned,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `ShardMapRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-shard-map.ts`,
+section `shard-map`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
