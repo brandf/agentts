@@ -13191,3 +13191,130 @@ export function resolveTrieTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- viterbi
+/** One viterbi trap (2026-12-23o slice 5)
+ * — see agentts.ts viterbi(). Journal-derived per
+ * name per run (viterbi-decoded, viterbi-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveViterbiTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ViterbiRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`viterbi trap ${trapId} for run ${runId} carries a non-object spec — viterbi is {name?, op, states?, symbols?, observations?, startScores?, transitionScores?, emissionScores?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "states", "symbols", "observations", "startScores", "transitionScores", "emissionScores"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `viterbi trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a viterbi trap (they would journal); nothing journaled`
+      : `viterbi trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`viterbi trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`viterbi trap ${trapId} name "${name}" is secret-named — name the viterbi, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["decode", "status"].includes(op)) {
+    return refuse(`viterbi "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["decode", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`viterbi "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validScores = (v: any, len: number) => Array.isArray(v) && v.length === len &&
+    v.every((x: any) => validInt(x, -1000000, 1000000));
+  if (op === "decode") {
+    if (!validNames(arg.states, 2, 8))
+      return refuse(`viterbi "${name}" trap ${trapId} states must be 2..8 unique non-secret names; nothing journaled`);
+    if (!validNames(arg.symbols, 1, 32))
+      return refuse(`viterbi "${name}" trap ${trapId} symbols must be 1..32 unique non-secret names; nothing journaled`);
+    if (!Array.isArray(arg.observations) || arg.observations.length < 1 ||
+        arg.observations.length > 64 || !arg.observations.every(validName))
+      return refuse(`viterbi "${name}" trap ${trapId} observations must be 1..64 non-secret names; nothing journaled`);
+    const unknownObs = (arg.observations as string[]).find((o) => !(arg.symbols as string[]).includes(o));
+    if (unknownObs !== undefined)
+      return refuse(`viterbi "${name}" trap ${trapId} unknown observation "${unknownObs}" — not in symbols; nothing journaled`);
+    if (!validScores(arg.startScores, arg.states.length))
+      return refuse(`viterbi "${name}" trap ${trapId} startScores must be ${arg.states.length} integer milli log-scores, one per state; nothing journaled`);
+    if (!Array.isArray(arg.transitionScores) || arg.transitionScores.length !== arg.states.length ||
+        !arg.transitionScores.every((row: any) => validScores(row, arg.states.length)))
+      return refuse(`viterbi "${name}" trap ${trapId} transitionScores must be ${arg.states.length} rows of ${arg.states.length} integer milli log-scores (ragged transition rows refused); nothing journaled`);
+    if (!Array.isArray(arg.emissionScores) || arg.emissionScores.length !== arg.states.length ||
+        !arg.emissionScores.every((row: any) => validScores(row, arg.symbols.length)))
+      return refuse(`viterbi "${name}" trap ${trapId} emissionScores must be ${arg.states.length} rows of ${arg.symbols.length} integer milli log-scores (ragged emission rows refused); nothing journaled`);
+  }
+  if (op === "status" &&
+      (w = wrongOp(present("states", "symbols", "observations", "startScores", "transitionScores", "emissionScores"), "none")))
+    return w;
+  const journal = host.journal(runId);
+  const events = ["viterbi-decoded", "viterbi-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "viterbi", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`viterbi "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let path: string[] = [...((last?.path ?? []) as string[])];
+  if (op === "decode") {
+    const states = arg.states as string[];
+    const symbols = arg.symbols as string[];
+    const obs = (arg.observations as string[]).map((o) => symbols.indexOf(o));
+    const start = arg.startScores as number[];
+    const trans = arg.transitionScores as number[][];
+    const emis = arg.emissionScores as number[][];
+    // Viterbi DP: best {score, path} per ending state; ties to
+    // the lexicographically smallest path.
+    let dp = states.map((s, i) => ({ score: start[i] + emis[i][obs[0]], path: [s] }));
+    for (let t = 1; t < obs.length; t++) {
+      dp = states.map((s, j) => {
+        let best: { score: number; path: string[] } | null = null;
+        for (let i = 0; i < states.length; i++) {
+          const cand = { score: dp[i].score + trans[i][j] + emis[j][obs[t]],
+            path: [...dp[i].path, s] };
+          if (!best || cand.score > best.score ||
+              (cand.score === best.score && cand.path.join(",") < best.path.join(",")))
+            best = cand;
+        }
+        return best!;
+      });
+    }
+    let best = dp[0];
+    for (const cell of dp)
+      if (cell.score > best.score ||
+          (cell.score === best.score && cell.path.join(",") < best.path.join(",")))
+        best = cell;
+    path = best.path;
+    value = { name, op, status: "decoded", key: path[path.length - 1], value: best.score,
+      items: [...path], total: obs.length, count: states.length, changed: 1,
+      path: [...path] };
+    event = "viterbi-decoded";
+  } else {
+    value = { name, op, status: path.length ? "status" : "empty",
+      key: path.length ? path[path.length - 1] : null,
+      value: path.length ? (last?.value ?? null) : null,
+      items: [...path], total: path.length ? (last?.total ?? path.length) : 0,
+      count: path.length ? (last?.count ?? 0) : 0, changed: 0, path: [...path] };
+    event = "viterbi-status";
+  }
+  writeTrapResult(host, "viterbi", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

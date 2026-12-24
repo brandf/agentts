@@ -220,6 +220,7 @@ const TRAP_FRAME_NAMES = new Set([
   "stableMatching",
   "ahoCorasick",
   "trie",
+  "viterbi",
   "observe",
   "delegate",
   "checkpoint",
@@ -428,7 +429,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -6825,6 +6826,58 @@ export function trie(
     );
   }
   return trapAndRefreshBoundLocals("trie", withTrapSite(toJsonValue(spec, "trie arg"), captureTrapSite())) as TrieResult;
+}
+
+
+// ------------------------------------------------------- viterbi
+/**
+ * Viterbi trap (PM sequence 2026-12-23o
+ * slice 5): durable named decode/status over bounded states/observations with milli log-scores, most-likely state path exact, unknown observation/ragged rows refused named,
+ * host-owned and journaled. `viterbi({name?, op, states?, symbols?, observations?, startScores?, transitionScores?, emissionScores?})` with op
+ * "decode" | "status". Decode takes 2..8 states, 1..32 symbols, 1..64 observations, and integer milli log-scores: startScores per state, transitionScores one row per state, emissionScores one row per state over the symbols. It runs the Viterbi dynamic program and returns the most-likely state path exact (ties break to the lexicographically smallest path), with value the best total milli score, total the observation count, and count the state count. Status replays the last decoded path and score, or empty before any decode. Path carries the decoded states in order.
+ * Journaled
+ * (`viterbi-decoded` / `viterbi-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, path}`. Queryable outside
+ * the run: `agentts viterbi list <runId>
+ * [--name NAME] [--json]`. Bad op/states/symbols/observations/scores, unknown observation, ragged transition or emission rows, score rows of the wrong length,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `ViterbiRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface ViterbiSpec {
+  name?: string;
+  op: "decode" | "status";
+  states?: string[];
+  symbols?: string[];
+  observations?: string[];
+  startScores?: number[];
+  transitionScores?: number[][];
+  emissionScores?: number[][];
+}
+export interface ViterbiResult {
+  name: string;
+  op: "decode" | "status";
+  status: "decoded" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  path: string[];
+}
+export function viterbi(
+  spec: ViterbiSpec,
+): ViterbiResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `viterbi spec ${JSON.stringify(spec)} is invalid — write viterbi({ op: "decode", states: ["rain", "sun"], symbols: ["walk"], observations: ["walk"], startScores: [-1200, -800], transitionScores: [[-700, -900], [-1100, -600]], emissionScores: [[-1800], [-400]] })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("viterbi", withTrapSite(toJsonValue(spec, "viterbi arg"), captureTrapSite())) as ViterbiResult;
 }
 
 // --------------------------------------------------------------------- job

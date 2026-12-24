@@ -7748,6 +7748,28 @@ section `trie`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.161 viterbi trap (PM sequence 2026-12-23o slice 5)
+
+**What.** `viterbi({name?, op, states?, symbols?, observations?, startScores?, transitionScores?, emissionScores?})`
+durable named decode/status over bounded states/observations with milli log-scores, most-likely state path exact, unknown observation/ragged rows refused named per name
+per run, host-owned and journaled
+(`viterbi-decoded` / `viterbi-status`;
+a SIGKILL replay returns the stored result exactly
+once). Decode takes 2..8 states, 1..32 symbols, 1..64 observations, and integer milli log-scores: startScores per state, transitionScores one row per state, emissionScores one row per state over the symbols. It runs the Viterbi dynamic program and returns the most-likely state path exact (ties break to the lexicographically smallest path), with value the best total milli score, total the observation count, and count the state count. Status replays the last decoded path and score, or empty before any decode. Path carries the decoded states in order.
+Result: `{name, op, status, key, value, items, total, count, changed, path}`. Queryable with
+`agentts viterbi list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/states/symbols/observations/scores, unknown observation, ragged transition or emission rows, score rows of the wrong length,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `ViterbiRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-viterbi.ts`,
+section `viterbi`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
