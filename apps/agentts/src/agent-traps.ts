@@ -28624,3 +28624,149 @@ export function resolveTernarySearchTreeTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- robin-hood-hashing
+/** One robin-hood-hashing trap (2026-12-24e slice 5)
+ * — see agentts.ts robinHoodHashing(). Journal-derived per
+ * name per run (robin-hood-hashing-configured, robin-hood-hashing-queried, robin-hood-hashing-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveRobinHoodHashingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "RobinHoodHashingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`robin-hood-hashing trap ${trapId} for run ${runId} carries a non-object spec — robinHoodHashing is {name?, op, keys?, capacity?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "keys", "capacity", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `robin-hood-hashing trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a robin-hood-hashing trap (they would journal); nothing journaled`
+      : `robin-hood-hashing trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`robin-hood-hashing trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`robin-hood-hashing trap ${trapId} name "${name}" is secret-named — name the robin-hood-hashing, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`robin-hood-hashing "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`robin-hood-hashing "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "keys/capacity"))) return w;
+    if (!Array.isArray(arg.keys) || arg.keys.length < 2 || arg.keys.length > 32 ||
+        !arg.keys.every((v: any) => validInt(v, 0, 100000)) ||
+        new Set(arg.keys).size !== arg.keys.length)
+      return refuse(`robin-hood-hashing "${name}" trap ${trapId} bad keys — keys are 2..32 unique non-negative integers; nothing journaled`);
+    if (!validInt(arg.capacity, 4, 64) || arg.capacity <= arg.keys.length)
+      return refuse(`robin-hood-hashing "${name}" trap ${trapId} bad capacity — capacity is an integer greater than the key count, at most 64; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("keys", "capacity"), "probe"))) return w;
+    if (!validInt(arg.probe, 0, 100000))
+      return refuse(`robin-hood-hashing "${name}" trap ${trapId} bad probe — probe is a non-negative integer; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("keys", "capacity", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["robin-hood-hashing-configured", "robin-hood-hashing-queried", "robin-hood-hashing-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "robin-hood-hashing", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`robin-hood-hashing "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const parseTable = (s: string) => s.slice("table=".length).split("|")
+    .map((slot) => slot === "-" ? null
+      : ({ key: Number(slot.split(":")[0]), dist: Number(slot.split(":")[1]) }));
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`robin-hood-hashing "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const keys = arg.keys as number[];
+    const capacity = arg.capacity as number;
+    const table: ({ key: number; dist: number } | null)[] =
+      Array.from({ length: capacity }, () => null);
+    for (const k of keys) {
+      let cur = k; let dist = 0; let i = k % capacity;
+      for (;;) {
+        const slot = table[i];
+        if (!slot) { table[i] = { key: cur, dist }; break; }
+        if (slot.dist < dist) {
+          table[i] = { key: cur, dist };
+          cur = slot.key; dist = slot.dist;
+        }
+        i = (i + 1) % capacity; dist++;
+      }
+    }
+    const tableStr = table.map((s) => s ? `${s.key}:${s.dist}` : "-").join("|");
+    const maxDistance = Math.max(...table.map((s) => s?.dist ?? 0));
+    state = [`keys=${keys.join("|")}`, `capacity=${capacity}`, `table=${tableStr}`];
+    value = base("configured", `slots=${capacity}`, maxDistance,
+      [`table=${tableStr}`, `maxDistance=${maxDistance}`], 1, keys.length);
+    event = "robin-hood-hashing-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`robin-hood-hashing "${name}" trap ${trapId} query before configure — configure keys/capacity first; nothing journaled`);
+    const capacity = Number(state[1].slice("capacity=".length));
+    const table = parseTable(state[2]);
+    let i = arg.probe % capacity; let probes = 0; let slot = -1;
+    for (let step = 0; step < capacity; step++) {
+      probes++;
+      const entry = table[i];
+      if (!entry) break;
+      if (entry.key === arg.probe) { slot = i; break; }
+      if (entry.dist < probes - 1) break;
+      i = (i + 1) % capacity;
+    }
+    history.push(`query=${arg.probe}:${slot}:${probes}`);
+    value = base("queried", `probe=${arg.probe}`, slot,
+      [`found=${slot >= 0 ? 1 : 0}`, `slot=${slot}`, `probes=${probes}`], 1,
+      state[0].slice("keys=".length).split("|").length);
+    event = "robin-hood-hashing-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const capacity = Number(state[1].slice("capacity=".length));
+      const maxDistance = Math.max(...parseTable(state[2]).map((s) => s?.dist ?? 0));
+      value = base("status", `slots=${capacity}`, maxDistance,
+        [state[2], `maxDistance=${maxDistance}`], 0,
+        state[0].slice("keys=".length).split("|").length);
+    }
+    event = "robin-hood-hashing-status";
+  }
+
+  writeTrapResult(host, "robin-hood-hashing", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

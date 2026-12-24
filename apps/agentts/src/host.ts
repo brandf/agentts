@@ -276,6 +276,7 @@ import {
   resolveLzwCompressionTrap,
   resolveBPlusTreeTrap,
   resolveTernarySearchTreeTrap,
+  resolveRobinHoodHashingTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -12548,6 +12549,31 @@ export class Host {
       }));
   }
 
+
+  /** Queryable robin-hood-hashing (PM 2026-12-24e slice 5):
+   * journaled robin-hood-hashing-configured, robin-hood-hashing-queried, robin-hood-hashing-status records, optionally filtered by name. */
+  listRobinHoodHashing(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`robin-hood-hashing refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`robin-hood-hashing refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["robin-hood-hashing-configured", "robin-hood-hashing-queried", "robin-hood-hashing-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        robinHoodHashingStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -16546,6 +16572,11 @@ export class Host {
         // Ternary-search-tree trap (PM 2026-12-24e slice 4):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveTernarySearchTreeTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "robinHoodHashing": {
+        // Robin-hood-hashing trap (PM 2026-12-24e slice 5):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveRobinHoodHashingTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
