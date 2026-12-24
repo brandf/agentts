@@ -8388,6 +8388,27 @@ section `longest-increasing-subsequence`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.191 closest-pair trap (PM sequence 2026-12-23s slice 7)
+
+**What.** `closestPair({name?, op, id?, x?, y?})`
+durable named add-point/closest/status, closest pair exact deterministic bounded points so an agent finds nearest duplicates/collisions in embedding/coordinate sets, duplicate point / closest-over-<2 refused named per name
+per run, host-owned and journaled
+(`closest-pair-point-added` / `closest-pair-closest` / `closest-pair-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-point records one named point (at most 128 points, x/y finite abs at most 1000000, duplicate ids and duplicate coordinates refused); closest finds the exact closest pair by bounded exhaustive comparison (ties by sorted id pair) and reports items pair=/distance= exact to 6 decimal places, value the distance. Status reports the points or empty. Points carry id=x,y, closest history carries id~id:distance.
+Result: `{name, op, status, key, value, items, total, count, changed, points, pairs}`. Queryable with
+`agentts closest-pair list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/id/x/y, duplicate point, duplicate id, closest over fewer than two points,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `ClosestPairRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-closest-pair.ts`,
+section `closest-pair`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

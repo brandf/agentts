@@ -250,6 +250,7 @@ const TRAP_FRAME_NAMES = new Set([
   "decisionTree",
   "minCostFlow",
   "longestIncreasingSubsequence",
+  "closestPair",
   "observe",
   "delegate",
   "checkpoint",
@@ -458,7 +459,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -8331,6 +8332,55 @@ export function longestIncreasingSubsequence(
     );
   }
   return trapAndRefreshBoundLocals("longestIncreasingSubsequence", withTrapSite(toJsonValue(spec, "longestIncreasingSubsequence arg"), captureTrapSite())) as LongestIncreasingSubsequenceResult;
+}
+
+// ------------------------------------------------------- closest-pair
+/**
+ * ClosestPair trap (PM sequence 2026-12-23s
+ * slice 7): durable named add-point/closest/status, closest pair exact deterministic bounded points so an agent finds nearest duplicates/collisions in embedding/coordinate sets, duplicate point / closest-over-<2 refused named,
+ * host-owned and journaled. `closestPair({name?, op, id?, x?, y?})` with op
+ * "add-point" | "closest" | "status". Add-point records one named point (at most 128 points, x/y finite abs at most 1000000, duplicate ids and duplicate coordinates refused); closest finds the exact closest pair by bounded exhaustive comparison (ties by sorted id pair) and reports items pair=/distance= exact to 6 decimal places, value the distance. Status reports the points or empty. Points carry id=x,y, closest history carries id~id:distance.
+ * Journaled
+ * (`closest-pair-point-added` / `closest-pair-closest` / `closest-pair-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, points, pairs}`. Queryable outside
+ * the run: `agentts closest-pair list <runId>
+ * [--name NAME] [--json]`. Bad op/id/x/y, duplicate point, duplicate id, closest over fewer than two points,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `ClosestPairRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface ClosestPairSpec {
+  name?: string;
+  op: "add-point" | "closest" | "status";
+  id?: string;
+  x?: number;
+  y?: number;
+}
+export interface ClosestPairResult {
+  name: string;
+  op: "add-point" | "closest" | "status";
+  status: "point-added" | "closest" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  points: string[];
+  pairs: string[];
+}
+export function closestPair(
+  spec: ClosestPairSpec,
+): ClosestPairResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `closestPair spec ${JSON.stringify(spec)} is invalid — write closestPair({ op: "add-point", id: "a", x: 0, y: 0 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("closestPair", withTrapSite(toJsonValue(spec, "closestPair arg"), captureTrapSite())) as ClosestPairResult;
 }
 
 // --------------------------------------------------------------------- job

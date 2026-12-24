@@ -1771,6 +1771,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "closest-pair",
+   "file": "tests/test-closest-pair.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "closest-pair trap suite (PM sequence 2026-12-23s slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

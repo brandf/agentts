@@ -17106,3 +17106,118 @@ export function resolveLongestIncreasingSubsequenceTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- closest-pair
+/** One closest-pair trap (2026-12-23s slice 7)
+ * — see agentts.ts closestPair(). Journal-derived per
+ * name per run (closest-pair-point-added, closest-pair-closest, closest-pair-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveClosestPairTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ClosestPairRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`closest-pair trap ${trapId} for run ${runId} carries a non-object spec — closest-pair is {name?, op, id?, x?, y?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "id", "x", "y"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `closest-pair trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a closest-pair trap (they would journal); nothing journaled`
+      : `closest-pair trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`closest-pair trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`closest-pair trap ${trapId} name "${name}" is secret-named — name the closest-pair, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-point", "closest", "status"].includes(op)) {
+    return refuse(`closest-pair "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-point", "closest", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`closest-pair "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-point") {
+    if (!validName(arg.id) || !validNum(arg.x, 1000000) || !validNum(arg.y, 1000000))
+      return refuse(`closest-pair "${name}" trap ${trapId} id must be a name and x/y finite numbers with abs at most 1000000; nothing journaled`);
+  }
+  if (op === "closest") {
+    if ((w = wrongOp(present("id", "x", "y"), "no fields"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("id", "x", "y"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["closest-pair-point-added", "closest-pair-closest", "closest-pair-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "closest-pair", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`closest-pair "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.points ?? []) as string[])];
+  let history: string[] = [...((last?.pairs ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    points: [...state], pairs: [...history] });
+  if (op === "add-point") {
+    const point = `${arg.id}=${fmt(arg.x)},${fmt(arg.y)}`;
+    if (state.some((p) => p.startsWith(`${arg.id}=`)))
+      return refuse(`closest-pair "${name}" trap ${trapId} duplicate id "${arg.id}" — each point id is added once; nothing journaled`);
+    if (state.some((p) => p.split("=")[1] === `${fmt(arg.x)},${fmt(arg.y)}`))
+      return refuse(`closest-pair "${name}" trap ${trapId} duplicate point "${fmt(arg.x)},${fmt(arg.y)}" — those coordinates are already present; nothing journaled`);
+    if (state.length >= 128)
+      return refuse(`closest-pair "${name}" trap ${trapId} point cap 128 reached; nothing journaled`);
+    state.push(point);
+    value = base("point-added", point, state.length, [point], 1);
+    event = "closest-pair-point-added";
+  } else if (op === "closest") {
+    if (state.length < 2)
+      return refuse(`closest-pair "${name}" trap ${trapId} closest over fewer than two points — add at least two points first; nothing journaled`);
+    const pts = state.map((p) => {
+      const [id, coords] = p.split("=");
+      const [x, y] = coords.split(",").map(Number);
+      return { id, x, y };
+    }).sort((a, b) => a.id < b.id ? -1 : 1);
+    let best: { a: string; b: string; d: number } | null = null;
+    for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
+      const d = Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y);
+      if (!best || d < best.d - 1e-12) best = { a: pts[i].id, b: pts[j].id, d };
+    }
+    const items = [`pair=${best!.a}~${best!.b}`, `distance=${fmt(best!.d)}`];
+    history.push(`${best!.a}~${best!.b}:${fmt(best!.d)}`);
+    value = base("closest", `${best!.a}~${best!.b}`, r6(best!.d), items, 1);
+    event = "closest-pair-closest";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "points", state.length, [...state], 0);
+    event = "closest-pair-status";
+  }
+  writeTrapResult(host, "closest-pair", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
