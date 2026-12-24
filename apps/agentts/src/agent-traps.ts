@@ -30804,3 +30804,158 @@ export function resolveMultiplicativeWeightsTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- successive-halving
+/** One successive-halving trap (2026-12-24g slice 6)
+ * — see agentts.ts successiveHalving(). Journal-derived per
+ * name per run (successive-halving-configured, successive-halving-queried, successive-halving-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveSuccessiveHalvingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SuccessiveHalvingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`successive-halving trap ${trapId} for run ${runId} carries a non-object spec — successiveHalving is {name?, op, arms?, scores?, budget?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "arms", "scores", "budget", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `successive-halving trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a successive-halving trap (they would journal); nothing journaled`
+      : `successive-halving trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`successive-halving trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`successive-halving trap ${trapId} name "${name}" is secret-named — name the successive-halving, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`successive-halving "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`successive-halving "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "arms/scores/budget"))) return w;
+    if (!Array.isArray(arg.arms) || arg.arms.length < 2 || arg.arms.length > 16 ||
+        !arg.arms.every(validWord) || new Set(arg.arms).size !== arg.arms.length)
+      return refuse(`successive-halving "${name}" trap ${trapId} bad arms — arms are 2..16 distinct lowercase words; nothing journaled`);
+    if (!Array.isArray(arg.scores) || arg.scores.length !== arg.arms.length ||
+        !arg.scores.every((x: any) => typeof x === "number" && Number.isFinite(x) && x >= 0 && x <= 1))
+      return refuse(`successive-halving "${name}" trap ${trapId} bad scores — scores are one finite 0..1 number per arm; nothing journaled`);
+    if (!validInt(arg.budget, 12, 100000))
+      return refuse(`successive-halving "${name}" trap ${trapId} bad budget — budget is an integer 12..100000; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("arms", "scores", "budget"), "probe"))) return w;
+    if (!validWord(arg.probe))
+      return refuse(`successive-halving "${name}" trap ${trapId} bad probe — probe is a lowercase word; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("arms", "scores", "budget", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["successive-halving-configured", "successive-halving-queried", "successive-halving-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "successive-halving", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`successive-halving "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`successive-halving "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const arms = arg.arms as string[];
+    const scores = arg.scores as number[];
+    let rounds = 0, m = arms.length;
+    while (m > 1) { m = Math.ceil(m / 2); rounds++; }
+    let alive = arms.map((_, i) => i);
+    let remaining = arg.budget as number;
+    const pulls = arms.map(() => 0);
+    const eliminated = new Map<number, number>();
+    const survivors: string[] = [];
+    for (let r = 0; r < rounds; r++) {
+      const per = Math.floor(remaining / ((rounds - r) * alive.length));
+      for (const i of alive) pulls[i] += per;
+      remaining -= per * alive.length;
+      const ranked = [...alive].sort((a, z) => scores[z] - scores[a] || a - z);
+      const keep = Math.ceil(alive.length / 2);
+      survivors.push(ranked.slice(0, keep).map((i) => arms[i]).join(","));
+      for (const i of ranked.slice(keep)) eliminated.set(i, r);
+      alive = ranked.slice(0, keep);
+    }
+    const winner = arms[alive[0]];
+    const pullsEncoded = arms.map((a, i) => `${a}:${pulls[i]}`).join("|");
+    const elimEncoded = [...eliminated].sort((a, z) => a[1] - z[1] || a[0] - z[0])
+      .map(([i, r]) => `${arms[i]}:${r}`).join("|");
+    state = [`arms=${arms.join("|")}`, `budget=${arg.budget}`,
+      `survivors=${survivors.join("/")}`, `pulls=${pullsEncoded}`,
+      `eliminated=${elimEncoded}`, `winner=${winner}`];
+    value = base("configured", `winner=${winner}`, (arg.budget as number) - remaining,
+      [`winner=${winner}`, `pulls=${pullsEncoded}`], 1, arms.length);
+    event = "successive-halving-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`successive-halving "${name}" trap ${trapId} query before configure — configure arms/scores/budget first; nothing journaled`);
+    const arms = state[0].slice("arms=".length).split("|");
+    if (!arms.includes(arg.probe))
+      return refuse(`successive-halving "${name}" trap ${trapId} bad probe — probe "${arg.probe}" is not a configured arm; nothing journaled`);
+    const pulls = state[3].slice("pulls=".length).split("|")
+      .map((e) => { const [k, v] = e.split(":"); return { k, v: Number(v) }; });
+    const elim = state[4].slice("eliminated=".length).split("|").filter(Boolean)
+      .map((e) => { const [k, v] = e.split(":"); return { k, v: Number(v) }; });
+    const winner = state[5].slice("winner=".length);
+    const hit = pulls.find((p) => p.k === arg.probe)!;
+    const elimRound = elim.find((e) => e.k === arg.probe)?.v ?? -1;
+    history.push(`query=${arg.probe}:${hit.v}`);
+    value = base("queried", `probe=${arg.probe}`, hit.v,
+      [`pulls=${hit.v}`, `eliminatedRound=${elimRound}`, `winner=${winner}`],
+      1, arms.length);
+    event = "successive-halving-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const arms = state[0].slice("arms=".length).split("|");
+      const winner = state[5].slice("winner=".length);
+      const spent = state[3].slice("pulls=".length).split("|")
+        .reduce((a, e) => a + Number(e.split(":")[1]), 0);
+      value = base("status", `winner=${winner}`, spent,
+        [state[5], state[3]], 0, arms.length);
+    }
+    event = "successive-halving-status";
+  }
+
+  writeTrapResult(host, "successive-halving", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

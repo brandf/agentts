@@ -2644,6 +2644,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "successive-halving",
+   "file": "tests/test-successive-halving.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "successive-halving trap suite (PM sequence 2026-12-24g slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

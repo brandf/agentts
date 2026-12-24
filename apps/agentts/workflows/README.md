@@ -10556,6 +10556,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.288 successive-halving trap (PM sequence 2026-12-24g slice 6)
+
+**What.** `successiveHalving({name?, op, arms?, scores?, budget?, probe?})`
+durable named configure/query/status, exact successive-halving elimination over configured arms+scores+budget (rounds journaled, survivor/winner exact, duplicate/bad arms/bad scores/bad budget refused named) so an agent spends eval budget on promising candidates and drops losers early, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`successive-halving-configured` / `successive-halving-queried` / `successive-halving-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure arms alpha|beta|gamma|delta|epsilon|zeta, scores 0.9|0.4|0.7|0.2|0.8|0.5, budget 120 journaling survivors alpha,epsilon,gamma/alpha,epsilon/alpha and pulls alpha:41|beta:6|gamma:20|delta:6|epsilon:41|zeta:6, winner alpha; query probe epsilon returns pulls 41 eliminatedRound 2 exact (duplicate/bad arms, bad scores, bad budget, bad probe refused; query before configure refused). Status reports the winner/pulls or empty. Config carries arms=/budget=/survivors=/pulls=/eliminated=/winner= entries, query history carries query=probe:pulls entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts successive-halving list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `SuccessiveHalvingRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-successive-halving.ts`,
+section `successive-halving`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

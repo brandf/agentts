@@ -305,6 +305,7 @@ export const WRAPPER_NAMES = new Set([
   "misraGries",
   "countSketch",
   "multiplicativeWeights",
+  "successiveHalving",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -536,6 +537,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   misraGries: ["MisraGriesSpec", "MisraGriesResult"],
   countSketch: ["CountSketchSpec", "CountSketchResult"],
   multiplicativeWeights: ["MultiplicativeWeightsSpec", "MultiplicativeWeightsResult"],
+  successiveHalving: ["SuccessiveHalvingSpec", "SuccessiveHalvingResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
