@@ -20305,3 +20305,125 @@ export function resolveAlphaBetaSearchTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- autocorrelation
+/** One autocorrelation trap (2026-12-23w slice 3)
+ * — see agentts.ts autocorrelation(). Journal-derived per
+ * name per run (autocorrelation-configured, autocorrelation-computed, autocorrelation-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveAutocorrelationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "AutocorrelationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`autocorrelation trap ${trapId} for run ${runId} carries a non-object spec — autocorrelation is {name?, op, series?, maxLag?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "series", "maxLag"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `autocorrelation trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a autocorrelation trap (they would journal); nothing journaled`
+      : `autocorrelation trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`autocorrelation trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`autocorrelation trap ${trapId} name "${name}" is secret-named — name the autocorrelation, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "compute", "status"].includes(op)) {
+    return refuse(`autocorrelation "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"compute\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`autocorrelation "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if (Array.isArray(arg.series) && arg.series.length === 0)
+      return refuse(`autocorrelation "${name}" trap ${trapId} empty series — configure at least two samples; nothing journaled`);
+    if (!validNums(arg.series, 2, 64))
+      return refuse(`autocorrelation "${name}" trap ${trapId} series must be 2..64 finite numbers; nothing journaled`);
+    if (!validInt(arg.maxLag, 1, arg.series.length - 1))
+      return refuse(`autocorrelation "${name}" trap ${trapId} maxLag must be an integer 1..${arg.series.length - 1}; nothing journaled`);
+    if (arg.series.every((x: number) => x === arg.series[0]))
+      return refuse(`autocorrelation "${name}" trap ${trapId} constant series — autocorrelation is undefined; nothing journaled`);
+  }
+  if (op === "compute" || op === "status") {
+    if ((w = wrongOp(present("series", "maxLag"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["autocorrelation-configured", "autocorrelation-computed", "autocorrelation-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "autocorrelation", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`autocorrelation "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`autocorrelation "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    state = [`maxLag=${arg.maxLag},series=${arg.series.map(fmt).join("|")}`];
+    value = base("configured", `maxLag=${arg.maxLag},series=${arg.series.map(fmt).join(",")}`, arg.series.length, [...state], 1);
+    event = "autocorrelation-configured";
+  } else if (op === "compute") {
+    if (!state.length)
+      return refuse(`autocorrelation "${name}" trap ${trapId} compute before configure — configure a series first; nothing journaled`);
+    const m = state[0].match(/^maxLag=(\d+),series=(.+)$/)!;
+    const maxLag = Number(m[1]);
+    const series = m[2].split("|").map(Number);
+    const mean = series.reduce((a, b) => a + b, 0) / series.length;
+    const den = series.reduce((a, x) => a + (x - mean) ** 2, 0);
+    const lags: { k: number; r: number }[] = [];
+    for (let k = 1; k <= maxLag; k++) {
+      let num = 0;
+      for (let t = 0; t + k < series.length; t++) num += (series[t] - mean) * (series[t + k] - mean);
+      lags.push({ k, r: Math.round(1000 * num / den) });
+    }
+    let dominant = lags[0];
+    for (const lag of lags) if (lag.r > dominant.r) dominant = lag;
+    const items = lags.map((l) => `${l.k}:${l.r}`);
+    history.push(`dominant=${dominant.k},lags=${items.join("|")}`);
+    value = base("computed", `dominant=${dominant.k}`, dominant.r, items, 1);
+    event = "autocorrelation-computed";
+
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "config", state.length, [...state], 0);
+    event = "autocorrelation-status";
+  }
+
+  writeTrapResult(host, "autocorrelation", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

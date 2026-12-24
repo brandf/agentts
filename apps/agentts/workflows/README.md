@@ -8894,6 +8894,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.215 autocorrelation trap (PM sequence 2026-12-23w slice 3)
+
+**What.** `autocorrelation({name?, op, series?, maxLag?})`
+durable named configure/compute/status, exact normalized autocorrelation per lag (scaled integers) + dominant lag so an agent finds the true repeat period of a metric series, reconfigure / compute-before-configure / constant-series / bad max-lag refused named per name
+per run, host-owned and journaled
+(`autocorrelation-configured` / `autocorrelation-computed` / `autocorrelation-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records a series of 2..64 finite numbers and maxLag (1..series length-1; empty series, constant series and reconfiguring refused); compute reports normalized autocorrelation r_k = sum((x_t-mean)(x_{t+k}-mean)) / sum((x-mean)^2) per lag 1..maxLag as scaled integers round(1000*r_k), plus the dominant lag (largest r_k, ties smallest) — series [1,0,1,0,1,0], maxLag 3 gives lags 1:-833, 2:667, 3:-500, dominant 2. Status reports the config or empty. Config carries a maxLag=/series= entry, computation history carries dominant=/lags= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts autocorrelation list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `AutocorrelationRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-autocorrelation.ts`,
+section `autocorrelation`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
