@@ -9257,6 +9257,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.231 eulerian-path trap (PM sequence 2026-12-23y slice 5)
+
+**What.** `eulerianPath({name?, op, edges?})`
+durable named configure/compute/status, exact Eulerian trail (Hierholzer, deterministic edge order, disconnected/odd-degree refused named) so an agent routes one pass over every edge instead of backtracking blindly, reconfigure / compute-before-configure / no-trail refused named per name
+per run, host-owned and journaled
+(`eulerian-path-configured` / `eulerian-path-computed` / `eulerian-path-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records 1..64 undirected edges as "a-b" strings (bad edge refused, reconfigure refused); compute runs Hierholzer with adjacency in sorted order starting at the smallest odd-degree node (or smallest node for a circuit), refusing named when the odd-degree count is not 0 or 2 or the edges are disconnected: edges a-b,b-c,c-d,d-a,a-c give the trail a,b,c,a,d,c covering all 5 edges (compute before configure refused). Status reports the edges or empty. Config carries an edges= entry, trail history carries a trail= entry.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts eulerian-path list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `EulerianPathRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-eulerian-path.ts`,
+section `eulerian-path`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
