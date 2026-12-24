@@ -16833,3 +16833,161 @@ export function resolveDecisionTreeTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- min-cost-flow
+/** One min-cost-flow trap (2026-12-23s slice 5)
+ * — see agentts.ts minCostFlow(). Journal-derived per
+ * name per run (min-cost-flow-edge-added, min-cost-flow-flowed, min-cost-flow-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveMinCostFlowTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "MinCostFlowRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`min-cost-flow trap ${trapId} for run ${runId} carries a non-object spec — min-cost-flow is {name?, op, from?, to?, capacity?, cost?, source?, sink?, amount?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "from", "to", "capacity", "cost", "source", "sink", "amount"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `min-cost-flow trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a min-cost-flow trap (they would journal); nothing journaled`
+      : `min-cost-flow trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`min-cost-flow trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`min-cost-flow trap ${trapId} name "${name}" is secret-named — name the min-cost-flow, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-edge", "flow", "status"].includes(op)) {
+    return refuse(`min-cost-flow "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-edge", "flow", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`min-cost-flow "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-edge") {
+    if ((w = wrongOp(present("source", "sink", "amount"), "from/to/capacity/cost only"))) return w;
+    if (!validName(arg.from) || !validName(arg.to) || !validInt(arg.capacity, 1, 1000000) || !validInt(arg.cost, 0, 1000000))
+      return refuse(`min-cost-flow "${name}" trap ${trapId} from/to must be names, capacity an integer 1..1000000 and cost an integer 0..1000000; nothing journaled`);
+    if (arg.from === arg.to)
+      return refuse(`min-cost-flow "${name}" trap ${trapId} self-edge "${arg.from}" — an edge needs two distinct nodes; nothing journaled`);
+  }
+  if (op === "flow") {
+    if ((w = wrongOp(present("from", "to", "capacity", "cost"), "source/sink/amount only"))) return w;
+    if (!validName(arg.source) || !validName(arg.sink) || !validInt(arg.amount, 1, 1000000))
+      return refuse(`min-cost-flow "${name}" trap ${trapId} source/sink must be names and amount an integer 1..1000000; nothing journaled`);
+    if (arg.source === arg.sink)
+      return refuse(`min-cost-flow "${name}" trap ${trapId} same source and sink "${arg.source}" — flow needs two distinct nodes; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("from", "to", "capacity", "cost", "source", "sink", "amount"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["min-cost-flow-edge-added", "min-cost-flow-flowed", "min-cost-flow-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "min-cost-flow", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`min-cost-flow "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.edges ?? []) as string[])];
+  let history: string[] = [...((last?.flows ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    edges: [...state], flows: [...history] });
+  if (op === "add-edge") {
+    const edge = `${arg.from}>${arg.to}:${arg.capacity}@${arg.cost}`;
+    if (state.some((e) => e.startsWith(`${arg.from}>${arg.to}:`)))
+      return refuse(`min-cost-flow "${name}" trap ${trapId} duplicate edge "${arg.from}>${arg.to}" — each directed edge is added once; nothing journaled`);
+    const nodes = new Set<string>();
+    for (const e of state) { const m = e.match(/^(.+)>(.+):(\d+)@(\d+)$/)!; nodes.add(m[1]); nodes.add(m[2]); }
+    nodes.add(arg.from); nodes.add(arg.to);
+    if (nodes.size > 32)
+      return refuse(`min-cost-flow "${name}" trap ${trapId} node cap 32 reached; nothing journaled`);
+    if (state.length >= 128)
+      return refuse(`min-cost-flow "${name}" trap ${trapId} edge cap 128 reached; nothing journaled`);
+    state.push(edge);
+    value = base("edge-added", edge, state.length, [edge], 1);
+    event = "min-cost-flow-edge-added";
+  } else if (op === "flow") {
+    const parsed = state.map((e) => {
+      const m = e.match(/^(.+)>(.+):(\d+)@(\d+)$/)!;
+      return { from: m[1], to: m[2], cap: Number(m[3]), cost: Number(m[4]), flow: 0 };
+    }).sort((a, b) => a.from < b.from ? -1 : a.from > b.from ? 1 : a.to < b.to ? -1 : 1);
+    const nodeSet = new Set<string>();
+    for (const e of parsed) { nodeSet.add(e.from); nodeSet.add(e.to); }
+    if (!nodeSet.has(arg.source) || !nodeSet.has(arg.sink))
+      return refuse(`min-cost-flow "${name}" trap ${trapId} unknown ${!nodeSet.has(arg.source) ? "source" : "sink"} "${!nodeSet.has(arg.source) ? arg.source : arg.sink}" — known nodes are ${[...nodeSet].sort().join(",") || "none"}; nothing journaled`);
+    const nodes = [...nodeSet].sort();
+    let sent = 0; let totalCost = 0;
+    while (sent < arg.amount) {
+      const dist = new Map<string, number>(nodes.map((nd) => [nd, Infinity]));
+      const prev = new Map<string, { edge: typeof parsed[number]; dir: 1 | -1 }>();
+      dist.set(arg.source, 0);
+      for (let iter = 0; iter < nodes.length; iter++) {
+        let changed = false;
+        for (const e of parsed) {
+          if (e.flow < e.cap && dist.get(e.from)! + e.cost < dist.get(e.to)!) {
+            dist.set(e.to, dist.get(e.from)! + e.cost);
+            prev.set(e.to, { edge: e, dir: 1 }); changed = true;
+          }
+          if (e.flow > 0 && dist.get(e.to)! - e.cost < dist.get(e.from)!) {
+            dist.set(e.from, dist.get(e.to)! - e.cost);
+            prev.set(e.from, { edge: e, dir: -1 }); changed = true;
+          }
+        }
+        if (!changed) break;
+      }
+      if (dist.get(arg.sink) === Infinity)
+        return refuse(`min-cost-flow "${name}" trap ${trapId} infeasible amount ${arg.amount} from "${arg.source}" to "${arg.sink}" — at most ${sent} can flow; nothing journaled`);
+      let aug = arg.amount - sent;
+      for (let cur = arg.sink; cur !== arg.source;) {
+        const p = prev.get(cur)!;
+        aug = Math.min(aug, p.dir === 1 ? p.edge.cap - p.edge.flow : p.edge.flow);
+        cur = p.dir === 1 ? p.edge.from : p.edge.to;
+      }
+      for (let cur = arg.sink; cur !== arg.source;) {
+        const p = prev.get(cur)!;
+        p.edge.flow += p.dir * aug;
+        cur = p.dir === 1 ? p.edge.from : p.edge.to;
+      }
+      sent += aug;
+      totalCost += aug * dist.get(arg.sink)!;
+    }
+    const items = parsed.filter((e) => e.flow > 0)
+      .map((e) => `${e.from}>${e.to}=${e.flow}/${e.cap}@${e.cost}`);
+    history.push(`${arg.source}>${arg.sink}:${arg.amount}:${totalCost}`);
+    value = base("flowed", `${arg.source}>${arg.sink}:${arg.amount}`, totalCost, items, 1);
+    event = "min-cost-flow-flowed";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "graph", state.length, [...state], 0);
+    event = "min-cost-flow-status";
+  }
+  writeTrapResult(host, "min-cost-flow", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

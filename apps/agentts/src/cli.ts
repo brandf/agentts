@@ -639,6 +639,7 @@ function usage(): never {
   agentts welford list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (welford trap, PM 2026-12-23s slice 2: list a run's journaled welford records — workflows welford({name?, op, value?}) durable named observe/stats/status, online count/mean/variance exact deterministic so an agent tracks metric drift in O(1) memory instead of storing every sample, non-finite / stats-over-empty refused named)
   agentts linear-regression list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (linear-regression trap, PM 2026-12-23s slice 3: list a run's journaled linear-regression records — workflows linearRegression({name?, op, x?, y?}) durable named add-point/fit/predict/status, least-squares slope/intercept/R² exact deterministic so an agent forecasts trend/cost from observations instead of eyeballing, degenerate x-variance / predict-before-fit / duplicate point refused named)
   agentts decision-tree list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (decision-tree trap, PM 2026-12-23s slice 4: list a run's journaled decision-tree records — workflows decisionTree({name?, op, features?, label?}) durable named add-example/train/classify/status, ID3 entropy split exact deterministic bounded depth so an agent learns an interpretable routing/classification rule from labelled cases, inconsistent labels / classify-before-train / unknown feature value refused named)
+  agentts min-cost-flow list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (min-cost-flow trap, PM 2026-12-23s slice 5: list a run's journaled min-cost-flow records — workflows minCostFlow({name?, op, from?, to?, capacity?, cost?, source?, sink?, amount?}) durable named add-edge/flow/status, minimum-cost flow of requested amount exact deterministic (successive shortest augmenting path) so an agent saturates a pipeline at least total cost, infeasible amount / self-edge / duplicate / unknown / same-source-sink refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -7670,6 +7671,54 @@ async function cmdDecisionTree(args: string[]): Promise<number> {
   }
 }
 
+/** MinCostFlow list (PM 2026-12-23s slice 5):
+ * a run's journaled min-cost-flow records. Flag
+ * discipline matches lineage. */
+async function cmdMinCostFlow(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`min-cost-flow refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listMinCostFlow(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "min-cost-flow": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no min-cost-flow for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`min-cost-flow "${e.name}" ${e.op} ${e.minCostFlowStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -10169,6 +10218,8 @@ async function main(): Promise<number> {
         return await cmdLinearRegression(args);
       case "decision-tree":
         return await cmdDecisionTree(args);
+      case "min-cost-flow":
+        return await cmdMinCostFlow(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

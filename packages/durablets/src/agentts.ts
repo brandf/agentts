@@ -248,6 +248,7 @@ const TRAP_FRAME_NAMES = new Set([
   "welford",
   "linearRegression",
   "decisionTree",
+  "minCostFlow",
   "observe",
   "delegate",
   "checkpoint",
@@ -456,7 +457,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -8229,6 +8230,59 @@ export function decisionTree(
     );
   }
   return trapAndRefreshBoundLocals("decisionTree", withTrapSite(toJsonValue(spec, "decisionTree arg"), captureTrapSite())) as DecisionTreeResult;
+}
+
+// ------------------------------------------------------- min-cost-flow
+/**
+ * MinCostFlow trap (PM sequence 2026-12-23s
+ * slice 5): durable named add-edge/flow/status, minimum-cost flow of requested amount exact deterministic (successive shortest augmenting path) so an agent saturates a pipeline at least total cost, infeasible amount / self-edge / duplicate / unknown / same-source-sink refused named,
+ * host-owned and journaled. `minCostFlow({name?, op, from?, to?, capacity?, cost?, source?, sink?, amount?})` with op
+ * "add-edge" | "flow" | "status". Add-edge records one directed edge (at most 128 edges, at most 32 nodes, capacity integer 1..1000000, cost integer 0..1000000 per unit); flow sends exactly the requested amount (integer 1..1000000) from source to sink at minimum total cost by successive shortest augmenting paths (Bellman-Ford on the residual graph in deterministic sorted edge order) and reports per-edge flow from>to=flow/capacity@cost for used edges, value the total cost. Status reports the edges or empty. Edges carry from>to:capacity@cost, flows carry source>sink:amount:cost.
+ * Journaled
+ * (`min-cost-flow-edge-added` / `min-cost-flow-flowed` / `min-cost-flow-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, edges, flows}`. Queryable outside
+ * the run: `agentts min-cost-flow list <runId>
+ * [--name NAME] [--json]`. Bad op/from/to/capacity/cost/source/sink/amount, self-edge, duplicate edge, unknown source/sink, same source and sink, infeasible amount,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `MinCostFlowRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface MinCostFlowSpec {
+  name?: string;
+  op: "add-edge" | "flow" | "status";
+  from?: string;
+  to?: string;
+  capacity?: number;
+  cost?: number;
+  source?: string;
+  sink?: string;
+  amount?: number;
+}
+export interface MinCostFlowResult {
+  name: string;
+  op: "add-edge" | "flow" | "status";
+  status: "edge-added" | "flowed" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  edges: string[];
+  flows: string[];
+}
+export function minCostFlow(
+  spec: MinCostFlowSpec,
+): MinCostFlowResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `minCostFlow spec ${JSON.stringify(spec)} is invalid — write minCostFlow({ op: "add-edge", from: "s", to: "a", capacity: 2, cost: 1 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("minCostFlow", withTrapSite(toJsonValue(spec, "minCostFlow arg"), captureTrapSite())) as MinCostFlowResult;
 }
 
 // --------------------------------------------------------------------- job

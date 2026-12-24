@@ -8346,6 +8346,27 @@ section `decision-tree`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.189 min-cost-flow trap (PM sequence 2026-12-23s slice 5)
+
+**What.** `minCostFlow({name?, op, from?, to?, capacity?, cost?, source?, sink?, amount?})`
+durable named add-edge/flow/status, minimum-cost flow of requested amount exact deterministic (successive shortest augmenting path) so an agent saturates a pipeline at least total cost, infeasible amount / self-edge / duplicate / unknown / same-source-sink refused named per name
+per run, host-owned and journaled
+(`min-cost-flow-edge-added` / `min-cost-flow-flowed` / `min-cost-flow-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-edge records one directed edge (at most 128 edges, at most 32 nodes, capacity integer 1..1000000, cost integer 0..1000000 per unit); flow sends exactly the requested amount (integer 1..1000000) from source to sink at minimum total cost by successive shortest augmenting paths (Bellman-Ford on the residual graph in deterministic sorted edge order) and reports per-edge flow from>to=flow/capacity@cost for used edges, value the total cost. Status reports the edges or empty. Edges carry from>to:capacity@cost, flows carry source>sink:amount:cost.
+Result: `{name, op, status, key, value, items, total, count, changed, edges, flows}`. Queryable with
+`agentts min-cost-flow list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/from/to/capacity/cost/source/sink/amount, self-edge, duplicate edge, unknown source/sink, same source and sink, infeasible amount,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `MinCostFlowRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-min-cost-flow.ts`,
+section `min-cost-flow`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
