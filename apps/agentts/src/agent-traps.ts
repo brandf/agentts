@@ -13827,3 +13827,130 @@ export function resolveIntervalSchedulingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- huffman
+/** One huffman trap (2026-12-23p slice 3)
+ * — see agentts.ts huffman(). Journal-derived per
+ * name per run (huffman-symbol-added, huffman-built, huffman-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveHuffmanTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "HuffmanRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`huffman trap ${trapId} for run ${runId} carries a non-object spec — huffman is {name?, op, symbol?, freq?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "symbol", "freq"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `huffman trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a huffman trap (they would journal); nothing journaled`
+      : `huffman trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`huffman trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`huffman trap ${trapId} name "${name}" is secret-named — name the huffman, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-symbol", "build", "status"].includes(op)) {
+    return refuse(`huffman "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-symbol", "build", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`huffman "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-symbol") {
+    if (!validName(arg.symbol) || !validInt(arg.freq, 1, 1000000))
+      return refuse(`huffman "${name}" trap ${trapId} symbol must be a non-secret name and freq an integer 1..1000000; nothing journaled`);
+  }
+  if (op === "build") {
+    if ((w = wrongOp(present("symbol", "freq"), "no fields"))) return w;
+  }
+  if (op === "status") {
+    if (arg.symbol !== undefined && !validName(arg.symbol))
+      return refuse(`huffman "${name}" trap ${trapId} symbol must be a non-secret name; nothing journaled`);
+    if ((w = wrongOp(present("freq"), "symbol only"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["huffman-symbol-added", "huffman-built", "huffman-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "huffman", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`huffman "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let symbols: string[] = [...((last?.symbols ?? []) as string[])];
+  let codes: string[] = [...((last?.codes ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: symbols.length, count: codes.length, changed,
+    symbols: [...symbols], codes: [...codes] });
+  const parse = (s: string) => {
+    const i = s.lastIndexOf(":");
+    return { symbol: s.slice(0, i), freq: Number(s.slice(i + 1)) };
+  };
+  if (op === "add-symbol") {
+    if (symbols.some((s) => parse(s).symbol === arg.symbol))
+      return refuse(`huffman "${name}" trap ${trapId} duplicate symbol "${arg.symbol}" — the table already holds it; nothing journaled`);
+    if (symbols.length >= 64)
+      return refuse(`huffman "${name}" trap ${trapId} already holds 64 symbols — symbol bound reached; nothing journaled`);
+    symbols.push(`${arg.symbol}:${arg.freq}`);
+    symbols.sort();
+    value = base("added", arg.symbol, arg.freq, [arg.symbol], 1);
+    event = "huffman-symbol-added";
+  } else if (op === "build") {
+    if (symbols.length < 2)
+      return refuse(`huffman "${name}" trap ${trapId} build needs at least two symbols — the table holds ${symbols.length}; nothing journaled`);
+    type Node = { weight: number; min: string; seq: number; symbol?: string; left?: Node; right?: Node };
+    let seq = 0;
+    const nodes: Node[] = symbols.map(parse)
+      .map((s) => ({ weight: s.freq, min: s.symbol, seq: seq++, symbol: s.symbol }));
+    while (nodes.length > 1) {
+      nodes.sort((x, y) => x.weight - y.weight || (x.min < y.min ? -1 : x.min > y.min ? 1 : x.seq - y.seq));
+      const left = nodes.shift()!; const right = nodes.shift()!;
+      nodes.push({ weight: left.weight + right.weight,
+        min: left.min < right.min ? left.min : right.min, seq: seq++, left, right });
+    }
+    const found = new Map<string, string>();
+    const walk = (node: Node, prefix: string): void => {
+      if (node.symbol !== undefined) { found.set(node.symbol, prefix || "0"); return; }
+      walk(node.left!, prefix + "0"); walk(node.right!, prefix + "1");
+    };
+    walk(nodes[0], "");
+    codes = symbols.map(parse).map((s) => `${s.symbol}:${found.get(s.symbol)}`);
+    const wpl = symbols.map(parse)
+      .reduce((sum, s) => sum + s.freq * (found.get(s.symbol) ?? "").length, 0);
+    value = base("built", null, wpl, [...codes], codes.length);
+    event = "huffman-built";
+  } else {
+    if (arg.symbol !== undefined) {
+      const hit = symbols.find((s) => parse(s).symbol === arg.symbol);
+      if (!hit)
+        return refuse(`huffman "${name}" trap ${trapId} status of unknown symbol "${arg.symbol}"; nothing journaled`);
+      const code = codes.find((s) => s.startsWith(`${arg.symbol}:`));
+      value = base("status", arg.symbol, parse(hit).freq, [code ?? hit], 0);
+    } else {
+      value = base(symbols.length ? "status" : "empty", null, symbols.length, [...symbols], 0);
+    }
+    event = "huffman-status";
+  }
+  writeTrapResult(host, "huffman", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

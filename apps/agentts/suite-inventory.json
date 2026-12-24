@@ -1546,6 +1546,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "huffman",
+   "file": "tests/test-huffman.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "huffman trap suite (PM sequence 2026-12-23p slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

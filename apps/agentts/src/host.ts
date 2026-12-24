@@ -169,6 +169,7 @@ import {
   resolveSingleflightTrap,
   resolveEditDistanceTrap,
   resolveIntervalSchedulingTrap,
+  resolveHuffmanTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -9862,6 +9863,30 @@ export class Host {
       }));
   }
 
+  /** Queryable huffman (PM 2026-12-23p slice 3):
+   * journaled huffman-symbol-added, huffman-built, huffman-status records, optionally filtered by name. */
+  listHuffman(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`huffman refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`huffman refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["huffman-symbol-added", "huffman-built", "huffman-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        huffmanStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -13325,6 +13350,11 @@ export class Host {
         // Interval-scheduling trap (PM 2026-12-23p slice 2):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveIntervalSchedulingTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "huffman": {
+        // Huffman trap (PM 2026-12-23p slice 3):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveHuffmanTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

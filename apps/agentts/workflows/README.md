@@ -7858,6 +7858,28 @@ section `interval-scheduling`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.166 huffman trap (PM sequence 2026-12-23p slice 3)
+
+**What.** `huffman({name?, op, symbol?, freq?})`
+durable named add-symbol/build/status, optimal prefix codes over a bounded symbol/frequency table exact with deterministic tie-break, duplicate symbol/build-under-two refused named per name
+per run, host-owned and journaled
+(`huffman-symbol-added` / `huffman-built` / `huffman-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-symbol registers a symbol with its frequency (bounded 64); build merges the two lightest nodes repeatedly (ties by smallest symbol in the subtree, then creation order; left branch 0, right 1) and returns the optimal prefix code per symbol as symbol:code in items with value the weighted path length — the cheapest encoding of a token/tool vocabulary, exact. Status reports one symbol or the whole table. Symbols carries symbol:freq sorted by symbol, codes carries the last build sorted by symbol.
+Result: `{name, op, status, key, value, items, total, count, changed, symbols, codes}`. Queryable with
+`agentts huffman list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/symbol/freq, duplicate symbol, build under two symbols, unknown symbol,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `HuffmanRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-huffman.ts`,
+section `huffman`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

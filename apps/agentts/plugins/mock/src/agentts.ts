@@ -225,6 +225,7 @@ const TRAP_FRAME_NAMES = new Set([
   "singleflight",
   "editDistance",
   "intervalScheduling",
+  "huffman",
   "observe",
   "delegate",
   "checkpoint",
@@ -433,7 +434,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -7080,6 +7081,54 @@ export function intervalScheduling(
     );
   }
   return trapAndRefreshBoundLocals("intervalScheduling", withTrapSite(toJsonValue(spec, "intervalScheduling arg"), captureTrapSite())) as IntervalSchedulingResult;
+}
+
+// ------------------------------------------------------- huffman
+/**
+ * Huffman trap (PM sequence 2026-12-23p
+ * slice 3): durable named add-symbol/build/status, optimal prefix codes over a bounded symbol/frequency table exact with deterministic tie-break, duplicate symbol/build-under-two refused named,
+ * host-owned and journaled. `huffman({name?, op, symbol?, freq?})` with op
+ * "add-symbol" | "build" | "status". Add-symbol registers a symbol with its frequency (bounded 64); build merges the two lightest nodes repeatedly (ties by smallest symbol in the subtree, then creation order; left branch 0, right 1) and returns the optimal prefix code per symbol as symbol:code in items with value the weighted path length — the cheapest encoding of a token/tool vocabulary, exact. Status reports one symbol or the whole table. Symbols carries symbol:freq sorted by symbol, codes carries the last build sorted by symbol.
+ * Journaled
+ * (`huffman-symbol-added` / `huffman-built` / `huffman-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, symbols, codes}`. Queryable outside
+ * the run: `agentts huffman list <runId>
+ * [--name NAME] [--json]`. Bad op/symbol/freq, duplicate symbol, build under two symbols, unknown symbol,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `HuffmanRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface HuffmanSpec {
+  name?: string;
+  op: "add-symbol" | "build" | "status";
+  symbol?: string;
+  freq?: number;
+}
+export interface HuffmanResult {
+  name: string;
+  op: "add-symbol" | "build" | "status";
+  status: "added" | "built" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  symbols: string[];
+  codes: string[];
+}
+export function huffman(
+  spec: HuffmanSpec,
+): HuffmanResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `huffman spec ${JSON.stringify(spec)} is invalid — write huffman({ op: "add-symbol", symbol: "a", freq: 5 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("huffman", withTrapSite(toJsonValue(spec, "huffman arg"), captureTrapSite())) as HuffmanResult;
 }
 
 // --------------------------------------------------------------------- job
