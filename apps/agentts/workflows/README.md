@@ -8577,6 +8577,27 @@ section `perceptron`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.200 logistic-regression trap (PM sequence 2026-12-23u slice 2)
+
+**What.** `logisticRegression({name?, op, id?, label?, x?, y?, lr?, epochs?})`
+durable named add-example/train/predict/status, bounded deterministic gradient descent on log-loss so an agent gets calibrated probabilities instead of hard guesses, predict-before-train / duplicate id / bad learning-rate/epochs refused named per name
+per run, host-owned and journaled
+(`logistic-regression-example-added` / `logistic-regression-trained` / `logistic-regression-predicted` / `logistic-regression-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-example records one labelled point (label 0 or 1, at most 64 examples, duplicate ids refused); train runs full-batch gradient descent on log-loss from zero weights for epochs (1..10000) passes at learning rate lr (0<lr<=10) in insertion order and reports w0/w1/b to 6 decimal places; predict applies the latest trained model through the sigmoid and reports probability and label. Status reports the examples or empty. Examples carry id:label:x:y, model history carries w0=,w1=,b=,epochs= and predict entries.
+Result: `{name, op, status, key, value, items, total, count, changed, examples, models}`. Queryable with
+`agentts logistic-regression list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/id/label/x/y, duplicate id, train over one label, bad learning rate/epochs, predict before train,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `LogisticRegressionRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-logistic-regression.ts`,
+section `logistic-regression`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

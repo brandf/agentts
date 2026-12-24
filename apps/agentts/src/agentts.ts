@@ -259,6 +259,7 @@ const TRAP_FRAME_NAMES = new Set([
   "gradientDescent",
   "graphColoring",
   "perceptron",
+  "logisticRegression",
   "observe",
   "delegate",
   "checkpoint",
@@ -467,7 +468,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron" | "logisticRegression";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -8790,6 +8791,58 @@ export function perceptron(
     );
   }
   return trapAndRefreshBoundLocals("perceptron", withTrapSite(toJsonValue(spec, "perceptron arg"), captureTrapSite())) as PerceptronResult;
+}
+
+// ------------------------------------------------------- logistic-regression
+/**
+ * LogisticRegression trap (PM sequence 2026-12-23u
+ * slice 2): durable named add-example/train/predict/status, bounded deterministic gradient descent on log-loss so an agent gets calibrated probabilities instead of hard guesses, predict-before-train / duplicate id / bad learning-rate/epochs refused named,
+ * host-owned and journaled. `logisticRegression({name?, op, id?, label?, x?, y?, lr?, epochs?})` with op
+ * "add-example" | "train" | "predict" | "status". Add-example records one labelled point (label 0 or 1, at most 64 examples, duplicate ids refused); train runs full-batch gradient descent on log-loss from zero weights for epochs (1..10000) passes at learning rate lr (0<lr<=10) in insertion order and reports w0/w1/b to 6 decimal places; predict applies the latest trained model through the sigmoid and reports probability and label. Status reports the examples or empty. Examples carry id:label:x:y, model history carries w0=,w1=,b=,epochs= and predict entries.
+ * Journaled
+ * (`logistic-regression-example-added` / `logistic-regression-trained` / `logistic-regression-predicted` / `logistic-regression-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, examples, models}`. Queryable outside
+ * the run: `agentts logistic-regression list <runId>
+ * [--name NAME] [--json]`. Bad op/id/label/x/y, duplicate id, train over one label, bad learning rate/epochs, predict before train,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `LogisticRegressionRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface LogisticRegressionSpec {
+  name?: string;
+  op: "add-example" | "train" | "predict" | "status";
+  id?: string;
+  label?: number;
+  x?: number;
+  y?: number;
+  lr?: number;
+  epochs?: number;
+}
+export interface LogisticRegressionResult {
+  name: string;
+  op: "add-example" | "train" | "predict" | "status";
+  status: "example-added" | "trained" | "predicted" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  examples: string[];
+  models: string[];
+}
+export function logisticRegression(
+  spec: LogisticRegressionSpec,
+): LogisticRegressionResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `logisticRegression spec ${JSON.stringify(spec)} is invalid — write logisticRegression({ op: "add-example", id: "p1", label: 1, x: 2, y: 1 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("logisticRegression", withTrapSite(toJsonValue(spec, "logisticRegression arg"), captureTrapSite())) as LogisticRegressionResult;
 }
 
 // --------------------------------------------------------------------- job

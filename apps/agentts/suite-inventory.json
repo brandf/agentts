@@ -1852,6 +1852,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "logistic-regression",
+   "file": "tests/test-logistic-regression.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "logistic-regression trap suite (PM sequence 2026-12-23u slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
