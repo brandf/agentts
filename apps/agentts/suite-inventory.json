@@ -1096,6 +1096,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "snapshot-diff",
+   "file": "tests/test-snapshot-diff.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "snapshot-diff trap suite (PM sequence 2026-12-23i slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

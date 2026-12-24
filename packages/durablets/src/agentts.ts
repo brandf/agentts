@@ -175,6 +175,7 @@ const TRAP_FRAME_NAMES = new Set([
   "featureFlag",
   "schemaMigration",
   "quota",
+  "snapshotDiff",
   "observe",
   "delegate",
   "checkpoint",
@@ -383,7 +384,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -4460,6 +4461,66 @@ export function quota(
     );
   }
   return trapAndRefreshBoundLocals("quota", withTrapSite(toJsonValue(spec, "quota arg"), captureTrapSite())) as QuotaResult;
+}
+
+
+// ------------------------------------------------------- snapshot-diff
+/**
+ * Snapshot-diff trap (PM sequence 2026-12-23i
+ * slice 2): durable named state
+ * snapshots, host-owned and journaled.
+ * `snapshotDiff({ name?, op, snapshot?, state?,
+ * against? })` with op "capture" | "diff" |
+ * "status": capture journals a named snapshot of a
+ * JSON object state with its hash (re-capturing the
+ * same snapshot with different state refuses named
+ * as drift; identical re-capture is exact), diff
+ * compares snapshot against `against` and returns
+ * the added/removed/changed top-level keys exact,
+ * an unknown snapshot on either side refuses
+ * named. Journaled (`snapshot-diff-captured` /
+ * `snapshot-diff-diffed` / `snapshot-diff-status`),
+ * exact across SIGKILL replay, which returns the
+ * stored result exactly once per call. Result:
+ * `{name, op, status, snapshot, against, added,
+ * removed, changed, stateHash, snapshots}`.
+ * Queryable outside the run: `agentts snapshot-diff
+ * list <runId> [--name NAME] [--json]`. Bad
+ * op/snapshot/state, fields on the wrong op,
+ * secret-named name/state/field, unknown fields,
+ * and direct-trap garbage refuse named
+ * `SnapshotDiffRefusal`, nothing journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface SnapshotDiffSpec {
+  name?: string;
+  op: "capture" | "diff" | "status";
+  snapshot?: string;
+  state?: JsonObject;
+  against?: string;
+}
+export interface SnapshotDiffResult {
+  name: string;
+  op: "capture" | "diff" | "status";
+  status: "captured" | "diffed" | "status" | "empty";
+  snapshot: string | null;
+  against: string | null;
+  added: string[];
+  removed: string[];
+  changed: string[];
+  stateHash: string | null;
+  snapshots: string[];
+  state: JsonObject | null;
+}
+export function snapshotDiff(
+  spec: SnapshotDiffSpec,
+): SnapshotDiffResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `snapshotDiff spec ${JSON.stringify(spec)} is invalid — write snapshotDiff({ op: "capture", snapshot: "base", state })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("snapshotDiff", withTrapSite(toJsonValue(spec, "snapshotDiff arg"), captureTrapSite())) as SnapshotDiffResult;
 }
 
 // --------------------------------------------------------------------- job

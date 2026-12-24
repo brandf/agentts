@@ -133,6 +133,7 @@ export const WRAPPER_NAMES = new Set([
   "featureFlag",
   "schemaMigration",
   "quota",
+  "snapshotDiff",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -192,6 +193,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   featureFlag: ["FeatureFlagSpec", "FeatureFlagResult"],
   schemaMigration: ["SchemaMigrationSpec", "SchemaMigrationResult"],
   quota: ["QuotaSpec", "QuotaResult"],
+  snapshotDiff: ["SnapshotDiffSpec", "SnapshotDiffResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

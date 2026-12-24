@@ -6659,6 +6659,37 @@ named, hostile + direct refusals, SIGKILL
 cross-shift exactly-once, mock leg; CLI
 cross-process).
 
+
+### 1.116 snapshot-diff trap (PM sequence 2026-12-23i slice 2)
+
+**What.** `snapshotDiff({ name?, op, snapshot?,
+state?, against? })` keeps durable named state
+snapshots per name per run, host-owned and
+journaled (`snapshot-diff-captured` /
+`snapshot-diff-diffed` / `snapshot-diff-status`; a
+SIGKILL replay returns the stored result exactly
+once). Capture journals a JSON object state with
+its hash; re-capturing the same snapshot with
+different state refuses named as drift. Diff
+compares `snapshot` against `against` and returns
+added/removed/changed top-level keys exact; an
+unknown snapshot on either side refuses named.
+Result: `{name, op, status, snapshot, against,
+added, removed, changed, stateHash, snapshots}`.
+Queryable with `agentts snapshot-diff list <runId>
+[--name NAME] [--json]`; timeline plain words. Bad
+op/snapshot/state, fields on the wrong op,
+secret-named name/state/field, unknown fields, and
+direct-trap garbage refuse named
+`SnapshotDiffRefusal`. Host-owned: the mock
+adapter snapshots identically.
+
+**State.** Tested (`tests/test-snapshot-diff.ts`,
+section `snapshot-diff`: capture/diff exact,
+unknown named, hostile + direct refusals, SIGKILL
+cross-shift exactly-once, mock leg; CLI
+cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -7899,3 +7899,125 @@ export function resolveQuotaTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- snapshot-diff
+/** One snapshot-diff trap (2026-12-23i slice 2)
+ * — see agentts.ts snapshotDiff(). Journal-derived per
+ * name per run (snapshot-diff-captured, snapshot-diff-diffed, snapshot-diff-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveSnapshotDiffTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SnapshotDiffRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`snapshot-diff trap ${trapId} for run ${runId} carries a non-object spec — snapshotDiff is {name?, op, snapshot?, state?, against?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "snapshot", "state", "against"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `snapshot-diff trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a snapshot-diff trap (they would journal); nothing journaled`
+      : `snapshot-diff trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`snapshot-diff trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`snapshot-diff trap ${trapId} name "${name}" is secret-named — name the snapshot-diff, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["capture", "diff", "status"].includes(op)) {
+    return refuse(`snapshot-diff "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["capture", "diff", "status"]; nothing journaled`);
+  }
+
+  const validSnap = (v: any) => typeof v === "string" && v.length <= 64 &&
+    AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  if (op === "status" && (arg.snapshot !== undefined ||
+      arg.state !== undefined || arg.against !== undefined)) {
+    return refuse(`snapshot-diff "${name}" trap ${trapId} status carries snapshot/state/against — status takes none; nothing journaled`);
+  }
+  if (op === "capture") {
+    if (!validSnap(arg.snapshot)) {
+      return refuse(`snapshot-diff "${name}" trap ${trapId} snapshot must be a valid non-secret name; nothing journaled`);
+    }
+    if (arg.against !== undefined) {
+      return refuse(`snapshot-diff "${name}" trap ${trapId} capture carries against — capture takes snapshot+state; nothing journaled`);
+    }
+    if (!arg.state || typeof arg.state !== "object" || Array.isArray(arg.state)) {
+      return refuse(`snapshot-diff "${name}" trap ${trapId} capture state must be a JSON object; nothing journaled`);
+    }
+    const secret = secretKeyPath(arg.state);
+    if (secret) {
+      return refuse(`snapshot-diff "${name}" trap ${trapId} state carries secret-named key "${secret}" — secrets never journal; nothing journaled`);
+    }
+    if (canonicalJson(arg.state).length > 65536) {
+      return refuse(`snapshot-diff "${name}" trap ${trapId} state exceeds 64KB canonical JSON — nothing journaled`);
+    }
+  }
+  if (op === "diff") {
+    if (!validSnap(arg.snapshot) || !validSnap(arg.against)) {
+      return refuse(`snapshot-diff "${name}" trap ${trapId} diff snapshot/against must be valid non-secret names; nothing journaled`);
+    }
+    if (arg.state !== undefined) {
+      return refuse(`snapshot-diff "${name}" trap ${trapId} diff carries state — diff takes snapshot+against; nothing journaled`);
+    }
+  }
+  const journal = host.journal(runId);
+  const events = ["snapshot-diff-captured", "snapshot-diff-diffed", "snapshot-diff-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "snapshot-diff", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`snapshot-diff "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  const snaps = new Map<string, any>();
+  for (const e of journal) {
+    if (e.name !== name || e.event !== "snapshot-diff-captured") continue;
+    if (!snaps.has(e.snapshot)) snaps.set(e.snapshot, e.state);
+  }
+  const snapshotNames = [...snaps.keys()];
+  let value: any;
+  let event: string;
+  if (op === "capture") {
+    const hash = sha256Hex(canonicalJson(arg.state));
+    if (snaps.has(arg.snapshot) &&
+        sha256Hex(canonicalJson(snaps.get(arg.snapshot))) !== hash) {
+      return refuse(`snapshot-diff "${name}" trap ${trapId} capture "${arg.snapshot}" drifts from the journaled snapshot — nothing journaled`);
+    }
+    if (!snaps.has(arg.snapshot)) snapshotNames.push(arg.snapshot);
+    value = { name, op, status: "captured", snapshot: arg.snapshot,
+      against: null, added: [], removed: [], changed: [],
+      stateHash: hash, snapshots: snapshotNames, state: arg.state };
+    event = "snapshot-diff-captured";
+  } else if (op === "diff") {
+    for (const side of [arg.snapshot, arg.against]) {
+      if (!snaps.has(side)) {
+        return refuse(`snapshot-diff "${name}" trap ${trapId} diff names unknown snapshot "${side}" — captured: ${snapshotNames.join(",") || "none"}; nothing journaled`);
+      }
+    }
+    const cur = snaps.get(arg.snapshot);
+    const base = snaps.get(arg.against);
+    const added = Object.keys(cur).filter((k) => !(k in base)).sort();
+    const removed = Object.keys(base).filter((k) => !(k in cur)).sort();
+    const changed = Object.keys(cur).filter((k) => k in base &&
+      canonicalJson(cur[k]) !== canonicalJson(base[k])).sort();
+    value = { name, op, status: "diffed", snapshot: arg.snapshot,
+      against: arg.against, added, removed, changed,
+      stateHash: sha256Hex(canonicalJson(cur)), snapshots: snapshotNames, state: null };
+    event = "snapshot-diff-diffed";
+  } else {
+    value = { name, op, status: snapshotNames.length ? "status" : "empty",
+      snapshot: null, against: null, added: [], removed: [], changed: [],
+      stateHash: null, snapshots: snapshotNames, state: null };
+    event = "snapshot-diff-status";
+  }
+  writeTrapResult(host, "snapshot-diff", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
