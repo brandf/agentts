@@ -27443,3 +27443,142 @@ export function resolveRadixTreeTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- cartesian-tree
+/** One cartesian-tree trap (2026-12-24d slice 3)
+ * — see agentts.ts cartesianTree(). Journal-derived per
+ * name per run (cartesian-tree-configured, cartesian-tree-queried, cartesian-tree-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveCartesianTreeTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "CartesianTreeRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`cartesian-tree trap ${trapId} for run ${runId} carries a non-object spec — cartesianTree is {name?, op, values?, target?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "values", "target"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `cartesian-tree trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a cartesian-tree trap (they would journal); nothing journaled`
+      : `cartesian-tree trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`cartesian-tree trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`cartesian-tree trap ${trapId} name "${name}" is secret-named — name the cartesian-tree, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`cartesian-tree "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`cartesian-tree "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("target"), "values"))) return w;
+    if (!Array.isArray(arg.values) || arg.values.length < 2 || arg.values.length > 32 ||
+        !arg.values.every((v: any) => validInt(v, -100000, 100000)) ||
+        new Set(arg.values).size !== arg.values.length)
+      return refuse(`cartesian-tree "${name}" trap ${trapId} bad values — values are 2..32 unique integers; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("values"), "target"))) return w;
+    if (!validInt(arg.target, -100000, 100000))
+      return refuse(`cartesian-tree "${name}" trap ${trapId} bad target — target is an integer; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("values", "target"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["cartesian-tree-configured", "cartesian-tree-queried", "cartesian-tree-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "cartesian-tree", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`cartesian-tree "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  type CNode = { value: number; left: CNode | null; right: CNode | null };
+  const buildC = (xs: number[]): CNode | null => {
+    if (!xs.length) return null;
+    let m = 0;
+    for (let i = 1; i < xs.length; i++) if (xs[i] < xs[m]) m = i;
+    return { value: xs[m], left: buildC(xs.slice(0, m)), right: buildC(xs.slice(m + 1)) };
+  };
+  const walkC = (n: CNode | null, order: "pre" | "in", out: number[] = []): number[] => {
+    if (!n) return out;
+    if (order === "pre") out.push(n.value);
+    walkC(n.left, order, out);
+    if (order === "in") out.push(n.value);
+    walkC(n.right, order, out);
+    return out;
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`cartesian-tree "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const values = arg.values as number[];
+    const root = buildC(values)!;
+    const pre = walkC(root, "pre").join("|"), ino = walkC(root, "in").join("|");
+    state = [`values=${values.join("|")}`, `root=${root.value}`,
+      `preorder=${pre}`, `inorder=${ino}`];
+    value = base("configured", `root=${root.value}`, values.length,
+      [`preorder=${pre}`, `inorder=${ino}`], 1, values.length);
+    event = "cartesian-tree-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`cartesian-tree "${name}" trap ${trapId} query before configure — configure values first; nothing journaled`);
+    const values = state[0].slice("values=".length).split("|").map(Number);
+    if (!values.includes(arg.target))
+      return refuse(`cartesian-tree "${name}" trap ${trapId} unknown target ${arg.target} — target is not in the configured values; nothing journaled`);
+    const path: number[] = [];
+    const find = (n: CNode | null): boolean => {
+      if (!n) return false;
+      path.push(n.value);
+      if (n.value === arg.target) return true;
+      if (find(n.left) || find(n.right)) return true;
+      path.pop();
+      return false;
+    };
+    find(buildC(values));
+    history.push(`query=${arg.target}:${path.length - 1}`);
+    value = base("queried", `target=${arg.target}`, path.length - 1,
+      [`path=${path.join("|")}`], 1, values.length);
+    event = "cartesian-tree-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const n = state[0].slice("values=".length).split("|").length;
+      value = base("status", state[1], n, [state[2], state[3]], 0, n);
+    }
+    event = "cartesian-tree-status";
+  }
+
+  writeTrapResult(host, "cartesian-tree", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

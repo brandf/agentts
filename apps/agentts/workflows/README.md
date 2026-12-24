@@ -10009,6 +10009,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.264 cartesian-tree trap (PM sequence 2026-12-24d slice 3)
+
+**What.** `cartesianTree({name?, op, values?, target?})`
+durable named configure/query/status, exact min-heap cartesian tree over configured values (root/preorder/inorder journaled, target path/depth exact, duplicate/bad values/unknown target refused named) so an agent gets RMQ structure from a series in one pass, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`cartesian-tree-configured` / `cartesian-tree-queried` / `cartesian-tree-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure values 5|2|8|1|9|3|7 journaling root 1, preorder 1|2|5|8|3|9|7, inorder 5|2|8|1|9|3|7 (min-heap by value, inorder = the series); query target 9 gives path 1|3|9 at depth 2 exact (duplicate values, bad values, unknown target refused; query before configure refused). Status reports the preorder/inorder or empty. Config carries values=/root=/preorder=/inorder= entries, query history carries query=target:depth entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts cartesian-tree list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `CartesianTreeRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cartesian-tree.ts`,
+section `cartesian-tree`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
