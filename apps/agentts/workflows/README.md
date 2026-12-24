@@ -7440,6 +7440,28 @@ section `inverted-index`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.147 watermark trap (PM sequence 2026-12-23m slice 5)
+
+**What.** `watermark({ name?, op, eventTime?, lateness? })`
+durable named stream watermark observe/advance, monotonic exact, late event refused named per name
+per run, host-owned and journaled
+(`watermark-observed` / `watermark-advanced` / `watermark-held` / `watermark-status`;
+a SIGKILL replay returns the stored result exactly
+once). Observe records an event time (out-of-order is fine while it is past the watermark; an event at or before the watermark is late and refused named, nothing journaled); advance sets the watermark to maxSeen minus lateness, monotonic — an advance that would not move it reports held, changed 0, exact. Items encode max/seen/watermark; total is maxSeen, count is events observed, value is the event time or the watermark.
+Result: `{name, op,
+status, key, value, items, total, count, changed}`. Queryable with
+`agentts watermark list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/eventTime/lateness, advance before any event, a late event at or before the watermark,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `WatermarkRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-watermark.ts`,
+section `watermark`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

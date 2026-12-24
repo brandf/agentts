@@ -11372,3 +11372,100 @@ export function resolveInvertedIndexTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- watermark
+/** One watermark trap (2026-12-23m slice 5)
+ * — see agentts.ts watermark(). Journal-derived per
+ * name per run (watermark-observed, watermark-advanced, watermark-held, watermark-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveWatermarkTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "WatermarkRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`watermark trap ${trapId} for run ${runId} carries a non-object spec — watermark is {name?, op, eventTime?, lateness?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "eventTime", "lateness"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `watermark trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a watermark trap (they would journal); nothing journaled`
+      : `watermark trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`watermark trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`watermark trap ${trapId} name "${name}" is secret-named — name the watermark, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["observe", "advance", "status"].includes(op)) {
+    return refuse(`watermark "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["observe", "advance", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+
+  if (op === "observe") {
+    if (!Number.isInteger(arg.eventTime) || arg.eventTime < 0 || arg.eventTime > 1000000000) return refuse(`watermark "${name}" trap ${trapId} eventTime must be an integer in 0..1000000000; nothing journaled`);
+    if (arg.lateness !== undefined) return refuse(`watermark "${name}" trap ${trapId} observe carries lateness — observe takes eventTime only; nothing journaled`);
+  }
+  if (op === "advance") {
+    if (!Number.isInteger(arg.lateness) || arg.lateness < 0 || arg.lateness > 1000000) return refuse(`watermark "${name}" trap ${trapId} lateness must be an integer in 0..1000000; nothing journaled`);
+    if (arg.eventTime !== undefined) return refuse(`watermark "${name}" trap ${trapId} advance carries eventTime — advance takes lateness only; nothing journaled`);
+  }
+  if (op === "status" && (arg.eventTime !== undefined || arg.lateness !== undefined)) return refuse(`watermark "${name}" trap ${trapId} status carries eventTime/lateness — status takes none; nothing journaled`);
+  const journal = host.journal(runId);
+  const events = ["watermark-observed", "watermark-advanced", "watermark-held", "watermark-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "watermark", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`watermark "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+
+  let maxSeen: number | null = null; let seen = 0; let wm: number | null = null;
+  for (const it of (last?.items ?? []) as string[]) {
+    const [k, v] = it.split(":");
+    if (k === "max") maxSeen = Number(v);
+    if (k === "seen") seen = Number(v);
+    if (k === "watermark") wm = Number(v);
+  }
+  const items = () => {
+    const out: string[] = [];
+    if (maxSeen !== null) out.push(`max:${maxSeen}`);
+    if (seen) out.push(`seen:${seen}`);
+    if (wm !== null) out.push(`watermark:${wm}`);
+    return out;
+  };
+  let value: any; let event: string;
+  if (op === "observe") {
+    if (wm !== null && arg.eventTime <= wm) return refuse(`watermark "${name}" trap ${trapId} late event at ${arg.eventTime} — watermark is ${wm}, events at or before it are late; nothing journaled`);
+    maxSeen = maxSeen === null ? arg.eventTime : Math.max(maxSeen, arg.eventTime);
+    seen++;
+    value = { name, op, status: "observed", key: null, value: arg.eventTime, items: items(), total: maxSeen, count: seen, changed: 1 };
+    event = "watermark-observed";
+  } else if (op === "advance") {
+    if (maxSeen === null) return refuse(`watermark "${name}" trap ${trapId} advance before any event — observe an event first; nothing journaled`);
+    const target = maxSeen - arg.lateness;
+    if (wm !== null && target <= wm) {
+      value = { name, op, status: "held", key: null, value: wm, items: items(), total: maxSeen, count: seen, changed: 0 };
+      event = "watermark-held";
+    } else {
+      wm = target;
+      value = { name, op, status: "advanced", key: null, value: wm, items: items(), total: maxSeen, count: seen, changed: 1 };
+      event = "watermark-advanced";
+    }
+  } else {
+    value = { name, op, status: seen ? "status" : "empty", key: null, value: wm, items: items(), total: maxSeen ?? 0, count: seen, changed: 0 };
+    event = "watermark-status";
+  }
+  writeTrapResult(host, "watermark", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

@@ -206,6 +206,7 @@ const TRAP_FRAME_NAMES = new Set([
   "beamSearch",
   "unionFind",
   "invertedIndex",
+  "watermark",
   "observe",
   "delegate",
   "checkpoint",
@@ -414,7 +415,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -6110,6 +6111,54 @@ export function invertedIndex(
     );
   }
   return trapAndRefreshBoundLocals("invertedIndex", withTrapSite(toJsonValue(spec, "invertedIndex arg"), captureTrapSite())) as InvertedIndexResult;
+}
+
+// ------------------------------------------------------- watermark
+/**
+ * Watermark trap (PM sequence 2026-12-23m
+ * slice 5): durable named stream watermark observe/advance, monotonic exact, late event refused named,
+ * host-owned and journaled. `watermark({
+ * name?, op, eventTime?, lateness? })` with op
+ * "observe" | "advance" | "status". Observe records an event time (out-of-order is fine while it is past the watermark; an event at or before the watermark is late and refused named, nothing journaled); advance sets the watermark to maxSeen minus lateness, monotonic — an advance that would not move it reports held, changed 0, exact. Items encode max/seen/watermark; total is maxSeen, count is events observed, value is the event time or the watermark.
+ * Journaled
+ * (`watermark-observed` / `watermark-advanced` / `watermark-held` / `watermark-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * key, value, items, total, count, changed}`. Queryable outside
+ * the run: `agentts watermark list <runId>
+ * [--name NAME] [--json]`. Bad op/eventTime/lateness, advance before any event, a late event at or before the watermark,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `WatermarkRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface WatermarkSpec {
+  name?: string;
+  op: "observe" | "advance" | "status";
+  eventTime?: number;
+  lateness?: number;
+}
+export interface WatermarkResult {
+  name: string;
+  op: "observe" | "advance" | "status";
+  status: "observed" | "advanced" | "held" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+}
+export function watermark(
+  spec: WatermarkSpec,
+): WatermarkResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `watermark spec ${JSON.stringify(spec)} is invalid — write watermark({ op: "observe", eventTime: 100 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("watermark", withTrapSite(toJsonValue(spec, "watermark arg"), captureTrapSite())) as WatermarkResult;
 }
 
 // --------------------------------------------------------------------- job
