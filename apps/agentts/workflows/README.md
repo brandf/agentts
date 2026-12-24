@@ -7242,6 +7242,28 @@ section `token-bucket`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.138 consistent-hash trap (PM sequence 2026-12-23l slice 3)
+
+**What.** `consistentHash({ name?, node?, key?, weight? })`
+durable named ring add/remove/lookup, remap minimal exact per name
+per run, host-owned and journaled
+(`consistent-hash-added` / `consistent-hash-removed` / `consistent-hash-looked-up` / `consistent-hash-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add places weight virtual nodes on a 1000-position ring (FNV-1a with a finalizer mix, position exact); lookup hashes the key and returns the next virtual node's owner as key>owner with the key position as value; remove drops a node's virtual nodes so only its keys remap — every other key keeps its owner exact. Items encode nodes as node=weight sorted; total is ring points, count is nodes.
+Result: `{name, op,
+status, key, value, items, total, count, changed}`. Queryable with
+`agentts consistent-hash list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/node/key/weight, duplicate or unknown node, lookup on an empty ring,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `ConsistentHashRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-consistent-hash.ts`,
+section `consistent-hash`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

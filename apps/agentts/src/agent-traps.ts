@@ -10489,3 +10489,108 @@ export function resolveTokenBucketTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- consistent-hash
+/** One consistent-hash trap (2026-12-23l slice 3)
+ * — see agentts.ts consistentHash(). Journal-derived per
+ * name per run (consistent-hash-added, consistent-hash-removed, consistent-hash-looked-up, consistent-hash-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveConsistentHashTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ConsistentHashRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`consistent-hash trap ${trapId} for run ${runId} carries a non-object spec — consistentHash is {name?, node?, key?, weight?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "node", "key", "weight"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `consistent-hash trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a consistent-hash trap (they would journal); nothing journaled`
+      : `consistent-hash trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`consistent-hash trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`consistent-hash trap ${trapId} name "${name}" is secret-named — name the consistent-hash, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add", "remove", "lookup", "status"].includes(op)) {
+    return refuse(`consistent-hash "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add", "remove", "lookup", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+
+  if (op === "add") {
+    if (!validName(arg.node)) return refuse(`consistent-hash "${name}" trap ${trapId} node must be a valid non-secret node name; nothing journaled`);
+    if (arg.weight !== undefined && (!Number.isInteger(arg.weight) || arg.weight < 1 || arg.weight > 64)) return refuse(`consistent-hash "${name}" trap ${trapId} weight must be an integer in 1..64; nothing journaled`);
+    if (arg.key !== undefined) return refuse(`consistent-hash "${name}" trap ${trapId} add carries key — add takes node/weight only; nothing journaled`);
+  }
+  if (op === "remove") {
+    if (!validName(arg.node)) return refuse(`consistent-hash "${name}" trap ${trapId} node must be a valid non-secret node name; nothing journaled`);
+    if (arg.key !== undefined || arg.weight !== undefined) return refuse(`consistent-hash "${name}" trap ${trapId} remove carries key/weight — remove takes node only; nothing journaled`);
+  }
+  if (op === "lookup") {
+    if (!validName(arg.key)) return refuse(`consistent-hash "${name}" trap ${trapId} key must be a valid non-secret key name; nothing journaled`);
+    if (arg.node !== undefined || arg.weight !== undefined) return refuse(`consistent-hash "${name}" trap ${trapId} lookup carries node/weight — lookup takes key only; nothing journaled`);
+  }
+  if (op === "status" && (arg.node !== undefined || arg.key !== undefined || arg.weight !== undefined)) return refuse(`consistent-hash "${name}" trap ${trapId} status carries node/key/weight — status takes none; nothing journaled`);
+  const journal = host.journal(runId);
+  const events = ["consistent-hash-added", "consistent-hash-removed", "consistent-hash-looked-up", "consistent-hash-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "consistent-hash", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`consistent-hash "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  const nodes = new Map<string, number>();
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  for (const it of (last?.items ?? []) as string[]) {
+    const m = /^(.+)=(\d+)$/.exec(it);
+    if (m) nodes.set(m[1], Number(m[2]));
+  }
+  const items = () => [...nodes.keys()].sort().map((n) => `${n}=${nodes.get(n)}`);
+  const points = () => [...nodes.values()].reduce((a, w) => a + w, 0);
+  const pos = (s: string): number => {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    h ^= h >>> 16; h = Math.imul(h, 2246822519); h ^= h >>> 13;
+    return (h >>> 0) % 1000;
+  };
+  let value: any; let event: string;
+  if (op === "add") {
+    if (nodes.has(arg.node)) return refuse(`consistent-hash "${name}" trap ${trapId} node "${arg.node}" is already on the ring — nodes add exactly once; nothing journaled`);
+    const weight = arg.weight ?? 1;
+    nodes.set(arg.node, weight);
+    value = { name, op, status: "added", key: arg.node, value: weight, items: items(), total: points(), count: nodes.size, changed: 1 };
+    event = "consistent-hash-added";
+  } else if (op === "remove") {
+    const weight = nodes.get(arg.node);
+    if (weight === undefined) return refuse(`consistent-hash "${name}" trap ${trapId} node "${arg.node}" is not on the ring — nothing to remove; nothing journaled`);
+    nodes.delete(arg.node);
+    value = { name, op, status: "removed", key: arg.node, value: weight, items: items(), total: points(), count: nodes.size, changed: 1 };
+    event = "consistent-hash-removed";
+  } else if (op === "lookup") {
+    if (nodes.size === 0) return refuse(`consistent-hash "${name}" trap ${trapId} lookup "${arg.key}" on an empty ring — add a node first; nothing journaled`);
+    const ring: { p: number; node: string }[] = [];
+    for (const [node, weight] of nodes) for (let i = 0; i < weight; i++) ring.push({ p: pos(`${node}#${i}`), node });
+    ring.sort((a, b) => a.p - b.p || (a.node < b.node ? -1 : 1));
+    const p = pos(arg.key);
+    const owner = (ring.find((r) => r.p >= p) ?? ring[0]).node;
+    value = { name, op, status: "looked-up", key: `${arg.key}>${owner}`, value: p, items: items(), total: points(), count: nodes.size, changed: 0 };
+    event = "consistent-hash-looked-up";
+  } else {
+    value = { name, op, status: nodes.size === 0 ? "empty" : "status", key: null, value: null, items: items(), total: points(), count: nodes.size, changed: 0 };
+    event = "consistent-hash-status";
+  }
+  writeTrapResult(host, "consistent-hash", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
