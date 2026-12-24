@@ -193,6 +193,7 @@ export const WRAPPER_NAMES = new Set([
   "kmp",
   "lcs",
   "convexHull",
+  "matrixChain",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -312,6 +313,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   kmp: ["KmpSpec", "KmpResult"],
   lcs: ["LcsSpec", "LcsResult"],
   convexHull: ["ConvexHullSpec", "ConvexHullResult"],
+  matrixChain: ["MatrixChainSpec", "MatrixChainResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

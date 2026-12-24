@@ -8073,6 +8073,27 @@ section `convex-hull`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.176 matrix-chain trap (PM sequence 2026-12-23q slice 6)
+
+**What.** `matrixChain({name?, op, matrix?, rows?, cols?})`
+durable named add-matrix/optimize/status, optimal parenthesization cost over a bounded compatible chain exact so a transform chain runs at least total work, duplicate/incompatible/optimize-under-two refused named per name
+per run, host-owned and journaled
+(`matrix-chain-matrix-added` / `matrix-chain-optimized` / `matrix-chain-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-matrix appends a named matrix (at most 16, dimensions 1..1000) whose rows must match the previous matrix's columns; optimize runs the exact dynamic program and reports the least scalar-multiplication cost and its parenthesization, ties broken by the smallest split — a chain of transforms ordered at least total work instead of left-to-right. Status reports the matrices or empty. Matrices carry matrix:rowsxcols, optima carry cost:parenthesization per optimize.
+Result: `{name, op, status, key, value, items, total, count, changed, matrices, optima}`. Queryable with
+`agentts matrix-chain list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/matrix/rows/cols, duplicate matrix, incompatible dimensions, optimize under two matrices,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `MatrixChainRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-matrix-chain.ts`,
+section `matrix-chain`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

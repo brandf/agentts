@@ -235,6 +235,7 @@ const TRAP_FRAME_NAMES = new Set([
   "kmp",
   "lcs",
   "convexHull",
+  "matrixChain",
   "observe",
   "delegate",
   "checkpoint",
@@ -443,7 +444,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -7583,6 +7584,55 @@ export function convexHull(
     );
   }
   return trapAndRefreshBoundLocals("convexHull", withTrapSite(toJsonValue(spec, "convexHull arg"), captureTrapSite())) as ConvexHullResult;
+}
+
+// ------------------------------------------------------- matrix-chain
+/**
+ * Matrix-chain trap (PM sequence 2026-12-23q
+ * slice 6): durable named add-matrix/optimize/status, optimal parenthesization cost over a bounded compatible chain exact so a transform chain runs at least total work, duplicate/incompatible/optimize-under-two refused named,
+ * host-owned and journaled. `matrixChain({name?, op, matrix?, rows?, cols?})` with op
+ * "add-matrix" | "optimize" | "status". Add-matrix appends a named matrix (at most 16, dimensions 1..1000) whose rows must match the previous matrix's columns; optimize runs the exact dynamic program and reports the least scalar-multiplication cost and its parenthesization, ties broken by the smallest split — a chain of transforms ordered at least total work instead of left-to-right. Status reports the matrices or empty. Matrices carry matrix:rowsxcols, optima carry cost:parenthesization per optimize.
+ * Journaled
+ * (`matrix-chain-matrix-added` / `matrix-chain-optimized` / `matrix-chain-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, matrices, optima}`. Queryable outside
+ * the run: `agentts matrix-chain list <runId>
+ * [--name NAME] [--json]`. Bad op/matrix/rows/cols, duplicate matrix, incompatible dimensions, optimize under two matrices,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `MatrixChainRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface MatrixChainSpec {
+  name?: string;
+  op: "add-matrix" | "optimize" | "status";
+  matrix?: string;
+  rows?: number;
+  cols?: number;
+}
+export interface MatrixChainResult {
+  name: string;
+  op: "add-matrix" | "optimize" | "status";
+  status: "matrix-added" | "optimized" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  matrices: string[];
+  optima: string[];
+}
+export function matrixChain(
+  spec: MatrixChainSpec,
+): MatrixChainResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `matrixChain spec ${JSON.stringify(spec)} is invalid — write matrixChain({ op: "add-matrix", matrix: "a", rows: 10, cols: 30 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("matrixChain", withTrapSite(toJsonValue(spec, "matrixChain arg"), captureTrapSite())) as MatrixChainResult;
 }
 
 // --------------------------------------------------------------------- job

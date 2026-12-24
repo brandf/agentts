@@ -15062,3 +15062,126 @@ export function resolveConvexHullTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- matrix-chain
+/** One matrix-chain trap (2026-12-23q slice 6)
+ * — see agentts.ts matrixChain(). Journal-derived per
+ * name per run (matrix-chain-matrix-added, matrix-chain-optimized, matrix-chain-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveMatrixChainTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "MatrixChainRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`matrix-chain trap ${trapId} for run ${runId} carries a non-object spec — matrix-chain is {name?, op, matrix?, rows?, cols?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "matrix", "rows", "cols"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `matrix-chain trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a matrix-chain trap (they would journal); nothing journaled`
+      : `matrix-chain trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`matrix-chain trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`matrix-chain trap ${trapId} name "${name}" is secret-named — name the matrix-chain, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-matrix", "optimize", "status"].includes(op)) {
+    return refuse(`matrix-chain "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-matrix", "optimize", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`matrix-chain "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-matrix") {
+    if (!validName(arg.matrix) || !validInt(arg.rows, 1, 1000) || !validInt(arg.cols, 1, 1000))
+      return refuse(`matrix-chain "${name}" trap ${trapId} matrix must be a name and rows/cols integers 1..1000; nothing journaled`);
+  }
+  if (op === "optimize") {
+    if ((w = wrongOp(present("matrix", "rows", "cols"), "no fields"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("matrix", "rows", "cols"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["matrix-chain-matrix-added", "matrix-chain-optimized", "matrix-chain-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "matrixChain", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`matrix-chain "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.matrices ?? []) as string[])];
+  let history: string[] = [...((last?.optima ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: state.length, count: history.length, changed,
+    matrices: [...state], optima: [...history] });
+  if (op === "add-matrix") {
+    if (state.some((m) => m.split(":")[0] === arg.matrix))
+      return refuse(`matrix-chain "${name}" trap ${trapId} duplicate matrix "${arg.matrix}" — each matrix is added once; nothing journaled`);
+    if (state.length >= 16)
+      return refuse(`matrix-chain "${name}" trap ${trapId} matrix cap 16 reached; nothing journaled`);
+    if (state.length) {
+      const prevCols = Number(state[state.length - 1].split(":")[1].split("x")[1]);
+      if (prevCols !== arg.rows)
+        return refuse(`matrix-chain "${name}" trap ${trapId} incompatible dimensions — previous matrix ends at ${prevCols} columns but "${arg.matrix}" starts at ${arg.rows} rows; nothing journaled`);
+    }
+    const entry = `${arg.matrix}:${arg.rows}x${arg.cols}`;
+    state.push(entry);
+    value = base("matrix-added", arg.matrix, arg.rows * arg.cols, [entry], 1);
+    event = "matrix-chain-matrix-added";
+  } else if (op === "optimize") {
+    if (state.length < 2)
+      return refuse(`matrix-chain "${name}" trap ${trapId} optimize under two matrices — add at least two matrices first; nothing journaled`);
+    const names = state.map((m) => m.split(":")[0]);
+    const dims = [Number(state[0].split(":")[1].split("x")[0]),
+      ...state.map((m) => Number(m.split(":")[1].split("x")[1]))];
+    const n = names.length;
+    const cost: number[][] = Array.from({ length: n },
+      () => Array.from({ length: n }, () => 0));
+    const split: number[][] = Array.from({ length: n },
+      () => Array.from({ length: n }, () => 0));
+    for (let len = 2; len <= n; len++)
+      for (let i = 0; i + len - 1 < n; i++) {
+        const j = i + len - 1;
+        cost[i][j] = Infinity;
+        for (let k = i; k < j; k++) {
+          const c = cost[i][k] + cost[k + 1][j] + dims[i] * dims[k + 1] * dims[j + 1];
+          if (c < cost[i][j]) { cost[i][j] = c; split[i][j] = k; }
+        }
+      }
+    const paren = (i: number, j: number): string => i === j ? names[i]
+      : `(${paren(i, split[i][j])}${paren(split[i][j] + 1, j)})`;
+    const p = paren(0, n - 1);
+    history.push(`${cost[0][n - 1]}:${p}`);
+    value = base("optimized", "chain", cost[0][n - 1], [p], 1);
+    event = "matrix-chain-optimized";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "chain", state.length, [...state], 0);
+    event = "matrix-chain-status";
+  }
+  writeTrapResult(host, "matrixChain", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
