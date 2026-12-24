@@ -2941,6 +2941,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "critical-path-method",
+   "file": "tests/test-critical-path-method.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "critical-path-method trap suite (PM sequence 2026-12-24l slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

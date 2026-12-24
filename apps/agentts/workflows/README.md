@@ -11296,6 +11296,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.321 critical-path-method trap (PM sequence 2026-12-24l slice 4)
+
+**What.** `criticalPathMethod({name?, op, durations?, dependencies?, probe?})`
+durable named configure/query/status, exact critical-path earliest finishes over configured durations+dependencies (finishes journaled, finishes exact, bad durations/dependencies refused named) so an agent finds the schedule bottleneck chain in a task graph, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`critical-path-method-configured` / `critical-path-method-queried` / `critical-path-method-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure durations 3,2,4,1, dependencies -/0/0/1,2 journaling finishes finish1:3.000000|finish2:5.000000|finish3:7.000000|finish4:8.000000 and criticalPath 0,2,3; query probe 1 returns finish1 3.000000 exact (bad durations, bad dependencies, bad probe refused; query before configure refused). Status reports the finishes/criticalPath or empty. Config carries durations=/dependencies=/result=/criticalPath= entries, query history carries query=probeP:finishI:value entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts critical-path-method list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `CriticalPathMethodRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-critical-path-method.ts`,
+section `critical-path-method`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
