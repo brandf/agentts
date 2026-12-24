@@ -9348,6 +9348,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.235 extended-euclid trap (PM sequence 2026-12-23z slice 2)
+
+**What.** `extendedEuclid({name?, op, a?, b?})`
+durable named configure/solve/status, exact gcd + Bezout coefficients (a*x+b*y=gcd identity journaled) so an agent gets modular arithmetic foundations exact, reconfigure / solve-before-configure / zero input refused named per name
+per run, host-owned and journaled
+(`extended-euclid-configured` / `extended-euclid-solved` / `extended-euclid-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records positive integers a and b (zero input and reconfigure refused); solve runs the extended Euclidean algorithm: a=240, b=46 gives gcd=2 with Bezout coefficients x=-9, y=47, and 240*-9+46*47=2 journaled (solve before configure refused). Status reports the inputs or empty. Config carries a= and b= entries, solution history carries gcd=/x=/y= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts extended-euclid list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `ExtendedEuclidRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-extended-euclid.ts`,
+section `extended-euclid`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

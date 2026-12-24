@@ -23045,3 +23045,124 @@ export function resolveMillerRabinTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- extended-euclid
+/** One extended-euclid trap (2026-12-23z slice 2)
+ * — see agentts.ts extendedEuclid(). Journal-derived per
+ * name per run (extended-euclid-configured, extended-euclid-solved, extended-euclid-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveExtendedEuclidTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ExtendedEuclidRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`extended-euclid trap ${trapId} for run ${runId} carries a non-object spec — extended-euclid is {name?, op, a?, b?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "a", "b"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `extended-euclid trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a extended-euclid trap (they would journal); nothing journaled`
+      : `extended-euclid trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`extended-euclid trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`extended-euclid trap ${trapId} name "${name}" is secret-named — name the extended-euclid, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "solve", "status"].includes(op)) {
+    return refuse(`extended-euclid "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"solve\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`extended-euclid "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if (arg.a === 0 || arg.b === 0)
+      return refuse(`extended-euclid "${name}" trap ${trapId} zero input — a and b are positive integers, never zero; nothing journaled`);
+    if (!validInt(arg.a, 1, 1000000) || !validInt(arg.b, 1, 1000000))
+      return refuse(`extended-euclid "${name}" trap ${trapId} bad input — a and b are integers in 1..1000000; nothing journaled`);
+  }
+  if (op === "solve" || op === "status") {
+    if ((w = wrongOp(present("a", "b"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["extended-euclid-configured", "extended-euclid-solved", "extended-euclid-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "extended-euclid", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`extended-euclid "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`extended-euclid "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    state = [`a=${arg.a}`, `b=${arg.b}`];
+    value = base("configured", `a=${arg.a},b=${arg.b}`, arg.a,
+      [`a=${arg.a}`, `b=${arg.b}`], 1);
+    event = "extended-euclid-configured";
+  } else if (op === "solve") {
+    if (!state.length)
+      return refuse(`extended-euclid "${name}" trap ${trapId} solve before configure — configure a and b first; nothing journaled`);
+    const a = Number(state[0].slice("a=".length));
+    const b = Number(state[1].slice("b=".length));
+    let [oldR, rem] = [a, b];
+    let [oldS, s] = [1, 0];
+    let [oldT, t] = [0, 1];
+    while (rem !== 0) {
+      const q = Math.floor(oldR / rem);
+      [oldR, rem] = [rem, oldR - q * rem];
+      [oldS, s] = [s, oldS - q * s];
+      [oldT, t] = [t, oldT - q * t];
+    }
+    history.push(`gcd=${oldR},x=${oldS},y=${oldT}`);
+    value = base("solved", `gcd=${oldR}`, oldR,
+      [`gcd=${oldR}`, `x=${oldS}`, `y=${oldT}`, `${a}*${oldS}+${b}*${oldT}=${oldR}`], 1);
+    event = "extended-euclid-solved";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const a = Number(state[0].slice("a=".length));
+      const b = Number(state[1].slice("b=".length));
+      value = base("status", `a=${a},b=${b}`, a, [`a=${a}`, `b=${b}`], 0);
+    }
+    event = "extended-euclid-status";
+  }
+
+  writeTrapResult(host, "extended-euclid", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
