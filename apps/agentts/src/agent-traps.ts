@@ -31406,3 +31406,154 @@ export function resolveNucleusSamplingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- attention
+/** One attention trap (2026-12-24h slice 3)
+ * — see agentts.ts attention(). Journal-derived per
+ * name per run (attention-configured, attention-queried, attention-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveAttentionTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "AttentionRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`attention trap ${trapId} for run ${runId} carries a non-object spec — attention is {name?, op, q?, keys?, values?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "q", "keys", "values", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `attention trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a attention trap (they would journal); nothing journaled`
+      : `attention trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`attention trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`attention trap ${trapId} name "${name}" is secret-named — name the attention, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`attention "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`attention "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "q/keys/values"))) return w;
+    if (!validNums(arg.q, -1000, 1000, 1, 8))
+      return refuse(`attention "${name}" trap ${trapId} bad q — q is 1..8 finite [-1000, 1000] numbers; nothing journaled`);
+    if (!Array.isArray(arg.keys) || arg.keys.length < 2 || arg.keys.length > 16 ||
+        !arg.keys.every((r: any) => validNums(r, -1000, 1000, 1, 8) && r.length === arg.q.length))
+      return refuse(`attention "${name}" trap ${trapId} bad keys — keys are 2..16 rows each matching q dimension; nothing journaled`);
+    if (!Array.isArray(arg.values) || arg.values.length !== arg.keys.length ||
+        !arg.values.every((r: any) => validNums(r, -1000, 1000, 1, 8)) ||
+        !arg.values.every((r: any) => r.length === arg.values[0].length))
+      return refuse(`attention "${name}" trap ${trapId} bad values — values are one consistent-dimension row per key; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("q", "keys", "values"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 16))
+      return refuse(`attention "${name}" trap ${trapId} bad probe — probe is an integer key index 1..16; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("q", "keys", "values", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["attention-configured", "attention-queried", "attention-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "attention", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`attention "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const splitmix64 = (x0: bigint) => {
+    let x = (x0 + 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 30n)) * 0xBF58476D1CE4E5B9n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 27n)) * 0x94D049BB133111EBn) & ((1n << 64n) - 1n);
+    return x ^ (x >> 31n);
+  };
+  const rand01 = (seed: number, i: number) => {
+    const h = splitmix64((BigInt(seed) + BigInt(i) * 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n));
+    return (Number(h >> 11n) + 1) / 9007199254740992;
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`attention "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const q = arg.q as number[];
+    const keys = arg.keys as number[][];
+    const vals = arg.values as number[][];
+    const scores = keys.map((k) =>
+      k.reduce((a, x, i) => a + x * q[i], 0) / Math.sqrt(q.length));
+    const m = Math.max(...scores);
+    const exps = scores.map((x) => Math.exp(x - m));
+    const sum = exps.reduce((a, b) => a + b, 0);
+    const weights = exps.map((e) => e / sum);
+    const output = vals[0].map((_, j) =>
+      weights.reduce((a, wgt, i) => a + wgt * vals[i][j], 0));
+    const weightsEncoded = weights.map(fmt).join("|");
+    const outputEncoded = output.map(fmt).join("|");
+    state = [`q=${q.join("|")}`,
+      `keys=${keys.map((r) => r.join(",")).join(";")}`,
+      `values=${vals.map((r) => r.join(",")).join(";")}`,
+      `weights=${weightsEncoded}`, `output=${outputEncoded}`];
+    value = base("configured", `output=${outputEncoded}`, Number(fmt(output[0])),
+      [`output=${outputEncoded}`, `weights=${weightsEncoded}`], 1, keys.length);
+    event = "attention-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`attention "${name}" trap ${trapId} query before configure — configure q/keys/values first; nothing journaled`);
+    const weights = state[3].slice("weights=".length).split("|");
+    if ((arg.probe as number) > weights.length)
+      return refuse(`attention "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${weights.length} configured keys; nothing journaled`);
+    const weight = weights[(arg.probe as number) - 1];
+    history.push(`query=probe${arg.probe}:${weight}`);
+    value = base("queried", `probe=${arg.probe}`, Number(weight),
+      [`probe=${arg.probe}`, `weight=${weight}`, state[4]], 1, weights.length);
+    event = "attention-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const nKeys = state[3].slice("weights=".length).split("|").length;
+      const output = state[4].slice("output=".length);
+      value = base("status", `output=${output}`, Number(output.split("|")[0]),
+        [state[4], state[3]], 0, nKeys);
+    }
+    event = "attention-status";
+  }
+
+  writeTrapResult(host, "attention", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

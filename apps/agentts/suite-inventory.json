@@ -2680,6 +2680,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "attention",
+   "file": "tests/test-attention.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "attention trap suite (PM sequence 2026-12-24h slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

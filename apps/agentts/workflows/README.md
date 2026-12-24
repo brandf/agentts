@@ -10646,6 +10646,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.292 attention trap (PM sequence 2026-12-24h slice 3)
+
+**What.** `attention({name?, op, q?, keys?, values?, probe?})`
+durable named configure/query/status, exact scaled dot-product attention over configured query/keys/values (weights journaled, output vector exact, dimension mismatch/bad vectors refused named) so an agent weights context pieces by relevance reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`attention-configured` / `attention-queried` / `attention-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure q 1|0|1, keys 1,0,0;0,1,0;1,1,1;0,0,2, values 1,2;3,4;5,6;7,8 journaling weights 0.195160|0.109560|0.347640|0.347640 and output 4.695523|5.695523; query probe 3 returns weight 0.347640 exact (bad q, bad keys, bad values, bad probe refused; query before configure refused). Status reports the output/weights or empty. Config carries q=/keys=/values=/weights=/output= entries, query history carries query=probeP:weight entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts attention list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `AttentionRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-attention.ts`,
+section `attention`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
