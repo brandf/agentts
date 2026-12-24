@@ -243,6 +243,7 @@ const TRAP_FRAME_NAMES = new Set([
   "suffixArray",
   "tarjanScc",
   "maxFlow",
+  "assignment",
   "observe",
   "delegate",
   "checkpoint",
@@ -451,7 +452,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -7983,6 +7984,55 @@ export function maxFlow(
     );
   }
   return trapAndRefreshBoundLocals("maxFlow", withTrapSite(toJsonValue(spec, "maxFlow arg"), captureTrapSite())) as MaxFlowResult;
+}
+
+// ------------------------------------------------------- assignment
+/**
+ * Assignment trap (PM sequence 2026-12-23r
+ * slice 7): durable named add-cost/assign/status, minimum-cost perfect assignment exact deterministic (bounded exact DP over subsets) so workers assign to tasks at least total cost instead of greedy, duplicate-cell/assign-over-empty/incomplete-matrix refused named,
+ * host-owned and journaled. `assignment({name?, op, worker?, task?, cost?})` with op
+ * "add-cost" | "assign" | "status". Add-cost records one worker-task cost cell (at most 64 cells, cost 0..1000000); assign runs an exact DP over task subsets in deterministic sorted order and reports the minimum-cost perfect assignment — workers assigned to tasks one-to-one at least total cost instead of greedy cheapest-first stranding a worker on an expensive task. At most 8 workers/tasks. Status reports the cost cells or empty. Costs carry worker>task:cost, assignments carry worker=task pairs per assign.
+ * Journaled
+ * (`assignment-cost-added` / `assignment-assigned` / `assignment-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, costs, assignments}`. Queryable outside
+ * the run: `agentts assignment list <runId>
+ * [--name NAME] [--json]`. Bad op/worker/task/cost, duplicate cell, assign over empty matrix, incomplete matrix,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `AssignmentRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface AssignmentSpec {
+  name?: string;
+  op: "add-cost" | "assign" | "status";
+  worker?: string;
+  task?: string;
+  cost?: number;
+}
+export interface AssignmentResult {
+  name: string;
+  op: "add-cost" | "assign" | "status";
+  status: "cost-added" | "assigned" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  costs: string[];
+  assignments: string[];
+}
+export function assignment(
+  spec: AssignmentSpec,
+): AssignmentResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `assignment spec ${JSON.stringify(spec)} is invalid — write assignment({ op: "add-cost", worker: "w1", task: "t1", cost: 4 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("assignment", withTrapSite(toJsonValue(spec, "assignment arg"), captureTrapSite())) as AssignmentResult;
 }
 
 // --------------------------------------------------------------------- job

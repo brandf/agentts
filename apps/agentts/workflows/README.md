@@ -8241,6 +8241,27 @@ section `max-flow`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.184 assignment trap (PM sequence 2026-12-23r slice 7)
+
+**What.** `assignment({name?, op, worker?, task?, cost?})`
+durable named add-cost/assign/status, minimum-cost perfect assignment exact deterministic (bounded exact DP over subsets) so workers assign to tasks at least total cost instead of greedy, duplicate-cell/assign-over-empty/incomplete-matrix refused named per name
+per run, host-owned and journaled
+(`assignment-cost-added` / `assignment-assigned` / `assignment-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-cost records one worker-task cost cell (at most 64 cells, cost 0..1000000); assign runs an exact DP over task subsets in deterministic sorted order and reports the minimum-cost perfect assignment — workers assigned to tasks one-to-one at least total cost instead of greedy cheapest-first stranding a worker on an expensive task. At most 8 workers/tasks. Status reports the cost cells or empty. Costs carry worker>task:cost, assignments carry worker=task pairs per assign.
+Result: `{name, op, status, key, value, items, total, count, changed, costs, assignments}`. Queryable with
+`agentts assignment list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/worker/task/cost, duplicate cell, assign over empty matrix, incomplete matrix,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `AssignmentRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-assignment.ts`,
+section `assignment`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

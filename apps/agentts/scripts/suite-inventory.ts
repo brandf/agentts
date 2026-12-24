@@ -319,6 +319,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-suffix-array.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-tarjan-scc.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-max-flow.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-assignment.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

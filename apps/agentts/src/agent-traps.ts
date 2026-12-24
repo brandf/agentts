@@ -16118,3 +16118,135 @@ export function resolveMaxFlowTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- assignment
+/** One assignment trap (2026-12-23r slice 7)
+ * — see agentts.ts assignment(). Journal-derived per
+ * name per run (assignment-cost-added, assignment-assigned, assignment-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveAssignmentTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "AssignmentRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`assignment trap ${trapId} for run ${runId} carries a non-object spec — assignment is {name?, op, worker?, task?, cost?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "worker", "task", "cost"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `assignment trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a assignment trap (they would journal); nothing journaled`
+      : `assignment trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`assignment trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`assignment trap ${trapId} name "${name}" is secret-named — name the assignment, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-cost", "assign", "status"].includes(op)) {
+    return refuse(`assignment "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-cost", "assign", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`assignment "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-cost") {
+    if (!validName(arg.worker) || !validName(arg.task) || !validInt(arg.cost, 0, 1000000))
+      return refuse(`assignment "${name}" trap ${trapId} worker/task must be names and cost an integer 0..1000000; nothing journaled`);
+  }
+  if (op === "assign") {
+    if ((w = wrongOp(present("worker", "task", "cost"), "no fields"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("worker", "task", "cost"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["assignment-cost-added", "assignment-assigned", "assignment-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "assignment", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`assignment "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.costs ?? []) as string[])];
+  let history: string[] = [...((last?.assignments ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: state.length, count: history.length, changed,
+    costs: [...state], assignments: [...history] });
+  if (op === "add-cost") {
+    const cell = `${arg.worker}>${arg.task}:${arg.cost}`;
+    if (state.some((e) => e.startsWith(`${arg.worker}>${arg.task}:`)))
+      return refuse(`assignment "${name}" trap ${trapId} duplicate cell "${arg.worker}>${arg.task}" — each worker-task cost is added once; nothing journaled`);
+    if (state.length >= 64)
+      return refuse(`assignment "${name}" trap ${trapId} cost cap 64 reached; nothing journaled`);
+    state.push(cell);
+    value = base("cost-added", cell, state.length, [cell], 1);
+    event = "assignment-cost-added";
+  } else if (op === "assign") {
+    if (!state.length)
+      return refuse(`assignment "${name}" trap ${trapId} assign over empty matrix — add a cost first; nothing journaled`);
+    const grid = new Map<string, number>();
+    const workers = new Set<string>();
+    const tasks = new Set<string>();
+    for (const e of state) {
+      const m = e.match(/^(.+)>(.+):(\d+)$/)!;
+      grid.set(`${m[1]}>${m[2]}`, Number(m[3]));
+      workers.add(m[1]); tasks.add(m[2]);
+    }
+    const ws = [...workers].sort();
+    const ts = [...tasks].sort();
+    if (ws.length !== ts.length || ws.length > 8 ||
+        ws.some((wkr) => ts.some((tsk) => !grid.has(`${wkr}>${tsk}`))))
+      return refuse(`assignment "${name}" trap ${trapId} incomplete matrix — need a complete square cost matrix of at most 8 workers/tasks, got ${ws.length} workers and ${ts.length} tasks with ${state.length} cells; nothing journaled`);
+    const n = ws.length;
+    const dp = new Array<number>(1 << n).fill(Infinity);
+    const pick = new Array<number>(1 << n).fill(-1);
+    dp[0] = 0;
+    for (let mask = 0; mask < (1 << n); mask++) {
+      const i = [...Array(n).keys()].filter((b) => mask & (1 << b)).length;
+      if (i >= n || dp[mask] === Infinity) continue;
+      for (let j = 0; j < n; j++) {
+        if (mask & (1 << j)) continue;
+        const next = mask | (1 << j);
+        const total = dp[mask] + grid.get(`${ws[i]}>${ts[j]}`)!;
+        if (total < dp[next]) { dp[next] = total; pick[next] = j; }
+      }
+    }
+    const pairs: string[] = [];
+    for (let mask = (1 << n) - 1; mask !== 0;) {
+      const j = pick[mask];
+      const i = [...Array(n).keys()].filter((b) => mask & (1 << b)).length - 1;
+      pairs.unshift(`${ws[i]}=${ts[j]}`);
+      mask &= ~(1 << j);
+    }
+    history.push(pairs.join(","));
+    value = base("assigned", "assignment", dp[(1 << n) - 1], pairs, 1);
+    event = "assignment-assigned";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "matrix", state.length, [...state], 0);
+    event = "assignment-status";
+  }
+  writeTrapResult(host, "assignment", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
