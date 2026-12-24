@@ -29670,3 +29670,143 @@ export function resolvePieceTableTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- elias-fano-encoding
+/** One elias-fano-encoding trap (2026-12-24f slice 5)
+ * — see agentts.ts eliasFanoEncoding(). Journal-derived per
+ * name per run (elias-fano-encoding-configured, elias-fano-encoding-queried, elias-fano-encoding-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveEliasFanoEncodingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "EliasFanoEncodingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`elias-fano-encoding trap ${trapId} for run ${runId} carries a non-object spec — eliasFanoEncoding is {name?, op, values?, index?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "values", "index"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `elias-fano-encoding trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a elias-fano-encoding trap (they would journal); nothing journaled`
+      : `elias-fano-encoding trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`elias-fano-encoding trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`elias-fano-encoding trap ${trapId} name "${name}" is secret-named — name the elias-fano-encoding, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`elias-fano-encoding "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`elias-fano-encoding "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("index"), "values"))) return w;
+    if (!Array.isArray(arg.values) || arg.values.length < 2 || arg.values.length > 32 ||
+        !arg.values.every((v: any) => validInt(v, 0, 100000)) ||
+        !arg.values.every((v: number, i: number) => i === 0 || v > arg.values[i - 1]))
+      return refuse(`elias-fano-encoding "${name}" trap ${trapId} bad values — values are 2..32 strictly increasing non-negative integers; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("values"), "index"))) return w;
+    if (!validInt(arg.index, 0, 100000))
+      return refuse(`elias-fano-encoding "${name}" trap ${trapId} bad index — index is a non-negative integer; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("values", "index"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["elias-fano-encoding-configured", "elias-fano-encoding-queried", "elias-fano-encoding-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "elias-fano-encoding", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`elias-fano-encoding "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const naiveOf = (values: number[]) =>
+    values.length * Math.ceil(Math.log2(values[values.length - 1] + 1));
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`elias-fano-encoding "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const values = arg.values as number[];
+    const n = values.length;
+    const universe = values[n - 1] + 1;
+    const lowBits = Math.max(0, Math.floor(Math.log2(universe / n)));
+    const highs = values.map((v) => v >> lowBits);
+    const highArr = new Array(n + highs[n - 1] + 1).fill("0") as string[];
+    highs.forEach((h, i) => { highArr[h + i] = "1"; });
+    const high = highArr.join("");
+    const low = lowBits === 0 ? "" :
+      values.map((v) => (v & ((1 << lowBits) - 1)).toString(2).padStart(lowBits, "0")).join("");
+    const bits = high.length + low.length;
+    state = [`values=${values.join("|")}`, `lowBits=${lowBits}`,
+      `high=${high}`, `low=${low}`];
+    value = base("configured", `bits=${bits}`, bits,
+      [`high=${high}`, `low=${low}`, `lowBits=${lowBits}`,
+       `naive=${naiveOf(values)}`], 1, n);
+    event = "elias-fano-encoding-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`elias-fano-encoding "${name}" trap ${trapId} query before configure — configure values first; nothing journaled`);
+    const values = state[0].slice("values=".length).split("|").map(Number);
+    if (arg.index >= values.length)
+      return refuse(`elias-fano-encoding "${name}" trap ${trapId} bad index — index ${arg.index} is past ${values.length} values; nothing journaled`);
+    const lowBits = Number(state[1].slice("lowBits=".length));
+    const high = state[2].slice("high=".length);
+    const low = state[3].slice("low=".length);
+    let seen = -1, pos = -1;
+    for (let i = 0; i < high.length; i++) {
+      if (high[i] === "1") { seen++; if (seen === arg.index) { pos = i; break; } }
+    }
+    const highPart = pos - arg.index;
+    const lowPart = lowBits === 0 ? 0 :
+      parseInt(low.slice(arg.index * lowBits, (arg.index + 1) * lowBits), 2);
+    const found = (highPart << lowBits) | lowPart;
+    history.push(`query=${arg.index}:${found}`);
+    value = base("queried", `index=${arg.index}`, found,
+      [`value=${found}`, `high=${highPart}`, `low=${lowPart}`], 1, values.length);
+    event = "elias-fano-encoding-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const values = state[0].slice("values=".length).split("|").map(Number);
+      const bits = state[2].slice("high=".length).length +
+        state[3].slice("low=".length).length;
+      value = base("status", `bits=${bits}`, bits,
+        [state[2], state[3], state[1], `naive=${naiveOf(values)}`], 0, values.length);
+    }
+    event = "elias-fano-encoding-status";
+  }
+
+  writeTrapResult(host, "elias-fano-encoding", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

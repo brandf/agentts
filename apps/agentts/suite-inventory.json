@@ -2572,6 +2572,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "elias-fano-encoding",
+   "file": "tests/test-elias-fano-encoding.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "elias-fano-encoding trap suite (PM sequence 2026-12-24f slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -10377,6 +10377,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.280 elias-fano-encoding trap (PM sequence 2026-12-24f slice 5)
+
+**What.** `eliasFanoEncoding({name?, op, values?, index?})`
+durable named configure/query/status, exact Elias-Fano encoding of configured sorted values (high/low bits journaled, index value exact, bad values/bad index refused named) so an agent stores sorted id/posting lists compactly and reads any entry, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`elias-fano-encoding-configured` / `elias-fano-encoding-queried` / `elias-fano-encoding-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure values 3|7|11|18|25|31|42|50 journaling lowBits 2, high bits 101010010010100010010 and low bits 1111111001111010 (37 bits vs naive 48); query index 5 decodes value 31 exact (high 7, low 3; bad values, bad index refused; query before configure refused). Status reports the bits/naive or empty. Config carries values=/lowBits=/high=/low= entries, query history carries query=index:value entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts elias-fano-encoding list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `EliasFanoEncodingRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-elias-fano-encoding.ts`,
+section `elias-fano-encoding`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
