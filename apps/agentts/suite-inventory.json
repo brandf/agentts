@@ -2914,6 +2914,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "dpll-sat-solver",
+   "file": "tests/test-dpll-sat-solver.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "dpll-sat-solver trap suite (PM sequence 2026-12-24l slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
