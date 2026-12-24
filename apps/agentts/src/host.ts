@@ -137,6 +137,7 @@ import {
   resolveGossipTrap,
   resolveAntiEntropyTrap,
   resolveTwoPhaseCommitTrap,
+  resolveLogReplicationTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -9061,6 +9062,31 @@ export class Host {
       }));
   }
 
+  /** Queryable log-replication (PM 2026-12-23k slice 6):
+   * journaled log-replication-appended, log-replication-replicated, log-replication-committed, log-replication-status records, optionally filtered by name. */
+  listLogReplication(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`log-replication refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`log-replication refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["log-replication-appended", "log-replication-replicated", "log-replication-committed", "log-replication-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        logReplicationStatus: e.status ?? null,
+        entry: e.entry ?? null,
+        follower: e.follower ?? null,
+        index: e.index ?? null,
+        entries: e.entries ?? null,
+        commitIndex: e.commitIndex ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -12364,6 +12390,11 @@ export class Host {
         // Two-phase-commit trap (PM 2026-12-23k slice 5):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveTwoPhaseCommitTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "logReplication": {
+        // Log-replication trap (PM 2026-12-23k slice 6):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveLogReplicationTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

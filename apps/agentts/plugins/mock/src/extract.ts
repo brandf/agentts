@@ -151,6 +151,7 @@ export const WRAPPER_NAMES = new Set([
   "gossip",
   "antiEntropy",
   "twoPhaseCommit",
+  "logReplication",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -228,6 +229,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   gossip: ["GossipSpec", "GossipResult"],
   antiEntropy: ["AntiEntropySpec", "AntiEntropyResult"],
   twoPhaseCommit: ["TwoPhaseCommitSpec", "TwoPhaseCommitResult"],
+  logReplication: ["LogReplicationSpec", "LogReplicationResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

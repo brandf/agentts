@@ -10049,3 +10049,138 @@ export function resolveTwoPhaseCommitTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- log-replication
+/** One log-replication trap (2026-12-23k slice 6)
+ * — see agentts.ts logReplication(). Journal-derived per
+ * name per run (log-replication-appended, log-replication-replicated, log-replication-committed, log-replication-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveLogReplicationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "LogReplicationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`log-replication trap ${trapId} for run ${runId} carries a non-object spec — logReplication is {name?, op, entry?, follower?, index?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "entry", "follower", "index"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `log-replication trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a log-replication trap (they would journal); nothing journaled`
+      : `log-replication trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`log-replication trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`log-replication trap ${trapId} name "${name}" is secret-named — name the log-replication, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["append", "replicate", "commit", "status"].includes(op)) {
+    return refuse(`log-replication "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"append\", \"replicate\", \"commit\", \"status\"]; nothing journaled`);
+  }
+  const validFollower = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  if (op === "append") {
+    if (typeof arg.entry !== "string" || arg.entry.length < 1 || arg.entry.length > 128) {
+      return refuse(`log-replication "${name}" trap ${trapId} entry must be a non-empty string of at most 128 chars; nothing journaled`);
+    }
+    if (arg.follower !== undefined || arg.index !== undefined) {
+      return refuse(`log-replication "${name}" trap ${trapId} append carries follower/index — append takes entry only; nothing journaled`);
+    }
+  }
+  if (op === "replicate") {
+    if (!validFollower(arg.follower)) {
+      return refuse(`log-replication "${name}" trap ${trapId} follower must be a valid non-secret follower name; nothing journaled`);
+    }
+    if (!Number.isInteger(arg.index) || arg.index < 1) {
+      return refuse(`log-replication "${name}" trap ${trapId} index must be a positive integer; nothing journaled`);
+    }
+    if (arg.entry !== undefined) {
+      return refuse(`log-replication "${name}" trap ${trapId} replicate carries entry — replicate takes follower/index only; nothing journaled`);
+    }
+  }
+  if (op === "commit") {
+    if (!Number.isInteger(arg.index) || arg.index < 1) {
+      return refuse(`log-replication "${name}" trap ${trapId} index must be a positive integer; nothing journaled`);
+    }
+    if (arg.entry !== undefined || arg.follower !== undefined) {
+      return refuse(`log-replication "${name}" trap ${trapId} commit carries entry/follower — commit takes index only; nothing journaled`);
+    }
+  }
+  if (op === "status" && (arg.entry !== undefined ||
+      arg.follower !== undefined || arg.index !== undefined)) {
+    return refuse(`log-replication "${name}" trap ${trapId} status carries entry/follower/index — status takes none; nothing journaled`);
+  }
+
+  const journal = host.journal(runId);
+  const events = ["log-replication-appended", "log-replication-replicated", "log-replication-committed", "log-replication-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "log-replication", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`log-replication "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  let entries = 0;
+  let commitIndex = 0;
+  const followers: Record<string, number> = {};
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "log-replication-appended") entries = e.entries;
+    else if (e.event === "log-replication-replicated") {
+      followers[e.follower] = e.index;
+    } else if (e.event === "log-replication-committed") {
+      commitIndex = e.commitIndex;
+    }
+  }
+  const snapshot = () => {
+    const sorted: Record<string, number> = {};
+    for (const k of Object.keys(followers).sort()) sorted[k] = followers[k];
+    return { entries, commitIndex, followers: sorted,
+      lag: entries - commitIndex };
+  };
+  let value: any;
+  let event: string;
+  if (op === "append") {
+    entries++;
+    value = { name, op, status: "appended", entry: arg.entry,
+      follower: null, index: entries, ...snapshot() };
+    event = "log-replication-appended";
+  } else if (op === "replicate") {
+    if (arg.index > entries) {
+      return refuse(`log-replication "${name}" trap ${trapId} follower "${arg.follower}" index ${arg.index} is beyond the log — the log has ${entries} entries; nothing journaled`);
+    }
+    const next = (followers[arg.follower] ?? 0) + 1;
+    if (arg.index !== next) {
+      return refuse(`log-replication "${name}" trap ${trapId} follower "${arg.follower}" index ${arg.index} leaves a gap — its next index is ${next}; nothing journaled`);
+    }
+    followers[arg.follower] = arg.index;
+    value = { name, op, status: "replicated", entry: null,
+      follower: arg.follower, index: arg.index, ...snapshot() };
+    event = "log-replication-replicated";
+  } else if (op === "commit") {
+    if (arg.index <= commitIndex) {
+      return refuse(`log-replication "${name}" trap ${trapId} commit index ${arg.index} does not advance past the commit index ${commitIndex} — commit never regresses; nothing journaled`);
+    }
+    if (!Object.values(followers).some((i) => i >= arg.index)) {
+      return refuse(`log-replication "${name}" trap ${trapId} commit index ${arg.index} is unreplicated — no follower has reached it; nothing journaled`);
+    }
+    commitIndex = arg.index;
+    value = { name, op, status: "committed", entry: null,
+      follower: null, index: arg.index, ...snapshot() };
+    event = "log-replication-committed";
+  } else {
+    value = { name, op, status: entries === 0 ? "empty" : "status",
+      entry: null, follower: null, index: null, ...snapshot() };
+    event = "log-replication-status";
+  }
+
+  writeTrapResult(host, "log-replication", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

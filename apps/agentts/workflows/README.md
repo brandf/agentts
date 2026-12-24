@@ -7147,6 +7147,32 @@ section `two-phase-commit`: decision exact, mixed named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.134 log-replication trap (PM sequence 2026-12-23k slice 6)
+
+**What.** `logReplication({ name?, op, entry?, follower?, index? })`
+durable named log append and replication per name
+per run, host-owned and journaled
+(`log-replication-appended` /
+`log-replication-replicated` /
+`log-replication-committed` /
+`log-replication-status`;
+a SIGKILL replay returns the stored result exactly
+once). Append assigns the next index exact; replicate advances one follower by exactly its next index (a gap or beyond-the-log index refuses named); commit advances the commit index only to a replicated index, never backwards.
+Result: `{name, op,
+status, entry, follower, index, entries, commitIndex, followers, lag}`. Queryable with
+`agentts log-replication list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/entry/follower/index, replication gap, beyond-the-log, unreplicated or regressing commit,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `LogReplicationRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-log-replication.ts`,
+section `log-replication`: replication exact, gap named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

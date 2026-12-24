@@ -193,6 +193,7 @@ const TRAP_FRAME_NAMES = new Set([
   "gossip",
   "antiEntropy",
   "twoPhaseCommit",
+  "logReplication",
   "observe",
   "delegate",
   "checkpoint",
@@ -401,7 +402,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -5456,6 +5457,59 @@ export function twoPhaseCommit(
     );
   }
   return trapAndRefreshBoundLocals("twoPhaseCommit", withTrapSite(toJsonValue(spec, "twoPhaseCommit arg"), captureTrapSite())) as TwoPhaseCommitResult;
+}
+
+// ------------------------------------------------------- log-replication
+/**
+ * Log-replication trap (PM sequence 2026-12-23k
+ * slice 6): durable named log append and replication,
+ * host-owned and journaled. `logReplication({
+ * name?, op, entry?, follower?, index? })` with op
+ * "append" | "replicate" | "commit" | "status". Append assigns the next index exact; replicate advances one follower by exactly its next index (a gap or beyond-the-log index refuses named); commit advances the commit index only to a replicated index, never backwards.
+ * Journaled
+ * (`log-replication-appended` /
+`log-replication-replicated` /
+`log-replication-committed` /
+`log-replication-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * entry, follower, index, entries, commitIndex, followers, lag}`. Queryable outside
+ * the run: `agentts log-replication list <runId>
+ * [--name NAME] [--json]`. Bad op/entry/follower/index, replication gap, beyond-the-log, unreplicated or regressing commit,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `LogReplicationRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface LogReplicationSpec {
+  name?: string;
+  op: "append" | "replicate" | "commit" | "status";
+  entry?: string;
+  follower?: string;
+  index?: number;
+}
+export interface LogReplicationResult {
+  name: string;
+  op: "append" | "replicate" | "commit" | "status";
+  status: "appended" | "replicated" | "committed" | "status" | "empty";
+  entry: string | null;
+  follower: string | null;
+  index: number | null;
+  entries: number;
+  commitIndex: number;
+  followers: Record<string, number>;
+  lag: number;
+}
+export function logReplication(
+  spec: LogReplicationSpec,
+): LogReplicationResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `logReplication spec ${JSON.stringify(spec)} is invalid — write logReplication({ op: "append", entry: "alpha" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("logReplication", withTrapSite(toJsonValue(spec, "logReplication arg"), captureTrapSite())) as LogReplicationResult;
 }
 
 // --------------------------------------------------------------------- job
