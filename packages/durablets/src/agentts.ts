@@ -218,6 +218,7 @@ const TRAP_FRAME_NAMES = new Set([
   "topologicalPlan",
   "knapsack",
   "stableMatching",
+  "ahoCorasick",
   "observe",
   "delegate",
   "checkpoint",
@@ -426,7 +427,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -6726,6 +6727,54 @@ export function stableMatching(
     );
   }
   return trapAndRefreshBoundLocals("stableMatching", withTrapSite(toJsonValue(spec, "stableMatching arg"), captureTrapSite())) as StableMatchingResult;
+}
+
+
+// ------------------------------------------------------- aho-corasick
+/**
+ * AhoCorasick trap (PM sequence 2026-12-23o
+ * slice 3): durable named add-pattern/scan/status, multi-pattern guardrail scan reports every match with offsets exact including overlaps, duplicate/empty pattern refused named,
+ * host-owned and journaled. `ahoCorasick({name?, op, pattern?, text?})` with op
+ * "addPattern" | "scan" | "status". AddPattern registers a lowercase pattern (at most 64 patterns of at most 32 chars); scan runs the Aho-Corasick automaton (trie plus failure links) over the text in one pass and reports every match, overlaps included, as pattern@start sorted by start offset then pattern, with value the match count and total the text length. Status lists the patterns and, given a pattern, reports its length; an unknown pattern refuses named. Patterns carries the registered set sorted.
+ * Journaled
+ * (`aho-corasick-pattern-added` / `aho-corasick-scanned` / `aho-corasick-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, patterns}`. Queryable outside
+ * the run: `agentts aho-corasick list <runId>
+ * [--name NAME] [--json]`. Bad op/pattern/text, duplicate or empty pattern, scan with no patterns, unknown pattern,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `AhoCorasickRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface AhoCorasickSpec {
+  name?: string;
+  op: "addPattern" | "scan" | "status";
+  pattern?: string;
+  text?: string;
+}
+export interface AhoCorasickResult {
+  name: string;
+  op: "addPattern" | "scan" | "status";
+  status: "added" | "scanned" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  patterns: string[];
+}
+export function ahoCorasick(
+  spec: AhoCorasickSpec,
+): AhoCorasickResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `ahoCorasick spec ${JSON.stringify(spec)} is invalid — write ahoCorasick({ op: "addPattern", pattern: "she" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("ahoCorasick", withTrapSite(toJsonValue(spec, "ahoCorasick arg"), captureTrapSite())) as AhoCorasickResult;
 }
 
 // --------------------------------------------------------------------- job

@@ -12916,3 +12916,148 @@ export function resolveStableMatchingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- aho-corasick
+/** One aho-corasick trap (2026-12-23o slice 3)
+ * — see agentts.ts ahoCorasick(). Journal-derived per
+ * name per run (aho-corasick-pattern-added, aho-corasick-scanned, aho-corasick-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveAhoCorasickTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "AhoCorasickRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`aho-corasick trap ${trapId} for run ${runId} carries a non-object spec — ahoCorasick is {name?, op, pattern?, text?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "pattern", "text"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `aho-corasick trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a aho-corasick trap (they would journal); nothing journaled`
+      : `aho-corasick trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`aho-corasick trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`aho-corasick trap ${trapId} name "${name}" is secret-named — name the aho-corasick, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["addPattern", "scan", "status"].includes(op)) {
+    return refuse(`aho-corasick "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["addPattern", "scan", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`aho-corasick "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validPattern = (v: any) => typeof v === "string" &&
+    v.length >= 1 && v.length <= 32 && /^[a-z][a-z0-9-]*$/.test(v) && !isSecretStateKey(v);
+  if (op === "addPattern") {
+    if (!validPattern(arg.pattern))
+      return refuse(`aho-corasick "${name}" trap ${trapId} pattern must be a non-empty lowercase pattern of at most 32 chars (empty pattern refused); nothing journaled`);
+    if ((w = wrongOp(present("text"), "pattern only"))) return w;
+  }
+  if (op === "scan") {
+    if (typeof arg.text !== "string" || arg.text.length < 1 || arg.text.length > 512 ||
+        !/^[a-z0-9 -]+$/.test(arg.text))
+      return refuse(`aho-corasick "${name}" trap ${trapId} text must be 1..512 chars of lowercase letters, digits, spaces, and hyphens; nothing journaled`);
+    if ((w = wrongOp(present("pattern"), "text only"))) return w;
+  }
+  if (op === "status") {
+    if (arg.pattern !== undefined && !validPattern(arg.pattern))
+      return refuse(`aho-corasick "${name}" trap ${trapId} pattern must be a non-empty lowercase pattern; nothing journaled`);
+    if ((w = wrongOp(present("text"), "pattern only"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["aho-corasick-pattern-added", "aho-corasick-scanned", "aho-corasick-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "aho-corasick", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`aho-corasick "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  const patterns: string[] = [...((last?.patterns ?? []) as string[])];
+  if (op === "addPattern") {
+    if (patterns.includes(arg.pattern))
+      return refuse(`aho-corasick "${name}" trap ${trapId} duplicate pattern "${arg.pattern}"; nothing journaled`);
+    if (patterns.length >= 64)
+      return refuse(`aho-corasick "${name}" trap ${trapId} already holds 64 patterns — pattern bound reached; nothing journaled`);
+    patterns.push(arg.pattern);
+    patterns.sort();
+    value = { name, op, status: "added", key: arg.pattern, value: arg.pattern.length,
+      items: [...patterns], total: patterns.length, count: patterns.length, changed: 1,
+      patterns: [...patterns] };
+    event = "aho-corasick-pattern-added";
+  } else if (op === "scan") {
+    if (!patterns.length)
+      return refuse(`aho-corasick "${name}" trap ${trapId} scan with no patterns — addPattern first; nothing journaled`);
+    // Aho-Corasick: trie nodes with failure links, one pass.
+    interface Node { next: Map<string, number>; fail: number; out: string[] }
+    const nodes: Node[] = [{ next: new Map(), fail: 0, out: [] }];
+    for (const pat of patterns) {
+      let cur = 0;
+      for (const ch of pat) {
+        if (!nodes[cur].next.has(ch)) {
+          nodes[cur].next.set(ch, nodes.length);
+          nodes.push({ next: new Map(), fail: 0, out: [] });
+        }
+        cur = nodes[cur].next.get(ch)!;
+      }
+      nodes[cur].out.push(pat);
+    }
+    const queue: number[] = [];
+    for (const child of nodes[0].next.values()) { nodes[child].fail = 0; queue.push(child); }
+    while (queue.length) {
+      const cur = queue.shift()!;
+      for (const [ch, child] of nodes[cur].next) {
+        let f = nodes[cur].fail;
+        while (f !== 0 && !nodes[f].next.has(ch)) f = nodes[f].fail;
+        nodes[child].fail = nodes[f].next.get(ch) ?? 0;
+        if (nodes[child].fail === child) nodes[child].fail = 0;
+        nodes[child].out.push(...nodes[nodes[child].fail].out);
+        queue.push(child);
+      }
+    }
+    const text = arg.text as string;
+    const found: { start: number; pat: string }[] = [];
+    let state = 0;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      while (state !== 0 && !nodes[state].next.has(ch)) state = nodes[state].fail;
+      state = nodes[state].next.get(ch) ?? 0;
+      for (const pat of nodes[state].out) found.push({ start: i - pat.length + 1, pat });
+    }
+    found.sort((a, b) => a.start - b.start || (a.pat < b.pat ? -1 : 1));
+    const items = found.map((f) => `${f.pat}@${f.start}`);
+    value = { name, op, status: "scanned", key: null, value: items.length,
+      items, total: text.length, count: patterns.length, changed: 0,
+      patterns: [...patterns] };
+    event = "aho-corasick-scanned";
+  } else {
+    if (arg.pattern !== undefined && !patterns.includes(arg.pattern))
+      return refuse(`aho-corasick "${name}" trap ${trapId} status of unknown pattern "${arg.pattern}"; nothing journaled`);
+    value = { name, op, status: patterns.length ? "status" : "empty",
+      key: arg.pattern ?? null,
+      value: arg.pattern !== undefined ? arg.pattern.length : patterns.length,
+      items: [...patterns], total: patterns.length, count: patterns.length, changed: 0,
+      patterns: [...patterns] };
+    event = "aho-corasick-status";
+  }
+  writeTrapResult(host, "aho-corasick", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

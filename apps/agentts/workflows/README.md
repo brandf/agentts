@@ -7704,6 +7704,28 @@ section `stable-matching`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.159 aho-corasick trap (PM sequence 2026-12-23o slice 3)
+
+**What.** `ahoCorasick({name?, op, pattern?, text?})`
+durable named add-pattern/scan/status, multi-pattern guardrail scan reports every match with offsets exact including overlaps, duplicate/empty pattern refused named per name
+per run, host-owned and journaled
+(`aho-corasick-pattern-added` / `aho-corasick-scanned` / `aho-corasick-status`;
+a SIGKILL replay returns the stored result exactly
+once). AddPattern registers a lowercase pattern (at most 64 patterns of at most 32 chars); scan runs the Aho-Corasick automaton (trie plus failure links) over the text in one pass and reports every match, overlaps included, as pattern@start sorted by start offset then pattern, with value the match count and total the text length. Status lists the patterns and, given a pattern, reports its length; an unknown pattern refuses named. Patterns carries the registered set sorted.
+Result: `{name, op, status, key, value, items, total, count, changed, patterns}`. Queryable with
+`agentts aho-corasick list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/pattern/text, duplicate or empty pattern, scan with no patterns, unknown pattern,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `AhoCorasickRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-aho-corasick.ts`,
+section `aho-corasick`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
