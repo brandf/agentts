@@ -29502,3 +29502,171 @@ export function resolveQuadTreeTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- piece-table
+/** One piece-table trap (2026-12-24f slice 4)
+ * — see agentts.ts pieceTable(). Journal-derived per
+ * name per run (piece-table-configured, piece-table-queried, piece-table-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolvePieceTableTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "PieceTableRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`piece-table trap ${trapId} for run ${runId} carries a non-object spec — pieceTable is {name?, op, original?, edits?, start?, end?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "original", "edits", "start", "end"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `piece-table trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a piece-table trap (they would journal); nothing journaled`
+      : `piece-table trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`piece-table trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`piece-table trap ${trapId} name "${name}" is secret-named — name the piece-table, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`piece-table "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`piece-table "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("start", "end"), "original/edits"))) return w;
+    if (typeof arg.original !== "string" || !/^[a-z]{1,64}$/.test(arg.original))
+      return refuse(`piece-table "${name}" trap ${trapId} bad original — original is 1..64 lowercase letters; nothing journaled`);
+    if (!Array.isArray(arg.edits) || arg.edits.length < 1 || arg.edits.length > 16 ||
+        !arg.edits.every((e: any) => typeof e === "string" &&
+          /^(insert:\d+:[a-z]{1,32}|delete:\d+:\d+)$/.test(e)))
+      return refuse(`piece-table "${name}" trap ${trapId} bad edits — edits are 1..16 "insert:pos:text" or "delete:pos:len" strings; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("original", "edits"), "start/end"))) return w;
+    if (!validInt(arg.start, 0, 100000) || !validInt(arg.end, 0, 100000))
+      return refuse(`piece-table "${name}" trap ${trapId} bad range — start/end are non-negative integers; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("original", "edits", "start", "end"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["piece-table-configured", "piece-table-queried", "piece-table-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "piece-table", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`piece-table "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  type Piece = { src: string; start: number; len: number };
+  const simulate = (original: string, edits: string[]) => {
+    let add = "";
+    const pieces: Piece[] = [{ src: "orig", start: 0, len: original.length }];
+    const docLen = () => pieces.reduce((a, p) => a + p.len, 0);
+    const splitAt = (pos: number) => {
+      let acc = 0;
+      for (let i = 0; i < pieces.length; i++) {
+        if (pos === acc) return i;
+        if (acc < pos && pos < acc + pieces[i].len) {
+          const off = pos - acc;
+          pieces.splice(i, 1,
+            { src: pieces[i].src, start: pieces[i].start, len: off },
+            { src: pieces[i].src, start: pieces[i].start + off, len: pieces[i].len - off });
+          return i + 1;
+        }
+        acc += pieces[i].len;
+      }
+      return pieces.length;
+    };
+    for (const e of edits) {
+      const parts = e.split(":");
+      if (parts[0] === "insert") {
+        const pos = Number(parts[1]), text = parts[2];
+        if (pos > docLen()) return null;
+        const start = add.length;
+        add += text;
+        pieces.splice(splitAt(pos), 0, { src: "add", start, len: text.length });
+      } else {
+        const pos = Number(parts[1]), len = Number(parts[2]);
+        if (len < 1 || pos + len > docLen()) return null;
+        const a = splitAt(pos), b = splitAt(pos + len);
+        pieces.splice(a, b - a);
+      }
+    }
+    const document = pieces.map((p) =>
+      (p.src === "orig" ? original : add).slice(p.start, p.start + p.len)).join("");
+    return { add, pieces, document };
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`piece-table "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const sim = simulate(arg.original, arg.edits);
+    if (!sim)
+      return refuse(`piece-table "${name}" trap ${trapId} bad edits — an edit lands past the document at its step; nothing journaled`);
+    const piecesStr = sim.pieces.map((p) => `${p.src}:${p.start}:${p.len}`).join("|");
+    state = [`original=${arg.original}`, `edits=${(arg.edits as string[]).join("|")}`,
+      `add=${sim.add}`, `pieces=${piecesStr}`, `document=${sim.document}`];
+    value = base("configured", `pieces=${sim.pieces.length}`, sim.document.length,
+      [`pieces=${piecesStr}`, `document=${sim.document}`], 1, sim.pieces.length);
+    event = "piece-table-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`piece-table "${name}" trap ${trapId} query before configure — configure original/edits first; nothing journaled`);
+    const document = state[4].slice("document=".length);
+    if (arg.start >= arg.end || arg.end > document.length)
+      return refuse(`piece-table "${name}" trap ${trapId} bad range — range ${arg.start}:${arg.end} is past the ${document.length}-char document; nothing journaled`);
+    const pieces = state[3].slice("pieces=".length).split("|")
+      .map((p) => Number(p.split(":")[2]));
+    let acc = 0, touched = 0;
+    for (const len of pieces) {
+      if (acc < arg.end && acc + len > arg.start) touched++;
+      acc += len;
+    }
+    const substring = document.slice(arg.start, arg.end);
+    history.push(`query=${arg.start}:${arg.end}:${substring}`);
+    value = base("queried", `range=${arg.start}:${arg.end}`, touched,
+      [`substring=${substring}`, `piecesTouched=${touched}`,
+       `range=${arg.start}:${arg.end}`], 1, pieces.length);
+    event = "piece-table-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const nPieces = state[3].slice("pieces=".length).split("|").length;
+      const document = state[4].slice("document=".length);
+      value = base("status", `pieces=${nPieces}`, document.length,
+        [state[3], state[4]], 0, nPieces);
+    }
+    event = "piece-table-status";
+  }
+
+  writeTrapResult(host, "piece-table", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

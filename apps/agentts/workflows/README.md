@@ -10354,6 +10354,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.279 piece-table trap (PM sequence 2026-12-24f slice 4)
+
+**What.** `pieceTable({name?, op, original?, edits?, start?, end?})`
+durable named configure/query/status, exact piece table over configured original+edits (pieces/document journaled, range substring/pieces touched exact, bad original/bad edits/bad range refused named) so an agent edits long documents without copying the whole text per edit, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`piece-table-configured` / `piece-table-queried` / `piece-table-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure original agentts edits insert:5:durable|delete:0:1|insert:12:end journaling 5 pieces (orig:1:4|add:0:7|orig:5:1|add:7:3|orig:6:1) and document gentdurabletends; query range 2:9 returns substring ntdurab touching 2 pieces exact (bad original, bad edits, bad range refused; query before configure refused). Status reports the pieces/document or empty. Config carries original=/edits=/add=/pieces=/document= entries, query history carries query=start:end:substring entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts piece-table list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `PieceTableRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-piece-table.ts`,
+section `piece-table`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
