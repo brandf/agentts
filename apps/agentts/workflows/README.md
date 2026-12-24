@@ -9687,6 +9687,29 @@ mock leg; CLI cross-process).
 
 
 
+### 1.250 b-tree trap (PM sequence 2026-12-24b slice 3)
+
+**What.** `bTree({name?, op, degree?, keys?, probe?, lo?, hi?})`
+durable named configure/query/status, exact B-tree (min degree pinned) insert/search/range over configured keys (tree shape journaled, range results exact sorted, duplicate/missing/bad degree refused named) so an agent indexes durable records with bounded fanout, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`b-tree-configured` / `b-tree-queried` / `b-tree-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure inserts [10,20,5,6,12,30,7,17] into a min-degree-2 B-tree (CLRS proactive split of full nodes on descent) giving shape 10,20/5,6,7;12,17;30; query probe=12 lo=5 hi=17 finds the probe and returns the exact sorted range 5,6,7,10,12,17 (duplicate/missing key, bad degree, bad range refused; query before configure refused). Status reports the shape or empty. Config carries degree=/keys=/shape= entries, query history carries query=probe:lo-hi:count entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts b-tree list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `BTreeRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-b-tree.ts`,
+section `b-tree`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

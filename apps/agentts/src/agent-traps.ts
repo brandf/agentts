@@ -25153,3 +25153,168 @@ export function resolveArithmeticCodingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- b-tree
+/** One b-tree trap (2026-12-24b slice 3)
+ * — see agentts.ts bTree(). Journal-derived per
+ * name per run (b-tree-configured, b-tree-queried, b-tree-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveBTreeTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BTreeRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`b-tree trap ${trapId} for run ${runId} carries a non-object spec — b-tree is {name?, op, degree?, keys?, probe?, lo?, hi?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "degree", "keys", "probe", "lo", "hi"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `b-tree trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a b-tree trap (they would journal); nothing journaled`
+      : `b-tree trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`b-tree trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`b-tree trap ${trapId} name "${name}" is secret-named — name the b-tree, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`b-tree "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"query\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`b-tree "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe", "lo", "hi"), "degree/keys"))) return w;
+    if (!validInt(arg.degree, 2, 4))
+      return refuse(`b-tree "${name}" trap ${trapId} bad degree — degree is the min degree 2..4; nothing journaled`);
+    if (!Array.isArray(arg.keys) || arg.keys.length < 1 || arg.keys.length > 32 ||
+        !arg.keys.every((x: any) => validInt(x, -1000000, 1000000)))
+      return refuse(`b-tree "${name}" trap ${trapId} bad keys — keys are 1..32 integers, empty refused; nothing journaled`);
+    if (new Set(arg.keys).size !== arg.keys.length)
+      return refuse(`b-tree "${name}" trap ${trapId} duplicate key — each key at most once; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("degree", "keys"), "probe/lo/hi"))) return w;
+    if (!validInt(arg.probe, -1000000, 1000000) || !validInt(arg.lo, -1000000, 1000000) ||
+        !validInt(arg.hi, -1000000, 1000000))
+      return refuse(`b-tree "${name}" trap ${trapId} bad query — probe/lo/hi are integers; nothing journaled`);
+    if (arg.lo > arg.hi)
+      return refuse(`b-tree "${name}" trap ${trapId} bad range — lo must be <= hi; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("degree", "keys", "probe", "lo", "hi"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["b-tree-configured", "b-tree-queried", "b-tree-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "b-tree", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`b-tree "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  type BNode = { keys: number[]; children: BNode[]; leaf: boolean };
+  const shapeOf = (root: BNode): string[][] => {
+    const levels: string[][] = [];
+    const walk = (n: BNode, d: number) => {
+      (levels[d] ??= []).push(n.keys.join(","));
+      for (const c of n.children) walk(c, d + 1);
+    };
+    walk(root, 0); return levels;
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`b-tree "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const t = arg.degree as number;
+    const split = (parent: BNode, i: number) => {
+      const y = parent.children[i];
+      const z: BNode = { keys: y.keys.slice(t), children: [], leaf: y.leaf };
+      const mid = y.keys[t - 1]; y.keys = y.keys.slice(0, t - 1);
+      if (!y.leaf) { z.children = y.children.slice(t); y.children = y.children.slice(0, t); }
+      parent.children.splice(i + 1, 0, z); parent.keys.splice(i, 0, mid);
+    };
+    let root: BNode = { keys: [], children: [], leaf: true };
+    for (const key of arg.keys as number[]) {
+      if (root.keys.length === 2 * t - 1) {
+        const s: BNode = { keys: [], children: [root], leaf: false };
+        split(s, 0); root = s;
+      }
+      let node = root;
+      while (!node.leaf) {
+        let i = 0;
+        while (i < node.keys.length && key > node.keys[i]) i++;
+        if (node.children[i].keys.length === 2 * t - 1) {
+          split(node, i);
+          if (key > node.keys[i]) i++;
+        }
+        node = node.children[i];
+      }
+      let i = 0;
+      while (i < node.keys.length && key > node.keys[i]) i++;
+      node.keys.splice(i, 0, key);
+    }
+    const levels = shapeOf(root);
+    state = [`degree=${t}`, `keys=${(arg.keys as number[]).join("|")}`,
+      `shape=${levels.map((l) => l.join(";")).join("/")}`];
+    value = base("configured", `degree=${t}`, (arg.keys as number[]).length,
+      levels.flat(), 1);
+    event = "b-tree-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`b-tree "${name}" trap ${trapId} query before configure — configure degree/keys first; nothing journaled`);
+    const keys = state[1].slice("keys=".length).split("|").map(Number);
+    if (!keys.includes(arg.probe))
+      return refuse(`b-tree "${name}" trap ${trapId} missing key — probe ${arg.probe} is not in the tree; nothing journaled`);
+    const range = keys.filter((k) => k >= arg.lo && k <= arg.hi).sort((a, b) => a - b);
+    history.push(`query=${arg.probe}:${arg.lo}-${arg.hi}:${range.length}`);
+    value = base("queried", `probe=${arg.probe}`, range.length,
+      range.map(String), 1);
+    event = "b-tree-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      value = base("status", state[0],
+        state[1].slice("keys=".length).split("|").length,
+        state[2].slice("shape=".length).split(/[/;]/), 0);
+    }
+    event = "b-tree-status";
+  }
+
+  writeTrapResult(host, "b-tree", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
