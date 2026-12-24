@@ -10400,6 +10400,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.281 front-coding trap (PM sequence 2026-12-24f slice 6)
+
+**What.** `frontCoding({name?, op, words?, blockSize?, index?})`
+durable named configure/query/status, exact front coding of configured sorted words (encoded entries journaled, index word/shared prefix exact, bad words/bad block size/bad index refused named) so an agent compresses sorted vocabularies/dictionaries by shared prefixes, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`front-coding-configured` / `front-coding-queried` / `front-coding-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure words agent|agentic|agents|broker|brokers|durable|durably|journal|journaled blockSize 3 journaling encoded 0:agent|5:ic|5:s|0:broker|6:s|0:durable|0:durably|0:journal|7:ed (47 encoded bytes, saved 23); query index 8 decodes journaled exact with shared prefix 7 in block 2 (bad words, bad block size, bad index refused; query before configure refused). Status reports the encoded/saved or empty. Config carries words=/blockSize=/encoded= entries, query history carries query=index:word entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts front-coding list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `FrontCodingRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-front-coding.ts`,
+section `front-coding`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

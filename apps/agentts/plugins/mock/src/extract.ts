@@ -298,6 +298,7 @@ export const WRAPPER_NAMES = new Set([
   "quadTree",
   "pieceTable",
   "eliasFanoEncoding",
+  "frontCoding",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -522,6 +523,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   quadTree: ["QuadTreeSpec", "QuadTreeResult"],
   pieceTable: ["PieceTableSpec", "PieceTableResult"],
   eliasFanoEncoding: ["EliasFanoEncodingSpec", "EliasFanoEncodingResult"],
+  frontCoding: ["FrontCodingSpec", "FrontCodingResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

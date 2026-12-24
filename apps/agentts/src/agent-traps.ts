@@ -29810,3 +29810,145 @@ export function resolveEliasFanoEncodingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- front-coding
+/** One front-coding trap (2026-12-24f slice 6)
+ * — see agentts.ts frontCoding(). Journal-derived per
+ * name per run (front-coding-configured, front-coding-queried, front-coding-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveFrontCodingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "FrontCodingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`front-coding trap ${trapId} for run ${runId} carries a non-object spec — frontCoding is {name?, op, words?, blockSize?, index?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "words", "blockSize", "index"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `front-coding trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a front-coding trap (they would journal); nothing journaled`
+      : `front-coding trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`front-coding trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`front-coding trap ${trapId} name "${name}" is secret-named — name the front-coding, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`front-coding "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`front-coding "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("index"), "words/blockSize"))) return w;
+    if (!Array.isArray(arg.words) || arg.words.length < 2 || arg.words.length > 32 ||
+        !arg.words.every((v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v)) ||
+        !arg.words.every((v: string, i: number) => i === 0 || v > arg.words[i - 1]))
+      return refuse(`front-coding "${name}" trap ${trapId} bad words — words are 2..32 strictly increasing lowercase words; nothing journaled`);
+    if (!validInt(arg.blockSize, 1, 16))
+      return refuse(`front-coding "${name}" trap ${trapId} bad block size — blockSize is an integer 1..16; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("words", "blockSize"), "index"))) return w;
+    if (!validInt(arg.index, 0, 100000))
+      return refuse(`front-coding "${name}" trap ${trapId} bad index — index is a non-negative integer; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("words", "blockSize", "index"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["front-coding-configured", "front-coding-queried", "front-coding-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "front-coding", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`front-coding "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const sharedOf = (a: string, b: string) => {
+    let s = 0;
+    while (s < Math.min(a.length, b.length) && a[s] === b[s]) s++;
+    return s;
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`front-coding "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const words = arg.words as string[];
+    const blockSize = arg.blockSize as number;
+    const entries = words.map((word, i) => {
+      const shared = i % blockSize === 0 ? 0 : sharedOf(words[i - 1], word);
+      return { shared, suffix: word.slice(shared) };
+    });
+    const encoded = entries.map((e) => `${e.shared}:${e.suffix}`).join("|");
+    const suffixChars = entries.reduce((a, e) => a + e.suffix.length, 0);
+    const totalChars = words.reduce((a, w) => a + w.length, 0);
+    state = [`words=${words.join("|")}`, `blockSize=${blockSize}`,
+      `encoded=${encoded}`];
+    value = base("configured", `entries=${words.length}`, suffixChars + words.length,
+      [`encoded=${encoded}`, `saved=${totalChars - suffixChars}`], 1, words.length);
+    event = "front-coding-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`front-coding "${name}" trap ${trapId} query before configure — configure words/blockSize first; nothing journaled`);
+    const words = state[0].slice("words=".length).split("|");
+    if (arg.index >= words.length)
+      return refuse(`front-coding "${name}" trap ${trapId} bad index — index ${arg.index} is past ${words.length} words; nothing journaled`);
+    const blockSize = Number(state[1].slice("blockSize=".length));
+    const entries = state[2].slice("encoded=".length).split("|").map((e) => {
+      const c = e.indexOf(":");
+      return { shared: Number(e.slice(0, c)), suffix: e.slice(c + 1) };
+    });
+    const block = Math.floor(arg.index / blockSize);
+    let word = "";
+    for (let i = block * blockSize; i <= arg.index; i++)
+      word = word.slice(0, entries[i].shared) + entries[i].suffix;
+    history.push(`query=${arg.index}:${word}`);
+    value = base("queried", `word=${word}`, entries[arg.index].shared,
+      [`word=${word}`, `shared=${entries[arg.index].shared}`,
+       `suffix=${entries[arg.index].suffix}`, `block=${block}`], 1, words.length);
+    event = "front-coding-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const words = state[0].slice("words=".length).split("|");
+      const suffixChars = state[2].slice("encoded=".length).split("|")
+        .reduce((a, e) => a + e.slice(e.indexOf(":") + 1).length, 0);
+      const totalChars = words.reduce((a, w) => a + w.length, 0);
+      value = base("status", `entries=${words.length}`, suffixChars + words.length,
+        [state[2], `saved=${totalChars - suffixChars}`], 0, words.length);
+    }
+    event = "front-coding-status";
+  }
+
+  writeTrapResult(host, "front-coding", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
