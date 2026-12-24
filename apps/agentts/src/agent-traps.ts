@@ -24810,3 +24810,171 @@ export function resolveRendezvousHashingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- reed-solomon
+/** One reed-solomon trap (2026-12-24b slice 1)
+ * — see agentts.ts reedSolomon(). Journal-derived per
+ * name per run (reed-solomon-configured, reed-solomon-recovered, reed-solomon-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveReedSolomonTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ReedSolomonRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`reed-solomon trap ${trapId} for run ${runId} carries a non-object spec — reed-solomon is {name?, op, data?, parity?, shards?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "data", "parity", "shards"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `reed-solomon trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a reed-solomon trap (they would journal); nothing journaled`
+      : `reed-solomon trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`reed-solomon trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`reed-solomon trap ${trapId} name "${name}" is secret-named — name the reed-solomon, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "recover", "status"].includes(op)) {
+    return refuse(`reed-solomon "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"recover\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`reed-solomon "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("shards"), "data/parity"))) return w;
+    if (!Array.isArray(arg.data) || arg.data.length < 1 || arg.data.length > 8 ||
+        !arg.data.every((x: any) => validInt(x, 0, 255)))
+      return refuse(`reed-solomon "${name}" trap ${trapId} bad data — data is 1..8 bytes 0..255, empty/bad byte refused; nothing journaled`);
+    if (!validInt(arg.parity, 1, 4))
+      return refuse(`reed-solomon "${name}" trap ${trapId} bad parity — parity is 1..4 parity shards; nothing journaled`);
+  }
+  if (op === "recover") {
+    if ((w = wrongOp(present("data", "parity"), "shards"))) return w;
+    if (!Array.isArray(arg.shards) || arg.shards.length < 1 || arg.shards.length > 12 ||
+        !arg.shards.every((s: any) => typeof s === "string" && /^\d{1,2}:\d{1,3}$/.test(s)))
+      return refuse(`reed-solomon "${name}" trap ${trapId} bad shards — shards are "index:byte" strings; nothing journaled`);
+    const idx = (arg.shards as string[]).map((s) => Number(s.split(":")[0]));
+    if (new Set(idx).size !== idx.length)
+      return refuse(`reed-solomon "${name}" trap ${trapId} duplicate shard — each shard index at most once; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("data", "parity", "shards"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["reed-solomon-configured", "reed-solomon-recovered", "reed-solomon-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "reed-solomon", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`reed-solomon "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const EXP = new Array(512).fill(0); const LOG = new Array(256).fill(0);
+  { let x = 1;
+    for (let i = 0; i < 255; i++) { EXP[i] = x; LOG[x] = i; x <<= 1; if (x & 0x100) x ^= 0x11d; }
+    for (let i = 255; i < 512; i++) EXP[i] = EXP[i - 255]; }
+  const gmul = (a: number, b: number) => (a === 0 || b === 0) ? 0 : EXP[LOG[a] + LOG[b]];
+  const gpow = (a: number, e: number) => { let r = 1; for (let i = 0; i < e; i++) r = gmul(r, a); return r; };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`reed-solomon "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const data = arg.data as number[]; const k = data.length;
+    const shards = [...data];
+    for (let j = 0; j < arg.parity; j++) {
+      const xj = gpow(2, j); let s = 0;
+      for (let t = 0; t < k; t++) s ^= gmul(data[t], gpow(xj, t));
+      shards.push(s);
+    }
+    const items = shards.map((b, i) => `${i}:${b}`);
+    state = [`data=${data.join("|")}`, `shards=${items.join("|")}`];
+    value = base("configured", `k=${k}`, shards.length, items, 1);
+    event = "reed-solomon-configured";
+  } else if (op === "recover") {
+    if (!state.length)
+      return refuse(`reed-solomon "${name}" trap ${trapId} recover before configure — configure data/parity first; nothing journaled`);
+    const data = state[0].slice("data=".length).split("|").map(Number);
+    const k = data.length;
+    const journaled = state[1].slice("shards=".length).split("|");
+    const given = (arg.shards as string[]).map((s) => {
+      const [i, b] = s.split(":").map(Number); return { i, b };
+    }).sort((a, b) => a.i - b.i);
+    for (const g of given) {
+      if (g.i >= journaled.length)
+        return refuse(`reed-solomon "${name}" trap ${trapId} shard index out of range — shard ${g.i} of ${journaled.length}; nothing journaled`);
+      if (journaled[g.i] !== `${g.i}:${g.b}`)
+        return refuse(`reed-solomon "${name}" trap ${trapId} corrupt shard — shard ${g.i} does not match the journaled shard; nothing journaled`);
+    }
+    if (given.length < k)
+      return refuse(`reed-solomon "${name}" trap ${trapId} too few shards — ${given.length} given, k=${k} needed; nothing journaled`);
+    const use = given.slice(0, k);
+    const rows = use.map((g) => {
+      const row = g.i < k
+        ? Array.from({ length: k }, (_, t) => (t === g.i ? 1 : 0))
+        : Array.from({ length: k }, (_, t) => gpow(gpow(2, g.i - k), t));
+      return [...row, g.b];
+    });
+    for (let c = 0; c < k; c++) {
+      const p = rows.findIndex((r, ri) => ri >= c && r[c] !== 0);
+      [rows[c], rows[p]] = [rows[p], rows[c]];
+      const iv = EXP[255 - LOG[rows[c][c]]];
+      rows[c] = rows[c].map((v) => gmul(v, iv));
+      for (let r = 0; r < k; r++) {
+        if (r !== c && rows[r][c] !== 0) {
+          const f = rows[r][c];
+          rows[r] = rows[r].map((v, ci) => v ^ gmul(f, rows[c][ci]));
+        }
+      }
+    }
+    const recovered = rows.map((r) => r[k]);
+    history.push(`recover=${use.map((g) => g.i).join("|")}:${recovered.join("|")}`);
+    value = base("recovered", `shards=${use.map((g) => g.i).join("|")}`, k,
+      recovered.map(String), 1);
+    event = "reed-solomon-recovered";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const k = state[0].slice("data=".length).split("|").length;
+      const items = state[1].slice("shards=".length).split("|");
+      value = base("status", `k=${k}`, items.length, items, 0);
+    }
+    event = "reed-solomon-status";
+  }
+
+  writeTrapResult(host, "reed-solomon", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

@@ -698,6 +698,7 @@ function usage(): never {
   agentts alias-method list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (alias-method trap, PM 2026-12-24a slice 5: list a run's journaled alias-method records — workflows aliasMethod({name?, op, weights?, seed?, count?}) durable named configure/draw/status, exact Vose alias table for configured weights (probability/alias tables journaled, seeded draws exact and distribution-faithful, zero/negative weight refused named) so an agent samples weighted choices in O(1) reproducibly, reconfigure / draw-before-configure refused named)
   agentts space-saving list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (space-saving trap, PM 2026-12-24a slice 6: list a run's journaled space-saving records — workflows spaceSaving({name?, op, events?, counters?, k?}) durable named configure/query/status, exact SpaceSaving heavy-hitters over a configured stream with bounded counters (top-k + error bounds journaled, true heavy hitters retained, bad k/stream refused named) so an agent finds dominant events in unbounded streams with bounded memory, reconfigure / query-before-configure refused named)
   agentts rendezvous-hashing list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (rendezvous-hashing trap, PM 2026-12-24a slice 7: list a run's journaled rendezvous-hashing records — workflows rendezvousHashing({name?, op, nodes?, keys?, without?}) durable named configure/assign/status, exact highest-random-weight node selection for configured keys/nodes (assignments journaled, removing a node remaps only its keys, duplicate node/empty set refused named) so an agent shards work with minimal reshuffle, reconfigure / assign-before-configure refused named)
+  agentts reed-solomon list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (reed-solomon trap, PM 2026-12-24b slice 1: list a run's journaled reed-solomon records — workflows reedSolomon({name?, op, data?, parity?, shards?}) durable named configure/recover/status, exact erasure recovery over GF(256) (data+parity shards journaled, any k of n shards recover payload exactly, too-few/corrupt/duplicate shard refused named) so an agent survives shard loss without full replication, reconfigure / recover-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -10561,6 +10562,54 @@ async function cmdRendezvousHashing(args: string[]): Promise<number> {
   }
 }
 
+/** ReedSolomon list (PM 2026-12-24b slice 1):
+ * a run's journaled reed-solomon records. Flag
+ * discipline matches lineage. */
+async function cmdReedSolomon(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`reed-solomon refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listReedSolomon(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "reed-solomon": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no reed-solomon for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`reed-solomon "${e.name}" ${e.op} ${e.reedSolomonStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -13178,6 +13227,8 @@ async function main(): Promise<number> {
         return await cmdSpaceSaving(args);
       case "rendezvous-hashing":
         return await cmdRendezvousHashing(args);
+      case "reed-solomon":
+        return await cmdReedSolomon(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

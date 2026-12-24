@@ -251,6 +251,7 @@ import {
   resolveAliasMethodTrap,
   resolveSpaceSavingTrap,
   resolveRendezvousHashingTrap,
+  resolveReedSolomonTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -11912,6 +11913,30 @@ export class Host {
       }));
   }
 
+  /** Queryable reed-solomon (PM 2026-12-24b slice 1):
+   * journaled reed-solomon-configured, reed-solomon-recovered, reed-solomon-status records, optionally filtered by name. */
+  listReedSolomon(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`reed-solomon refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`reed-solomon refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["reed-solomon-configured", "reed-solomon-recovered", "reed-solomon-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        reedSolomonStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -15785,6 +15810,11 @@ export class Host {
         // RendezvousHashing trap (PM 2026-12-24a slice 7):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveRendezvousHashingTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "reedSolomon": {
+        // ReedSolomon trap (PM 2026-12-24b slice 1):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveReedSolomonTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

@@ -9641,6 +9641,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.248 reed-solomon trap (PM sequence 2026-12-24b slice 1)
+
+**What.** `reedSolomon({name?, op, data?, parity?, shards?})`
+durable named configure/recover/status, exact erasure recovery over GF(256) (data+parity shards journaled, any k of n shards recover payload exactly, too-few/corrupt/duplicate shard refused named) so an agent survives shard loss without full replication, reconfigure / recover-before-configure refused named per name
+per run, host-owned and journaled
+(`reed-solomon-configured` / `reed-solomon-recovered` / `reed-solomon-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure encodes data bytes [72,101,108,108,111] with 2 parity shards over GF(256) (poly 0x11d, Vandermonde rows x=1,2) giving shards 0:72|1:101|2:108|3:108|4:111|5:66|6:214; recover from any k=5 shards (0,2,4,5,6) reconstructs 72|101|108|108|111 exactly via Gaussian elimination (too-few/corrupt/duplicate/out-of-range shards refused; recover before configure refused). Status reports the shards or empty. Config carries data=/shards= entries, recover history carries recover=indices:bytes entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts reed-solomon list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `ReedSolomonRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-reed-solomon.ts`,
+section `reed-solomon`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
