@@ -7770,6 +7770,28 @@ section `viterbi`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.162 pagerank trap (PM sequence 2026-12-23o slice 6)
+
+**What.** `pageRank({name?, op, from?, to?, node?, dampingMilli?})`
+durable named add-edge/rank/status, damped iteration to exact milli ranks over a bounded graph, self-edge/unknown node refused named per name
+per run, host-owned and journaled
+(`pagerank-edge-added` / `pagerank-ranked` / `pagerank-status`;
+a SIGKILL replay returns the stored result exactly
+once). AddEdge records a directed edge from->to (at most 256 edges); rank runs damped PageRank iteration (dampingMilli 0..999, default 850; dangling nodes redistribute uniformly) to convergence and returns exact milli ranks as node:milli sorted by milli descending then node, with key the top node and value its milli rank. Status does the same ranking and, given a node, reports that node's milli rank; an unknown node refuses named. Edges carries every edge sorted; total is nodes, count is edges.
+Result: `{name, op, status, key, value, items, total, count, changed, edges}`. Queryable with
+`agentts pagerank list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/from/to/node/dampingMilli, self-edge, duplicate edge, unknown node, rank with no edges,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `PageRankRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-pagerank.ts`,
+section `pagerank`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

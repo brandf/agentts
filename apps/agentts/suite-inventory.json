@@ -1510,6 +1510,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "pagerank",
+   "file": "tests/test-pagerank.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "pagerank trap suite (PM sequence 2026-12-23o slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

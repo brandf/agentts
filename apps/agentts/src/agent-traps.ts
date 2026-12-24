@@ -13318,3 +13318,133 @@ export function resolveViterbiTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- pagerank
+/** One pagerank trap (2026-12-23o slice 6)
+ * — see agentts.ts pageRank(). Journal-derived per
+ * name per run (pagerank-edge-added, pagerank-ranked, pagerank-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolvePageRankTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "PageRankRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`pagerank trap ${trapId} for run ${runId} carries a non-object spec — pageRank is {name?, op, from?, to?, node?, dampingMilli?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "from", "to", "node", "dampingMilli"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `pagerank trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a pagerank trap (they would journal); nothing journaled`
+      : `pagerank trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`pagerank trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`pagerank trap ${trapId} name "${name}" is secret-named — name the pagerank, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["addEdge", "rank", "status"].includes(op)) {
+    return refuse(`pagerank "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["addEdge", "rank", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`pagerank "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "addEdge") {
+    if (!validName(arg.from) || !validName(arg.to))
+      return refuse(`pagerank "${name}" trap ${trapId} from/to must be non-secret names; nothing journaled`);
+    if ((w = wrongOp(present("node", "dampingMilli"), "from/to only"))) return w;
+  }
+  if (op === "rank") {
+    if (arg.dampingMilli !== undefined && !validInt(arg.dampingMilli, 0, 999))
+      return refuse(`pagerank "${name}" trap ${trapId} dampingMilli ${JSON.stringify(arg.dampingMilli)?.slice(0, 40)} is over-bound — dampingMilli must be an integer 0..999; nothing journaled`);
+    if ((w = wrongOp(present("from", "to", "node"), "dampingMilli only"))) return w;
+  }
+  if (op === "status") {
+    if (arg.node !== undefined && !validName(arg.node))
+      return refuse(`pagerank "${name}" trap ${trapId} node must be a non-secret name; nothing journaled`);
+    if (arg.dampingMilli !== undefined && !validInt(arg.dampingMilli, 0, 999))
+      return refuse(`pagerank "${name}" trap ${trapId} dampingMilli ${JSON.stringify(arg.dampingMilli)?.slice(0, 40)} is over-bound — dampingMilli must be an integer 0..999; nothing journaled`);
+    if ((w = wrongOp(present("from", "to"), "node/dampingMilli only"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["pagerank-edge-added", "pagerank-ranked", "pagerank-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "pagerank", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`pagerank "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  const edges: string[] = [...((last?.edges ?? []) as string[])];
+  const nodesOf = () => [...new Set(edges.flatMap((e) => e.split(">")))].sort();
+  const ranks = (dampingMilli: number): { node: string; milli: number }[] => {
+    const nodes = nodesOf();
+    const d = dampingMilli / 1000;
+    const outDeg = new Map(nodes.map((n) => [n, 0]));
+    for (const e of edges) outDeg.set(e.split(">")[0], outDeg.get(e.split(">")[0])! + 1);
+    let pr = new Map(nodes.map((n) => [n, 1 / nodes.length]));
+    for (let iter = 0; iter < 10000; iter++) {
+      const dangling = nodes.filter((n) => outDeg.get(n) === 0)
+        .reduce((a, n) => a + pr.get(n)!, 0);
+      const next = new Map(nodes.map((n) =>
+        [n, (1 - d) / nodes.length + (d * dangling) / nodes.length]));
+      for (const e of edges) {
+        const [from, to] = e.split(">");
+        next.set(to, next.get(to)! + (d * pr.get(from)!) / outDeg.get(from)!);
+      }
+      const delta = Math.max(...nodes.map((n) => Math.abs(next.get(n)! - pr.get(n)!)));
+      pr = next;
+      if (delta < 1e-15) break;
+    }
+    return nodes.map((node) => ({ node, milli: Math.round(pr.get(node)! * 1000) }))
+      .sort((a, b) => b.milli - a.milli || (a.node < b.node ? -1 : 1));
+  };
+  if (op === "addEdge") {
+    if (arg.from === arg.to)
+      return refuse(`pagerank "${name}" trap ${trapId} self-edge "${arg.from}>${arg.to}" — a node does not rank itself; nothing journaled`);
+    const edge = `${arg.from}>${arg.to}`;
+    if (edges.includes(edge))
+      return refuse(`pagerank "${name}" trap ${trapId} duplicate edge "${edge}"; nothing journaled`);
+    if (edges.length >= 256)
+      return refuse(`pagerank "${name}" trap ${trapId} already holds 256 edges — edge bound reached; nothing journaled`);
+    edges.push(edge);
+    edges.sort();
+    value = { name, op, status: "added", key: edge, value: edges.length,
+      items: [...edges], total: nodesOf().length, count: edges.length, changed: 1,
+      edges: [...edges] };
+    event = "pagerank-edge-added";
+  } else {
+    if (!edges.length && op === "rank")
+      return refuse(`pagerank "${name}" trap ${trapId} rank with no edges — addEdge first; nothing journaled`);
+    if (op === "status" && arg.node !== undefined && !nodesOf().includes(arg.node))
+      return refuse(`pagerank "${name}" trap ${trapId} status of unknown node "${arg.node}"; nothing journaled`);
+    const ranked = edges.length ? ranks(arg.dampingMilli === undefined ? 850 : arg.dampingMilli) : [];
+    const mine = op === "status" && arg.node !== undefined
+      ? ranked.find((r) => r.node === arg.node) : undefined;
+    value = { name, op, status: edges.length ? (op === "rank" ? "ranked" : "status") : "empty",
+      key: mine ? mine.node : (ranked[0]?.node ?? null),
+      value: mine ? mine.milli : (ranked[0]?.milli ?? 0),
+      items: ranked.map((r) => `${r.node}:${r.milli}`),
+      total: nodesOf().length, count: edges.length, changed: 0, edges: [...edges] };
+    event = op === "rank" ? "pagerank-ranked" : "pagerank-status";
+  }
+  writeTrapResult(host, "pagerank", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

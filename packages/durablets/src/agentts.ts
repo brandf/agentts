@@ -221,6 +221,7 @@ const TRAP_FRAME_NAMES = new Set([
   "ahoCorasick",
   "trie",
   "viterbi",
+  "pageRank",
   "observe",
   "delegate",
   "checkpoint",
@@ -429,7 +430,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -6878,6 +6879,56 @@ export function viterbi(
     );
   }
   return trapAndRefreshBoundLocals("viterbi", withTrapSite(toJsonValue(spec, "viterbi arg"), captureTrapSite())) as ViterbiResult;
+}
+
+
+// ------------------------------------------------------- pagerank
+/**
+ * PageRank trap (PM sequence 2026-12-23o
+ * slice 6): durable named add-edge/rank/status, damped iteration to exact milli ranks over a bounded graph, self-edge/unknown node refused named,
+ * host-owned and journaled. `pageRank({name?, op, from?, to?, node?, dampingMilli?})` with op
+ * "addEdge" | "rank" | "status". AddEdge records a directed edge from->to (at most 256 edges); rank runs damped PageRank iteration (dampingMilli 0..999, default 850; dangling nodes redistribute uniformly) to convergence and returns exact milli ranks as node:milli sorted by milli descending then node, with key the top node and value its milli rank. Status does the same ranking and, given a node, reports that node's milli rank; an unknown node refuses named. Edges carries every edge sorted; total is nodes, count is edges.
+ * Journaled
+ * (`pagerank-edge-added` / `pagerank-ranked` / `pagerank-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, edges}`. Queryable outside
+ * the run: `agentts pagerank list <runId>
+ * [--name NAME] [--json]`. Bad op/from/to/node/dampingMilli, self-edge, duplicate edge, unknown node, rank with no edges,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `PageRankRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface PageRankSpec {
+  name?: string;
+  op: "addEdge" | "rank" | "status";
+  from?: string;
+  to?: string;
+  node?: string;
+  dampingMilli?: number;
+}
+export interface PageRankResult {
+  name: string;
+  op: "addEdge" | "rank" | "status";
+  status: "added" | "ranked" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  edges: string[];
+}
+export function pageRank(
+  spec: PageRankSpec,
+): PageRankResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `pageRank spec ${JSON.stringify(spec)} is invalid — write pageRank({ op: "addEdge", from: "alpha", to: "beta" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("pageRank", withTrapSite(toJsonValue(spec, "pageRank arg"), captureTrapSite())) as PageRankResult;
 }
 
 // --------------------------------------------------------------------- job
