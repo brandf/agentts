@@ -7880,6 +7880,28 @@ section `huffman`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.167 kruskal trap (PM sequence 2026-12-23p slice 4)
+
+**What.** `kruskal({name?, op, from?, to?, weight?, node?})`
+durable named add-edge/span/status, minimum spanning tree over a bounded weighted graph exact so every node connects at least total cost, self-edge/duplicate/disconnected refused named per name
+per run, host-owned and journaled
+(`kruskal-edge-added` / `kruskal-spanned` / `kruskal-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-edge registers an undirected weighted edge (bounded 128, endpoints canonicalized); span runs Kruskal (edges by weight, then endpoints; union-find) and returns the minimum spanning tree as from-to:weight in items with value its total weight — the cheapest way to connect every node, exact; a disconnected graph refuses named with its component count instead of returning a forest dressed as a tree. Status reports one node's incident edges or the whole graph. Edges carries every edge in weight order, tree carries the last span.
+Result: `{name, op, status, key, value, items, total, count, changed, edges, tree}`. Queryable with
+`agentts kruskal list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/from/to/weight/node, self-edge, duplicate edge, span over no edges, disconnected graph, unknown node,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `KruskalRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-kruskal.ts`,
+section `kruskal`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -226,6 +226,7 @@ const TRAP_FRAME_NAMES = new Set([
   "editDistance",
   "intervalScheduling",
   "huffman",
+  "kruskal",
   "observe",
   "delegate",
   "checkpoint",
@@ -434,7 +435,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -7129,6 +7130,56 @@ export function huffman(
     );
   }
   return trapAndRefreshBoundLocals("huffman", withTrapSite(toJsonValue(spec, "huffman arg"), captureTrapSite())) as HuffmanResult;
+}
+
+// ------------------------------------------------------- kruskal
+/**
+ * Kruskal trap (PM sequence 2026-12-23p
+ * slice 4): durable named add-edge/span/status, minimum spanning tree over a bounded weighted graph exact so every node connects at least total cost, self-edge/duplicate/disconnected refused named,
+ * host-owned and journaled. `kruskal({name?, op, from?, to?, weight?, node?})` with op
+ * "add-edge" | "span" | "status". Add-edge registers an undirected weighted edge (bounded 128, endpoints canonicalized); span runs Kruskal (edges by weight, then endpoints; union-find) and returns the minimum spanning tree as from-to:weight in items with value its total weight — the cheapest way to connect every node, exact; a disconnected graph refuses named with its component count instead of returning a forest dressed as a tree. Status reports one node's incident edges or the whole graph. Edges carries every edge in weight order, tree carries the last span.
+ * Journaled
+ * (`kruskal-edge-added` / `kruskal-spanned` / `kruskal-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, edges, tree}`. Queryable outside
+ * the run: `agentts kruskal list <runId>
+ * [--name NAME] [--json]`. Bad op/from/to/weight/node, self-edge, duplicate edge, span over no edges, disconnected graph, unknown node,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `KruskalRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface KruskalSpec {
+  name?: string;
+  op: "add-edge" | "span" | "status";
+  from?: string;
+  to?: string;
+  weight?: number;
+  node?: string;
+}
+export interface KruskalResult {
+  name: string;
+  op: "add-edge" | "span" | "status";
+  status: "added" | "spanned" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  edges: string[];
+  tree: string[];
+}
+export function kruskal(
+  spec: KruskalSpec,
+): KruskalResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `kruskal spec ${JSON.stringify(spec)} is invalid — write kruskal({ op: "add-edge", from: "a", to: "b", weight: 1 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("kruskal", withTrapSite(toJsonValue(spec, "kruskal arg"), captureTrapSite())) as KruskalResult;
 }
 
 // --------------------------------------------------------------------- job

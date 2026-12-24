@@ -13954,3 +13954,135 @@ export function resolveHuffmanTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- kruskal
+/** One kruskal trap (2026-12-23p slice 4)
+ * — see agentts.ts kruskal(). Journal-derived per
+ * name per run (kruskal-edge-added, kruskal-spanned, kruskal-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveKruskalTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "KruskalRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`kruskal trap ${trapId} for run ${runId} carries a non-object spec — kruskal is {name?, op, from?, to?, weight?, node?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "from", "to", "weight", "node"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `kruskal trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a kruskal trap (they would journal); nothing journaled`
+      : `kruskal trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`kruskal trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`kruskal trap ${trapId} name "${name}" is secret-named — name the kruskal, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-edge", "span", "status"].includes(op)) {
+    return refuse(`kruskal "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-edge", "span", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`kruskal "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-edge") {
+    if (!validName(arg.from) || !validName(arg.to) || !validInt(arg.weight, 1, 1000000))
+      return refuse(`kruskal "${name}" trap ${trapId} from/to must be non-secret names and weight an integer 1..1000000; nothing journaled`);
+    if ((w = wrongOp(present("node"), "from/to/weight only"))) return w;
+  }
+  if (op === "span") {
+    if ((w = wrongOp(present("from", "to", "weight", "node"), "no fields"))) return w;
+  }
+  if (op === "status") {
+    if (arg.node !== undefined && !validName(arg.node))
+      return refuse(`kruskal "${name}" trap ${trapId} node must be a non-secret name; nothing journaled`);
+    if ((w = wrongOp(present("from", "to", "weight"), "node only"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["kruskal-edge-added", "kruskal-spanned", "kruskal-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "kruskal", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`kruskal "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let edges: string[] = [...((last?.edges ?? []) as string[])];
+  let tree: string[] = [...((last?.tree ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: edges.length, count: tree.length, changed,
+    edges: [...edges], tree: [...tree] });
+  const parse = (s: string) => {
+    const i = s.lastIndexOf(":");
+    const [from, to] = s.slice(0, i).split("-");
+    return { from, to, weight: Number(s.slice(i + 1)) };
+  };
+  const byWeight = (x: ReturnType<typeof parse>, y: ReturnType<typeof parse>) =>
+    x.weight - y.weight || (x.from < y.from ? -1 : x.from > y.from ? 1 : x.to < y.to ? -1 : 1);
+  if (op === "add-edge") {
+    if (arg.from === arg.to)
+      return refuse(`kruskal "${name}" trap ${trapId} self-edge "${arg.from}" — an edge needs two distinct nodes; nothing journaled`);
+    const [a, b] = arg.from < arg.to ? [arg.from, arg.to] : [arg.to, arg.from];
+    if (edges.some((s) => { const e = parse(s); return e.from === a && e.to === b; }))
+      return refuse(`kruskal "${name}" trap ${trapId} duplicate edge "${a}-${b}" — the graph already holds it; nothing journaled`);
+    if (edges.length >= 128)
+      return refuse(`kruskal "${name}" trap ${trapId} already holds 128 edges — edge bound reached; nothing journaled`);
+    edges.push(`${a}-${b}:${arg.weight}`);
+    edges = edges.map(parse).sort(byWeight).map((e) => `${e.from}-${e.to}:${e.weight}`);
+    value = base("added", `${a}-${b}`, arg.weight, [`${a}-${b}:${arg.weight}`], 1);
+    event = "kruskal-edge-added";
+  } else if (op === "span") {
+    if (!edges.length)
+      return refuse(`kruskal "${name}" trap ${trapId} span with no edges — add-edge first; nothing journaled`);
+    const parent = new Map<string, string>();
+    const find = (x: string): string => {
+      if (!parent.has(x)) parent.set(x, x);
+      let root = x;
+      while (parent.get(root) !== root) root = parent.get(root)!;
+      return root;
+    };
+    const chosen: ReturnType<typeof parse>[] = [];
+    for (const e of edges.map(parse).sort(byWeight)) {
+      const ra = find(e.from); const rb = find(e.to);
+      if (ra !== rb) { parent.set(ra, rb); chosen.push(e); }
+    }
+    const nodes = new Set<string>();
+    for (const e of edges.map(parse)) { nodes.add(e.from); nodes.add(e.to); }
+    const components = new Set([...nodes].map(find)).size;
+    if (components > 1)
+      return refuse(`kruskal "${name}" trap ${trapId} disconnected graph — ${components} components over ${nodes.size} nodes, no spanning tree exists; nothing journaled`);
+    tree = chosen.map((e) => `${e.from}-${e.to}:${e.weight}`);
+    value = base("spanned", null, chosen.reduce((s, e) => s + e.weight, 0), [...tree], tree.length);
+    event = "kruskal-spanned";
+  } else {
+    if (arg.node !== undefined) {
+      const incident = edges.filter((s) => { const e = parse(s); return e.from === arg.node || e.to === arg.node; });
+      if (!incident.length)
+        return refuse(`kruskal "${name}" trap ${trapId} status of unknown node "${arg.node}"; nothing journaled`);
+      value = base("status", arg.node, incident.length, incident, 0);
+    } else {
+      value = base(edges.length ? "status" : "empty", null, edges.length, [...edges], 0);
+    }
+    event = "kruskal-status";
+  }
+  writeTrapResult(host, "kruskal", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
