@@ -2230,6 +2230,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "hamming-code",
+   "file": "tests/test-hamming-code.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "hamming-code trap suite (PM sequence 2026-12-24a slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -259,6 +259,7 @@ export const WRAPPER_NAMES = new Set([
   "avlTree",
   "cuckooHashing",
   "shamirSecretSharing",
+  "hammingCode",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -444,6 +445,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   avlTree: ["AvlTreeSpec", "AvlTreeResult"],
   cuckooHashing: ["CuckooHashingSpec", "CuckooHashingResult"],
   shamirSecretSharing: ["ShamirSecretSharingSpec", "ShamirSecretSharingResult"],
+  hammingCode: ["HammingCodeSpec", "HammingCodeResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

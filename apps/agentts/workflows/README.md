@@ -9503,6 +9503,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.242 hamming-code trap (PM sequence 2026-12-24a slice 2)
+
+**What.** `hammingCode({name?, op, data?, received?})`
+durable named configure/decode/status, exact Hamming(7,4) encode + single-bit error correction (codeword/syndrome journaled, corrected data exact, double-error/bad codeword refused named) so an agent transmits state over noisy channels recoverably, reconfigure / decode-before-configure refused named per name
+per run, host-owned and journaled
+(`hamming-code-configured` / `hamming-code-decoded` / `hamming-code-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure encodes 4 data bits as a Hamming(7,4) codeword (even parity at positions 1/2/4; data 1011 gives codeword 0110011); decode computes the syndrome of a received 7-bit word, corrects a single flipped bit exactly (0110111 has syndrome 5, corrected back to 0110011, data 1011), reports clean on an exact word, and refuses double errors and bad codewords (decode before configure refused). Status reports the codeword or empty. Config carries data=/codeword= entries, decode history carries decode=received:syndrome:data entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts hamming-code list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `HammingCodeRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-hamming-code.ts`,
+section `hamming-code`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

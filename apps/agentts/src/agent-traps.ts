@@ -24002,3 +24002,133 @@ export function resolveShamirSecretSharingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- hamming-code
+/** One hamming-code trap (2026-12-24a slice 2)
+ * — see agentts.ts hammingCode(). Journal-derived per
+ * name per run (hamming-code-configured, hamming-code-decoded, hamming-code-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveHammingCodeTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "HammingCodeRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`hamming-code trap ${trapId} for run ${runId} carries a non-object spec — hamming-code is {name?, op, data?, received?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "data", "received"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `hamming-code trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a hamming-code trap (they would journal); nothing journaled`
+      : `hamming-code trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`hamming-code trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`hamming-code trap ${trapId} name "${name}" is secret-named — name the hamming-code, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "decode", "status"].includes(op)) {
+    return refuse(`hamming-code "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"decode\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`hamming-code "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("received"), "data"))) return w;
+    if (typeof arg.data !== "string" || !/^[01]{4}$/.test(arg.data))
+      return refuse(`hamming-code "${name}" trap ${trapId} bad data — data is exactly 4 bits; nothing journaled`);
+  }
+  if (op === "decode") {
+    if ((w = wrongOp(present("data"), "received"))) return w;
+    if (typeof arg.received !== "string" || !/^[01]{7}$/.test(arg.received))
+      return refuse(`hamming-code "${name}" trap ${trapId} bad codeword — received is exactly 7 bits; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("data", "received"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["hamming-code-configured", "hamming-code-decoded", "hamming-code-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "hamming-code", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`hamming-code "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`hamming-code "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const d = arg.data.split("").map(Number);
+    const p1 = d[0] ^ d[1] ^ d[3];
+    const p2 = d[0] ^ d[2] ^ d[3];
+    const p4 = d[1] ^ d[2] ^ d[3];
+    const codeword = [p1, p2, d[0], p4, d[1], d[2], d[3]].join("");
+    state = [`data=${arg.data}`, `codeword=${codeword}`];
+    value = base("configured", `codeword=${codeword}`, parseInt(arg.data, 2),
+      [`codeword=${codeword}`, `data=${arg.data}`], 1);
+    event = "hamming-code-configured";
+  } else if (op === "decode") {
+    if (!state.length)
+      return refuse(`hamming-code "${name}" trap ${trapId} decode before configure — configure data first; nothing journaled`);
+    const codeword = state[1].slice("codeword=".length);
+    const r = arg.received.split("").map(Number);
+    const distance = r.filter((b: number, i: number) => b !== Number(codeword[i])).length;
+    if (distance >= 2)
+      return refuse(`hamming-code "${name}" trap ${trapId} double error — received ${arg.received} differs from the codeword in ${distance} bits, beyond single-bit correction; nothing journaled`);
+    const syndrome = (r[0] ^ r[2] ^ r[4] ^ r[6]) +
+      2 * (r[1] ^ r[2] ^ r[5] ^ r[6]) + 4 * (r[3] ^ r[4] ^ r[5] ^ r[6]);
+    const corrected = [...r];
+    if (syndrome > 0) corrected[syndrome - 1] ^= 1;
+    const data = [corrected[2], corrected[4], corrected[5], corrected[6]].join("");
+    history.push(`decode=${arg.received}:${syndrome}:${data}`);
+    value = base(syndrome === 0 ? "clean" : "corrected", `syndrome=${syndrome}`,
+      parseInt(data, 2), [`corrected=${corrected.join("")}`, `data=${data}`], 1);
+    event = "hamming-code-decoded";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const data = state[0].slice("data=".length);
+      const codeword = state[1].slice("codeword=".length);
+      value = base("status", `codeword=${codeword}`, parseInt(data, 2),
+        [`codeword=${codeword}`, `data=${data}`], 0);
+    }
+    event = "hamming-code-status";
+  }
+
+  writeTrapResult(host, "hamming-code", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
