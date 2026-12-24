@@ -288,6 +288,7 @@ const TRAP_FRAME_NAMES = new Set([
   "linearProgramming",
   "binaryHeap",
   "skipList",
+  "treap",
   "observe",
   "delegate",
   "checkpoint",
@@ -496,7 +497,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron" | "logisticRegression" | "principalComponent" | "dynamicTimeWarping" | "monteCarlo" | "simulatedAnnealing" | "primMst" | "randomForest" | "supportVector" | "adaboost" | "hiddenMarkov" | "qLearning" | "thompsonSampling" | "fourierTransform" | "geneticAlgorithm" | "alphaBetaSearch" | "autocorrelation" | "ridgeRegression" | "setCover" | "articulationPoints" | "rocAuc" | "crossValidation" | "confusionMatrix" | "boyerMooreMajority" | "maxSubarray" | "manacherPalindrome" | "rangeMinimumQuery" | "linearProgramming" | "binaryHeap" | "skipList";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron" | "logisticRegression" | "principalComponent" | "dynamicTimeWarping" | "monteCarlo" | "simulatedAnnealing" | "primMst" | "randomForest" | "supportVector" | "adaboost" | "hiddenMarkov" | "qLearning" | "thompsonSampling" | "fourierTransform" | "geneticAlgorithm" | "alphaBetaSearch" | "autocorrelation" | "ridgeRegression" | "setCover" | "articulationPoints" | "rocAuc" | "crossValidation" | "confusionMatrix" | "boyerMooreMajority" | "maxSubarray" | "manacherPalindrome" | "rangeMinimumQuery" | "linearProgramming" | "binaryHeap" | "skipList" | "treap";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -10253,6 +10254,54 @@ export function skipList(
     );
   }
   return trapAndRefreshBoundLocals("skipList", withTrapSite(toJsonValue(spec, "skipList arg"), captureTrapSite())) as SkipListResult;
+}
+
+// ------------------------------------------------------- treap
+/**
+ * Treap trap (PM sequence 2026-12-23y
+ * slice 3): durable named configure/search/status, exact deterministic-priority treap (BST order + heap priority, inorder exact) so an agent keeps an ordered set balanced without a database, reconfigure / search-before-configure / duplicate key refused named,
+ * host-owned and journaled. `treap({name?, op, keys?, key?})` with op
+ * "configure" | "search" | "status". Configure records 1..64 unique integer keys inserted in the given order into a treap whose priority is deterministic, ((key*2654435761)>>>0)%1000, smaller priority higher, rotations restoring heap order (duplicate key and bad keys refused, reconfigure refused); search reports found with the node depth or named absent: keys [50,30,70,20,40,60,80] give root 50 and inorder 20,30,40,50,60,70,80, search 40 is found at depth 1 and search 45 is absent (search before configure refused). Status reports the inorder keys or empty. Config carries keys=/inorder=/root= entries, search history carries key=/found=/depth= entries.
+ * Journaled
+ * (`treap-configured` / `treap-searched` / `treap-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable outside
+ * the run: `agentts treap list <runId>
+ * [--name NAME] [--json]`. Bad op/fields, the named
+ * refusals above, fields on the wrong op, secret-named
+ * name/field, unknown fields, and direct-trap garbage
+ * refuse named `TreapRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface TreapSpec {
+  name?: string;
+  op: "configure" | "search" | "status";
+  keys?: number[];
+  key?: number;
+}
+export interface TreapResult {
+  name: string;
+  op: "configure" | "search" | "status";
+  status: "configured" | "found" | "absent" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  config: string[];
+  computations: string[];
+}
+export function treap(
+  spec: TreapSpec,
+): TreapResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `treap spec ${JSON.stringify(spec)} is invalid — write treap({ op: "configure", keys: [50, 30, 70, 20] })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("treap", withTrapSite(toJsonValue(spec, "treap arg"), captureTrapSite())) as TreapResult;
 }
 
 // --------------------------------------------------------------------- job

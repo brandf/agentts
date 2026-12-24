@@ -2113,6 +2113,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "treap",
+   "file": "tests/test-treap.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "treap trap suite (PM sequence 2026-12-23y slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

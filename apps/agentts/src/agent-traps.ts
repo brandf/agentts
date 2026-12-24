@@ -22090,3 +22090,163 @@ export function resolveSkipListTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- treap
+/** One treap trap (2026-12-23y slice 3)
+ * — see agentts.ts treap(). Journal-derived per
+ * name per run (treap-configured, treap-searched, treap-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveTreapTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "TreapRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`treap trap ${trapId} for run ${runId} carries a non-object spec — treap is {name?, op, keys?, key?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "keys", "key"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `treap trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a treap trap (they would journal); nothing journaled`
+      : `treap trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`treap trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`treap trap ${trapId} name "${name}" is secret-named — name the treap, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "search", "status"].includes(op)) {
+    return refuse(`treap "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"search\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`treap "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("key"), "keys only"))) return w;
+    if (!Array.isArray(arg.keys) || arg.keys.length < 1 ||
+        arg.keys.length > 64 ||
+        !arg.keys.every((k: any) => validInt(k, -1000000, 1000000)))
+      return refuse(`treap "${name}" trap ${trapId} bad keys — keys are 1..64 integers; nothing journaled`);
+    if (new Set(arg.keys).size !== arg.keys.length)
+      return refuse(`treap "${name}" trap ${trapId} duplicate key — keys must be unique; nothing journaled`);
+  }
+  if (op === "search") {
+    if ((w = wrongOp(present("keys"), "key only"))) return w;
+    if (!validInt(arg.key, -1000000, 1000000))
+      return refuse(`treap "${name}" trap ${trapId} bad key — key must be an integer; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("keys", "key"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["treap-configured", "treap-searched", "treap-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "treap", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`treap "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  type Node = { k: number; p: number; l: Node | null; r: Node | null };
+  const priorityOf = (key: number) => ((key * 2654435761) >>> 0) % 1000;
+  const insert = (node: Node | null, key: number): Node => {
+    if (!node) return { k: key, p: priorityOf(key), l: null, r: null };
+    if (key < node.k) {
+      node.l = insert(node.l, key);
+      if (node.l.p < node.p) {
+        const l = node.l; node.l = l.r; l.r = node; return l;
+      }
+    } else {
+      node.r = insert(node.r, key);
+      if (node.r.p < node.p) {
+        const r = node.r; node.r = r.l; r.l = node; return r;
+      }
+    }
+    return node;
+  };
+  const build = (keys: number[]): Node => {
+    let root: Node | null = null;
+    for (const k of keys) root = insert(root, k);
+    return root!;
+  };
+  const inorderOf = (node: Node | null, out: number[] = []): number[] => {
+    if (!node) return out;
+    inorderOf(node.l, out); out.push(node.k); inorderOf(node.r, out);
+    return out;
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`treap "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const keys = arg.keys as number[];
+    const root = build(keys);
+    const inorder = inorderOf(root);
+    state = [`keys=${keys.join("|")}`, `inorder=${inorder.join("|")}`, `root=${root.k}`];
+    value = base("configured", `root=${root.k}`, keys.length,
+      inorder.map(String), 1);
+    event = "treap-configured";
+  } else if (op === "search") {
+    if (!state.length)
+      return refuse(`treap "${name}" trap ${trapId} search before configure — configure keys first; nothing journaled`);
+    const keys = state[0].slice("keys=".length).split("|").map(Number);
+    const key = arg.key as number;
+    let node: Node | null = build(keys);
+    let depth = 0;
+    while (node && node.k !== key) {
+      node = key < node.k ? node.l : node.r;
+      depth++;
+    }
+    if (node) {
+      history.push(`key=${key},found=1,depth=${depth}`);
+      value = base("found", `key=${key}`, key,
+        [`key=${key}`, `depth=${depth}`, "found=1"], 1);
+    } else {
+      history.push(`key=${key},found=0`);
+      value = base("absent", `key=${key}`, null, [`key=${key}`, "found=0"], 1);
+    }
+    event = "treap-searched";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const inorder = state[1].slice("inorder=".length).split("|");
+      value = base("status", "inorder", inorder.length, inorder, 0);
+    }
+    event = "treap-status";
+  }
+
+  writeTrapResult(host, "treap", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

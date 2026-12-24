@@ -9211,6 +9211,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.229 treap trap (PM sequence 2026-12-23y slice 3)
+
+**What.** `treap({name?, op, keys?, key?})`
+durable named configure/search/status, exact deterministic-priority treap (BST order + heap priority, inorder exact) so an agent keeps an ordered set balanced without a database, reconfigure / search-before-configure / duplicate key refused named per name
+per run, host-owned and journaled
+(`treap-configured` / `treap-searched` / `treap-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records 1..64 unique integer keys inserted in the given order into a treap whose priority is deterministic, ((key*2654435761)>>>0)%1000, smaller priority higher, rotations restoring heap order (duplicate key and bad keys refused, reconfigure refused); search reports found with the node depth or named absent: keys [50,30,70,20,40,60,80] give root 50 and inorder 20,30,40,50,60,70,80, search 40 is found at depth 1 and search 45 is absent (search before configure refused). Status reports the inorder keys or empty. Config carries keys=/inorder=/root= entries, search history carries key=/found=/depth= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts treap list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `TreapRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-treap.ts`,
+section `treap`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
