@@ -26994,3 +26994,160 @@ export function resolveGeohashTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- lamport-clock
+/** One lamport-clock trap (2026-12-24c slice 7)
+ * — see agentts.ts lamportClock(). Journal-derived per
+ * name per run (lamport-clock-configured, lamport-clock-queried, lamport-clock-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveLamportClockTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "LamportClockRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`lamport-clock trap ${trapId} for run ${runId} carries a non-object spec — lamportClock is {name?, op, nodes?, events?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "nodes", "events"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `lamport-clock trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a lamport-clock trap (they would journal); nothing journaled`
+      : `lamport-clock trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`lamport-clock trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`lamport-clock trap ${trapId} name "${name}" is secret-named — name the lamport-clock, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`lamport-clock "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const EVENT_RE = /^(local:[A-Za-z][A-Za-z0-9_-]*|send:[A-Za-z][A-Za-z0-9_-]*>[A-Za-z][A-Za-z0-9_-]*:[A-Za-z][A-Za-z0-9_-]*|receive:[A-Za-z][A-Za-z0-9_-]*:[A-Za-z][A-Za-z0-9_-]*)$/;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`lamport-clock "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("events"), "nodes"))) return w;
+    if (!validNames(arg.nodes, 2, 8))
+      return refuse(`lamport-clock "${name}" trap ${trapId} bad nodes — nodes is 2..8 unique node names; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("nodes"), "events"))) return w;
+    if (!Array.isArray(arg.events) || arg.events.length < 1 || arg.events.length > 32 ||
+        !arg.events.every((e: any) => typeof e === "string" && EVENT_RE.test(e) &&
+          !e.split(/[:>]/).some((part: string) => isSecretStateKey(part))))
+      return refuse(`lamport-clock "${name}" trap ${trapId} bad event — events are local:node, send:from>to:msg, receive:node:msg (1..32); nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("nodes", "events"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["lamport-clock-configured", "lamport-clock-queried", "lamport-clock-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "lamport-clock", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`lamport-clock "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`lamport-clock "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const clocks = arg.nodes.map((n: string) => `${n}:0`).join("|");
+    state = [`nodes=${arg.nodes.join("|")}`, `clocks=${clocks}`, "messages=-"];
+    value = base("configured", `nodes=${arg.nodes.join("|")}`, arg.nodes.length,
+      [`clocks=${clocks}`], 1);
+    event = "lamport-clock-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`lamport-clock "${name}" trap ${trapId} query before configure — configure nodes first; nothing journaled`);
+    const nodes = state[0].slice("nodes=".length).split("|");
+    const clocks = new Map<string, number>(state[1].slice("clocks=".length).split("|")
+      .map((e) => { const [n, c] = e.split(":"); return [n, Number(c)] as [string, number]; }));
+    const messages = new Map<string, { from: string; to: string; ts: number }>();
+    if (state[2] !== "messages=-") {
+      for (const e of state[2].slice("messages=".length).split("|")) {
+        const m = e.match(/^([^:]+):([^>]+)>([^:]+):(\d+)$/)!;
+        messages.set(m[1], { from: m[2], to: m[3], ts: Number(m[4]) });
+      }
+    }
+    const received = new Set(history
+      .map((h) => h.match(/^query=receive:[^:]+:([^:]+):\d+$/))
+      .filter(Boolean).map((m) => m![1]));
+    const unknownNode = (n: string) => nodes.includes(n) ? null
+      : refuse(`lamport-clock "${name}" trap ${trapId} unknown node "${n}" — nodes are ${nodes.join("|")}; nothing journaled`);
+    const newHistory = [...history];
+    for (const ev of arg.events as string[]) {
+      const parts = ev.split(":");
+      if (parts[0] === "local") {
+        const u = unknownNode(parts[1]); if (u) return u;
+        clocks.set(parts[1], clocks.get(parts[1])! + 1);
+        newHistory.push(`query=${ev}:${clocks.get(parts[1])}`);
+      } else if (parts[0] === "send") {
+        const [from, to] = parts[1].split(">");
+        const msg = parts[2];
+        const u = unknownNode(from) ?? unknownNode(to); if (u) return u;
+        if (from === to)
+          return refuse(`lamport-clock "${name}" trap ${trapId} bad event — ${ev} sends to itself; nothing journaled`);
+        if (messages.has(msg))
+          return refuse(`lamport-clock "${name}" trap ${trapId} duplicate message "${msg}" — message ids are sent once; nothing journaled`);
+        clocks.set(from, clocks.get(from)! + 1);
+        messages.set(msg, { from, to, ts: clocks.get(from)! });
+        newHistory.push(`query=${ev}:${clocks.get(from)}`);
+      } else {
+        const node = parts[1], msg = parts[2];
+        const u = unknownNode(node); if (u) return u;
+        const sent = messages.get(msg);
+        if (!sent || sent.to !== node || received.has(msg))
+          return refuse(`lamport-clock "${name}" trap ${trapId} receive-without-send — message "${msg}" was never sent to "${node}" (or was already received); nothing journaled`);
+        clocks.set(node, Math.max(clocks.get(node)!, sent.ts) + 1);
+        received.add(msg);
+        newHistory.push(`query=${ev}:${clocks.get(node)}`);
+      }
+    }
+    history = newHistory;
+    const clockStr = nodes.map((n) => `${n}:${clocks.get(n)}`).join("|");
+    const msgStr = messages.size
+      ? [...messages].map(([id, m]) => `${id}:${m.from}>${m.to}:${m.ts}`).join("|") : "-";
+    state = [state[0], `clocks=${clockStr}`, `messages=${msgStr}`];
+    value = base("queried", `clocks=${clockStr}`,
+      Math.max(...nodes.map((n) => clocks.get(n)!)),
+      [`clocks=${clockStr}`, `messages=${msgStr}`], arg.events.length);
+    event = "lamport-clock-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const clockStr = state[1].slice("clocks=".length);
+      const max = Math.max(...clockStr.split("|").map((e) => Number(e.split(":")[1])));
+      value = base("status", `clocks=${clockStr}`, max, [state[1], state[2]], 0);
+    }
+    event = "lamport-clock-status";
+  }
+
+  writeTrapResult(host, "lamport-clock", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

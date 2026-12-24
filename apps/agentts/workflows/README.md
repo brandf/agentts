@@ -9940,6 +9940,29 @@ mock leg; CLI cross-process).
 
 
 
+### 1.261 lamport-clock trap (PM sequence 2026-12-24c slice 7)
+
+**What.** `lamportClock({name?, op, nodes?, events?})`
+durable named configure/query/status, exact Lamport clocks over configured nodes/events (per-node clocks + event history journaled, receive-without-send/unknown node refused named) so an agent orders distributed events causally without wall clocks, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`lamport-clock-configured` / `lamport-clock-queried` / `lamport-clock-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure nodes a|b|c journaling clocks a:0|b:0|c:0; query events local:a, send:a>b:m1, local:b, receive:b:m1, send:b>c:m2, receive:c:m2, local:c, send:c>a:m3, receive:a:m3 tick local/send and max+1 on receive giving clocks a:8|b:4|c:7, messages m1:a>b:2|m2:b>c:4|m3:c>a:7 exact (receive-without-send, unknown node, duplicate message refused; query before configure refused). Status reports the clocks/messages or empty. Config carries nodes=/clocks=/messages= entries, query history carries query=event:clock entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts lamport-clock list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `LamportClockRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-lamport-clock.ts`,
+section `lamport-clock`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
