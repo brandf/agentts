@@ -14465,3 +14465,139 @@ export function resolveKalmanFilterTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- dijkstra
+/** One dijkstra trap (2026-12-23q slice 1)
+ * — see agentts.ts dijkstra(). Journal-derived per
+ * name per run (dijkstra-edge-added, dijkstra-routed, dijkstra-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveDijkstraTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "DijkstraRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`dijkstra trap ${trapId} for run ${runId} carries a non-object spec — dijkstra is {name?, op, from?, to?, weight?, source?, target?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "from", "to", "weight", "source", "target"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `dijkstra trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a dijkstra trap (they would journal); nothing journaled`
+      : `dijkstra trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`dijkstra trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`dijkstra trap ${trapId} name "${name}" is secret-named — name the dijkstra, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-edge", "route", "status"].includes(op)) {
+    return refuse(`dijkstra "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-edge", "route", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`dijkstra "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-edge") {
+    if (!validName(arg.from) || !validName(arg.to) || !validInt(arg.weight, 1, 1000000))
+      return refuse(`dijkstra "${name}" trap ${trapId} from/to must be names and weight an integer 1..1000000; nothing journaled`);
+    if ((w = wrongOp(present("source", "target"), "from/to/weight only"))) return w;
+  }
+  if (op === "route") {
+    if (!validName(arg.source) || !validName(arg.target))
+      return refuse(`dijkstra "${name}" trap ${trapId} source/target must be names; nothing journaled`);
+    if ((w = wrongOp(present("from", "to", "weight"), "source/target only"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("from", "to", "weight", "source", "target"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["dijkstra-edge-added", "dijkstra-routed", "dijkstra-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "dijkstra", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`dijkstra "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.edges ?? []) as string[])];
+  let history: string[] = [...((last?.routes ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: state.length, count: history.length, changed,
+    edges: [...state], routes: [...history] });
+  const nodes = () => [...new Set(state.flatMap((e) => e.split(":")[0].split(">")))].sort();
+  if (op === "add-edge") {
+    if (arg.from === arg.to)
+      return refuse(`dijkstra "${name}" trap ${trapId} self-edge "${arg.from}" — an edge needs two distinct nodes; nothing journaled`);
+    if (state.some((e) => e.startsWith(`${arg.from}>${arg.to}:`)))
+      return refuse(`dijkstra "${name}" trap ${trapId} duplicate edge "${arg.from}>${arg.to}" — each directed edge is added once; nothing journaled`);
+    if (state.length >= 128)
+      return refuse(`dijkstra "${name}" trap ${trapId} edge cap 128 reached; nothing journaled`);
+    const edge = `${arg.from}>${arg.to}:${arg.weight}`;
+    state.push(edge);
+    value = base("edge-added", `${arg.from}>${arg.to}`, arg.weight, [edge], 1);
+    event = "dijkstra-edge-added";
+  } else if (op === "route") {
+    const ns = nodes();
+    if (!ns.includes(arg.source))
+      return refuse(`dijkstra "${name}" trap ${trapId} unknown source "${arg.source}" — add an edge touching it first; nothing journaled`);
+    if (!ns.includes(arg.target))
+      return refuse(`dijkstra "${name}" trap ${trapId} unknown target "${arg.target}" — add an edge touching it first; nothing journaled`);
+    const adj = new Map<string, [string, number][]>();
+    for (const e of state) {
+      const [pair, wgt] = e.split(":");
+      const [f, t] = pair.split(">");
+      adj.set(f, [...(adj.get(f) ?? []), [t, Number(wgt)]]);
+    }
+    const dist = new Map<string, number>([[arg.source, 0]]);
+    const path = new Map<string, string[]>([[arg.source, [arg.source]]]);
+    const done = new Set<string>();
+    for (;;) {
+      let cur: string | null = null;
+      for (const n of ns) {
+        if (done.has(n) || !dist.has(n)) continue;
+        if (cur === null || dist.get(n)! < dist.get(cur)! ||
+            (dist.get(n)! === dist.get(cur)! && path.get(n)!.join(">") < path.get(cur)!.join(">"))) cur = n;
+      }
+      if (cur === null) break;
+      done.add(cur);
+      for (const [t, wgt] of adj.get(cur) ?? []) {
+        const nd = dist.get(cur)! + wgt;
+        const np = [...path.get(cur)!, t];
+        if (!dist.has(t) || nd < dist.get(t)! ||
+            (nd === dist.get(t)! && np.join(">") < path.get(t)!.join(">"))) {
+          dist.set(t, nd); path.set(t, np);
+        }
+      }
+    }
+    if (!dist.has(arg.target))
+      return refuse(`dijkstra "${name}" trap ${trapId} no route from "${arg.source}" to "${arg.target}" — unreachable in the directed graph; nothing journaled`);
+    history.push(`${arg.source}>${arg.target}=${dist.get(arg.target)}:${path.get(arg.target)!.join(">")}`);
+    value = base("routed", arg.target, dist.get(arg.target)!, path.get(arg.target)!, 1);
+    event = "dijkstra-routed";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "graph", state.length, nodes(), 0);
+    event = "dijkstra-status";
+  }
+  writeTrapResult(host, "dijkstra", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

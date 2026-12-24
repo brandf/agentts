@@ -7968,6 +7968,27 @@ section `kalman-filter`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.171 dijkstra trap (PM sequence 2026-12-23q slice 1)
+
+**What.** `dijkstra({name?, op, from?, to?, weight?, source?, target?})`
+durable named add-edge/route/status, shortest directed path over a bounded weighted graph exact so every hop routes at least total cost, self-edge/duplicate/unknown/unreachable refused named per name
+per run, host-owned and journaled
+(`dijkstra-edge-added` / `dijkstra-routed` / `dijkstra-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-edge records a directed weighted edge (at most 128); route runs Dijkstra from source to target, ties broken by the lexicographically smaller path, and reports the exact distance and node path — hops routed at least total cost instead of guessed. Status reports the sorted node set or empty. Edges carry from>to:weight, routes carry source>target=distance:path per route.
+Result: `{name, op, status, key, value, items, total, count, changed, edges, routes}`. Queryable with
+`agentts dijkstra list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/from/to/weight/source/target, self-edge, duplicate edge, unknown endpoint, unreachable target,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `DijkstraRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-dijkstra.ts`,
+section `dijkstra`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

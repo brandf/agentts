@@ -666,6 +666,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-diff.ts"
     ],
+    "dijkstra": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-dijkstra.ts"
+    ],
     "director-loop": [
       "CHANGELOG.md",
       "apps/agentts/run.sh",
@@ -1987,6 +1991,7 @@
       "unresolved read arg: path.join(e2e, \"state-convert\", \"blobs\", `${RUN_ID}.snap`)",
       "unresolved read arg: path.join(e2e, \"state-convert\", \"runs\", `${RUN_ID}.json`)",
       "unresolved read arg: path.join(e2e, \"state-old\", \"blobs\", `${RUN_ID}.checkpoint.json`)",
+      "unresolved read arg: path.join(e2e, \"state-old\", \"blobs\", `${RUN_ID}.snap`)",
       "unresolved read arg: path.join(staleDir, \"blobs\", `${RUN_ID}.snap`)",
       "unresolved read arg: this.tickStatePath()"
     ],
@@ -3332,6 +3337,18 @@
       "unresolved path segments: queue.json"
     ],
     "diff": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "dijkstra": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

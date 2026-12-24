@@ -1591,6 +1591,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "dijkstra",
+   "file": "tests/test-dijkstra.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "dijkstra trap suite (PM sequence 2026-12-23q slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

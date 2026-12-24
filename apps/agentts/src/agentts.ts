@@ -230,6 +230,7 @@ const TRAP_FRAME_NAMES = new Set([
   "kMeans",
   "naiveBayes",
   "kalmanFilter",
+  "dijkstra",
   "observe",
   "delegate",
   "checkpoint",
@@ -438,7 +439,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -7333,6 +7334,57 @@ export function kalmanFilter(
     );
   }
   return trapAndRefreshBoundLocals("kalmanFilter", withTrapSite(toJsonValue(spec, "kalmanFilter arg"), captureTrapSite())) as KalmanFilterResult;
+}
+
+// ------------------------------------------------------- dijkstra
+/**
+ * Dijkstra trap (PM sequence 2026-12-23q
+ * slice 1): durable named add-edge/route/status, shortest directed path over a bounded weighted graph exact so every hop routes at least total cost, self-edge/duplicate/unknown/unreachable refused named,
+ * host-owned and journaled. `dijkstra({name?, op, from?, to?, weight?, source?, target?})` with op
+ * "add-edge" | "route" | "status". Add-edge records a directed weighted edge (at most 128); route runs Dijkstra from source to target, ties broken by the lexicographically smaller path, and reports the exact distance and node path — hops routed at least total cost instead of guessed. Status reports the sorted node set or empty. Edges carry from>to:weight, routes carry source>target=distance:path per route.
+ * Journaled
+ * (`dijkstra-edge-added` / `dijkstra-routed` / `dijkstra-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, edges, routes}`. Queryable outside
+ * the run: `agentts dijkstra list <runId>
+ * [--name NAME] [--json]`. Bad op/from/to/weight/source/target, self-edge, duplicate edge, unknown endpoint, unreachable target,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `DijkstraRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface DijkstraSpec {
+  name?: string;
+  op: "add-edge" | "route" | "status";
+  from?: string;
+  to?: string;
+  weight?: number;
+  source?: string;
+  target?: string;
+}
+export interface DijkstraResult {
+  name: string;
+  op: "add-edge" | "route" | "status";
+  status: "edge-added" | "routed" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  edges: string[];
+  routes: string[];
+}
+export function dijkstra(
+  spec: DijkstraSpec,
+): DijkstraResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `dijkstra spec ${JSON.stringify(spec)} is invalid — write dijkstra({ op: "add-edge", from: "a", to: "b", weight: 2 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("dijkstra", withTrapSite(toJsonValue(spec, "dijkstra arg"), captureTrapSite())) as DijkstraResult;
 }
 
 // --------------------------------------------------------------------- job
