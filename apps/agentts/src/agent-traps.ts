@@ -17469,3 +17469,141 @@ export function resolveKNearestNeighborsTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- dbscan
+/** One dbscan trap (2026-12-23t slice 3)
+ * — see agentts.ts dbscan(). Journal-derived per
+ * name per run (dbscan-point-added, dbscan-clustered, dbscan-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveDbscanTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "DbscanRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`dbscan trap ${trapId} for run ${runId} carries a non-object spec — dbscan is {name?, op, id?, x?, y?, eps?, minPts?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "id", "x", "y", "eps", "minPts"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `dbscan trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a dbscan trap (they would journal); nothing journaled`
+      : `dbscan trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`dbscan trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`dbscan trap ${trapId} name "${name}" is secret-named — name the dbscan, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-point", "cluster", "status"].includes(op)) {
+    return refuse(`dbscan "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-point", "cluster", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`dbscan "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-point") {
+    if ((w = wrongOp(present("eps", "minPts"), "id/x/y"))) return w;
+    if (!validName(arg.id) || !validNum(arg.x, 1000000) || !validNum(arg.y, 1000000))
+      return refuse(`dbscan "${name}" trap ${trapId} id must be a name and x/y finite numbers with abs at most 1000000; nothing journaled`);
+  }
+  if (op === "cluster") {
+    if ((w = wrongOp(present("id", "x", "y"), "eps/minPts"))) return w;
+    if (!validNum(arg.eps, 1000000) || arg.eps <= 0 || !validInt(arg.minPts, 1, 128))
+      return refuse(`dbscan "${name}" trap ${trapId} eps must be a positive finite number and minPts an integer 1..128; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("id", "x", "y", "eps", "minPts"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["dbscan-point-added", "dbscan-clustered", "dbscan-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "dbscan", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`dbscan "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.points ?? []) as string[])];
+  let history: string[] = [...((last?.clusterings ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    points: [...state], clusterings: [...history] });
+  if (op === "add-point") {
+    const point = `${arg.id}=${fmt(arg.x)},${fmt(arg.y)}`;
+    if (state.some((p) => p.startsWith(`${arg.id}=`)))
+      return refuse(`dbscan "${name}" trap ${trapId} duplicate id "${arg.id}" — each point id is added once; nothing journaled`);
+    if (state.some((p) => p.split("=")[1] === `${fmt(arg.x)},${fmt(arg.y)}`))
+      return refuse(`dbscan "${name}" trap ${trapId} duplicate point "${fmt(arg.x)},${fmt(arg.y)}" — those coordinates are already present; nothing journaled`);
+    if (state.length >= 128)
+      return refuse(`dbscan "${name}" trap ${trapId} point cap 128 reached; nothing journaled`);
+    state.push(point);
+    value = base("point-added", point, state.length, [point], 1);
+    event = "dbscan-point-added";
+  } else if (op === "cluster") {
+    if (!state.length)
+      return refuse(`dbscan "${name}" trap ${trapId} cluster over no points — add points first; nothing journaled`);
+    const pts = state.map((p) => {
+      const [id, coords] = p.split("=");
+      const [x, y] = coords.split(",").map(Number);
+      return { id, x, y };
+    }).sort((a, b) => a.id < b.id ? -1 : 1);
+    const neighbors = (p: { x: number; y: number }) =>
+      pts.filter((q) => Math.hypot(p.x - q.x, p.y - q.y) <= arg.eps);
+    const label = new Map<string, number>();
+    let clusters = 0;
+    for (const p of pts) {
+      if (label.has(p.id)) continue;
+      const near = neighbors(p);
+      if (near.length < arg.minPts) { label.set(p.id, -1); continue; }
+      const cid = clusters++;
+      const queue = [p];
+      label.set(p.id, cid);
+      while (queue.length) {
+        const cur = queue.shift()!;
+        const cn = neighbors(cur);
+        if (cn.length < arg.minPts) continue;
+        for (const q of cn) {
+          if (label.get(q.id) === -1) label.set(q.id, cid);
+          if (!label.has(q.id)) { label.set(q.id, cid); queue.push(q); }
+        }
+      }
+    }
+    const items: string[] = [];
+    for (let c = 0; c < clusters; c++)
+      items.push(`cluster${c}=${pts.filter((p) => label.get(p.id) === c).map((p) => p.id).join(";")}`);
+    const noise = pts.filter((p) => label.get(p.id) === -1).map((p) => p.id);
+    items.push(`noise=${noise.join(";") || "-"}`);
+    history.push(`eps${fmt(arg.eps)}:min${arg.minPts}:${clusters}`);
+    value = base("clustered", `clusters:${clusters}`, clusters, items, 1);
+    event = "dbscan-clustered";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "points", state.length, [...state], 0);
+    event = "dbscan-status";
+  }
+  writeTrapResult(host, "dbscan", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

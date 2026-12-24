@@ -253,6 +253,7 @@ const TRAP_FRAME_NAMES = new Set([
   "closestPair",
   "travelingSalesman",
   "kNearestNeighbors",
+  "dbscan",
   "observe",
   "delegate",
   "checkpoint",
@@ -461,7 +462,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -8482,6 +8483,57 @@ export function kNearestNeighbors(
     );
   }
   return trapAndRefreshBoundLocals("kNearestNeighbors", withTrapSite(toJsonValue(spec, "kNearestNeighbors arg"), captureTrapSite())) as KNearestNeighborsResult;
+}
+
+// ------------------------------------------------------- dbscan
+/**
+ * Dbscan trap (PM sequence 2026-12-23t
+ * slice 3): durable named add-point/cluster/status, density clustering exact deterministic bounded points so an agent finds dense groups and noise in coordinate/embedding sets instead of eyeballing, duplicate point / cluster-over-empty / bad eps/minPts refused named,
+ * host-owned and journaled. `dbscan({name?, op, id?, x?, y?, eps?, minPts?})` with op
+ * "add-point" | "cluster" | "status". Add-point records one named point (at most 128 points, x/y finite abs at most 1000000, duplicate ids and duplicate coordinates refused); cluster takes eps/minPts and runs exact DBSCAN in sorted-id order (core points expand through density-reachable neighbours), reporting items clusterN=/noise=, value the cluster count. Status reports the points or empty. Points carry id=x,y, clustering history carries eps:minPts:clusters.
+ * Journaled
+ * (`dbscan-point-added` / `dbscan-clustered` / `dbscan-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, points, clusterings}`. Queryable outside
+ * the run: `agentts dbscan list <runId>
+ * [--name NAME] [--json]`. Bad op/id/x/y/eps/minPts, duplicate point, duplicate id, cluster over no points,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `DbscanRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface DbscanSpec {
+  name?: string;
+  op: "add-point" | "cluster" | "status";
+  id?: string;
+  x?: number;
+  y?: number;
+  eps?: number;
+  minPts?: number;
+}
+export interface DbscanResult {
+  name: string;
+  op: "add-point" | "cluster" | "status";
+  status: "point-added" | "clustered" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  points: string[];
+  clusterings: string[];
+}
+export function dbscan(
+  spec: DbscanSpec,
+): DbscanResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `dbscan spec ${JSON.stringify(spec)} is invalid — write dbscan({ op: "add-point", id: "a", x: 0, y: 0 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("dbscan", withTrapSite(toJsonValue(spec, "dbscan arg"), captureTrapSite())) as DbscanResult;
 }
 
 // --------------------------------------------------------------------- job

@@ -8451,6 +8451,27 @@ section `k-nearest-neighbors`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.194 dbscan trap (PM sequence 2026-12-23t slice 3)
+
+**What.** `dbscan({name?, op, id?, x?, y?, eps?, minPts?})`
+durable named add-point/cluster/status, density clustering exact deterministic bounded points so an agent finds dense groups and noise in coordinate/embedding sets instead of eyeballing, duplicate point / cluster-over-empty / bad eps/minPts refused named per name
+per run, host-owned and journaled
+(`dbscan-point-added` / `dbscan-clustered` / `dbscan-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-point records one named point (at most 128 points, x/y finite abs at most 1000000, duplicate ids and duplicate coordinates refused); cluster takes eps/minPts and runs exact DBSCAN in sorted-id order (core points expand through density-reachable neighbours), reporting items clusterN=/noise=, value the cluster count. Status reports the points or empty. Points carry id=x,y, clustering history carries eps:minPts:clusters.
+Result: `{name, op, status, key, value, items, total, count, changed, points, clusterings}`. Queryable with
+`agentts dbscan list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/id/x/y/eps/minPts, duplicate point, duplicate id, cluster over no points,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `DbscanRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-dbscan.ts`,
+section `dbscan`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
