@@ -9342,3 +9342,99 @@ export function resolveStreakTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- calibration
+/** One calibration trap (2026-12-23j slice 7)
+ * — see agentts.ts calibration(). Journal-derived per
+ * name per run (calibration-recorded, calibration-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveCalibrationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "CalibrationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`calibration trap ${trapId} for run ${runId} carries a non-object spec — calibration is {name?, op, probability?, outcome?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "probability", "outcome"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `calibration trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a calibration trap (they would journal); nothing journaled`
+      : `calibration trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`calibration trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`calibration trap ${trapId} name "${name}" is secret-named — name the calibration, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["record", "status"].includes(op)) {
+    return refuse(`calibration "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["record", "status"]; nothing journaled`);
+  }
+
+  if (op === "record") {
+    if (typeof arg.probability !== "number" ||
+        !Number.isFinite(arg.probability) ||
+        arg.probability < 0 || arg.probability > 1) {
+      return refuse(`calibration "${name}" trap ${trapId} probability must be a number in 0..1; nothing journaled`);
+    }
+    if (typeof arg.outcome !== "boolean") {
+      return refuse(`calibration "${name}" trap ${trapId} outcome must be a boolean; nothing journaled`);
+    }
+  }
+  if (op === "status" && (arg.probability !== undefined ||
+      arg.outcome !== undefined)) {
+    return refuse(`calibration "${name}" trap ${trapId} status carries probability/outcome — status takes none; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const events = ["calibration-recorded", "calibration-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "calibration", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`calibration "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  const pairs: { probability: number; outcome: boolean }[] = [];
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "calibration-recorded") {
+      pairs.push({ probability: e.probability, outcome: e.outcome });
+    }
+  }
+  if (op === "record") {
+    pairs.push({ probability: arg.probability, outcome: arg.outcome });
+  }
+  const n = pairs.length;
+  const stats = n === 0
+    ? { brier: null, accuracy: null, meanProbability: null, baseRate: null }
+    : {
+        brier: pairs.reduce((a, p) =>
+          a + (p.probability - (p.outcome ? 1 : 0)) ** 2, 0) / n,
+        accuracy: pairs.filter((p) =>
+          (p.probability >= 0.5) === p.outcome).length / n,
+        meanProbability: pairs.reduce((a, p) => a + p.probability, 0) / n,
+        baseRate: pairs.filter((p) => p.outcome).length / n,
+      };
+  let value: any;
+  let event: string;
+  if (op === "record") {
+    value = { name, op, status: "recorded",
+      probability: arg.probability, outcome: arg.outcome,
+      records: n, ...stats };
+    event = "calibration-recorded";
+  } else {
+    value = { name, op, status: n === 0 ? "empty" : "status",
+      probability: null, outcome: null, records: n, ...stats };
+    event = "calibration-status";
+  }
+  writeTrapResult(host, "calibration", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

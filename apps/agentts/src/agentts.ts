@@ -187,6 +187,7 @@ const TRAP_FRAME_NAMES = new Set([
   "auction",
   "invite",
   "streak",
+  "calibration",
   "observe",
   "delegate",
   "checkpoint",
@@ -395,7 +396,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -5134,6 +5135,57 @@ export function streak(
     );
   }
   return trapAndRefreshBoundLocals("streak", withTrapSite(toJsonValue(spec, "streak arg"), captureTrapSite())) as StreakResult;
+}
+
+
+// ------------------------------------------------------- calibration
+/**
+ * Calibration trap (PM sequence 2026-12-23j
+ * slice 7): durable named forecast calibration,
+ * host-owned and journaled. `calibration({
+ * name?, op, probability?, outcome? })` with op
+ * "record" | "status". Record appends a probability/outcome pair; Brier score, threshold accuracy, mean probability, and base rate are exact from the journal.
+ * Journaled
+ * (`calibration-recorded` /
+`calibration-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * probability, outcome, records, brier, accuracy, meanProbability, baseRate}`. Queryable outside
+ * the run: `agentts calibration list <runId>
+ * [--name NAME] [--json]`. Bad op/probability/outcome,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `CalibrationRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface CalibrationSpec {
+  name?: string;
+  op: "record" | "status";
+  probability?: number;
+  outcome?: boolean;
+}
+export interface CalibrationResult {
+  name: string;
+  op: "record" | "status";
+  status: "recorded" | "status" | "empty";
+  probability: number | null;
+  outcome: boolean | null;
+  records: number;
+  brier: number | null;
+  accuracy: number | null;
+  meanProbability: number | null;
+  baseRate: number | null;
+}
+export function calibration(
+  spec: CalibrationSpec,
+): CalibrationResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `calibration spec ${JSON.stringify(spec)} is invalid — write calibration({ op: "record", probability: 0.9, outcome: true })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("calibration", withTrapSite(toJsonValue(spec, "calibration arg"), captureTrapSite())) as CalibrationResult;
 }
 
 // --------------------------------------------------------------------- job
