@@ -9458,6 +9458,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.240 cuckoo-hashing trap (PM sequence 2026-12-23z slice 7)
+
+**What.** `cuckooHashing({name?, op, keys?, size?, key?})`
+durable named configure/search/status, exact two-table cuckoo placement with bounded eviction chain (placement journaled, search hit/miss exact, cycle/overflow refused named) so an agent gets worst-case O(1) lookup, reconfigure / search-before-configure / duplicate key refused named per name
+per run, host-owned and journaled
+(`cuckoo-hashing-configured` / `cuckoo-hashing-searched` / `cuckoo-hashing-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure places 1..12 keys into two tables of the configured size (h1 = key mod size, h2 = floor(key/size) mod size) with a bounded eviction chain (duplicate key, cycle/overflow, and reconfigure refused): keys 10,22,32,15,7 at size=5 give table1=15|-|7|-|-, table2=-|32|10|-|22, evictions=3; search checks both slots, found/absent exact (search before configure refused). Status reports the placement or empty. Config carries keys=/size=/table1=/table2=/evictions= entries, search history carries search=key:found|absent entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts cuckoo-hashing list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `CuckooHashingRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cuckoo-hashing.ts`,
+section `cuckoo-hashing`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

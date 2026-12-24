@@ -23680,3 +23680,162 @@ export function resolveAvlTreeTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- cuckoo-hashing
+/** One cuckoo-hashing trap (2026-12-23z slice 7)
+ * — see agentts.ts cuckooHashing(). Journal-derived per
+ * name per run (cuckoo-hashing-configured, cuckoo-hashing-searched, cuckoo-hashing-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveCuckooHashingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "CuckooHashingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`cuckoo-hashing trap ${trapId} for run ${runId} carries a non-object spec — cuckoo-hashing is {name?, op, keys?, size?, key?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "keys", "size", "key"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `cuckoo-hashing trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a cuckoo-hashing trap (they would journal); nothing journaled`
+      : `cuckoo-hashing trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`cuckoo-hashing trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`cuckoo-hashing trap ${trapId} name "${name}" is secret-named — name the cuckoo-hashing, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "search", "status"].includes(op)) {
+    return refuse(`cuckoo-hashing "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"search\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`cuckoo-hashing "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("key"), "keys/size"))) return w;
+    if (!validInt(arg.size, 2, 16))
+      return refuse(`cuckoo-hashing "${name}" trap ${trapId} bad size — size is an integer in 2..16; nothing journaled`);
+    if (!Array.isArray(arg.keys) || arg.keys.length < 1 || arg.keys.length > 12 ||
+        !arg.keys.every((k: any) => validInt(k, 0, 1000000)))
+      return refuse(`cuckoo-hashing "${name}" trap ${trapId} bad keys — keys are 1..12 non-negative integers; nothing journaled`);
+    if (new Set(arg.keys).size !== arg.keys.length)
+      return refuse(`cuckoo-hashing "${name}" trap ${trapId} duplicate key — keys must be distinct; nothing journaled`);
+    if (arg.keys.length > 2 * arg.size)
+      return refuse(`cuckoo-hashing "${name}" trap ${trapId} cuckoo overflow — ${arg.keys.length} keys cannot fit two tables of size ${arg.size}; nothing journaled`);
+  }
+  if (op === "search") {
+    if ((w = wrongOp(present("keys", "size"), "key"))) return w;
+    if (!validInt(arg.key, 0, 1000000))
+      return refuse(`cuckoo-hashing "${name}" trap ${trapId} bad key — key is a non-negative integer; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("keys", "size", "key"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["cuckoo-hashing-configured", "cuckoo-hashing-searched", "cuckoo-hashing-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "cuckoo-hashing", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`cuckoo-hashing "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`cuckoo-hashing "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const keys = arg.keys as number[];
+    const size = arg.size as number;
+    const t1 = new Array<number | null>(size).fill(null);
+    const t2 = new Array<number | null>(size).fill(null);
+    let evictions = 0;
+    for (const key of keys) {
+      let cur = key; let table = 0; let steps = 0;
+      for (;;) {
+        if (steps > 2 * size)
+          return refuse(`cuckoo-hashing "${name}" trap ${trapId} cuckoo cycle — eviction chain for key ${key} exceeded ${2 * size} steps; nothing journaled`);
+        if (table === 0) {
+          const p = cur % size;
+          if (t1[p] === null) { t1[p] = cur; break; }
+          const occupant = t1[p] as number; t1[p] = cur; cur = occupant;
+        } else {
+          const p = Math.floor(cur / size) % size;
+          if (t2[p] === null) { t2[p] = cur; break; }
+          const occupant = t2[p] as number; t2[p] = cur; cur = occupant;
+        }
+        table = 1 - table; steps++; evictions++;
+      }
+    }
+    const fmtTable = (t: (number | null)[]) =>
+      t.map((v) => v === null ? "-" : String(v)).join("|");
+    state = [`keys=${keys.join("|")}`, `size=${size}`,
+      `table1=${fmtTable(t1)}`, `table2=${fmtTable(t2)}`,
+      `evictions=${evictions}`];
+    value = base("configured", `placed=${keys.length}`, keys.length,
+      [`t1=${fmtTable(t1).split("|").join(",")}`,
+       `t2=${fmtTable(t2).split("|").join(",")}`], 1);
+    event = "cuckoo-hashing-configured";
+  } else if (op === "search") {
+    if (!state.length)
+      return refuse(`cuckoo-hashing "${name}" trap ${trapId} search before configure — configure keys and size first; nothing journaled`);
+    const size = Number(state[1].slice("size=".length));
+    const parse = (s: string) => s.split("|").map((v) => v === "-" ? null : Number(v));
+    const t1 = parse(state[2].slice("table1=".length));
+    const t2 = parse(state[3].slice("table2=".length));
+    const p1 = arg.key % size;
+    const p2 = Math.floor(arg.key / size) % size;
+    const where = t1[p1] === arg.key ? `t1[${p1}]`
+      : t2[p2] === arg.key ? `t2[${p2}]` : null;
+    history.push(`search=${arg.key}:${where ? "found" : "absent"}`);
+    value = base(where ? "found" : "absent", `key=${arg.key}`,
+      where ? arg.key : null,
+      [where ? `found=${arg.key}@${where}` : `absent=${arg.key}`], 1);
+    event = "cuckoo-hashing-searched";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const keys = state[0].slice("keys=".length).split("|");
+      const t1 = state[2].slice("table1=".length).split("|").join(",");
+      const t2 = state[3].slice("table2=".length).split("|").join(",");
+      value = base("status", `placed=${keys.length}`, keys.length,
+        [`t1=${t1}`, `t2=${t2}`], 0);
+    }
+    event = "cuckoo-hashing-status";
+  }
+
+  writeTrapResult(host, "cuckoo-hashing", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
