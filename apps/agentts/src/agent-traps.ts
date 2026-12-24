@@ -14601,3 +14601,118 @@ export function resolveDijkstraTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- fenwick-tree
+/** One fenwick-tree trap (2026-12-23q slice 2)
+ * — see agentts.ts fenwickTree(). Journal-derived per
+ * name per run (fenwick-tree-configured, fenwick-tree-added, fenwick-tree-prefixed, fenwick-tree-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveFenwickTreeTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "FenwickTreeRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`fenwick-tree trap ${trapId} for run ${runId} carries a non-object spec — fenwick-tree is {name?, op, size?, index?, delta?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "size", "index", "delta"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `fenwick-tree trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a fenwick-tree trap (they would journal); nothing journaled`
+      : `fenwick-tree trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`fenwick-tree trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`fenwick-tree trap ${trapId} name "${name}" is secret-named — name the fenwick-tree, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "add", "prefix", "status"].includes(op)) {
+    return refuse(`fenwick-tree "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "add", "prefix", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`fenwick-tree "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "configure") {
+    if (!validInt(arg.size, 1, 64))
+      return refuse(`fenwick-tree "${name}" trap ${trapId} size must be an integer 1..64; nothing journaled`);
+    if ((w = wrongOp(present("index", "delta"), "size only"))) return w;
+  }
+  if (op === "add") {
+    if (!validInt(arg.index, 1, 64) || !validInt(arg.delta, -1000000, 1000000) || arg.delta === 0)
+      return refuse(`fenwick-tree "${name}" trap ${trapId} index must be an integer 1..64 and delta a nonzero integer -1000000..1000000; nothing journaled`);
+    if ((w = wrongOp(present("size"), "index/delta only"))) return w;
+  }
+  if (op === "prefix") {
+    if (!validInt(arg.index, 1, 64))
+      return refuse(`fenwick-tree "${name}" trap ${trapId} index must be an integer 1..64; nothing journaled`);
+    if ((w = wrongOp(present("size", "delta"), "index only"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("size", "index", "delta"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["fenwick-tree-configured", "fenwick-tree-added", "fenwick-tree-prefixed", "fenwick-tree-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "fenwickTree", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`fenwick-tree "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.cells ?? []) as string[])];
+  let history: string[] = [...((last?.history ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: state.length, count: history.length, changed,
+    cells: [...state], history: [...history] });
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`fenwick-tree "${name}" trap ${trapId} already configured — configure fixes the size once; nothing journaled`);
+    state = Array.from({ length: arg.size }, () => "0");
+    value = base("configured", "cells", arg.size, [...state], 1);
+    event = "fenwick-tree-configured";
+  } else if (op === "add" || op === "prefix") {
+    if (!state.length)
+      return refuse(`fenwick-tree "${name}" trap ${trapId} ${op} before configure — configure first; nothing journaled`);
+    if (arg.index > state.length)
+      return refuse(`fenwick-tree "${name}" trap ${trapId} index ${arg.index} out of range 1..${state.length}; nothing journaled`);
+    if (op === "add") {
+      const next = Number(state[arg.index - 1]) + arg.delta;
+      state[arg.index - 1] = String(next);
+      history.push(`${arg.index}+${arg.delta}`);
+      value = base("added", String(arg.index), next, [String(next)], 1);
+      event = "fenwick-tree-added";
+    } else {
+      const sum = state.slice(0, arg.index).reduce((a, c) => a + Number(c), 0);
+      history.push(`prefix${arg.index}=${sum}`);
+      value = base("prefixed", String(arg.index), sum, [String(sum)], 0);
+      event = "fenwick-tree-prefixed";
+    }
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "cells",
+      state.reduce((a, c) => a + Number(c), 0), [...state], 0);
+    event = "fenwick-tree-status";
+  }
+  writeTrapResult(host, "fenwickTree", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

@@ -231,6 +231,7 @@ const TRAP_FRAME_NAMES = new Set([
   "naiveBayes",
   "kalmanFilter",
   "dijkstra",
+  "fenwickTree",
   "observe",
   "delegate",
   "checkpoint",
@@ -439,7 +440,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -7385,6 +7386,55 @@ export function dijkstra(
     );
   }
   return trapAndRefreshBoundLocals("dijkstra", withTrapSite(toJsonValue(spec, "dijkstra arg"), captureTrapSite())) as DijkstraResult;
+}
+
+// ------------------------------------------------------- fenwick-tree
+/**
+ * Fenwick-tree trap (PM sequence 2026-12-23q
+ * slice 2): durable named configure/add/prefix/status, bounded point updates and prefix sums exact so running counters stay queryable without rescanning history, reconfigure/add-before-configure/index-out-of-range refused named,
+ * host-owned and journaled. `fenwickTree({name?, op, size?, index?, delta?})` with op
+ * "configure" | "add" | "prefix" | "status". Configure fixes the cell count once (1..64); add applies a signed delta to one 1-based cell; prefix reports the exact sum of cells 1..index — running counters queried directly instead of rescanned from history. Status reports the cell values and their total, or empty before configure. Cells carry one value per cell, history carries index+delta per add and prefixIndex=sum per prefix.
+ * Journaled
+ * (`fenwick-tree-configured` / `fenwick-tree-added` / `fenwick-tree-prefixed` / `fenwick-tree-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, cells, history}`. Queryable outside
+ * the run: `agentts fenwick-tree list <runId>
+ * [--name NAME] [--json]`. Bad op/size/index/delta, reconfigure, add/prefix before configure, index out of range, zero delta,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `FenwickTreeRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface FenwickTreeSpec {
+  name?: string;
+  op: "configure" | "add" | "prefix" | "status";
+  size?: number;
+  index?: number;
+  delta?: number;
+}
+export interface FenwickTreeResult {
+  name: string;
+  op: "configure" | "add" | "prefix" | "status";
+  status: "configured" | "added" | "prefixed" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  cells: string[];
+  history: string[];
+}
+export function fenwickTree(
+  spec: FenwickTreeSpec,
+): FenwickTreeResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `fenwickTree spec ${JSON.stringify(spec)} is invalid — write fenwickTree({ op: "configure", size: 5 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("fenwickTree", withTrapSite(toJsonValue(spec, "fenwickTree arg"), captureTrapSite())) as FenwickTreeResult;
 }
 
 // --------------------------------------------------------------------- job

@@ -7989,6 +7989,27 @@ section `dijkstra`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.172 fenwick-tree trap (PM sequence 2026-12-23q slice 2)
+
+**What.** `fenwickTree({name?, op, size?, index?, delta?})`
+durable named configure/add/prefix/status, bounded point updates and prefix sums exact so running counters stay queryable without rescanning history, reconfigure/add-before-configure/index-out-of-range refused named per name
+per run, host-owned and journaled
+(`fenwick-tree-configured` / `fenwick-tree-added` / `fenwick-tree-prefixed` / `fenwick-tree-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure fixes the cell count once (1..64); add applies a signed delta to one 1-based cell; prefix reports the exact sum of cells 1..index — running counters queried directly instead of rescanned from history. Status reports the cell values and their total, or empty before configure. Cells carry one value per cell, history carries index+delta per add and prefixIndex=sum per prefix.
+Result: `{name, op, status, key, value, items, total, count, changed, cells, history}`. Queryable with
+`agentts fenwick-tree list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/size/index/delta, reconfigure, add/prefix before configure, index out of range, zero delta,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `FenwickTreeRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-fenwick-tree.ts`,
+section `fenwick-tree`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
