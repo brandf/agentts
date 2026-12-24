@@ -23839,3 +23839,166 @@ export function resolveCuckooHashingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- shamir-secret-sharing
+/** One shamir-secret-sharing trap (2026-12-24a slice 1)
+ * — see agentts.ts shamirSecretSharing(). Journal-derived per
+ * name per run (shamir-secret-sharing-configured, shamir-secret-sharing-recovered, shamir-secret-sharing-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveShamirSecretSharingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ShamirSecretSharingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`shamir-secret-sharing trap ${trapId} for run ${runId} carries a non-object spec — shamir-secret-sharing is {name?, op, secret?, threshold?, count?, coefficients?, shares?, values?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "secret", "threshold", "count", "coefficients", "shares", "values"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `shamir-secret-sharing trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a shamir-secret-sharing trap (they would journal); nothing journaled`
+      : `shamir-secret-sharing trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`shamir-secret-sharing trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`shamir-secret-sharing trap ${trapId} name "${name}" is secret-named — name the shamir-secret-sharing, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "recover", "status"].includes(op)) {
+    return refuse(`shamir-secret-sharing "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"recover\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`shamir-secret-sharing "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("shares", "values"), "secret/threshold/count/coefficients"))) return w;
+    if (!validInt(arg.secret, 0, 256))
+      return refuse(`shamir-secret-sharing "${name}" trap ${trapId} bad secret — secret is an integer in 0..256; nothing journaled`);
+    if (!validInt(arg.threshold, 2, 8))
+      return refuse(`shamir-secret-sharing "${name}" trap ${trapId} bad threshold — threshold is an integer in 2..8; nothing journaled`);
+    if (!validInt(arg.count, arg.threshold, 12))
+      return refuse(`shamir-secret-sharing "${name}" trap ${trapId} bad count — count is an integer in threshold..12; nothing journaled`);
+    if (!Array.isArray(arg.coefficients) || arg.coefficients.length !== arg.threshold - 1 ||
+        !arg.coefficients.every((c: any) => validInt(c, 0, 256)))
+      return refuse(`shamir-secret-sharing "${name}" trap ${trapId} bad coefficients — coefficients are threshold-1 integers in 0..256; nothing journaled`);
+  }
+  if (op === "recover") {
+    if ((w = wrongOp(present("secret", "threshold", "count", "coefficients"), "shares/values"))) return w;
+    if (!Array.isArray(arg.shares) || arg.shares.length < 1 || arg.shares.length > 12 ||
+        !arg.shares.every((x: any) => validInt(x, 1, 12)))
+      return refuse(`shamir-secret-sharing "${name}" trap ${trapId} bad shares — shares are 1..12 share indices; nothing journaled`);
+    if (arg.values !== undefined && (!Array.isArray(arg.values) ||
+        arg.values.length !== arg.shares.length ||
+        !arg.values.every((v: any) => validInt(v, 0, 256))))
+      return refuse(`shamir-secret-sharing "${name}" trap ${trapId} bad values — values match shares one-for-one, integers in 0..256; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("secret", "threshold", "count", "coefficients", "shares", "values"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["shamir-secret-sharing-configured", "shamir-secret-sharing-recovered", "shamir-secret-sharing-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "shamir-secret-sharing", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`shamir-secret-sharing "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const P = 257;
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`shamir-secret-sharing "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const shareStrs: string[] = [];
+    for (let x = 1; x <= arg.count; x++) {
+      let y = arg.secret; let pow = 1;
+      for (const c of arg.coefficients) { pow = (pow * x) % P; y = (y + c * pow) % P; }
+      shareStrs.push(`${x}:${y}`);
+    }
+    state = [`secret=${arg.secret}`, `threshold=${arg.threshold}`,
+      `count=${arg.count}`, `shares=${shareStrs.join("|")}`];
+    value = base("configured", `shares=${arg.count}`, arg.count, shareStrs, 1);
+    event = "shamir-secret-sharing-configured";
+  } else if (op === "recover") {
+    if (!state.length)
+      return refuse(`shamir-secret-sharing "${name}" trap ${trapId} recover before configure — configure secret/threshold/count first; nothing journaled`);
+    const threshold = Number(state[1].slice("threshold=".length));
+    const count = Number(state[2].slice("count=".length));
+    const journaled = new Map(state[3].slice("shares=".length).split("|")
+      .map((s) => { const [x, y] = s.split(":"); return [Number(x), Number(y)] as const; }));
+    if (arg.shares.length < threshold)
+      return refuse(`shamir-secret-sharing "${name}" trap ${trapId} below threshold — ${arg.shares.length} shares cannot recover a threshold-${threshold} secret; nothing journaled`);
+    if (new Set(arg.shares).size !== arg.shares.length)
+      return refuse(`shamir-secret-sharing "${name}" trap ${trapId} duplicate share — share indices must be distinct; nothing journaled`);
+    for (let i = 0; i < arg.shares.length; i++) {
+      if (arg.shares[i] > count)
+        return refuse(`shamir-secret-sharing "${name}" trap ${trapId} unknown share — share ${arg.shares[i]} was never issued (count=${count}); nothing journaled`);
+      if (arg.values !== undefined && arg.values[i] !== journaled.get(arg.shares[i]))
+        return refuse(`shamir-secret-sharing "${name}" trap ${trapId} tampered share — share ${arg.shares[i]} value ${arg.values[i]} does not match the journaled share; nothing journaled`);
+    }
+    const inv = (a: number) => {
+      let r = 1; let b = ((a % P) + P) % P; let e = P - 2;
+      while (e) { if (e & 1) r = (r * b) % P; b = (b * b) % P; e >>= 1; }
+      return r;
+    };
+    let recovered = 0;
+    for (let i = 0; i < arg.shares.length; i++) {
+      const xi = arg.shares[i];
+      let num = 1; let den = 1;
+      for (let j = 0; j < arg.shares.length; j++) {
+        if (i === j) continue;
+        num = (num * ((P - arg.shares[j]) % P)) % P;
+        den = (den * (((xi - arg.shares[j]) % P + P) % P)) % P;
+      }
+      recovered = (recovered + (journaled.get(xi) as number) * num % P * inv(den)) % P;
+    }
+    history.push(`recover=${arg.shares.join("|")}:${recovered}`);
+    value = base("recovered", `shares=${arg.shares.join(",")}`, recovered,
+      [`secret=${recovered}`], 1);
+    event = "shamir-secret-sharing-recovered";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const count = Number(state[2].slice("count=".length));
+      value = base("status", `shares=${count}`, count,
+        state[3].slice("shares=".length).split("|"), 0);
+    }
+    event = "shamir-secret-sharing-status";
+  }
+
+  writeTrapResult(host, "shamir-secret-sharing", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

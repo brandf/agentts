@@ -9480,6 +9480,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.241 shamir-secret-sharing trap (PM sequence 2026-12-24a slice 1)
+
+**What.** `shamirSecretSharing({name?, op, secret?, threshold?, count?, coefficients?, shares?, values?})`
+durable named configure/recover/status, exact threshold recovery over a prime field (shares journaled, any k of n recover the secret exactly, k-1 / duplicate / tampered share refused named) so an agent splits credentials without a single point of compromise, reconfigure / recover-before-configure refused named per name
+per run, host-owned and journaled
+(`shamir-secret-sharing-configured` / `shamir-secret-sharing-recovered` / `shamir-secret-sharing-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure splits secret (0..256) over GF(257) with the configured coefficients into count shares at x=1..count (secret 42, threshold 3, coefficients 17/29 give shares 1:88|2:192|3:97|4:60|5:81); recover Lagrange-interpolates any threshold shares at x=0 exactly (below-threshold, duplicate, unknown, and tampered-value shares refused; recover before configure refused). Status reports the shares or empty. Config carries secret=/threshold=/count=/shares= entries, recover history carries recover=shares:secret entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts shamir-secret-sharing list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `ShamirSecretSharingRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-shamir-secret-sharing.ts`,
+section `shamir-secret-sharing`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

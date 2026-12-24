@@ -2221,6 +2221,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "shamir-secret-sharing",
+   "file": "tests/test-shamir-secret-sharing.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "shamir-secret-sharing trap suite (PM sequence 2026-12-24a slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

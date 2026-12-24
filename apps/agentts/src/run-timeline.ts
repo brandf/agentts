@@ -2072,6 +2072,12 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind.startsWith("shamir-secret-sharing-")) {
+          const line =
+            `shamir-secret-sharing "${clean(str(ev.name) ?? "?", 60)}" ${kind.slice(22)} key=${str(ev.key) ?? "null"} total=${num(ev.total) ?? "null"} count=${num(ev.count) ?? "null"}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`
