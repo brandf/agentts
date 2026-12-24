@@ -10490,6 +10490,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.285 misra-gries trap (PM sequence 2026-12-24g slice 3)
+
+**What.** `misraGries({name?, op, capacity?, events?, probe?})`
+durable named configure/query/status, exact Misra-Gries heavy hitters over configured stream+counters (counters journaled, candidate counts exact, bad stream/bad capacity/bad probe refused named) so an agent finds dominant tools/errors in a long stream with bounded memory, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`misra-gries-configured` / `misra-gries-queried` / `misra-gries-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure capacity 3 over 12 events journaling counters alpha:3|beta:1 (threshold 3); query probe alpha returns count 3 exact (bad capacity, bad events, bad probe refused; query before configure refused). Status reports the counters/threshold or empty. Config carries capacity=/events=/counters= entries, query history carries query=probe:count entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts misra-gries list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `MisraGriesRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-misra-gries.ts`,
+section `misra-gries`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

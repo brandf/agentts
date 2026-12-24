@@ -1358,6 +1358,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-minhash.ts"
     ],
+    "misra-gries": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-misra-gries.ts"
+    ],
     "mock": [
       "apps/agentts/plugins/mock/tests/run-mock-suite.ts",
       "apps/agentts/tests/workflows/workflow-clock.ts"
@@ -5360,6 +5364,18 @@
       "unresolved path segments: queue.json"
     ],
     "minhash": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "misra-gries": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
