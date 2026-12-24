@@ -1618,6 +1618,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "lcs",
+   "file": "tests/test-lcs.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "lcs trap suite (PM sequence 2026-12-23q slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

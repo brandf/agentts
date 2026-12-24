@@ -8031,6 +8031,27 @@ section `kmp`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.174 lcs trap (PM sequence 2026-12-23q slice 4)
+
+**What.** `lcs({name?, op, first?, second?})`
+durable named configure/compute/status, longest common subsequence of two bounded strings exact with deterministic tie-break so two sequences diff by their shared spine, reconfigure/compute-before-configure/bad-charset refused named per name
+per run, host-owned and journaled
+(`lcs-configured` / `lcs-computed` / `lcs-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure fixes the two strings once (1..64 chars each, letters/digits/-/_); compute runs the exact dynamic program and reports a longest common subsequence, ties broken by skipping the first string — two plans or sequences diffed by their shared spine instead of eyeballed. Status reports the pair or empty before configure. Pair carries first and second, results carry the subsequence per compute.
+Result: `{name, op, status, key, value, items, total, count, changed, pair, results}`. Queryable with
+`agentts lcs list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/first/second, reconfigure, compute before configure, empty or bad-charset strings,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `LcsRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-lcs.ts`,
+section `lcs`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

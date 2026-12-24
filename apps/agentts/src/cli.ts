@@ -624,6 +624,7 @@ function usage(): never {
   agentts dijkstra list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (dijkstra trap, PM 2026-12-23q slice 1: list a run's journaled dijkstra records — workflows dijkstra({name?, op, from?, to?, weight?, source?, target?}) durable named add-edge/route/status, shortest directed path over a bounded weighted graph exact so every hop routes at least total cost, self-edge/duplicate/unknown/unreachable refused named)
   agentts fenwick-tree list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (fenwick-tree trap, PM 2026-12-23q slice 2: list a run's journaled fenwick-tree records — workflows fenwickTree({name?, op, size?, index?, delta?}) durable named configure/add/prefix/status, bounded point updates and prefix sums exact so running counters stay queryable without rescanning history, reconfigure/add-before-configure/index-out-of-range refused named)
   agentts kmp list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (kmp trap, PM 2026-12-23q slice 3: list a run's journaled kmp records — workflows kmp({name?, op, pattern?, text?}) durable named configure/scan/status, Knuth-Morris-Pratt scan reports every pattern offset exact including overlaps so every occurrence is found in one pass, reconfigure/scan-before-configure/bad-charset refused named)
+  agentts lcs list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (lcs trap, PM 2026-12-23q slice 4: list a run's journaled lcs records — workflows lcs({name?, op, first?, second?}) durable named configure/compute/status, longest common subsequence of two bounded strings exact with deterministic tie-break so two sequences diff by their shared spine, reconfigure/compute-before-configure/bad-charset refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -6935,6 +6936,54 @@ async function cmdKmp(args: string[]): Promise<number> {
   }
 }
 
+/** LCS list (PM 2026-12-23q slice 4):
+ * a run's journaled lcs records. Flag
+ * discipline matches lineage. */
+async function cmdLcs(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`lcs refused: ${msg} — nothing listed`);
+    return 1;
+  }
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listLcs(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, lcs: entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no lcs for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`lcs "${e.name}" ${e.op} ${e.lcsStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -9404,6 +9453,8 @@ async function main(): Promise<number> {
         return await cmdFenwickTree(args);
       case "kmp":
         return await cmdKmp(args);
+      case "lcs":
+        return await cmdLcs(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

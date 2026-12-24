@@ -14829,3 +14829,113 @@ export function resolveKmpTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- lcs
+/** One lcs trap (2026-12-23q slice 4)
+ * — see agentts.ts lcs(). Journal-derived per
+ * name per run (lcs-configured, lcs-computed, lcs-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveLcsTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "LcsRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`lcs trap ${trapId} for run ${runId} carries a non-object spec — lcs is {name?, op, first?, second?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "first", "second"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `lcs trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a lcs trap (they would journal); nothing journaled`
+      : `lcs trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`lcs trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`lcs trap ${trapId} name "${name}" is secret-named — name the lcs, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "compute", "status"].includes(op)) {
+    return refuse(`lcs "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "compute", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`lcs "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "configure") {
+    if (!validText(arg.first, 64) || !validText(arg.second, 64))
+      return refuse(`lcs "${name}" trap ${trapId} first/second must be 1..64 chars of letters/digits/-/_; nothing journaled`);
+  }
+  if (op === "compute") {
+    if ((w = wrongOp(present("first", "second"), "no fields"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("first", "second"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["lcs-configured", "lcs-computed", "lcs-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "lcs", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`lcs "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.pair ?? []) as string[])];
+  let history: string[] = [...((last?.results ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: state.length, count: history.length, changed,
+    pair: [...state], results: [...history] });
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`lcs "${name}" trap ${trapId} already configured — configure fixes the pair once; nothing journaled`);
+    state = [arg.first, arg.second];
+    value = base("configured", "pair", arg.first.length + arg.second.length,
+      [arg.first, arg.second], 1);
+    event = "lcs-configured";
+  } else if (op === "compute") {
+    if (!state.length)
+      return refuse(`lcs "${name}" trap ${trapId} compute before configure — configure first; nothing journaled`);
+    const [a, b] = state;
+    const dp: number[][] = Array.from({ length: a.length + 1 },
+      () => Array.from({ length: b.length + 1 }, () => 0));
+    for (let i = 1; i <= a.length; i++)
+      for (let j = 1; j <= b.length; j++)
+        dp[i][j] = a[i - 1] === b[j - 1] ? dp[i - 1][j - 1] + 1
+          : Math.max(dp[i - 1][j], dp[i][j - 1]);
+    let sub = "";
+    for (let i = a.length, j = b.length; i > 0 && j > 0;) {
+      if (a[i - 1] === b[j - 1]) { sub = a[i - 1] + sub; i--; j--; }
+      else if (dp[i - 1][j] >= dp[i][j - 1]) i--;
+      else j--;
+    }
+    history.push(sub || "-");
+    value = base("computed", "lcs", sub.length, sub ? [sub] : [], 1);
+    event = "lcs-computed";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "pair", state[0].length + state[1].length,
+      [...state], 0);
+    event = "lcs-status";
+  }
+  writeTrapResult(host, "lcs", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
