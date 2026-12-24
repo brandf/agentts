@@ -18496,3 +18496,123 @@ export function resolvePrincipalComponentTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- dynamic-time-warping
+/** One dynamic-time-warping trap (2026-12-23u slice 4)
+ * — see agentts.ts dynamicTimeWarping(). Journal-derived per
+ * name per run (dynamic-time-warping-configured, dynamic-time-warping-computed, dynamic-time-warping-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveDynamicTimeWarpingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "DynamicTimeWarpingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`dynamic-time-warping trap ${trapId} for run ${runId} carries a non-object spec — dynamic-time-warping is {name?, op, a?, b?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "a", "b"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `dynamic-time-warping trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a dynamic-time-warping trap (they would journal); nothing journaled`
+      : `dynamic-time-warping trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`dynamic-time-warping trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`dynamic-time-warping trap ${trapId} name "${name}" is secret-named — name the dynamic-time-warping, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "distance", "status"].includes(op)) {
+    return refuse(`dynamic-time-warping "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"distance\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`dynamic-time-warping "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "configure") {
+    if ((Array.isArray(arg.a) && arg.a.length === 0) ||
+        (Array.isArray(arg.b) && arg.b.length === 0))
+      return refuse(`dynamic-time-warping "${name}" trap ${trapId} empty series — both series need at least one value; nothing journaled`);
+    if (!validNums(arg.a, 1, 64) || !validNums(arg.b, 1, 64))
+      return refuse(`dynamic-time-warping "${name}" trap ${trapId} a/b must be arrays of 1..64 finite numbers; nothing journaled`);
+  }
+  if (op === "distance" || op === "status") {
+    if ((w = wrongOp(present("a", "b"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["dynamic-time-warping-configured", "dynamic-time-warping-computed", "dynamic-time-warping-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "dynamic-time-warping", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`dynamic-time-warping "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.distances ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], distances: [...history] });
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`dynamic-time-warping "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    state = [`a=${arg.a.map((v: number) => fmt(v)).join(",")}`,
+      `b=${arg.b.map((v: number) => fmt(v)).join(",")}`];
+    value = base("configured", state.join(";"), arg.a.length + arg.b.length, [...state], 1);
+    event = "dynamic-time-warping-configured";
+  } else if (op === "distance") {
+    if (!state.length)
+      return refuse(`dynamic-time-warping "${name}" trap ${trapId} distance before configure — configure both series first; nothing journaled`);
+    const a = state[0].slice(2).split(",").map(Number);
+    const b = state[1].slice(2).split(",").map(Number);
+    const D: number[][] = Array.from({ length: a.length + 1 },
+      () => new Array(b.length + 1).fill(Infinity));
+    D[0][0] = 0;
+    for (let i = 1; i <= a.length; i++)
+      for (let j = 1; j <= b.length; j++)
+        D[i][j] = Math.abs(a[i - 1] - b[j - 1]) +
+          Math.min(D[i - 1][j - 1], D[i - 1][j], D[i][j - 1]);
+    let i = a.length, j = b.length, path = 0;
+    while (i > 0 || j > 0) {
+      path++;
+      if (i > 0 && j > 0 && D[i][j] === Math.abs(a[i - 1] - b[j - 1]) + D[i - 1][j - 1]) { i--; j--; }
+      else if (i > 0 && (j === 0 || D[i][j] === Math.abs(a[i - 1] - b[j - 1]) + D[i - 1][j])) i--;
+      else j--;
+    }
+    const dist = D[a.length][b.length];
+    history.push(`distance=${fmt(dist)},path=${path}`);
+    value = base("computed", `distance=${fmt(dist)}`, r6(dist),
+      [`distance=${fmt(dist)}`, `path=${path}`], 1);
+    event = "dynamic-time-warping-computed";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "config", state.length, [...state], 0);
+    event = "dynamic-time-warping-status";
+  }
+  writeTrapResult(host, "dynamic-time-warping", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

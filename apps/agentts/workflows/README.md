@@ -8619,6 +8619,27 @@ section `principal-component`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.202 dynamic-time-warping trap (PM sequence 2026-12-23u slice 4)
+
+**What.** `dynamicTimeWarping({name?, op, a?, b?})`
+durable named configure/distance/status, exact DTW distance + alignment cost so an agent compares time series with phase shifts instead of naive point-wise distance, reconfigure / distance-before-configure / empty series refused named per name
+per run, host-owned and journaled
+(`dynamic-time-warping-configured` / `dynamic-time-warping-computed` / `dynamic-time-warping-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records two series a and b (1..64 finite values each, empty series refused); distance runs the exact dynamic-time-warping DP with absolute-difference local cost and reports the total distance plus the optimal alignment path length (backtrack prefers diagonal, then up, then left). Status reports the config or empty. Config carries a=/b= series entries, distance history carries distance=,path=.
+Result: `{name, op, status, key, value, items, total, count, changed, config, distances}`. Queryable with
+`agentts dynamic-time-warping list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/a/b, empty series, reconfigure, distance before configure,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `DynamicTimeWarpingRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-dynamic-time-warping.ts`,
+section `dynamic-time-warping`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
