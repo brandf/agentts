@@ -10623,6 +10623,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.291 nucleus-sampling trap (PM sequence 2026-12-24h slice 2)
+
+**What.** `nucleusSampling({name?, op, tokens?, logits?, topP?, probe?})`
+durable named configure/query/status, exact top-p nucleus over configured token logits+topP (sorted probabilities journaled, nucleus set/cutoff exact, duplicate/bad tokens/bad logits/bad topP refused named) so an agent bounds generation candidate sets reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`nucleus-sampling-configured` / `nucleus-sampling-queried` / `nucleus-sampling-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure tokens alpha|beta|gamma|delta|epsilon|zeta, logits 3|2|1|0|-1|0.5, topP 0.9 journaling probs alpha:0.604813|beta:0.222498|gamma:0.081853|delta:0.030112|epsilon:0.011078|zeta:0.049646, sorted alpha|beta|gamma|zeta|delta|epsilon, nucleus alpha|beta|gamma, cumulative 0.909164; query probe gamma returns in 1 prob 0.081853 rank 3 exact (duplicate/bad tokens, bad logits, bad topP, bad probe refused; query before configure refused). Status reports the nucleus/cumulative or empty. Config carries tokens=/logits=/topP=/probs=/sorted=/nucleus=/cumulative= entries, query history carries query=probe:in entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts nucleus-sampling list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `NucleusSamplingRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-nucleus-sampling.ts`,
+section `nucleus-sampling`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

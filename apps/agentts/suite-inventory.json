@@ -2671,6 +2671,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "nucleus-sampling",
+   "file": "tests/test-nucleus-sampling.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "nucleus-sampling trap suite (PM sequence 2026-12-24h slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

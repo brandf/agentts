@@ -741,6 +741,7 @@ function usage(): never {
   agentts successive-halving list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (successive-halving trap, PM 2026-12-24g slice 6: list a run's journaled successive-halving records — workflows successiveHalving({name?, op, arms?, scores?, budget?, probe?}) durable named configure/query/status, exact successive-halving elimination over configured arms+scores+budget (rounds journaled, survivor/winner exact, duplicate/bad arms/bad scores/bad budget refused named) so an agent spends eval budget on promising candidates and drops losers early, reconfigure / query-before-configure refused named)
   agentts gumbel-topk list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (gumbel-topk trap, PM 2026-12-24g slice 7: list a run's journaled gumbel-topk records — workflows gumbelTopk({name?, op, items?, weights?, seed?, k?}) durable named configure/query/status, exact Gumbel-top-k sampling without replacement over configured items+weights+seed (perturbed scores journaled, sampled order exact, duplicate/bad items/bad weights/bad k/bad seed refused named) so an agent draws diverse candidate sets reproducibly, reconfigure / query-before-configure refused named)
   agentts epsilon-greedy list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (epsilon-greedy trap, PM 2026-12-24h slice 1: list a run's journaled epsilon-greedy records — workflows epsilonGreedy({name?, op, arms?, rewards?, pulls?, epsilon?, seed?, step?}) durable named configure/query/status, exact epsilon-greedy arm selection over configured arms+rewards+epsilon+seed (pulls/estimates journaled, chosen arm exact, duplicate/bad arms/bad rewards/bad epsilon/bad seed refused named) so an agent balances exploring new tools/models vs exploiting the best-known one, reconfigure / query-before-configure refused named)
+  agentts nucleus-sampling list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (nucleus-sampling trap, PM 2026-12-24h slice 2: list a run's journaled nucleus-sampling records — workflows nucleusSampling({name?, op, tokens?, logits?, topP?, probe?}) durable named configure/query/status, exact top-p nucleus over configured token logits+topP (sorted probabilities journaled, nucleus set/cutoff exact, duplicate/bad tokens/bad logits/bad topP refused named) so an agent bounds generation candidate sets reproducibly, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -12697,6 +12698,55 @@ async function cmdEpsilonGreedy(args: string[]): Promise<number> {
   }
 }
 
+
+/** NucleusSampling list (PM 2026-12-24h slice 2):
+ * a run's journaled nucleus-sampling records. Flag
+ * discipline matches lineage. */
+async function cmdNucleusSampling(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`nucleus-sampling refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listNucleusSampling(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "nucleus-sampling": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no nucleus-sampling for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`nucleus-sampling "${e.name}" ${e.op} ${e.nucleusSamplingStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -15400,6 +15450,8 @@ async function main(): Promise<number> {
         return await cmdGumbelTopk(args);
       case "epsilon-greedy":
         return await cmdEpsilonGreedy(args);
+      case "nucleus-sampling":
+        return await cmdNucleusSampling(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

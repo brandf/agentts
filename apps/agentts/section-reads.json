@@ -1411,6 +1411,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-namespaces.ts"
     ],
+    "nucleus-sampling": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-nucleus-sampling.ts"
+    ],
     "observation": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-observation.ts"
@@ -5564,6 +5568,18 @@
       "dynamic read arg: workflowPath",
       "unresolved const path: file = cost-actuals.jsonl",
       "unresolved const path: p = queue.json"
+    ],
+    "nucleus-sampling": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "observation": [
       "dynamic read arg: c",

@@ -31249,3 +31249,160 @@ export function resolveEpsilonGreedyTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- nucleus-sampling
+/** One nucleus-sampling trap (2026-12-24h slice 2)
+ * — see agentts.ts nucleusSampling(). Journal-derived per
+ * name per run (nucleus-sampling-configured, nucleus-sampling-queried, nucleus-sampling-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveNucleusSamplingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "NucleusSamplingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`nucleus-sampling trap ${trapId} for run ${runId} carries a non-object spec — nucleusSampling is {name?, op, tokens?, logits?, topP?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "tokens", "logits", "topP", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `nucleus-sampling trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a nucleus-sampling trap (they would journal); nothing journaled`
+      : `nucleus-sampling trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`nucleus-sampling trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`nucleus-sampling trap ${trapId} name "${name}" is secret-named — name the nucleus-sampling, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`nucleus-sampling "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`nucleus-sampling "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "tokens/logits/topP"))) return w;
+    if (!Array.isArray(arg.tokens) || arg.tokens.length < 2 || arg.tokens.length > 16 ||
+        !arg.tokens.every(validWord) || new Set(arg.tokens).size !== arg.tokens.length)
+      return refuse(`nucleus-sampling "${name}" trap ${trapId} bad tokens — tokens are 2..16 distinct lowercase words; nothing journaled`);
+    if (!validNums(arg.logits, -100, 100, 2, 16) || arg.logits.length !== arg.tokens.length)
+      return refuse(`nucleus-sampling "${name}" trap ${trapId} bad logits — logits are one finite [-100, 100] number per token; nothing journaled`);
+    if (!validNum(arg.topP, 0, 1) || arg.topP === 0)
+      return refuse(`nucleus-sampling "${name}" trap ${trapId} bad topP — topP is a finite number in (0, 1]; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("tokens", "logits", "topP"), "probe"))) return w;
+    if (!validWord(arg.probe))
+      return refuse(`nucleus-sampling "${name}" trap ${trapId} bad probe — probe is a lowercase word naming a configured token; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("tokens", "logits", "topP", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["nucleus-sampling-configured", "nucleus-sampling-queried", "nucleus-sampling-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "nucleus-sampling", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`nucleus-sampling "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const splitmix64 = (x0: bigint) => {
+    let x = (x0 + 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 30n)) * 0xBF58476D1CE4E5B9n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 27n)) * 0x94D049BB133111EBn) & ((1n << 64n) - 1n);
+    return x ^ (x >> 31n);
+  };
+  const rand01 = (seed: number, i: number) => {
+    const h = splitmix64((BigInt(seed) + BigInt(i) * 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n));
+    return (Number(h >> 11n) + 1) / 9007199254740992;
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`nucleus-sampling "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const tokens = arg.tokens as string[];
+    const logits = arg.logits as number[];
+    const m = Math.max(...logits);
+    const exps = logits.map((x) => Math.exp(x - m));
+    const sum = exps.reduce((a, b) => a + b, 0);
+    const probs = exps.map((e) => e / sum);
+    const order = tokens.map((_, i) => i)
+      .sort((a, z) => probs[z] - probs[a] || a - z);
+    let cumulative = 0;
+    const nucleus: string[] = [];
+    for (const i of order) {
+      cumulative += probs[i];
+      nucleus.push(tokens[i]);
+      if (cumulative >= (arg.topP as number)) break;
+    }
+    state = [`tokens=${tokens.join("|")}`, `logits=${logits.join("|")}`,
+      `topP=${arg.topP}`,
+      `probs=${tokens.map((t, i) => `${t}:${fmt(probs[i])}`).join("|")}`,
+      `sorted=${order.map((i) => tokens[i]).join("|")}`,
+      `nucleus=${nucleus.join("|")}`, `cumulative=${fmt(cumulative)}`];
+    value = base("configured", `nucleus=${nucleus.join("|")}`, nucleus.length,
+      [`nucleus=${nucleus.join("|")}`, `cumulative=${fmt(cumulative)}`], 1, tokens.length);
+    event = "nucleus-sampling-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`nucleus-sampling "${name}" trap ${trapId} query before configure — configure tokens/logits/topP first; nothing journaled`);
+    const tokens = state[0].slice("tokens=".length).split("|");
+    if (!tokens.includes(arg.probe as string))
+      return refuse(`nucleus-sampling "${name}" trap ${trapId} bad probe — probe "${arg.probe}" is not a configured token; nothing journaled`);
+    const probs = state[3].slice("probs=".length).split("|");
+    const prob = probs[tokens.indexOf(arg.probe as string)].split(":")[1];
+    const sorted = state[4].slice("sorted=".length).split("|");
+    const nucleus = state[5].slice("nucleus=".length).split("|");
+    const inside = nucleus.includes(arg.probe as string) ? 1 : 0;
+    history.push(`query=${arg.probe}:${inside}`);
+    value = base("queried", `probe=${arg.probe}`, Number(prob),
+      [`probe=${arg.probe}`, `in=${inside}`, `prob=${prob}`,
+       `rank=${sorted.indexOf(arg.probe as string) + 1}`], 1, tokens.length);
+    event = "nucleus-sampling-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const nTokens = state[0].slice("tokens=".length).split("|").length;
+      const nucleus = state[5].slice("nucleus=".length);
+      value = base("status", `nucleus=${nucleus}`, nucleus.split("|").length,
+        [state[5], state[6]], 0, nTokens);
+    }
+    event = "nucleus-sampling-status";
+  }
+
+  writeTrapResult(host, "nucleus-sampling", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
