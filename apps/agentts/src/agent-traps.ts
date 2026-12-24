@@ -35095,3 +35095,178 @@ export function resolveMutualInformationTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- pollard-rho
+/** One pollard-rho trap (2026-12-24k slice 5)
+ * — see agentts.ts pollardRho(). Journal-derived per
+ * name per run (pollard-rho-configured, pollard-rho-queried, pollard-rho-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolvePollardRhoTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "PollardRhoRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`pollard-rho trap ${trapId} for run ${runId} carries a non-object spec — pollardRho is {name?, op, number?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "number", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `pollard-rho trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a pollard-rho trap (they would journal); nothing journaled`
+      : `pollard-rho trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`pollard-rho trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`pollard-rho trap ${trapId} name "${name}" is secret-named — name the pollard-rho, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`pollard-rho "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`pollard-rho "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "number"))) return w;
+    if (!validInt(arg.number, 4, 1000000000000))
+      return refuse(`pollard-rho "${name}" trap ${trapId} bad number — number is an integer 4..1000000000000; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("number"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`pollard-rho "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("number", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["pollard-rho-configured", "pollard-rho-queried", "pollard-rho-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "pollard-rho", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`pollard-rho "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`pollard-rho "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const num = arg.number as number;
+    const powMod = (a: bigint, e: bigint, mod: bigint): bigint => {
+      let r = 1n; let b = a % mod;
+      while (e > 0n) { if (e & 1n) r = (r * b) % mod; b = (b * b) % mod; e >>= 1n; }
+      return r;
+    };
+    const isPrime = (n: bigint): boolean => {
+      if (n < 2n) return false;
+      for (const p of [2n, 3n, 5n, 7n, 11n, 13n, 17n, 19n, 23n, 29n]) {
+        if (n === p) return true;
+        if (n % p === 0n) return false;
+      }
+      let d = n - 1n; let s = 0n;
+      while ((d & 1n) === 0n) { d >>= 1n; s++; }
+      for (const a of [2n, 3n, 5n, 7n, 11n, 13n, 17n]) {
+        let x = powMod(a, d, n);
+        if (x === 1n || x === n - 1n) continue;
+        let composite = true;
+        for (let r = 1n; r < s; r++) { x = (x * x) % n; if (x === n - 1n) { composite = false; break; } }
+        if (composite) return false;
+      }
+      return true;
+    };
+    if (isPrime(BigInt(num)))
+      return refuse(`pollard-rho "${name}" trap ${trapId} bad number — ${num} is prime, nothing to factor; nothing journaled`);
+    const gcd = (a: bigint, b: bigint): bigint => (b === 0n ? a : gcd(b, a % b));
+    const rho = (n: bigint): bigint => {
+      if (n % 2n === 0n) return 2n;
+      for (let c = 1n; ; c++) {
+        let x = 2n; let y = 2n; let d = 1n;
+        const f = (z: bigint) => (z * z + c) % n;
+        while (d === 1n) { x = f(x); y = f(f(y)); d = gcd(x > y ? x - y : y - x, n); }
+        if (d !== n) return d;
+      }
+    };
+    const factors: bigint[] = [];
+    const split = (n: bigint): void => {
+      if (n === 1n) return;
+      if (isPrime(n)) { factors.push(n); return; }
+      const d = rho(n); split(d); split(n / d);
+    };
+    split(BigInt(num));
+    factors.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const resultEncoded = factors.map((f, i) => `factor${i + 1}:${f}`).join("|");
+    const extra = `factorCount=${factors.length}`;
+    const configEntries = [`number=${num}`];
+    const firstValue = Number(factors[0]); const totalEntries = factors.length;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "pollard-rho-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`pollard-rho "${name}" trap ${trapId} query before configure — configure number first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`pollard-rho "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "pollard-rho-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "pollard-rho-status";
+  }
+
+  writeTrapResult(host, "pollard-rho", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

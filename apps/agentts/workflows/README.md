@@ -11164,6 +11164,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.315 pollard-rho trap (PM sequence 2026-12-24k slice 5)
+
+**What.** `pollardRho({name?, op, number?, probe?})`
+durable named configure/query/status, exact Pollard-rho factorization over configured composite number (factors journaled, factors exact, bad/prime number refused named) so an agent factors counts/keys reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`pollard-rho-configured` / `pollard-rho-queried` / `pollard-rho-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure number 10403 journaling factors factor1:101|factor2:103 and factorCount 2; query probe 1 returns factor1 101 exact (bad number, prime number, bad probe refused; query before configure refused). Status reports the factors/factorCount or empty. Config carries number=/result=/factorCount= entries, query history carries query=probeP:factorI:value entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts pollard-rho list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `PollardRhoRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-pollard-rho.ts`,
+section `pollard-rho`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
