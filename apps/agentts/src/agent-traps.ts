@@ -9122,3 +9122,120 @@ export function resolveAuctionTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- invite
+/** One invite trap (2026-12-23j slice 5)
+ * — see agentts.ts invite(). Journal-derived per
+ * name per run (invite-issued, invite-redeemed, invite-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveInviteTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "InviteRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`invite trap ${trapId} for run ${runId} carries a non-object spec — invite is {name?, op, code?, by?, maxUses?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "code", "by", "maxUses"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `invite trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a invite trap (they would journal); nothing journaled`
+      : `invite trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`invite trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`invite trap ${trapId} name "${name}" is secret-named — name the invite, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["issue", "redeem", "status"].includes(op)) {
+    return refuse(`invite "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["issue", "redeem", "status"]; nothing journaled`);
+  }
+
+  if (op === "issue") {
+    if (typeof arg.code !== "string" || arg.code.length < 1 || arg.code.length > 64) {
+      return refuse(`invite "${name}" trap ${trapId} code must be a string of 1..64 chars; nothing journaled`);
+    }
+    if (arg.maxUses !== undefined && (!Number.isInteger(arg.maxUses) ||
+        arg.maxUses < 1 || arg.maxUses > 100)) {
+      return refuse(`invite "${name}" trap ${trapId} maxUses must be an integer in 1..100; nothing journaled`);
+    }
+    if (arg.by !== undefined) {
+      return refuse(`invite "${name}" trap ${trapId} issue carries by — issue takes code/maxUses; nothing journaled`);
+    }
+  }
+  if (op === "redeem") {
+    if (typeof arg.code !== "string" || arg.code.length < 1) {
+      return refuse(`invite "${name}" trap ${trapId} code must be a non-empty string; nothing journaled`);
+    }
+    if (typeof arg.by !== "string" || arg.by.length > 64 ||
+        !AGENT_NAME_RE.test(arg.by)) {
+      return refuse(`invite "${name}" trap ${trapId} by must match ${AGENT_NAME_RE}; nothing journaled`);
+    }
+    if (arg.maxUses !== undefined) {
+      return refuse(`invite "${name}" trap ${trapId} redeem carries maxUses — redeem takes code/by; nothing journaled`);
+    }
+  }
+  if (op === "status" && (arg.code !== undefined ||
+      arg.by !== undefined || arg.maxUses !== undefined)) {
+    return refuse(`invite "${name}" trap ${trapId} status carries code/by/maxUses — status takes none; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const events = ["invite-issued", "invite-redeemed", "invite-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "invite", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`invite "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  let issued: any = null;
+  let uses = 0;
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "invite-issued") issued = e;
+    if (e.event === "invite-redeemed") uses++;
+  }
+  let value: any;
+  let event: string;
+  if (op === "issue") {
+    if (issued !== null) {
+      return refuse(`invite "${name}" trap ${trapId} already issued — re-issue refuses; nothing journaled`);
+    }
+    const maxUses = arg.maxUses ?? 1;
+    value = { name, op, status: "issued", code: arg.code, uses,
+      maxUses, remaining: maxUses - uses, by: null };
+    event = "invite-issued";
+  } else if (op === "redeem") {
+    if (issued === null) {
+      return refuse(`invite "${name}" trap ${trapId} redeem before issue — issue first; nothing journaled`);
+    }
+    if (arg.code !== issued.code) {
+      return refuse(`invite "${name}" trap ${trapId} wrong code — redemption refuses; nothing journaled`);
+    }
+    if (uses >= issued.maxUses) {
+      return refuse(`invite "${name}" trap ${trapId} exhausted at ${uses}/${issued.maxUses} uses — redemption refuses; nothing journaled`);
+    }
+    uses++;
+    value = { name, op, status: "redeemed", code: issued.code, uses,
+      maxUses: issued.maxUses, remaining: issued.maxUses - uses,
+      by: arg.by };
+    event = "invite-redeemed";
+  } else {
+    value = { name, op, status: issued === null ? "empty" : "status",
+      code: issued?.code ?? null, uses,
+      maxUses: issued?.maxUses ?? null,
+      remaining: issued === null ? null : issued.maxUses - uses,
+      by: null };
+    event = "invite-status";
+  }
+  writeTrapResult(host, "invite", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

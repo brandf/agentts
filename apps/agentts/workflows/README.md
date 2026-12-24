@@ -6943,6 +6943,32 @@ section `auction`: open/bid/close exact, winner named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.126 invite trap (PM sequence 2026-12-23j slice 5)
+
+**What.** `invite({ name?, op, code?, by?, maxUses? })`
+durable named invite redemption per name
+per run, host-owned and journaled
+(`invite-issued` /
+`invite-redeemed` /
+`invite-status`;
+a SIGKILL replay returns the stored result exactly
+once). Issue fixes the code and use bound; redeem consumes one use exact — wrong code, redeeming before issue, re-issue, and exhausted invites refuse named.
+Result: `{name, op,
+status, code, uses, maxUses, remaining, by}`. Queryable with
+`agentts invite list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad
+op/code/maxUses, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named
+`InviteRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-invite.ts`,
+section `invite`: issue/redeem exact, remaining named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

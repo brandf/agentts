@@ -1186,6 +1186,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "invite",
+   "file": "tests/test-invite.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "invite trap suite (PM sequence 2026-12-23j slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
