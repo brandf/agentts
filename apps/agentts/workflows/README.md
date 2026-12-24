@@ -11186,6 +11186,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.316 delaunay-triangulation trap (PM sequence 2026-12-24k slice 6)
+
+**What.** `delaunayTriangulation({name?, op, points?, probe?})`
+durable named configure/query/status, exact Bowyer-Watson Delaunay triangulation over configured points (triangles journaled, triangle areas exact, duplicate/collinear/bad points refused named) so an agent meshes spatial layouts reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`delaunay-triangulation-configured` / `delaunay-triangulation-queried` / `delaunay-triangulation-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure points 0,0/2,0/2,2/0,2/1,1 journaling triangles triangle0-1-4:1.000000|triangle0-3-4:1.000000|triangle1-2-4:1.000000|triangle2-3-4:1.000000 and triangles 4; query probe 1 returns triangle0-1-4 area 1.000000 exact (duplicate/bad points, collinear points, bad probe refused; query before configure refused). Status reports the triangles/count or empty. Config carries points=/result=/triangles= entries, query history carries query=probeP:triangleI-J-K:value entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts delaunay-triangulation list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `DelaunayTriangulationRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-delaunay-triangulation.ts`,
+section `delaunay-triangulation`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

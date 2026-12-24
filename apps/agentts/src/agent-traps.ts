@@ -35270,3 +35270,187 @@ export function resolvePollardRhoTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- delaunay-triangulation
+/** One delaunay-triangulation trap (2026-12-24k slice 6)
+ * — see agentts.ts delaunayTriangulation(). Journal-derived per
+ * name per run (delaunay-triangulation-configured, delaunay-triangulation-queried, delaunay-triangulation-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveDelaunayTriangulationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "DelaunayTriangulationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`delaunay-triangulation trap ${trapId} for run ${runId} carries a non-object spec — delaunayTriangulation is {name?, op, points?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "points", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `delaunay-triangulation trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a delaunay-triangulation trap (they would journal); nothing journaled`
+      : `delaunay-triangulation trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`delaunay-triangulation trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`delaunay-triangulation trap ${trapId} name "${name}" is secret-named — name the delaunay-triangulation, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`delaunay-triangulation "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`delaunay-triangulation "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "points"))) return w;
+    if (!Array.isArray(arg.points) || arg.points.length < 3 || arg.points.length > 32 ||
+        !arg.points.every((r: any) => validNums(r, -1000, 1000, 2, 2)) ||
+        new Set(arg.points.map((r: number[]) => r.join(","))).size !== arg.points.length)
+      return refuse(`delaunay-triangulation "${name}" trap ${trapId} bad points — points are 3..32 distinct [x, y] pairs of finite [-1000, 1000] numbers; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("points"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`delaunay-triangulation "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("points", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["delaunay-triangulation-configured", "delaunay-triangulation-queried", "delaunay-triangulation-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "delaunay-triangulation", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`delaunay-triangulation "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`delaunay-triangulation "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const points = arg.points as number[][];
+    const area2 = (a: number[], b: number[], c: number[]) =>
+      (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+    let maxArea = 0;
+    for (let i = 0; i < points.length; i++)
+      for (let j = i + 1; j < points.length; j++)
+        for (let k = j + 1; k < points.length; k++)
+          maxArea = Math.max(maxArea, Math.abs(area2(points[i], points[j], points[k])));
+    if (maxArea < 1e-12)
+      return refuse(`delaunay-triangulation "${name}" trap ${trapId} bad points — points are collinear, no triangulation exists; nothing journaled`);
+    const xs = points.map((p) => p[0]); const ys = points.map((p) => p[1]);
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+    const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const d = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 1) * 100 + 100;
+    const all = [...points, [cx - d, cy - d], [cx + d, cy - d], [cx, cy + d]];
+    const s0 = points.length;
+    let tris: number[][] = [[s0, s0 + 1, s0 + 2]];
+    const circum = (t: number[]) => {
+      const [a, b, c] = t.map((i) => all[i]);
+      const dd = 2 * area2(a, b, c);
+      if (Math.abs(dd) < 1e-18) return null;
+      const a2 = a[0] ** 2 + a[1] ** 2; const b2 = b[0] ** 2 + b[1] ** 2; const c2 = c[0] ** 2 + c[1] ** 2;
+      const ux = (a2 * (b[1] - c[1]) + b2 * (c[1] - a[1]) + c2 * (a[1] - b[1])) / dd;
+      const uy = (a2 * (c[0] - b[0]) + b2 * (a[0] - c[0]) + c2 * (b[0] - a[0])) / dd;
+      return { ux, uy, r: Math.hypot(a[0] - ux, a[1] - uy) };
+    };
+    for (let pi = 0; pi < points.length; pi++) {
+      const p = points[pi];
+      const bad = tris.filter((t) => {
+        const cc = circum(t);
+        return cc !== null && Math.hypot(p[0] - cc.ux, p[1] - cc.uy) <= cc.r * (1 + 1e-9) + 1e-9;
+      });
+      const edgeCount = new Map<string, { e: number[]; n: number }>();
+      for (const t of bad)
+        for (const e of [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]]) {
+          const key = [...e].sort((a, b) => a - b).join("-");
+          const cur = edgeCount.get(key);
+          if (cur) cur.n++; else edgeCount.set(key, { e, n: 1 });
+        }
+      tris = tris.filter((t) => !bad.includes(t));
+      for (const { e, n } of edgeCount.values())
+        if (n === 1) tris.push([e[0], e[1], pi]);
+    }
+    const final = tris
+      .filter((t) => t.every((i) => i < s0))
+      .map((t) => [...t].sort((a, b) => a - b))
+      .filter((t) => Math.abs(area2(points[t[0]], points[t[1]], points[t[2]])) > 1e-12)
+      .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+    const resultEncoded = final.map((t) =>
+      `triangle${t[0]}-${t[1]}-${t[2]}:${fmt(Math.abs(area2(points[t[0]], points[t[1]], points[t[2]])) / 2)}`).join("|");
+    const extra = `triangles=${final.length}`;
+    const configEntries = [`points=${encodeMatrix(points)}`];
+    const firstValue = Number(fmt(Math.abs(area2(points[final[0][0]], points[final[0][1]], points[final[0][2]])) / 2));
+    const totalEntries = final.length;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "delaunay-triangulation-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`delaunay-triangulation "${name}" trap ${trapId} query before configure — configure points first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`delaunay-triangulation "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "delaunay-triangulation-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "delaunay-triangulation-status";
+  }
+
+  writeTrapResult(host, "delaunay-triangulation", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
