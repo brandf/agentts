@@ -205,6 +205,7 @@ const TRAP_FRAME_NAMES = new Set([
   "ucbBandit",
   "beamSearch",
   "unionFind",
+  "invertedIndex",
   "observe",
   "delegate",
   "checkpoint",
@@ -413,7 +414,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -6061,6 +6062,54 @@ export function unionFind(
     );
   }
   return trapAndRefreshBoundLocals("unionFind", withTrapSite(toJsonValue(spec, "unionFind arg"), captureTrapSite())) as UnionFindResult;
+}
+
+// ------------------------------------------------------- inverted-index
+/**
+ * Inverted-index trap (PM sequence 2026-12-23m
+ * slice 4): durable named postings add/search, AND-intersection exact, unknown term empty exact,
+ * host-owned and journaled. `invertedIndex({
+ * name?, op, doc?, terms? })` with op
+ * "add" | "search" | "status". Add indexes a doc under its terms (re-adding a doc replaces its postings exactly); search returns the AND-intersection of the terms' postings as key (docs joined with +, null when empty — an unknown term intersects to empty, exact) and the hit count as value. Items encode postings as term:doc+doc sorted by term, docs sorted; total is postings, count is terms.
+ * Journaled
+ * (`inverted-index-added` / `inverted-index-searched` / `inverted-index-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * key, value, items, total, count, changed}`. Queryable outside
+ * the run: `agentts inverted-index list <runId>
+ * [--name NAME] [--json]`. Bad op/doc/terms (empty, duplicated, or secret-named terms),
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `InvertedIndexRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface InvertedIndexSpec {
+  name?: string;
+  op: "add" | "search" | "status";
+  doc?: string;
+  terms?: string[];
+}
+export interface InvertedIndexResult {
+  name: string;
+  op: "add" | "search" | "status";
+  status: "added" | "searched" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+}
+export function invertedIndex(
+  spec: InvertedIndexSpec,
+): InvertedIndexResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `invertedIndex spec ${JSON.stringify(spec)} is invalid — write invertedIndex({ op: "add", doc: "doc1", terms: ["alpha"] })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("invertedIndex", withTrapSite(toJsonValue(spec, "invertedIndex arg"), captureTrapSite())) as InvertedIndexResult;
 }
 
 // --------------------------------------------------------------------- job

@@ -11277,3 +11277,98 @@ export function resolveUnionFindTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- inverted-index
+/** One inverted-index trap (2026-12-23m slice 4)
+ * — see agentts.ts invertedIndex(). Journal-derived per
+ * name per run (inverted-index-added, inverted-index-searched, inverted-index-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveInvertedIndexTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "InvertedIndexRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`inverted-index trap ${trapId} for run ${runId} carries a non-object spec — invertedIndex is {name?, op, doc?, terms?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "doc", "terms"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `inverted-index trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a inverted-index trap (they would journal); nothing journaled`
+      : `inverted-index trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`inverted-index trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`inverted-index trap ${trapId} name "${name}" is secret-named — name the inverted-index, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add", "search", "status"].includes(op)) {
+    return refuse(`inverted-index "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add", "search", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+
+  const validTerms = (v: any) => Array.isArray(v) && v.length >= 1 && v.length <= 16 &&
+    v.every((t: any) => validName(t)) && new Set(v).size === v.length;
+  if (op === "add") {
+    if (!validName(arg.doc)) return refuse(`inverted-index "${name}" trap ${trapId} doc must be a non-secret name; nothing journaled`);
+    if (!validTerms(arg.terms)) return refuse(`inverted-index "${name}" trap ${trapId} terms must be 1..16 distinct non-secret names; nothing journaled`);
+  }
+  if (op === "search") {
+    if (!validTerms(arg.terms)) return refuse(`inverted-index "${name}" trap ${trapId} terms must be 1..16 distinct non-secret names; nothing journaled`);
+    if (arg.doc !== undefined) return refuse(`inverted-index "${name}" trap ${trapId} search carries doc — search takes terms only; nothing journaled`);
+  }
+  if (op === "status" && (arg.doc !== undefined || arg.terms !== undefined)) return refuse(`inverted-index "${name}" trap ${trapId} status carries doc/terms — status takes none; nothing journaled`);
+  const journal = host.journal(runId);
+  const events = ["inverted-index-added", "inverted-index-searched", "inverted-index-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "inverted-index", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`inverted-index "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+
+  const postings = new Map<string, Set<string>>();
+  for (const it of (last?.items ?? []) as string[]) {
+    const [term, docs] = it.split(":");
+    postings.set(term, new Set(docs.split("+")));
+  }
+  const items = () => [...postings.keys()].sort().map((t) => `${t}:${[...postings.get(t)!].sort().join("+")}`);
+  const total = () => [...postings.values()].reduce((a, s) => a + s.size, 0);
+  let value: any; let event: string;
+  if (op === "add") {
+    for (const [term, docs] of [...postings]) {
+      docs.delete(arg.doc);
+      if (!docs.size) postings.delete(term);
+    }
+    for (const term of arg.terms as string[]) {
+      if (!postings.has(term)) postings.set(term, new Set());
+      postings.get(term)!.add(arg.doc);
+    }
+    value = { name, op, status: "added", key: arg.doc, value: null, items: items(), total: total(), count: postings.size, changed: arg.terms.length };
+    event = "inverted-index-added";
+  } else if (op === "search") {
+    let hits: string[] | null = null;
+    for (const term of arg.terms as string[]) {
+      const docs = postings.get(term);
+      hits = hits === null ? [...(docs ?? [])] : hits.filter((d) => docs?.has(d));
+    }
+    hits = (hits ?? []).sort();
+    value = { name, op, status: "searched", key: hits.length ? hits.join("+") : null, value: hits.length, items: items(), total: total(), count: postings.size, changed: 0 };
+    event = "inverted-index-searched";
+  } else {
+    value = { name, op, status: postings.size ? "status" : "empty", key: null, value: null, items: items(), total: total(), count: postings.size, changed: 0 };
+    event = "inverted-index-status";
+  }
+  writeTrapResult(host, "inverted-index", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

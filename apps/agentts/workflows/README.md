@@ -7418,6 +7418,28 @@ section `union-find`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.146 inverted-index trap (PM sequence 2026-12-23m slice 4)
+
+**What.** `invertedIndex({ name?, op, doc?, terms? })`
+durable named postings add/search, AND-intersection exact, unknown term empty exact per name
+per run, host-owned and journaled
+(`inverted-index-added` / `inverted-index-searched` / `inverted-index-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add indexes a doc under its terms (re-adding a doc replaces its postings exactly); search returns the AND-intersection of the terms' postings as key (docs joined with +, null when empty — an unknown term intersects to empty, exact) and the hit count as value. Items encode postings as term:doc+doc sorted by term, docs sorted; total is postings, count is terms.
+Result: `{name, op,
+status, key, value, items, total, count, changed}`. Queryable with
+`agentts inverted-index list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/doc/terms (empty, duplicated, or secret-named terms),
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `InvertedIndexRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-inverted-index.ts`,
+section `inverted-index`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
