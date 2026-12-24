@@ -663,6 +663,7 @@ function usage(): never {
   agentts q-learning list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (q-learning trap, PM 2026-12-23v slice 5: list a run's journaled q-learning records — workflows qLearning({name?, op, states?, actions?, alpha?, gamma?, state?, action?, reward?, nextState?}) durable named configure/update/policy/status, bounded deterministic tabular Q-learning with exact scaled Q values so an agent learns which action pays in each state, update-before-configure / unknown state-action / bad alpha-gamma refused named)
   agentts thompson-sampling list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (thompson-sampling trap, PM 2026-12-23v slice 6: list a run's journaled thompson-sampling records — workflows thompsonSampling({name?, op, arm?, outcome?, seed?}) durable named add-arm/record/sample/status, seeded deterministic Beta-posterior sampling so an agent balances explore/exploit with reproducible choices, sample-before-arms / duplicate arm / unknown arm refused named)
   agentts fourier-transform list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (fourier-transform trap, PM 2026-12-23v slice 7: list a run's journaled fourier-transform records — workflows fourierTransform({name?, op, series?}) durable named configure/transform/status, exact bounded DFT magnitude/phase (scaled integers) so an agent finds dominant periodicities in a metric series, reconfigure / transform-before-configure / empty series refused named)
+  agentts genetic-algorithm list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (genetic-algorithm trap, PM 2026-12-23w slice 1: list a run's journaled genetic-algorithm records — workflows geneticAlgorithm({name?, op, seed?, population?, generations?, weights?}) durable named configure/evolve/status, seeded deterministic evolution (elite + top-half crossover/mutation, exact fitness) over a bounded weighted-bit objective so an agent searches a combinatorial config space reproducibly instead of random trial, reconfigure / evolve-before-configure / bad population-generations-weights refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -8846,6 +8847,54 @@ async function cmdFourierTransform(args: string[]): Promise<number> {
   }
 }
 
+/** GeneticAlgorithm list (PM 2026-12-23w slice 1):
+ * a run's journaled genetic-algorithm records. Flag
+ * discipline matches lineage. */
+async function cmdGeneticAlgorithm(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`genetic-algorithm refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listGeneticAlgorithm(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "genetic-algorithm": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no genetic-algorithm for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`genetic-algorithm "${e.name}" ${e.op} ${e.geneticAlgorithmStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -11393,6 +11442,8 @@ async function main(): Promise<number> {
         return await cmdThompsonSampling(args);
       case "fourier-transform":
         return await cmdFourierTransform(args);
+      case "genetic-algorithm":
+        return await cmdGeneticAlgorithm(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

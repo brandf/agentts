@@ -20037,3 +20037,141 @@ export function resolveFourierTransformTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- genetic-algorithm
+/** One genetic-algorithm trap (2026-12-23w slice 1)
+ * — see agentts.ts geneticAlgorithm(). Journal-derived per
+ * name per run (genetic-algorithm-configured, genetic-algorithm-evolved, genetic-algorithm-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveGeneticAlgorithmTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "GeneticAlgorithmRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`genetic-algorithm trap ${trapId} for run ${runId} carries a non-object spec — genetic-algorithm is {name?, op, seed?, population?, generations?, weights?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "seed", "population", "generations", "weights"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `genetic-algorithm trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a genetic-algorithm trap (they would journal); nothing journaled`
+      : `genetic-algorithm trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`genetic-algorithm trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`genetic-algorithm trap ${trapId} name "${name}" is secret-named — name the genetic-algorithm, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "evolve", "status"].includes(op)) {
+    return refuse(`genetic-algorithm "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"evolve\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`genetic-algorithm "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if (!validInt(arg.seed, 0, 2147483647))
+      return refuse(`genetic-algorithm "${name}" trap ${trapId} seed must be an integer 0..2147483647; nothing journaled`);
+    if (!validInt(arg.population, 2, 32))
+      return refuse(`genetic-algorithm "${name}" trap ${trapId} population must be an integer 2..32; nothing journaled`);
+    if (!validInt(arg.generations, 1, 50))
+      return refuse(`genetic-algorithm "${name}" trap ${trapId} generations must be an integer 1..50; nothing journaled`);
+    if (Array.isArray(arg.weights) && arg.weights.length === 0)
+      return refuse(`genetic-algorithm "${name}" trap ${trapId} empty weights — configure at least one weight; nothing journaled`);
+    if (!Array.isArray(arg.weights) || arg.weights.length < 1 || arg.weights.length > 16 ||
+        !arg.weights.every((x: any) => validInt(x, -100, 100)))
+      return refuse(`genetic-algorithm "${name}" trap ${trapId} weights must be 1..16 integers -100..100; nothing journaled`);
+  }
+  if (op === "evolve" || op === "status") {
+    if ((w = wrongOp(present("seed", "population", "generations", "weights"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["genetic-algorithm-configured", "genetic-algorithm-evolved", "genetic-algorithm-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "genetic-algorithm", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`genetic-algorithm "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.evolutions ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], evolutions: [...history] });
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`genetic-algorithm "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    state = [`seed=${arg.seed},population=${arg.population},generations=${arg.generations},weights=${arg.weights.join("|")}`];
+    value = base("configured", `seed=${arg.seed},population=${arg.population},generations=${arg.generations},weights=${arg.weights.join(",")}`, arg.weights.length, [...state], 1);
+    event = "genetic-algorithm-configured";
+  } else if (op === "evolve") {
+    if (!state.length)
+      return refuse(`genetic-algorithm "${name}" trap ${trapId} evolve before configure — configure seed/population/generations/weights first; nothing journaled`);
+    const m = state[0].match(/^seed=(\d+),population=(\d+),generations=(\d+),weights=([\d|-]+)$/)!;
+    const weights = m[4].split("|").map(Number);
+    const popN = Number(m[2]), gens = Number(m[3]), len = weights.length;
+    let rngState = Number(m[1]) >>> 0;
+    const rand = () => { rngState = (Math.imul(rngState, 1664525) + 1013904223) >>> 0; return rngState / 4294967296; };
+    const fitness = (g: number[]) => g.reduce((a, b, i) => a + weights[i] * b, 0);
+    const sortPop = (p: number[][]) => p.sort((a, b) =>
+      fitness(b) - fitness(a) || (a.join("") < b.join("") ? -1 : a.join("") > b.join("") ? 1 : 0));
+    let pop: number[][] = Array.from({ length: popN }, () =>
+      Array.from({ length: len }, () => (rand() < 0.5 ? 1 : 0)));
+    for (let gen = 0; gen < gens; gen++) {
+      sortPop(pop);
+      const next: number[][] = [[...pop[0]]];
+      const half = Math.ceil(popN / 2);
+      while (next.length < popN) {
+        const p1 = pop[Math.floor(rand() * half)];
+        const p2 = pop[Math.floor(rand() * half)];
+        const pt = len > 1 ? 1 + Math.floor(rand() * (len - 1)) : 0;
+        const child = [...p1.slice(0, pt), ...p2.slice(pt)]
+          .map((b) => (rand() < 0.1 ? 1 - b : b));
+        next.push(child);
+      }
+      pop = next;
+    }
+    sortPop(pop);
+    const best = pop[0].join("");
+    const fit = fitness(pop[0]);
+    history.push(`best=${best},fitness=${fit}`);
+    value = base("evolved", `best=${best}`, fit, [best, `fitness=${fit}`], 1);
+    event = "genetic-algorithm-evolved";
+
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "config", state.length, [...state], 0);
+    event = "genetic-algorithm-status";
+  }
+
+  writeTrapResult(host, "genetic-algorithm", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

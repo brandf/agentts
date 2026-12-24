@@ -8850,6 +8850,28 @@ section `fourier-transform`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.213 genetic-algorithm trap (PM sequence 2026-12-23w slice 1)
+
+**What.** `geneticAlgorithm({name?, op, seed?, population?, generations?, weights?})`
+durable named configure/evolve/status, seeded deterministic evolution (elite + top-half crossover/mutation, exact fitness) over a bounded weighted-bit objective so an agent searches a combinatorial config space reproducibly instead of random trial, reconfigure / evolve-before-configure / bad population-generations-weights refused named per name
+per run, host-owned and journaled
+(`genetic-algorithm-configured` / `genetic-algorithm-evolved` / `genetic-algorithm-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records seed (0..2147483647), population (2..32), generations (1..50) and 1..16 integer weights (-100..100; empty weights and reconfiguring refused); evolve runs a seeded LCG (state=(1664525*state+1013904223) mod 2^32) genetic algorithm: random bit genomes, fitness=sum(weights[i]*bit[i]), each generation sorts by fitness desc (genome lex tie-break), keeps the elite, and fills the rest by single-point crossover of two parents drawn from the top half plus per-bit mutation at rate 0.1 — seed 42, population 8, generations 10, weights [3,-2,5,1] gives best genome 1011, fitness 9. Status reports the config or empty. Config carries a seed=/population=/generations=/weights= entry, evolution history carries best=/fitness= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, evolutions}`. Queryable with
+`agentts genetic-algorithm list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `GeneticAlgorithmRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-genetic-algorithm.ts`,
+section `genetic-algorithm`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
