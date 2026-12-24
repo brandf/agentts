@@ -14939,3 +14939,126 @@ export function resolveLcsTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- convex-hull
+/** One convex-hull trap (2026-12-23q slice 5)
+ * — see agentts.ts convexHull(). Journal-derived per
+ * name per run (convex-hull-point-added, convex-hull-hulled, convex-hull-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveConvexHullTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ConvexHullRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`convex-hull trap ${trapId} for run ${runId} carries a non-object spec — convex-hull is {name?, op, point?, x?, y?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "point", "x", "y"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `convex-hull trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a convex-hull trap (they would journal); nothing journaled`
+      : `convex-hull trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`convex-hull trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`convex-hull trap ${trapId} name "${name}" is secret-named — name the convex-hull, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-point", "hull", "status"].includes(op)) {
+    return refuse(`convex-hull "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-point", "hull", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`convex-hull "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-point") {
+    if (!validName(arg.point) || !validInt(arg.x, -10000, 10000) || !validInt(arg.y, -10000, 10000))
+      return refuse(`convex-hull "${name}" trap ${trapId} point must be a name and x/y integers -10000..10000; nothing journaled`);
+  }
+  if (op === "hull") {
+    if ((w = wrongOp(present("point", "x", "y"), "no fields"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("point", "x", "y"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["convex-hull-point-added", "convex-hull-hulled", "convex-hull-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "convexHull", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`convex-hull "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.points ?? []) as string[])];
+  let history: string[] = [...((last?.hulls ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: state.length, count: history.length, changed,
+    points: [...state], hulls: [...history] });
+  if (op === "add-point") {
+    if (state.some((p) => p.split(":")[0] === arg.point))
+      return refuse(`convex-hull "${name}" trap ${trapId} duplicate point "${arg.point}" — each point is added once; nothing journaled`);
+    if (state.some((p) => p.split(":").slice(1).join(":") === `${arg.x}:${arg.y}`))
+      return refuse(`convex-hull "${name}" trap ${trapId} duplicate coordinates ${arg.x}:${arg.y} — one point per location; nothing journaled`);
+    if (state.length >= 64)
+      return refuse(`convex-hull "${name}" trap ${trapId} point cap 64 reached; nothing journaled`);
+    const entry = `${arg.point}:${arg.x}:${arg.y}`;
+    state.push(entry);
+    value = base("point-added", arg.point, state.length, [entry], 1);
+    event = "convex-hull-point-added";
+  } else if (op === "hull") {
+    if (state.length < 3)
+      return refuse(`convex-hull "${name}" trap ${trapId} hull under three points — add at least three points first; nothing journaled`);
+    const pts = state.map((p) => {
+      const [point, x, y] = p.split(":");
+      return { point, x: Number(x), y: Number(y) };
+    }).sort((a, b) => a.x - b.x || a.y - b.y || (a.point < b.point ? -1 : 1));
+    const cross = (o: any, a: any, b: any) =>
+      (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+    const lower: any[] = [], upper: any[] = [];
+    for (const p of pts) {
+      while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+      lower.push(p);
+    }
+    for (const p of [...pts].reverse()) {
+      while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+      upper.push(p);
+    }
+    const hull = [...lower.slice(0, -1), ...upper.slice(0, -1)];
+    let area2 = 0;
+    for (let i = 0; i < hull.length; i++) {
+      const a = hull[i], b = hull[(i + 1) % hull.length];
+      area2 += a.x * b.y - b.x * a.y;
+    }
+    const names = hull.map((p) => p.point);
+    history.push(names.join(","));
+    value = base("hulled", "hull", Math.abs(area2), names, 1);
+    event = "convex-hull-hulled";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "points", state.length,
+      state.map((p) => p.split(":")[0]), 0);
+    event = "convex-hull-status";
+  }
+  writeTrapResult(host, "convexHull", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

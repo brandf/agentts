@@ -234,6 +234,7 @@ const TRAP_FRAME_NAMES = new Set([
   "fenwickTree",
   "kmp",
   "lcs",
+  "convexHull",
   "observe",
   "delegate",
   "checkpoint",
@@ -442,7 +443,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -7533,6 +7534,55 @@ export function lcs(
     );
   }
   return trapAndRefreshBoundLocals("lcs", withTrapSite(toJsonValue(spec, "lcs arg"), captureTrapSite())) as LcsResult;
+}
+
+// ------------------------------------------------------- convex-hull
+/**
+ * Convex-hull trap (PM sequence 2026-12-23q
+ * slice 5): durable named add-point/hull/status, monotone-chain hull over bounded integer points exact so a point cloud is bounded by its extreme set, duplicate point/coordinates/hull-under-three refused named,
+ * host-owned and journaled. `convexHull({name?, op, point?, x?, y?})` with op
+ * "add-point" | "hull" | "status". Add-point records a named integer point (at most 64, coordinates -10000..10000); hull runs the monotone chain and reports the extreme points counter-clockwise from the lowest, collinear interior points excluded, with twice the hull area exact — a cloud of observations bounded by its extreme set instead of eyeballed. Status reports the point names or empty. Points carry point:x:y, hulls carry the hull point names per hull.
+ * Journaled
+ * (`convex-hull-point-added` / `convex-hull-hulled` / `convex-hull-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, points, hulls}`. Queryable outside
+ * the run: `agentts convex-hull list <runId>
+ * [--name NAME] [--json]`. Bad op/point/x/y, duplicate point, duplicate coordinates, hull under three points,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `ConvexHullRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface ConvexHullSpec {
+  name?: string;
+  op: "add-point" | "hull" | "status";
+  point?: string;
+  x?: number;
+  y?: number;
+}
+export interface ConvexHullResult {
+  name: string;
+  op: "add-point" | "hull" | "status";
+  status: "point-added" | "hulled" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  points: string[];
+  hulls: string[];
+}
+export function convexHull(
+  spec: ConvexHullSpec,
+): ConvexHullResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `convexHull spec ${JSON.stringify(spec)} is invalid — write convexHull({ op: "add-point", point: "a", x: 0, y: 0 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("convexHull", withTrapSite(toJsonValue(spec, "convexHull arg"), captureTrapSite())) as ConvexHullResult;
 }
 
 // --------------------------------------------------------------------- job

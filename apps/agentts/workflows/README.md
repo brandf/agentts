@@ -8052,6 +8052,27 @@ section `lcs`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.175 convex-hull trap (PM sequence 2026-12-23q slice 5)
+
+**What.** `convexHull({name?, op, point?, x?, y?})`
+durable named add-point/hull/status, monotone-chain hull over bounded integer points exact so a point cloud is bounded by its extreme set, duplicate point/coordinates/hull-under-three refused named per name
+per run, host-owned and journaled
+(`convex-hull-point-added` / `convex-hull-hulled` / `convex-hull-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-point records a named integer point (at most 64, coordinates -10000..10000); hull runs the monotone chain and reports the extreme points counter-clockwise from the lowest, collinear interior points excluded, with twice the hull area exact — a cloud of observations bounded by its extreme set instead of eyeballed. Status reports the point names or empty. Points carry point:x:y, hulls carry the hull point names per hull.
+Result: `{name, op, status, key, value, items, total, count, changed, points, hulls}`. Queryable with
+`agentts convex-hull list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/point/x/y, duplicate point, duplicate coordinates, hull under three points,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `ConvexHullRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-convex-hull.ts`,
+section `convex-hull`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

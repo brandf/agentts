@@ -192,6 +192,7 @@ export const WRAPPER_NAMES = new Set([
   "fenwickTree",
   "kmp",
   "lcs",
+  "convexHull",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -310,6 +311,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   fenwickTree: ["FenwickTreeSpec", "FenwickTreeResult"],
   kmp: ["KmpSpec", "KmpResult"],
   lcs: ["LcsSpec", "LcsResult"],
+  convexHull: ["ConvexHullSpec", "ConvexHullResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
