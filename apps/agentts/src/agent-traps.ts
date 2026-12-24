@@ -9239,3 +9239,106 @@ export function resolveInviteTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- streak
+/** One streak trap (2026-12-23j slice 6)
+ * — see agentts.ts streak(). Journal-derived per
+ * name per run (streak-recorded, streak-status, streak-reset), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveStreakTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "StreakRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`streak trap ${trapId} for run ${runId} carries a non-object spec — streak is {name?, op, outcome?, threshold?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "outcome", "threshold"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `streak trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a streak trap (they would journal); nothing journaled`
+      : `streak trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`streak trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`streak trap ${trapId} name "${name}" is secret-named — name the streak, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["record", "status", "reset"].includes(op)) {
+    return refuse(`streak "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["record", "status", "reset"]; nothing journaled`);
+  }
+
+  if (op === "record") {
+    if (!["success", "failure"].includes(arg.outcome)) {
+      return refuse(`streak "${name}" trap ${trapId} outcome must be "success" or "failure"; nothing journaled`);
+    }
+    if (arg.threshold !== undefined && (!Number.isInteger(arg.threshold) ||
+        arg.threshold < 1 || arg.threshold > 100)) {
+      return refuse(`streak "${name}" trap ${trapId} threshold must be an integer in 1..100; nothing journaled`);
+    }
+  }
+  if ((op === "status" || op === "reset") &&
+      (arg.outcome !== undefined || arg.threshold !== undefined)) {
+    return refuse(`streak "${name}" trap ${trapId} ${op} carries outcome/threshold — ${op} takes none; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const events = ["streak-recorded", "streak-status", "streak-reset"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "streak", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`streak "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  let current = 0;
+  let best = 0;
+  let total = 0;
+  let successes = 0;
+  let failures = 0;
+  let threshold = 3;
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "streak-recorded") {
+      total++;
+      threshold = e.threshold ?? threshold;
+      if (e.outcome === "failure") {
+        failures++; current++; best = Math.max(best, current);
+      } else { successes++; current = 0; }
+    } else if (e.event === "streak-reset") current = 0;
+  }
+  let value: any;
+  let event: string;
+  if (op === "record") {
+    threshold = arg.threshold ?? threshold;
+    total++;
+    if (arg.outcome === "failure") {
+      failures++; current++; best = Math.max(best, current);
+    } else { successes++; current = 0; }
+    value = { name, op, status: "recorded", outcome: arg.outcome,
+      currentFailures: current, bestFailures: best, total, successes,
+      failures, threshold, alert: current >= threshold };
+    event = "streak-recorded";
+  } else if (op === "reset") {
+    current = 0;
+    value = { name, op, status: "reset", outcome: null,
+      currentFailures: current, bestFailures: best, total, successes,
+      failures, threshold, alert: false };
+    event = "streak-reset";
+  } else {
+    value = { name, op, status: total === 0 ? "empty" : "status",
+      outcome: null, currentFailures: current, bestFailures: best,
+      total, successes, failures, threshold,
+      alert: current >= threshold };
+    event = "streak-status";
+  }
+  writeTrapResult(host, "streak", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

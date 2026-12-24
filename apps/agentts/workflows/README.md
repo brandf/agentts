@@ -6969,6 +6969,32 @@ section `invite`: issue/redeem exact, remaining named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.127 streak trap (PM sequence 2026-12-23j slice 6)
+
+**What.** `streak({ name?, op, outcome?, threshold? })`
+durable named failure streaks per name
+per run, host-owned and journaled
+(`streak-recorded` /
+`streak-status` /
+`streak-reset`;
+a SIGKILL replay returns the stored result exactly
+once). Record appends a success/failure outcome; the current failure streak, best streak, and alert at threshold are exact from the journal, and reset clears the streak without erasing totals.
+Result: `{name, op,
+status, outcome, currentFailures, bestFailures, total, successes, failures, threshold, alert}`. Queryable with
+`agentts streak list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad
+op/outcome/threshold, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named
+`StreakRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-streak.ts`,
+section `streak`: record exact, alert named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

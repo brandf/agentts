@@ -186,6 +186,7 @@ const TRAP_FRAME_NAMES = new Set([
   "escrow",
   "auction",
   "invite",
+  "streak",
   "observe",
   "delegate",
   "checkpoint",
@@ -394,7 +395,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -5080,6 +5081,59 @@ export function invite(
     );
   }
   return trapAndRefreshBoundLocals("invite", withTrapSite(toJsonValue(spec, "invite arg"), captureTrapSite())) as InviteResult;
+}
+
+
+// ------------------------------------------------------- streak
+/**
+ * Streak trap (PM sequence 2026-12-23j
+ * slice 6): durable named failure streaks,
+ * host-owned and journaled. `streak({
+ * name?, op, outcome?, threshold? })` with op
+ * "record" | "status" | "reset". Record appends a success/failure outcome; the current failure streak, best streak, and alert at threshold are exact from the journal, and reset clears the streak without erasing totals.
+ * Journaled
+ * (`streak-recorded` /
+`streak-status` /
+`streak-reset`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * outcome, currentFailures, bestFailures, total, successes, failures, threshold, alert}`. Queryable outside
+ * the run: `agentts streak list <runId>
+ * [--name NAME] [--json]`. Bad op/outcome/threshold,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `StreakRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface StreakSpec {
+  name?: string;
+  op: "record" | "status" | "reset";
+  outcome?: "success" | "failure";
+  threshold?: number;
+}
+export interface StreakResult {
+  name: string;
+  op: "record" | "status" | "reset";
+  status: "recorded" | "status" | "reset" | "empty";
+  outcome: "success" | "failure" | null;
+  currentFailures: number;
+  bestFailures: number;
+  total: number;
+  successes: number;
+  failures: number;
+  threshold: number;
+  alert: boolean;
+}
+export function streak(
+  spec: StreakSpec,
+): StreakResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `streak spec ${JSON.stringify(spec)} is invalid — write streak({ op: "record", outcome: "failure" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("streak", withTrapSite(toJsonValue(spec, "streak arg"), captureTrapSite())) as StreakResult;
 }
 
 // --------------------------------------------------------------------- job
