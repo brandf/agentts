@@ -18085,3 +18085,146 @@ export function resolveGraphColoringTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- perceptron
+/** One perceptron trap (2026-12-23u slice 1)
+ * — see agentts.ts perceptron(). Journal-derived per
+ * name per run (perceptron-example-added, perceptron-trained, perceptron-classified, perceptron-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolvePerceptronTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "PerceptronRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`perceptron trap ${trapId} for run ${runId} carries a non-object spec — perceptron is {name?, op, id?, label?, x?, y?, epochs?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "id", "label", "x", "y", "epochs"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `perceptron trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a perceptron trap (they would journal); nothing journaled`
+      : `perceptron trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`perceptron trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`perceptron trap ${trapId} name "${name}" is secret-named — name the perceptron, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-example", "train", "classify", "status"].includes(op)) {
+    return refuse(`perceptron "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"add-example\", \"train\", \"classify\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`perceptron "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-example") {
+    if (!validName(arg.id) || (arg.label !== 1 && arg.label !== -1) ||
+        !validNum(arg.x, 1000000) || !validNum(arg.y, 1000000))
+      return refuse(`perceptron "${name}" trap ${trapId} id must be a name, label 1 or -1, x/y finite numbers; nothing journaled`);
+    if ((w = wrongOp(present("epochs"), "id/label/x/y"))) return w;
+  }
+  if (op === "train") {
+    if (!validInt(arg.epochs, 1, 1000))
+      return refuse(`perceptron "${name}" trap ${trapId} epochs must be an integer 1..1000; nothing journaled`);
+    if ((w = wrongOp(present("id", "label", "x", "y"), "epochs"))) return w;
+  }
+  if (op === "classify") {
+    if (!validNum(arg.x, 1000000) || !validNum(arg.y, 1000000))
+      return refuse(`perceptron "${name}" trap ${trapId} x/y must be finite numbers; nothing journaled`);
+    if ((w = wrongOp(present("id", "label", "epochs"), "x/y"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("id", "label", "x", "y", "epochs"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["perceptron-example-added", "perceptron-trained", "perceptron-classified", "perceptron-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "perceptron", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`perceptron "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.examples ?? []) as string[])];
+  let history: string[] = [...((last?.models ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    examples: [...state], models: [...history] });
+  const parseExamples = () => state.map((s) => {
+    const [id, label, x, y] = s.split(":");
+    return { id, label: Number(label), x: Number(x), y: Number(y) };
+  });
+  if (op === "add-example") {
+    if (state.some((s) => s.split(":")[0] === arg.id))
+      return refuse(`perceptron "${name}" trap ${trapId} duplicate id "${arg.id}" — each example is added once; nothing journaled`);
+    if (state.length >= 64)
+      return refuse(`perceptron "${name}" trap ${trapId} example cap 64 reached; nothing journaled`);
+    const entry = `${arg.id}:${arg.label}:${fmt(arg.x)}:${fmt(arg.y)}`;
+    state.push(entry);
+    value = base("example-added", arg.id, state.length, [entry], 1);
+    event = "perceptron-example-added";
+  } else if (op === "train") {
+    const ex = parseExamples();
+    if (ex.length < 2 || !ex.some((e) => e.label === 1) || !ex.some((e) => e.label === -1))
+      return refuse(`perceptron "${name}" trap ${trapId} train needs examples of both labels — add positive and negative examples first; nothing journaled`);
+    let w0 = 0, w1 = 0, b = 0, used = 0;
+    for (let ep = 1; ep <= arg.epochs; ep++) {
+      for (const e of ex) {
+        if (e.label * (w0 * e.x + w1 * e.y + b) <= 0) {
+          w0 += e.label * e.x; w1 += e.label * e.y; b += e.label;
+        }
+      }
+      if (ex.every((e) => e.label * (w0 * e.x + w1 * e.y + b) > 0)) { used = ep; break; }
+    }
+    if (!used)
+      return refuse(`perceptron "${name}" trap ${trapId} non-separable/inconsistent within ${arg.epochs} epochs — no linear separator found; nothing journaled`);
+    history.push(`w0=${fmt(w0)},w1=${fmt(w1)},b=${fmt(b)},epochs=${used}`);
+    value = base("trained", `w0=${fmt(w0)},w1=${fmt(w1)},b=${fmt(b)}`, used,
+      [`w0=${fmt(w0)}`, `w1=${fmt(w1)}`, `b=${fmt(b)}`, `epochs=${used}`], 1);
+    event = "perceptron-trained";
+  } else if (op === "classify") {
+    const model = [...history].reverse().find((s) => s.startsWith("w0="));
+    if (!model)
+      return refuse(`perceptron "${name}" trap ${trapId} classify before train — train the perceptron first; nothing journaled`);
+    const m = new Map(model.split(",").map((s) => {
+      const [k, v] = s.split("="); return [k, Number(v)] as [string, number];
+    }));
+    const score = m.get("w0")! * arg.x + m.get("w1")! * arg.y + m.get("b")!;
+    const label = score >= 0 ? 1 : -1;
+    history.push(`label=${label},score=${fmt(score)}`);
+    value = base("classified", `label=${label}`, label,
+      [`label=${label}`, `score=${fmt(score)}`], 1);
+    event = "perceptron-classified";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "examples", state.length, [...state], 0);
+    event = "perceptron-status";
+  }
+  writeTrapResult(host, "perceptron", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

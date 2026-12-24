@@ -1843,6 +1843,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "perceptron",
+   "file": "tests/test-perceptron.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "perceptron trap suite (PM sequence 2026-12-23u slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

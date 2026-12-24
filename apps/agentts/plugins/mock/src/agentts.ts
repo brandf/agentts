@@ -258,6 +258,7 @@ const TRAP_FRAME_NAMES = new Set([
   "markovChain",
   "gradientDescent",
   "graphColoring",
+  "perceptron",
   "observe",
   "delegate",
   "checkpoint",
@@ -466,7 +467,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -8738,6 +8739,57 @@ export function graphColoring(
     );
   }
   return trapAndRefreshBoundLocals("graphColoring", withTrapSite(toJsonValue(spec, "graphColoring arg"), captureTrapSite())) as GraphColoringResult;
+}
+
+// ------------------------------------------------------- perceptron
+/**
+ * Perceptron trap (PM sequence 2026-12-23u
+ * slice 1): durable named add-example/train/classify/status, exact deterministic perceptron (bounded epochs, fixed order) so an agent learns a linear separator from labelled cases, inconsistent/non-separable within epoch bound / classify-before-train / duplicate id refused named,
+ * host-owned and journaled. `perceptron({name?, op, id?, label?, x?, y?, epochs?})` with op
+ * "add-example" | "train" | "classify" | "status". Add-example records one labelled point (label 1 or -1, at most 64 examples, duplicate ids refused); train runs the perceptron from zero weights in insertion order for at most epochs (1..1000) passes, updating on every non-positive margin, and reports w0/w1/b/epochs used once every example separates strictly — data that never separates within the bound refuses named. Classify applies the latest trained model and reports label and score. Status reports the examples or empty. Examples carry id:label:x:y, model history carries w0=,w1=,b=,epochs= and classify entries.
+ * Journaled
+ * (`perceptron-example-added` / `perceptron-trained` / `perceptron-classified` / `perceptron-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, examples, models}`. Queryable outside
+ * the run: `agentts perceptron list <runId>
+ * [--name NAME] [--json]`. Bad op/id/label/x/y/epochs, duplicate id, train over one label, non-separable data, classify before train,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `PerceptronRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface PerceptronSpec {
+  name?: string;
+  op: "add-example" | "train" | "classify" | "status";
+  id?: string;
+  label?: number;
+  x?: number;
+  y?: number;
+  epochs?: number;
+}
+export interface PerceptronResult {
+  name: string;
+  op: "add-example" | "train" | "classify" | "status";
+  status: "example-added" | "trained" | "classified" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  examples: string[];
+  models: string[];
+}
+export function perceptron(
+  spec: PerceptronSpec,
+): PerceptronResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `perceptron spec ${JSON.stringify(spec)} is invalid — write perceptron({ op: "add-example", id: "p1", label: 1, x: 2, y: 1 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("perceptron", withTrapSite(toJsonValue(spec, "perceptron arg"), captureTrapSite())) as PerceptronResult;
 }
 
 // --------------------------------------------------------------------- job

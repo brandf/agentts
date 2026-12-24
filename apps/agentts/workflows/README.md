@@ -8556,6 +8556,27 @@ section `graph-coloring`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.199 perceptron trap (PM sequence 2026-12-23u slice 1)
+
+**What.** `perceptron({name?, op, id?, label?, x?, y?, epochs?})`
+durable named add-example/train/classify/status, exact deterministic perceptron (bounded epochs, fixed order) so an agent learns a linear separator from labelled cases, inconsistent/non-separable within epoch bound / classify-before-train / duplicate id refused named per name
+per run, host-owned and journaled
+(`perceptron-example-added` / `perceptron-trained` / `perceptron-classified` / `perceptron-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-example records one labelled point (label 1 or -1, at most 64 examples, duplicate ids refused); train runs the perceptron from zero weights in insertion order for at most epochs (1..1000) passes, updating on every non-positive margin, and reports w0/w1/b/epochs used once every example separates strictly — data that never separates within the bound refuses named. Classify applies the latest trained model and reports label and score. Status reports the examples or empty. Examples carry id:label:x:y, model history carries w0=,w1=,b=,epochs= and classify entries.
+Result: `{name, op, status, key, value, items, total, count, changed, examples, models}`. Queryable with
+`agentts perceptron list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/id/label/x/y/epochs, duplicate id, train over one label, non-separable data, classify before train,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `PerceptronRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-perceptron.ts`,
+section `perceptron`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
