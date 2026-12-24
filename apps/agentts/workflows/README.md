@@ -10170,6 +10170,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.271 b-plus-tree trap (PM sequence 2026-12-24e slice 3)
+
+**What.** `bPlusTree({name?, op, keys?, probe?})`
+durable named configure/query/status, exact B+ tree leaves over configured keys (leaves/separators journaled, probe leaf/position exact, duplicate/bad keys/bad probe refused named) so an agent routes key lookups through separators to one leaf, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`b-plus-tree-configured` / `b-plus-tree-queried` / `b-plus-tree-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure keys 10|20|30|40|50|60|70|80 journaling leaves 10-20-30|40-50-60|70-80 and separators 40|70 (leaf capacity 3); query probe 50 routes to leaf 1 position 1 exact (duplicate/bad keys, bad probe refused; query before configure refused). Status reports the leaves/separators or empty. Config carries keys=/leaves=/separators= entries, query history carries query=probe:leaf:position entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts b-plus-tree list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `BPlusTreeRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-b-plus-tree.ts`,
+section `b-plus-tree`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

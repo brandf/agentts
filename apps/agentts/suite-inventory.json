@@ -2491,6 +2491,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "b-plus-tree",
+   "file": "tests/test-b-plus-tree.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "b-plus-tree trap suite (PM sequence 2026-12-24e slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

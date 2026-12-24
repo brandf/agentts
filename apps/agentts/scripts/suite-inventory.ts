@@ -406,6 +406,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-delta-encoding.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-run-length-encoding.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-lzw-compression.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-b-plus-tree.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],
