@@ -19462,3 +19462,161 @@ export function resolveAdaboostTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- hidden-markov
+/** One hidden-markov trap (2026-12-23v slice 4)
+ * — see agentts.ts hiddenMarkov(). Journal-derived per
+ * name per run (hidden-markov-configured, hidden-markov-decoded, hidden-markov-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveHiddenMarkovTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "HiddenMarkovRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`hidden-markov trap ${trapId} for run ${runId} carries a non-object spec — hidden-markov is {name?, op, states?, symbols?, start?, trans?, emit?, sequence?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "states", "symbols", "start", "trans", "emit", "sequence"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `hidden-markov trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a hidden-markov trap (they would journal); nothing journaled`
+      : `hidden-markov trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`hidden-markov trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`hidden-markov trap ${trapId} name "${name}" is secret-named — name the hidden-markov, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "decode", "status"].includes(op)) {
+    return refuse(`hidden-markov "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"decode\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`hidden-markov "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "configure") {
+    const rowOk = (v: any, rows: number, cols: number) =>
+      validNums(v, rows * cols, rows * cols) &&
+      v.every((x: number) => x >= 0 && x <= 1) &&
+      Array.from({ length: rows }, (_, r) =>
+        Math.abs(v.slice(r * cols, (r + 1) * cols).reduce((a: number, x: number) => a + x, 0) - 1) <= 1e-6)
+        .every(Boolean);
+    if (!validNames(arg.states, 2, 4) || !validNames(arg.symbols, 1, 8) ||
+        !rowOk(arg.start, 1, arg.states.length) ||
+        !rowOk(arg.trans, arg.states.length, arg.states.length) ||
+        !rowOk(arg.emit, arg.states.length, arg.symbols.length))
+      return refuse(`hidden-markov "${name}" trap ${trapId} states must be 2..4 names, symbols 1..8 names, and start/trans/emit probability rows (entries 0..1, each row summing to 1) of matching shape; nothing journaled`);
+    if ((w = wrongOp(present("sequence"), "states/symbols/start/trans/emit"))) return w;
+  }
+  if (op === "decode") {
+    if (!Array.isArray(arg.sequence) || arg.sequence.length < 1 || arg.sequence.length > 32 ||
+        !arg.sequence.every(validName))
+      return refuse(`hidden-markov "${name}" trap ${trapId} sequence must be 1..32 symbol names; nothing journaled`);
+    if ((w = wrongOp(present("states", "symbols", "start", "trans", "emit"), "sequence"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("states", "symbols", "start", "trans", "emit", "sequence"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["hidden-markov-configured", "hidden-markov-decoded", "hidden-markov-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "hidden-markov", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`hidden-markov "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.decodes ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], decodes: [...history] });
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`hidden-markov "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    state = [
+      `states=${arg.states.join("|")}`,
+      `symbols=${arg.symbols.join("|")}`,
+      `start=${arg.start.map(fmt).join("|")}`,
+      `trans=${arg.trans.map(fmt).join("|")}`,
+      `emit=${arg.emit.map(fmt).join("|")}`,
+    ];
+    value = base("configured", `states=${arg.states.join(",")}`, arg.states.length, [...state], 1);
+    event = "hidden-markov-configured";
+  } else if (op === "decode") {
+    if (!state.length)
+      return refuse(`hidden-markov "${name}" trap ${trapId} decode before configure — configure states/symbols/start/trans/emit first; nothing journaled`);
+    const cfg = new Map(state.map((s) => {
+      const i = s.indexOf("="); return [s.slice(0, i), s.slice(i + 1)] as [string, string];
+    }));
+    const states = cfg.get("states")!.split("|");
+    const symbols = cfg.get("symbols")!.split("|");
+    const start = cfg.get("start")!.split("|").map(Number);
+    const trans = cfg.get("trans")!.split("|").map(Number);
+    const emit = cfg.get("emit")!.split("|").map(Number);
+    const obs = arg.sequence.map((sym: string) => symbols.indexOf(sym));
+    const unknownAt = obs.findIndex((i: number) => i < 0);
+    if (unknownAt >= 0)
+      return refuse(`hidden-markov "${name}" trap ${trapId} unknown observation "${arg.sequence[unknownAt]}" — symbols are ${symbols.join(",")}; nothing journaled`);
+    const n = states.length, m = symbols.length;
+    const log = (p: number) => p === 0 ? -Infinity : Math.log(p);
+    let delta = states.map((_, i) => log(start[i]) + log(emit[i * m + obs[0]]));
+    const back: number[][] = [];
+    for (let t = 1; t < obs.length; t++) {
+      const prev = delta;
+      delta = states.map((_, j) => {
+        let best = -Infinity, argBest = 0;
+        for (let i = 0; i < n; i++) {
+          const cand = prev[i] + log(trans[i * n + j]);
+          if (cand > best) { best = cand; argBest = i; }
+        }
+        back[t] = back[t] ?? [];
+        back[t][j] = argBest;
+        return best + log(emit[j * m + obs[t]]);
+      });
+    }
+    let lastState = 0;
+    for (let i = 1; i < n; i++) if (delta[i] > delta[lastState]) lastState = i;
+    const score = delta[lastState];
+    if (!Number.isFinite(score))
+      return refuse(`hidden-markov "${name}" trap ${trapId} impossible sequence — every state path has probability 0; nothing journaled`);
+    const pathIdx = [lastState];
+    for (let t = obs.length - 1; t >= 1; t--) pathIdx.unshift(back[t][pathIdx[0]]);
+    const path = pathIdx.map((i) => states[i]).join(">");
+    history.push(`path=${path},score=${fmt(score)}`);
+    value = base("decoded", `path=${path}`, r6(score),
+      [`path=${path}`, `score=${fmt(score)}`], 1);
+    event = "hidden-markov-decoded";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "config", state.length, [...state], 0);
+    event = "hidden-markov-status";
+  }
+  writeTrapResult(host, "hidden-markov", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

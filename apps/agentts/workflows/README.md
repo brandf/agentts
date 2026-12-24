@@ -8766,6 +8766,27 @@ section `adaboost`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.209 hidden-markov trap (PM sequence 2026-12-23v slice 4)
+
+**What.** `hiddenMarkov({name?, op, states?, symbols?, start?, trans?, emit?, sequence?})`
+durable named configure/decode/status, exact Viterbi decode over bounded states/observations so an agent infers the likeliest hidden regime sequence from noisy signals, reconfigure / decode-before-configure / unknown observation refused named per name
+per run, host-owned and journaled
+(`hidden-markov-configured` / `hidden-markov-decoded` / `hidden-markov-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records 2..4 hidden states, 1..8 observation symbols, a start distribution, a row-major transition matrix, and a row-major emission matrix (every entry in 0..1, every row summing to 1 within 1e-6; reconfiguring refused); decode takes a sequence of 1..32 symbols and runs exact Viterbi in log space (zero probabilities are -infinity, ties to the smallest state index), reporting the likeliest state path and its log score exact to 6 decimal places, refusing named on an unknown observation or a sequence no path can produce. Status reports the config or empty. Config carries states=/symbols=/start=/trans=/emit= entries with |-joined values, decode history carries path=/score= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, decodes}`. Queryable with
+`agentts hidden-markov list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/states/symbols/start/trans/emit/sequence, reconfigure, decode before configure, unknown observation, impossible sequence,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `HiddenMarkovRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-hidden-markov.ts`,
+section `hidden-markov`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
