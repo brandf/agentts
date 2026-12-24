@@ -217,6 +217,7 @@ import {
   resolveThompsonSamplingTrap,
   resolveFourierTransformTrap,
   resolveGeneticAlgorithmTrap,
+  resolveAlphaBetaSearchTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -11062,6 +11063,30 @@ export class Host {
       }));
   }
 
+  /** Queryable alpha-beta-search (PM 2026-12-23w slice 2):
+   * journaled alpha-beta-search-configured, alpha-beta-search-searched, alpha-beta-search-status records, optionally filtered by name. */
+  listAlphaBetaSearch(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`alpha-beta-search refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`alpha-beta-search refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["alpha-beta-search-configured", "alpha-beta-search-searched", "alpha-beta-search-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        alphaBetaSearchStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -14765,6 +14790,11 @@ export class Host {
         // GeneticAlgorithm trap (PM 2026-12-23w slice 1):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveGeneticAlgorithmTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "alphaBetaSearch": {
+        // AlphaBetaSearch trap (PM 2026-12-23w slice 2):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveAlphaBetaSearchTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

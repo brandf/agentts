@@ -20175,3 +20175,133 @@ export function resolveGeneticAlgorithmTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- alpha-beta-search
+/** One alpha-beta-search trap (2026-12-23w slice 2)
+ * — see agentts.ts alphaBetaSearch(). Journal-derived per
+ * name per run (alpha-beta-search-configured, alpha-beta-search-searched, alpha-beta-search-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveAlphaBetaSearchTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "AlphaBetaSearchRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`alpha-beta-search trap ${trapId} for run ${runId} carries a non-object spec — alpha-beta-search is {name?, op, depth?, values?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "depth", "values"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `alpha-beta-search trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a alpha-beta-search trap (they would journal); nothing journaled`
+      : `alpha-beta-search trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`alpha-beta-search trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`alpha-beta-search trap ${trapId} name "${name}" is secret-named — name the alpha-beta-search, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "search", "status"].includes(op)) {
+    return refuse(`alpha-beta-search "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"search\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`alpha-beta-search "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if (!validInt(arg.depth, 1, 6))
+      return refuse(`alpha-beta-search "${name}" trap ${trapId} depth must be an integer 1..6; nothing journaled`);
+    if (Array.isArray(arg.values) && arg.values.length === 0)
+      return refuse(`alpha-beta-search "${name}" trap ${trapId} empty values — configure 2^depth leaf values; nothing journaled`);
+    if (!Array.isArray(arg.values) || arg.values.length !== 2 ** arg.depth ||
+        !arg.values.every((x: any) => validInt(x, -1000000, 1000000)))
+      return refuse(`alpha-beta-search "${name}" trap ${trapId} values length must be 2^depth (${2 ** arg.depth} for depth ${arg.depth}) integers; nothing journaled`);
+  }
+  if (op === "search" || op === "status") {
+    if ((w = wrongOp(present("depth", "values"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["alpha-beta-search-configured", "alpha-beta-search-searched", "alpha-beta-search-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "alpha-beta-search", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`alpha-beta-search "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.searches ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], searches: [...history] });
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`alpha-beta-search "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    state = [`depth=${arg.depth},values=${arg.values.join("|")}`];
+    value = base("configured", `depth=${arg.depth},values=${arg.values.join(",")}`, arg.values.length, [...state], 1);
+    event = "alpha-beta-search-configured";
+  } else if (op === "search") {
+    if (!state.length)
+      return refuse(`alpha-beta-search "${name}" trap ${trapId} search before configure — configure depth/values first; nothing journaled`);
+    const m = state[0].match(/^depth=(\d+),values=([\d|-]+)$/)!;
+    const depth = Number(m[1]);
+    const values = m[2].split("|").map(Number);
+    let visited = 0;
+    const node = (leaves: number[], d: number, alpha: number, beta: number, maxing: boolean): number => {
+      if (d === 0) { visited++; return leaves[0]; }
+      const h = leaves.length / 2;
+      let best = maxing ? -Infinity : Infinity;
+      for (const part of [leaves.slice(0, h), leaves.slice(h)]) {
+        const v = node(part, d - 1, alpha, beta, !maxing);
+        if (maxing) { best = Math.max(best, v); alpha = Math.max(alpha, best); }
+        else { best = Math.min(best, v); beta = Math.min(beta, best); }
+        if (alpha >= beta) break;
+      }
+      return best;
+    };
+    const h = values.length / 2;
+    let alpha = -Infinity, bestValue = -Infinity, bestMove = 0;
+    [values.slice(0, h), values.slice(h)].forEach((part, i) => {
+      const v = node(part, depth - 1, alpha, Infinity, false);
+      if (v > bestValue) { bestValue = v; bestMove = i; }
+      alpha = Math.max(alpha, bestValue);
+    });
+    history.push(`move=${bestMove},value=${bestValue},visited=${visited}`);
+    value = base("searched", `move=${bestMove}`, bestValue, [`move=${bestMove}`, `visited=${visited}`], 1);
+    event = "alpha-beta-search-searched";
+
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "config", state.length, [...state], 0);
+    event = "alpha-beta-search-status";
+  }
+
+  writeTrapResult(host, "alpha-beta-search", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

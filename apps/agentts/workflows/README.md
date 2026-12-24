@@ -8872,6 +8872,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.214 alpha-beta-search trap (PM sequence 2026-12-23w slice 2)
+
+**What.** `alphaBetaSearch({name?, op, depth?, values?})`
+durable named configure/search/status, exact minimax with alpha-beta pruning over a bounded binary game tree (value, best first move, leaves visited) so an agent plans against an adversary without expanding pruned branches, reconfigure / search-before-configure / leaves-not-2^depth refused named per name
+per run, host-owned and journaled
+(`alpha-beta-search-configured` / `alpha-beta-search-searched` / `alpha-beta-search-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records depth (1..6) and exactly 2^depth integer leaf values (empty values and reconfiguring refused); search runs minimax (max at the root, alternating) with alpha-beta pruning left-to-right and reports the root value, the best first move (0=left, 1=right, ties to 0) and leaves actually visited — depth 3, values [3,5,6,9,1,2,0,-1] gives value 5, move 0, visited 5 of 8. Status reports the config or empty. Config carries a depth=/values= entry, search history carries move=/value=/visited= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, searches}`. Queryable with
+`agentts alpha-beta-search list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `AlphaBetaSearchRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-alpha-beta-search.ts`,
+section `alpha-beta-search`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
