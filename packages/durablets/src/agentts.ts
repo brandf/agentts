@@ -256,6 +256,7 @@ const TRAP_FRAME_NAMES = new Set([
   "dbscan",
   "exponentialSmoothing",
   "markovChain",
+  "gradientDescent",
   "observe",
   "delegate",
   "checkpoint",
@@ -464,7 +465,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -8636,6 +8637,58 @@ export function markovChain(
     );
   }
   return trapAndRefreshBoundLocals("markovChain", withTrapSite(toJsonValue(spec, "markovChain arg"), captureTrapSite())) as MarkovChainResult;
+}
+
+// ------------------------------------------------------- gradient-descent
+/**
+ * GradientDescent trap (PM sequence 2026-12-23t
+ * slice 6): durable named configure/minimize/status, bounded gradient descent on a convex quadratic exact deterministic so an agent tunes a parameter to its optimum instead of trial-and-error, unstable learning rate / non-convex / minimize-before-configure / reconfigure refused named,
+ * host-owned and journaled. `gradientDescent({name?, op, a?, b?, c?, x0?, lr?, steps?})` with op
+ * "configure" | "minimize" | "status". Configure records a convex quadratic f(x)=a*x^2+b*x+c with a>0, start x0, learning rate lr with 0<lr<1/a (unstable rates refused), and steps 1..10000; minimize iterates x := x - lr*(2a*x+b) exactly steps times and reports items x=/f=/steps= to 6 decimal places, value the final x. Status reports the config or empty. Config carries a=/b=/c=/x0=/lr=/steps= entries, run history carries x=:f=.
+ * Journaled
+ * (`gradient-descent-configured` / `gradient-descent-minimized` / `gradient-descent-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, config, runs}`. Queryable outside
+ * the run: `agentts gradient-descent list <runId>
+ * [--name NAME] [--json]`. Bad op/a/b/c/x0/lr/steps, unstable learning rate, non-convex quadratic, minimize before configure, reconfigure,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `GradientDescentRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface GradientDescentSpec {
+  name?: string;
+  op: "configure" | "minimize" | "status";
+  a?: number;
+  b?: number;
+  c?: number;
+  x0?: number;
+  lr?: number;
+  steps?: number;
+}
+export interface GradientDescentResult {
+  name: string;
+  op: "configure" | "minimize" | "status";
+  status: "configured" | "minimized" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  config: string[];
+  runs: string[];
+}
+export function gradientDescent(
+  spec: GradientDescentSpec,
+): GradientDescentResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `gradientDescent spec ${JSON.stringify(spec)} is invalid — write gradientDescent({ op: "configure", a: 1, b: -4, c: 0, x0: 0, lr: 0.25, steps: 10 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("gradientDescent", withTrapSite(toJsonValue(spec, "gradientDescent arg"), captureTrapSite())) as GradientDescentResult;
 }
 
 // --------------------------------------------------------------------- job

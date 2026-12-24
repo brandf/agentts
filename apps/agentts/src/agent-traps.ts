@@ -17843,3 +17843,113 @@ export function resolveMarkovChainTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- gradient-descent
+/** One gradient-descent trap (2026-12-23t slice 6)
+ * — see agentts.ts gradientDescent(). Journal-derived per
+ * name per run (gradient-descent-configured, gradient-descent-minimized, gradient-descent-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveGradientDescentTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "GradientDescentRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`gradient-descent trap ${trapId} for run ${runId} carries a non-object spec — gradient-descent is {name?, op, a?, b?, c?, x0?, lr?, steps?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "a", "b", "c", "x0", "lr", "steps"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `gradient-descent trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a gradient-descent trap (they would journal); nothing journaled`
+      : `gradient-descent trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`gradient-descent trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`gradient-descent trap ${trapId} name "${name}" is secret-named — name the gradient-descent, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "minimize", "status"].includes(op)) {
+    return refuse(`gradient-descent "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "minimize", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`gradient-descent "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "configure") {
+    if (!validNum(arg.a, 1000000) || !validNum(arg.b, 1000000) || !validNum(arg.c, 1000000) ||
+        !validNum(arg.x0, 1000000) || !validNum(arg.lr, 1000000) || !validInt(arg.steps, 1, 10000))
+      return refuse(`gradient-descent "${name}" trap ${trapId} a/b/c/x0/lr must be finite numbers and steps an integer 1..10000; nothing journaled`);
+    if (arg.a <= 0)
+      return refuse(`gradient-descent "${name}" trap ${trapId} non-convex quadratic a=${fmt(arg.a)} — a must be positive; nothing journaled`);
+    if (arg.lr <= 0 || arg.lr >= 1 / arg.a)
+      return refuse(`gradient-descent "${name}" trap ${trapId} unstable learning rate lr=${fmt(arg.lr)} — need 0 < lr < 1/a=${fmt(1 / arg.a)}; nothing journaled`);
+  }
+  if (op === "minimize" || op === "status") {
+    if ((w = wrongOp(present("a", "b", "c", "x0", "lr", "steps"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["gradient-descent-configured", "gradient-descent-minimized", "gradient-descent-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "gradient-descent", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`gradient-descent "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.runs ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], runs: [...history] });
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`gradient-descent "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    state = [`a=${fmt(arg.a)}`, `b=${fmt(arg.b)}`, `c=${fmt(arg.c)}`,
+      `x0=${fmt(arg.x0)}`, `lr=${fmt(arg.lr)}`, `steps=${arg.steps}`];
+    value = base("configured", state.join(","), arg.steps, [...state], 1);
+    event = "gradient-descent-configured";
+  } else if (op === "minimize") {
+    if (!state.length)
+      return refuse(`gradient-descent "${name}" trap ${trapId} minimize before configure — configure the quadratic first; nothing journaled`);
+    const cfg = new Map(state.map((s) => {
+      const [k, v] = s.split("="); return [k, Number(v)] as [string, number];
+    }));
+    let x = cfg.get("x0")!;
+    for (let i = 0; i < cfg.get("steps")!; i++)
+      x = x - cfg.get("lr")! * (2 * cfg.get("a")! * x + cfg.get("b")!);
+    const f = cfg.get("a")! * x * x + cfg.get("b")! * x + cfg.get("c")!;
+    history.push(`x=${fmt(x)}:f=${fmt(f)}`);
+    value = base("minimized", `x=${fmt(x)}`, r6(x),
+      [`x=${fmt(x)}`, `f=${fmt(f)}`, `steps=${cfg.get("steps")}`], 1);
+    event = "gradient-descent-minimized";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "config", state.length, [...state], 0);
+    event = "gradient-descent-status";
+  }
+  writeTrapResult(host, "gradient-descent", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

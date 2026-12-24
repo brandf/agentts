@@ -8514,6 +8514,27 @@ section `markov-chain`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.197 gradient-descent trap (PM sequence 2026-12-23t slice 6)
+
+**What.** `gradientDescent({name?, op, a?, b?, c?, x0?, lr?, steps?})`
+durable named configure/minimize/status, bounded gradient descent on a convex quadratic exact deterministic so an agent tunes a parameter to its optimum instead of trial-and-error, unstable learning rate / non-convex / minimize-before-configure / reconfigure refused named per name
+per run, host-owned and journaled
+(`gradient-descent-configured` / `gradient-descent-minimized` / `gradient-descent-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records a convex quadratic f(x)=a*x^2+b*x+c with a>0, start x0, learning rate lr with 0<lr<1/a (unstable rates refused), and steps 1..10000; minimize iterates x := x - lr*(2a*x+b) exactly steps times and reports items x=/f=/steps= to 6 decimal places, value the final x. Status reports the config or empty. Config carries a=/b=/c=/x0=/lr=/steps= entries, run history carries x=:f=.
+Result: `{name, op, status, key, value, items, total, count, changed, config, runs}`. Queryable with
+`agentts gradient-descent list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/a/b/c/x0/lr/steps, unstable learning rate, non-convex quadratic, minimize before configure, reconfigure,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `GradientDescentRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-gradient-descent.ts`,
+section `gradient-descent`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
