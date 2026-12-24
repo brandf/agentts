@@ -31557,3 +31557,159 @@ export function resolveAttentionTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- particle-filter
+/** One particle-filter trap (2026-12-24h slice 4)
+ * — see agentts.ts particleFilter(). Journal-derived per
+ * name per run (particle-filter-configured, particle-filter-queried, particle-filter-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveParticleFilterTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ParticleFilterRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`particle-filter trap ${trapId} for run ${runId} carries a non-object spec — particleFilter is {name?, op, particles?, observations?, seed?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "particles", "observations", "seed", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `particle-filter trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a particle-filter trap (they would journal); nothing journaled`
+      : `particle-filter trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`particle-filter trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`particle-filter trap ${trapId} name "${name}" is secret-named — name the particle-filter, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`particle-filter "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`particle-filter "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "particles/observations/seed"))) return w;
+    if (!validNums(arg.particles, -1000000, 1000000, 2, 64))
+      return refuse(`particle-filter "${name}" trap ${trapId} bad particles — particles are 2..64 finite numbers; nothing journaled`);
+    if (!validNums(arg.observations, -1000000, 1000000, 1, 32))
+      return refuse(`particle-filter "${name}" trap ${trapId} bad observations — observations are 1..32 finite numbers; nothing journaled`);
+    if (!validInt(arg.seed, 0, 2147483647))
+      return refuse(`particle-filter "${name}" trap ${trapId} bad seed — seed is an integer 0..2147483647; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("particles", "observations", "seed"), "probe"))) return w;
+    if (!validNum(arg.probe, -1000000, 1000000))
+      return refuse(`particle-filter "${name}" trap ${trapId} bad probe — probe is a finite number; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("particles", "observations", "seed", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["particle-filter-configured", "particle-filter-queried", "particle-filter-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "particle-filter", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`particle-filter "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const splitmix64 = (x0: bigint) => {
+    let x = (x0 + 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 30n)) * 0xBF58476D1CE4E5B9n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 27n)) * 0x94D049BB133111EBn) & ((1n << 64n) - 1n);
+    return x ^ (x >> 31n);
+  };
+  const rand01 = (seed: number, i: number) => {
+    const h = splitmix64((BigInt(seed) + BigInt(i) * 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n));
+    return (Number(h >> 11n) + 1) / 9007199254740992;
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`particle-filter "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const particles = arg.particles as number[];
+    const observations = arg.observations as number[];
+    let weights = particles.map(() => 1 / particles.length);
+    for (const obs of observations) {
+      weights = weights.map((wgt, i) =>
+        wgt * Math.exp(-0.5 * (particles[i] - obs) * (particles[i] - obs)));
+      const sum = weights.reduce((a, b) => a + b, 0);
+      weights = weights.map((wgt) => wgt / sum);
+    }
+    const ess = 1 / weights.reduce((a, wgt) => a + wgt * wgt, 0);
+    const cumulative: number[] = [];
+    let acc = 0;
+    for (const wgt of weights) { acc += wgt; cumulative.push(acc); }
+    const start = rand01(arg.seed as number, 0) / particles.length;
+    const resampled: number[] = [];
+    let idx = 0;
+    for (let i = 0; i < particles.length; i++) {
+      const pos = start + i / particles.length;
+      while (pos > cumulative[idx]) idx++;
+      resampled.push(particles[idx]);
+    }
+    const estimate = resampled.reduce((a, b) => a + b, 0) / resampled.length;
+    state = [`particles=${particles.join("|")}`,
+      `observations=${observations.join("|")}`, `seed=${arg.seed}`,
+      `weights=${weights.map(fmt).join("|")}`,
+      `resampled=${resampled.join("|")}`,
+      `estimate=${fmt(estimate)}`, `ess=${fmt(ess)}`];
+    value = base("configured", `estimate=${fmt(estimate)}`, Number(fmt(estimate)),
+      [`estimate=${fmt(estimate)}`, `ess=${fmt(ess)}`], 1, particles.length);
+    event = "particle-filter-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`particle-filter "${name}" trap ${trapId} query before configure — configure particles/observations/seed first; nothing journaled`);
+    const resampled = state[4].slice("resampled=".length).split("|").map(Number);
+    const count = resampled.filter((x) => x === arg.probe).length;
+    history.push(`query=probe${arg.probe}:${count}`);
+    value = base("queried", `probe=${arg.probe}`, count,
+      [`probe=${arg.probe}`, `count=${count}`, state[5]], 1, resampled.length);
+    event = "particle-filter-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const nParticles = state[0].slice("particles=".length).split("|").length;
+      const estimate = state[5].slice("estimate=".length);
+      value = base("status", `estimate=${estimate}`, Number(estimate),
+        [state[5], state[6]], 0, nParticles);
+    }
+    event = "particle-filter-status";
+  }
+
+  writeTrapResult(host, "particle-filter", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

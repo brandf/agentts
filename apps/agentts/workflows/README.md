@@ -10669,6 +10669,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.293 particle-filter trap (PM sequence 2026-12-24h slice 4)
+
+**What.** `particleFilter({name?, op, particles?, observations?, seed?, probe?})`
+durable named configure/query/status, exact particle filter over configured particles+observations+seed (weights/resample journaled, estimate exact, bad particles/bad observations/bad seed refused named) so an agent tracks a hidden state from noisy tool observations, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`particle-filter-configured` / `particle-filter-queried` / `particle-filter-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure particles -2|-1|0|1|2|3, observations 0.8|1.1, seed 42 journaling weights 0.000094|0.012589|0.228799|0.562755|0.187325|0.008439, resampled 0|1|1|1|1|2, estimate 1.000000, ess 2.473032; query probe 1 returns count 4 exact (bad particles, bad observations, bad seed, bad probe refused; query before configure refused). Status reports the estimate/ess or empty. Config carries particles=/observations=/seed=/weights=/resampled=/estimate=/ess= entries, query history carries query=probeP:count entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts particle-filter list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `ParticleFilterRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-particle-filter.ts`,
+section `particle-filter`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
