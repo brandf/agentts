@@ -30242,3 +30242,140 @@ export function resolveSimhashTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- bm25
+/** One bm25 trap (2026-12-24g slice 2)
+ * — see agentts.ts bm25(). Journal-derived per
+ * name per run (bm25-configured, bm25-queried, bm25-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveBm25Trap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "Bm25Refusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`bm25 trap ${trapId} for run ${runId} carries a non-object spec — bm25 is {name?, op, documents?, terms?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "documents", "terms"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `bm25 trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a bm25 trap (they would journal); nothing journaled`
+      : `bm25 trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`bm25 trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`bm25 trap ${trapId} name "${name}" is secret-named — name the bm25, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`bm25 "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`bm25 "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+
+  const validDocuments = (v: any) => Array.isArray(v) && v.length >= 2 && v.length <= 16 &&
+    v.every((doc: any) => typeof doc === "string" &&
+      /^[a-z][a-z0-9-]{0,31}:[a-z][a-z0-9-]*( [a-z][a-z0-9-]*){0,15}$/.test(doc)) &&
+    new Set(v.map((doc: string) => doc.split(":")[0])).size === v.length;
+  if (op === "configure") {
+    if ((w = wrongOp(present("terms"), "documents"))) return w;
+    if (!validDocuments(arg.documents))
+      return refuse(`bm25 "${name}" trap ${trapId} bad documents — documents are 2..16 distinct id:token token entries; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("documents"), "terms"))) return w;
+    if (!Array.isArray(arg.terms) || arg.terms.length < 1 || arg.terms.length > 8 ||
+        !arg.terms.every(validWord) || new Set(arg.terms).size !== arg.terms.length)
+      return refuse(`bm25 "${name}" trap ${trapId} bad terms — terms are 1..8 distinct lowercase words; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("documents", "terms"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["bm25-configured", "bm25-queried", "bm25-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "bm25", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`bm25 "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+
+  const parseDocs = (encoded: string) => encoded.split(";").map((doc) => {
+    const i = doc.indexOf(":");
+    return { id: doc.slice(0, i), tokens: doc.slice(i + 1).split(" ") };
+  });
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`bm25 "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const docs = parseDocs((arg.documents as string[]).join(";"));
+    const lengths = docs.map((d) => `${d.id}:${d.tokens.length}`).join("|");
+    const avgdl = docs.reduce((a, d) => a + d.tokens.length, 0) / docs.length;
+    state = [`documents=${(arg.documents as string[]).join(";")}`,
+      `lengths=${lengths}`, `avgdl=${avgdl.toFixed(6)}`];
+    value = base("configured", `documents=${docs.length}`, docs.length,
+      [`lengths=${lengths}`, `documents=${docs.length}`], 1, docs.length);
+    event = "bm25-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`bm25 "${name}" trap ${trapId} query before configure — configure documents first; nothing journaled`);
+    const docs = parseDocs(state[0].slice("documents=".length));
+    const avgdl = Number(state[2].slice("avgdl=".length));
+    const k1 = 1.2, b = 0.75, n = docs.length;
+    const scored = docs.map((d, idx) => {
+      let score = 0;
+      for (const term of arg.terms as string[]) {
+        const df = docs.filter((x) => x.tokens.includes(term)).length;
+        const idf = Math.log(1 + (n - df + 0.5) / (df + 0.5));
+        const tf = d.tokens.filter((t) => t === term).length;
+        score += idf * (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * d.tokens.length / avgdl));
+      }
+      return { id: d.id, score, idx };
+    }).sort((a, z) => z.score - a.score || a.idx - z.idx);
+    const ranking = scored.map((s) => `${s.id}:${s.score.toFixed(6)}`).join("|");
+    history.push(`query=${(arg.terms as string[]).join("+")}:${scored[0].id}`);
+    value = base("queried", `top=${scored[0].id}`, Math.round(scored[0].score * 1000000),
+      [`ranking=${ranking}`, `top=${scored[0].id}`], 1, docs.length);
+    event = "bm25-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const nDocs = state[1].slice("lengths=".length).split("|").length;
+      value = base("status", `documents=${nDocs}`, nDocs,
+        [state[1], `documents=${nDocs}`], 0, nDocs);
+    }
+    event = "bm25-status";
+  }
+
+  writeTrapResult(host, "bm25", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

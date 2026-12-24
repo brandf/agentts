@@ -2608,6 +2608,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "bm25",
+   "file": "tests/test-bm25.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "bm25 trap suite (PM sequence 2026-12-24g slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

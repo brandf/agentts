@@ -10468,6 +10468,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.284 bm25 trap (PM sequence 2026-12-24g slice 2)
+
+**What.** `bm25({name?, op, documents?, terms?})`
+durable named configure/query/status, exact BM25 ranking over configured documents+query terms (scores journaled, ranked ids/scores exact, duplicate/bad documents/bad query refused named) so an agent retrieves the most relevant docs first, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`bm25-configured` / `bm25-queried` / `bm25-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure documents alpha|beta|gamma|delta (lengths 6|4|4|6, avgdl 5.000000); query terms agent|memory returns ranking delta:1.232021|alpha:1.105035|beta:0.388458|gamma:0.000000, top delta exact (k1=1.2, b=0.75; duplicate/bad documents, bad terms refused; query before configure refused). Status reports the lengths/documents or empty. Config carries documents=/lengths=/avgdl= entries, query history carries query=terms:top entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts bm25 list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `Bm25Refusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-bm25.ts`,
+section `bm25`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
