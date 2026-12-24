@@ -10512,6 +10512,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.286 count-sketch trap (PM sequence 2026-12-24g slice 4)
+
+**What.** `countSketch({name?, op, width?, depth?, events?, item?})`
+durable named configure/query/status, exact count sketch over configured stream (signed counters journaled, item estimate exact, bad stream/bad width/bad depth/bad item refused named) so an agent estimates signed frequencies under collisions, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`count-sketch-configured` / `count-sketch-queried` / `count-sketch-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure width 8 depth 3 over 10 events journaling signed counters 0,1,-1,0,0,0,0,0/-1,0,0,1,0,1,-7,0/-2,-4,0,0,-1,1,0,0; query item alpha returns estimate 4 exact (bad width, bad depth, bad events, bad item refused; query before configure refused). Status reports the counters/depth or empty. Config carries width=/depth=/events=/counters= entries, query history carries query=item:estimate entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts count-sketch list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `CountSketchRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-count-sketch.ts`,
+section `count-sketch`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

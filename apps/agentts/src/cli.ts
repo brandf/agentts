@@ -736,6 +736,7 @@ function usage(): never {
   agentts simhash list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (simhash trap, PM 2026-12-24g slice 1: list a run's journaled simhash records — workflows simhash({name?, op, documents?, probe?}) durable named configure/query/status, exact simhash fingerprints over configured documents (fingerprints journaled, probe fingerprint/nearest/hamming exact, duplicate/bad documents/bad probe refused named) so an agent detects near-duplicate context/docs before spending tokens, reconfigure / query-before-configure refused named)
   agentts bm25 list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (bm25 trap, PM 2026-12-24g slice 2: list a run's journaled bm25 records — workflows bm25({name?, op, documents?, terms?}) durable named configure/query/status, exact BM25 ranking over configured documents+query terms (scores journaled, ranked ids/scores exact, duplicate/bad documents/bad query refused named) so an agent retrieves the most relevant docs first, reconfigure / query-before-configure refused named)
   agentts misra-gries list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (misra-gries trap, PM 2026-12-24g slice 3: list a run's journaled misra-gries records — workflows misraGries({name?, op, capacity?, events?, probe?}) durable named configure/query/status, exact Misra-Gries heavy hitters over configured stream+counters (counters journaled, candidate counts exact, bad stream/bad capacity/bad probe refused named) so an agent finds dominant tools/errors in a long stream with bounded memory, reconfigure / query-before-configure refused named)
+  agentts count-sketch list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (count-sketch trap, PM 2026-12-24g slice 4: list a run's journaled count-sketch records — workflows countSketch({name?, op, width?, depth?, events?, item?}) durable named configure/query/status, exact count sketch over configured stream (signed counters journaled, item estimate exact, bad stream/bad width/bad depth/bad item refused named) so an agent estimates signed frequencies under collisions, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -12447,6 +12448,55 @@ async function cmdMisraGries(args: string[]): Promise<number> {
   }
 }
 
+
+/** CountSketch list (PM 2026-12-24g slice 4):
+ * a run's journaled count-sketch records. Flag
+ * discipline matches lineage. */
+async function cmdCountSketch(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`count-sketch refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listCountSketch(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "count-sketch": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no count-sketch for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`count-sketch "${e.name}" ${e.op} ${e.countSketchStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -15140,6 +15190,8 @@ async function main(): Promise<number> {
         return await cmdBm25(args);
       case "misra-gries":
         return await cmdMisraGries(args);
+      case "count-sketch":
+        return await cmdCountSketch(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

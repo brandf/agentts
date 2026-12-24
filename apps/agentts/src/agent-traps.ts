@@ -30516,3 +30516,155 @@ export function resolveMisraGriesTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- count-sketch
+/** One count-sketch trap (2026-12-24g slice 4)
+ * — see agentts.ts countSketch(). Journal-derived per
+ * name per run (count-sketch-configured, count-sketch-queried, count-sketch-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveCountSketchTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "CountSketchRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`count-sketch trap ${trapId} for run ${runId} carries a non-object spec — countSketch is {name?, op, width?, depth?, events?, item?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "width", "depth", "events", "item"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `count-sketch trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a count-sketch trap (they would journal); nothing journaled`
+      : `count-sketch trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`count-sketch trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`count-sketch trap ${trapId} name "${name}" is secret-named — name the count-sketch, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`count-sketch "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`count-sketch "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("item"), "width/depth/events"))) return w;
+    if (!validInt(arg.width, 2, 64))
+      return refuse(`count-sketch "${name}" trap ${trapId} bad width — width is an integer 2..64; nothing journaled`);
+    if (!validInt(arg.depth, 1, 8))
+      return refuse(`count-sketch "${name}" trap ${trapId} bad depth — depth is an integer 1..8; nothing journaled`);
+    if (!Array.isArray(arg.events) || arg.events.length < 1 || arg.events.length > 64 ||
+        !arg.events.every(validWord))
+      return refuse(`count-sketch "${name}" trap ${trapId} bad events — events are 1..64 lowercase words; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("width", "depth", "events"), "item"))) return w;
+    if (!validWord(arg.item))
+      return refuse(`count-sketch "${name}" trap ${trapId} bad item — item is a lowercase word; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("width", "depth", "events", "item"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["count-sketch-configured", "count-sketch-queried", "count-sketch-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "count-sketch", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`count-sketch "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+
+  const fnv64 = (word: string) => {
+    let h = 14695981039346656037n;
+    for (let i = 0; i < word.length; i++) {
+      h ^= BigInt(word.charCodeAt(i));
+      h = (h * 1099511628211n) & ((1n << 64n) - 1n);
+    }
+    return h;
+  };
+  const splitmix64 = (x0: bigint) => {
+    let x = (x0 + 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 30n)) * 0xBF58476D1CE4E5B9n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 27n)) * 0x94D049BB133111EBn) & ((1n << 64n) - 1n);
+    return x ^ (x >> 31n);
+  };
+  const rowHash = (item: string, row: number) =>
+    splitmix64((fnv64(item) + BigInt(row) * 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n));
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`count-sketch "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const width = arg.width as number, depth = arg.depth as number;
+    const events = arg.events as string[];
+    const table = Array.from({ length: depth }, () => new Array(width).fill(0));
+    for (const e of events) for (let r = 0; r < depth; r++) {
+      const h = rowHash(e, r);
+      table[r][Number(h % BigInt(width))] += (h >> 63n) === 1n ? -1 : 1;
+    }
+    const counters = table.map((row) => row.join(",")).join("/");
+    state = [`width=${width}`, `depth=${depth}`, `events=${events.join("|")}`,
+      `counters=${counters}`];
+    value = base("configured", `width=${width}`, width,
+      [`counters=${counters}`, `depth=${depth}`], 1, events.length);
+    event = "count-sketch-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`count-sketch "${name}" trap ${trapId} query before configure — configure width/depth/events first; nothing journaled`);
+    const width = Number(state[0].slice("width=".length));
+    const depth = Number(state[1].slice("depth=".length));
+    const nEvents = state[2].slice("events=".length).split("|").length;
+    const table = state[3].slice("counters=".length).split("/")
+      .map((row) => row.split(",").map(Number));
+    const estimates = table.map((row, r) => {
+      const h = rowHash(arg.item, r);
+      return ((h >> 63n) === 1n ? -1 : 1) * row[Number(h % BigInt(width))];
+    }).sort((a, z) => a - z);
+    const estimate = estimates[Math.floor(depth / 2)];
+    history.push(`query=${arg.item}:${estimate}`);
+    value = base("queried", `item=${arg.item}`, estimate,
+      [`estimate=${estimate}`, `item=${arg.item}`], 1, nEvents);
+    event = "count-sketch-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const width = Number(state[0].slice("width=".length));
+      const depth = Number(state[1].slice("depth=".length));
+      const nEvents = state[2].slice("events=".length).split("|").length;
+      value = base("status", `width=${width}`, width,
+        [state[3], `depth=${depth}`], 0, nEvents);
+    }
+    event = "count-sketch-status";
+  }
+
+  writeTrapResult(host, "count-sketch", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
