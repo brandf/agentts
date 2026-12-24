@@ -454,6 +454,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-delaunay-triangulation.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-baby-step-giant-step.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-dpll-sat-solver.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-newton-raphson.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],
