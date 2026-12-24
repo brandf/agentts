@@ -29203,3 +29203,153 @@ export function resolveCountingBloomFilterTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- hilbert-curve
+/** One hilbert-curve trap (2026-12-24f slice 2)
+ * — see agentts.ts hilbertCurve(). Journal-derived per
+ * name per run (hilbert-curve-configured, hilbert-curve-queried, hilbert-curve-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveHilbertCurveTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "HilbertCurveRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`hilbert-curve trap ${trapId} for run ${runId} carries a non-object spec — hilbertCurve is {name?, op, order?, x?, y?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "order", "x", "y"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `hilbert-curve trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a hilbert-curve trap (they would journal); nothing journaled`
+      : `hilbert-curve trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`hilbert-curve trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`hilbert-curve trap ${trapId} name "${name}" is secret-named — name the hilbert-curve, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`hilbert-curve "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`hilbert-curve "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("x", "y"), "order"))) return w;
+    if (!validInt(arg.order, 1, 5))
+      return refuse(`hilbert-curve "${name}" trap ${trapId} bad order — order is an integer 1..5; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("order"), "x/y"))) return w;
+    if (!validInt(arg.x, 0, 100000))
+      return refuse(`hilbert-curve "${name}" trap ${trapId} bad x — x is a non-negative integer; nothing journaled`);
+    if (!validInt(arg.y, 0, 100000))
+      return refuse(`hilbert-curve "${name}" trap ${trapId} bad y — y is a non-negative integer; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("order", "x", "y"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["hilbert-curve-configured", "hilbert-curve-queried", "hilbert-curve-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "hilbert-curve", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`hilbert-curve "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const rot = (n: number, x: number, y: number, rx: number, ry: number): [number, number] => {
+    if (ry === 0) {
+      if (rx === 1) { x = n - 1 - x; y = n - 1 - y; }
+      const t = x; x = y; y = t;
+    }
+    return [x, y];
+  };
+  const xy2d = (n: number, x0: number, y0: number) => {
+    let x = x0, y = y0, d = 0;
+    for (let s = n / 2; s > 0; s = Math.floor(s / 2)) {
+      const rx = (x & s) ? 1 : 0;
+      const ry = (y & s) ? 1 : 0;
+      d += s * s * ((3 * rx) ^ ry);
+      [x, y] = rot(s, x, y, rx, ry);
+    }
+    return d;
+  };
+  const d2xy = (n: number, d0: number): [number, number] => {
+    let x = 0, y = 0, t = d0;
+    for (let s = 1; s < n; s *= 2) {
+      const rx = 1 & Math.floor(t / 2);
+      const ry = 1 & (t ^ rx);
+      [x, y] = rot(s, x, y, rx, ry);
+      x += s * rx; y += s * ry;
+      t = Math.floor(t / 4);
+    }
+    return [x, y];
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`hilbert-curve "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const order = arg.order as number;
+    const n = 2 ** order;
+    const cells = n * n;
+    const path = Array.from({ length: cells }, (_, d) => d2xy(n, d).join(",")).join(">");
+    state = [`order=${order}`, `cells=${cells}`, `path=${path}`];
+    value = base("configured", `order=${order}`, cells,
+      [`cells=${cells}`, `path=${path}`], 1, cells);
+    event = "hilbert-curve-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`hilbert-curve "${name}" trap ${trapId} query before configure — configure order first; nothing journaled`);
+    const order = Number(state[0].slice("order=".length));
+    const n = 2 ** order;
+    const cells = Number(state[1].slice("cells=".length));
+    if (arg.x >= n)
+      return refuse(`hilbert-curve "${name}" trap ${trapId} bad x — x ${arg.x} is past the ${n}-wide grid; nothing journaled`);
+    if (arg.y >= n)
+      return refuse(`hilbert-curve "${name}" trap ${trapId} bad y — y ${arg.y} is past the ${n}-wide grid; nothing journaled`);
+    const distance = xy2d(n, arg.x, arg.y);
+    history.push(`query=${arg.x},${arg.y}:${distance}`);
+    value = base("queried", `point=${arg.x},${arg.y}`, distance,
+      [`distance=${distance}`, `point=${arg.x},${arg.y}`, `cells=${cells}`], 1, cells);
+    event = "hilbert-curve-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const order = Number(state[0].slice("order=".length));
+      const cells = Number(state[1].slice("cells=".length));
+      value = base("status", `order=${order}`, cells,
+        [state[1], state[2]], 0, cells);
+    }
+    event = "hilbert-curve-status";
+  }
+
+  writeTrapResult(host, "hilbert-curve", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

@@ -10308,6 +10308,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.277 hilbert-curve trap (PM sequence 2026-12-24f slice 2)
+
+**What.** `hilbertCurve({name?, op, order?, x?, y?})`
+durable named configure/query/status, exact Hilbert curve over configured order (cells/path journaled, point distance exact, bad order/bad x/bad y refused named) so an agent buckets 2D sites into locality-preserving 1D keys, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`hilbert-curve-configured` / `hilbert-curve-queried` / `hilbert-curve-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure order 3 journaling 64 cells and the full traversal path starting 0,0>0,1>1,1>1,0; query point 5,3 returns distance 52 exact (bad order, bad x, bad y refused; query before configure refused). Status reports the cells/path or empty. Config carries order=/cells=/path= entries, query history carries query=x,y:distance entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts hilbert-curve list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `HilbertCurveRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-hilbert-curve.ts`,
+section `hilbert-curve`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

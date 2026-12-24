@@ -727,6 +727,7 @@ function usage(): never {
   agentts linear-probing list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (linear-probing trap, PM 2026-12-24e slice 6: list a run's journaled linear-probing records — workflows linearProbing({name?, op, keys?, capacity?, probe?}) durable named configure/query/status, exact linear-probing hash table over configured keys (table/insert probes journaled, probe slot/probes exact, duplicate/bad keys/bad capacity/bad probe refused named) so an agent measures clustering before choosing a table size, reconfigure / query-before-configure refused named)
   agentts persistent-array list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (persistent-array trap, PM 2026-12-24e slice 7: list a run's journaled persistent-array records — workflows persistentArray({name?, op, values?, updates?, version?, index?}) durable named configure/query/status, exact persistent array versions over configured values+updates (snapshots/copies journaled, version/index value exact, bad values/bad updates/bad version/bad index refused named) so an agent reads any historical version without copying the whole array, reconfigure / query-before-configure refused named)
   agentts counting-bloom-filter list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (counting-bloom-filter trap, PM 2026-12-24f slice 1: list a run's journaled counting-bloom-filter records — workflows countingBloomFilter({name?, op, items?, size?, hashes?, item?}) durable named configure/query/status, exact counting bloom filter over configured items (counters journaled, item count estimate exact, bad items/bad size/bad hashes/bad item refused named) so an agent tracks how often tools/files recur before spending a lookup, reconfigure / query-before-configure refused named)
+  agentts hilbert-curve list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (hilbert-curve trap, PM 2026-12-24f slice 2: list a run's journaled hilbert-curve records — workflows hilbertCurve({name?, op, order?, x?, y?}) durable named configure/query/status, exact Hilbert curve over configured order (cells/path journaled, point distance exact, bad order/bad x/bad y refused named) so an agent buckets 2D sites into locality-preserving 1D keys, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -11997,6 +11998,55 @@ async function cmdCountingBloomFilter(args: string[]): Promise<number> {
   }
 }
 
+
+/** Hilbert-curve list (PM 2026-12-24f slice 2):
+ * a run's journaled hilbert-curve records. Flag
+ * discipline matches lineage. */
+async function cmdHilbertCurve(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`hilbert-curve refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listHilbertCurve(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "hilbert-curve": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no hilbert-curve for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`hilbert-curve "${e.name}" ${e.op} ${e.hilbertCurveStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -14672,6 +14722,8 @@ async function main(): Promise<number> {
         return await cmdPersistentArray(args);
       case "counting-bloom-filter":
         return await cmdCountingBloomFilter(args);
+      case "hilbert-curve":
+        return await cmdHilbertCurve(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
