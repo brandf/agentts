@@ -27151,3 +27151,153 @@ export function resolveLamportClockTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- interval-tree
+/** One interval-tree trap (2026-12-24d slice 1)
+ * — see agentts.ts intervalTree(). Journal-derived per
+ * name per run (interval-tree-configured, interval-tree-queried, interval-tree-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveIntervalTreeTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "IntervalTreeRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`interval-tree trap ${trapId} for run ${runId} carries a non-object spec — intervalTree is {name?, op, intervals?, point?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "intervals", "point"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `interval-tree trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a interval-tree trap (they would journal); nothing journaled`
+      : `interval-tree trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`interval-tree trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`interval-tree trap ${trapId} name "${name}" is secret-named — name the interval-tree, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`interval-tree "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`interval-tree "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("point"), "intervals"))) return w;
+    const okIv = (v: any) => typeof v === "string" &&
+      /^[A-Za-z][A-Za-z0-9_-]*:-?\d+:-?\d+$/.test(v) &&
+      !isSecretStateKey(v.split(":")[0]) &&
+      Number(v.split(":")[1]) <= Number(v.split(":")[2]) &&
+      Math.abs(Number(v.split(":")[1])) <= 100000 &&
+      Math.abs(Number(v.split(":")[2])) <= 100000;
+    if (!Array.isArray(arg.intervals) || arg.intervals.length < 2 ||
+        arg.intervals.length > 16 || !arg.intervals.every(okIv) ||
+        new Set(arg.intervals.map((v: string) => v.split(":")[0])).size !== arg.intervals.length)
+      return refuse(`interval-tree "${name}" trap ${trapId} bad interval — intervals are 2..16 unique name:start:end with start<=end; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("intervals"), "point"))) return w;
+    if (!validInt(arg.point, -100000, 100000))
+      return refuse(`interval-tree "${name}" trap ${trapId} bad point — point is an integer in [-100000,100000]; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("intervals", "point"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["interval-tree-configured", "interval-tree-queried", "interval-tree-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "interval-tree", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`interval-tree "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  type Iv = { name: string; start: number; end: number };
+  type Node = { iv: Iv; left: Node | null; right: Node | null; max: number };
+  const parseIvs = (s: string): Iv[] => s.split("|").map((e) => {
+    const [n, a, b] = e.split(":"); return { name: n, start: Number(a), end: Number(b) };
+  });
+  const build = (xs: Iv[]): Node | null => {
+    if (!xs.length) return null;
+    const m = Math.floor(xs.length / 2);
+    const left = build(xs.slice(0, m)), right = build(xs.slice(m + 1));
+    return { iv: xs[m], left, right,
+      max: Math.max(xs[m].end, left?.max ?? -Infinity, right?.max ?? -Infinity) };
+  };
+  const preorder = (n: Node | null, out: string[] = []): string[] => {
+    if (!n) return out;
+    out.push(`${n.iv.name}:${n.max}`);
+    preorder(n.left, out); preorder(n.right, out);
+    return out;
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`interval-tree "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const ivs = parseIvs((arg.intervals as string[]).join("|"));
+    const sorted = [...ivs].sort((a, b) => a.start - b.start || a.name.localeCompare(b.name));
+    const root = build(sorted)!;
+    const pre = preorder(root).join("|");
+    state = [`intervals=${(arg.intervals as string[]).join("|")}`,
+      `order=${sorted.map((v) => v.name).join("|")}`,
+      `root=${root.iv.name}:${root.max}`, `preorder=${pre}`];
+    value = base("configured", `root=${root.iv.name}:${root.max}`, ivs.length,
+      [`root=${root.iv.name}:${root.max}`, `preorder=${pre}`], 1, ivs.length);
+    event = "interval-tree-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`interval-tree "${name}" trap ${trapId} query before configure — configure intervals first; nothing journaled`);
+    const ivs = parseIvs(state[0].slice("intervals=".length));
+    const sorted = [...ivs].sort((a, b) => a.start - b.start || a.name.localeCompare(b.name));
+    const visited: string[] = [], hits: Iv[] = [];
+    const search = (n: Node | null): void => {
+      if (!n) return;
+      visited.push(n.iv.name);
+      if (n.left && n.left.max >= arg.point) search(n.left);
+      if (n.iv.start <= arg.point && arg.point <= n.iv.end) hits.push(n.iv);
+      if (arg.point >= n.iv.start) search(n.right);
+    };
+    search(build(sorted));
+    hits.sort((a, b) => a.start - b.start || a.name.localeCompare(b.name));
+    const hitStr = hits.map((v) => `${v.name}:${v.start}:${v.end}`).join("|") || "-";
+    history.push(`query=${arg.point}:${hits.map((v) => v.name).join("|") || "-"}`);
+    value = base("queried", `point=${arg.point}`, hits.length,
+      [`hits=${hitStr}`, `visited=${visited.join("|")}`], 1, ivs.length);
+    event = "interval-tree-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const n = state[0].slice("intervals=".length).split("|").length;
+      value = base("status", state[2], n, [state[2], state[3]], 0, n);
+    }
+    event = "interval-tree-status";
+  }
+
+  writeTrapResult(host, "interval-tree", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

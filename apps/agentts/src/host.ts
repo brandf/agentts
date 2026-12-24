@@ -265,6 +265,7 @@ import {
   resolveFmIndexTrap,
   resolveGeohashTrap,
   resolveLamportClockTrap,
+  resolveIntervalTreeTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -12262,6 +12263,31 @@ export class Host {
       }));
   }
 
+
+  /** Queryable interval-tree (PM 2026-12-24d slice 1):
+   * journaled interval-tree-configured, interval-tree-queried, interval-tree-status records, optionally filtered by name. */
+  listIntervalTree(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`interval-tree refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`interval-tree refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["interval-tree-configured", "interval-tree-queried", "interval-tree-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        intervalTreeStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -16205,6 +16231,11 @@ export class Host {
         // Lamport-clock trap (PM 2026-12-24c slice 7):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveLamportClockTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "intervalTree": {
+        // Interval-tree trap (PM 2026-12-24d slice 1):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveIntervalTreeTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

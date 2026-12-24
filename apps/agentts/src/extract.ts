@@ -279,6 +279,7 @@ export const WRAPPER_NAMES = new Set([
   "fmIndex",
   "geohash",
   "lamportClock",
+  "intervalTree",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -484,6 +485,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   fmIndex: ["FmIndexSpec", "FmIndexResult"],
   geohash: ["GeohashSpec", "GeohashResult"],
   lamportClock: ["LamportClockSpec", "LamportClockResult"],
+  intervalTree: ["IntervalTreeSpec", "IntervalTreeResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

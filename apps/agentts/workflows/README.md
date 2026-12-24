@@ -9963,6 +9963,29 @@ mock leg; CLI cross-process).
 
 
 
+
+### 1.262 interval-tree trap (PM sequence 2026-12-24d slice 1)
+
+**What.** `intervalTree({name?, op, intervals?, point?})`
+durable named configure/query/status, exact interval tree over configured intervals (root/preorder max-end journaled, point query hits + visited exact, duplicate/bad interval/bad point refused named) so an agent finds overlapping reservations/windows without scanning every interval, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`interval-tree-configured` / `interval-tree-queried` / `interval-tree-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure intervals a:1:5,b:3:8,c:6:10,d:9:14,e:12:16,f:2:4 journaling order a|f|b|c|d|e, root c:16, preorder c:16|f:8|a:5|b:8|e:16|d:14 (name:subtree-max-end); query point 7 hits b:3:8|c:6:10 visiting c|f|b|e|d exact (duplicate interval, bad interval, bad point refused; query before configure refused). Status reports the root/preorder or empty. Config carries intervals=/order=/root=/preorder= entries, query history carries query=point:hit-names entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts interval-tree list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `IntervalTreeRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-interval-tree.ts`,
+section `interval-tree`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
