@@ -9436,6 +9436,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.239 avl-tree trap (PM sequence 2026-12-23z slice 6)
+
+**What.** `avlTree({name?, op, keys?, key?})`
+durable named configure/search/status, exact balanced BST from inserted keys (rotations, inorder + root/height journaled, search hit/miss exact) so an agent keeps ordered lookup balanced, reconfigure / search-before-configure / duplicate key refused named per name
+per run, host-owned and journaled
+(`avl-tree-configured` / `avl-tree-searched` / `avl-tree-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure inserts 1..16 keys in order into an AVL tree with rotations (duplicate key and reconfigure refused): keys 10,20,30,40,50,25 give root=30, height=3, inorder 10|20|25|30|40|50; search reports found/absent exact (search before configure refused). Status reports the inorder or empty. Config carries keys=/root=/height=/inorder= entries, search history carries search=key:found|absent entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts avl-tree list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `AvlTreeRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-avl-tree.ts`,
+section `avl-tree`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

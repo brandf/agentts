@@ -23523,3 +23523,160 @@ export function resolveZAlgorithmTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- avl-tree
+/** One avl-tree trap (2026-12-23z slice 6)
+ * — see agentts.ts avlTree(). Journal-derived per
+ * name per run (avl-tree-configured, avl-tree-searched, avl-tree-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveAvlTreeTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "AvlTreeRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`avl-tree trap ${trapId} for run ${runId} carries a non-object spec — avl-tree is {name?, op, keys?, key?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "keys", "key"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `avl-tree trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a avl-tree trap (they would journal); nothing journaled`
+      : `avl-tree trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`avl-tree trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`avl-tree trap ${trapId} name "${name}" is secret-named — name the avl-tree, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "search", "status"].includes(op)) {
+    return refuse(`avl-tree "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"search\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`avl-tree "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("key"), "keys"))) return w;
+    if (!Array.isArray(arg.keys) || arg.keys.length < 1 || arg.keys.length > 16 ||
+        !arg.keys.every((k: any) => validInt(k, -1000000, 1000000)))
+      return refuse(`avl-tree "${name}" trap ${trapId} bad keys — keys are 1..16 integers; nothing journaled`);
+    if (new Set(arg.keys).size !== arg.keys.length)
+      return refuse(`avl-tree "${name}" trap ${trapId} duplicate key — keys must be distinct; nothing journaled`);
+  }
+  if (op === "search") {
+    if ((w = wrongOp(present("keys"), "key"))) return w;
+    if (!validInt(arg.key, -1000000, 1000000))
+      return refuse(`avl-tree "${name}" trap ${trapId} bad key — key is an integer; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("keys", "key"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["avl-tree-configured", "avl-tree-searched", "avl-tree-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "avl-tree", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`avl-tree "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`avl-tree "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const keys = arg.keys as number[];
+    type Node = { k: number; l: Node | null; r: Node | null; h: number };
+    const hgt = (n: Node | null): number => n ? n.h : 0;
+    const upd = (n: Node): void => { n.h = 1 + Math.max(hgt(n.l), hgt(n.r)); };
+    const bal = (n: Node): number => hgt(n.l) - hgt(n.r);
+    const rotR = (y: Node): Node => {
+      const x = y.l as Node; const t = x.r;
+      x.r = y; y.l = t; upd(y); upd(x); return x;
+    };
+    const rotL = (x: Node): Node => {
+      const y = x.r as Node; const t = y.l;
+      y.l = x; x.r = t; upd(x); upd(y); return y;
+    };
+    const insert = (n: Node | null, k: number): Node => {
+      if (!n) return { k, l: null, r: null, h: 1 };
+      if (k < n.k) n.l = insert(n.l, k); else n.r = insert(n.r, k);
+      upd(n);
+      const b = bal(n);
+      if (b > 1 && k < (n.l as Node).k) return rotR(n);
+      if (b < -1 && k > (n.r as Node).k) return rotL(n);
+      if (b > 1 && k > (n.l as Node).k) { n.l = rotL(n.l as Node); return rotR(n); }
+      if (b < -1 && k < (n.r as Node).k) { n.r = rotR(n.r as Node); return rotL(n); }
+      return n;
+    };
+    let root: Node | null = null;
+    for (const k of keys) root = insert(root, k);
+    const inorder: number[] = [];
+    const walk = (n: Node | null): void => {
+      if (!n) return; walk(n.l); inorder.push(n.k); walk(n.r);
+    };
+    walk(root);
+    const rootKey = (root as Node).k;
+    const height = (root as Node).h;
+    state = [`keys=${keys.join("|")}`, `root=${rootKey}`, `height=${height}`,
+      `inorder=${inorder.join("|")}`];
+    value = base("configured", `root=${rootKey}`, rootKey,
+      inorder.map(String), 1);
+    event = "avl-tree-configured";
+  } else if (op === "search") {
+    if (!state.length)
+      return refuse(`avl-tree "${name}" trap ${trapId} search before configure — configure keys first; nothing journaled`);
+    const inorder = state[3].slice("inorder=".length).split("|").map(Number);
+    const rootKey = state[1].slice("root=".length);
+    const height = state[2].slice("height=".length);
+    const found = inorder.includes(arg.key);
+    history.push(`search=${arg.key}:${found ? "found" : "absent"}`);
+    value = base(found ? "found" : "absent", `key=${arg.key}`,
+      found ? arg.key : null,
+      [`${found ? "found" : "absent"}=${arg.key}`, `root=${rootKey}`, `height=${height}`], 1);
+    event = "avl-tree-searched";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const inorder = state[3].slice("inorder=".length).split("|").map(Number);
+      const rootKey = Number(state[1].slice("root=".length));
+      value = base("status", `root=${rootKey}`, rootKey,
+        inorder.map(String), 0);
+    }
+    event = "avl-tree-status";
+  }
+
+  writeTrapResult(host, "avl-tree", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

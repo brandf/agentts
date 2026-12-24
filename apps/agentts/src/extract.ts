@@ -256,6 +256,7 @@ export const WRAPPER_NAMES = new Set([
   "modularInverse",
   "sieve",
   "zAlgorithm",
+  "avlTree",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -438,6 +439,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   modularInverse: ["ModularInverseSpec", "ModularInverseResult"],
   sieve: ["SieveSpec", "SieveResult"],
   zAlgorithm: ["ZAlgorithmSpec", "ZAlgorithmResult"],
+  avlTree: ["AvlTreeSpec", "AvlTreeResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
