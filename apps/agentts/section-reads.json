@@ -108,6 +108,10 @@
       "apps/agentts/suite-inventory.json",
       "apps/agentts/tests/test-bra248.ts"
     ],
+    "boyer-moore-majority": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-boyer-moore-majority.ts"
+    ],
     "bra101": [
       "apps/agentts/src/adapter.ts",
       "apps/agentts/tests/test-bra101.ts"
@@ -2015,6 +2019,18 @@
       "unresolved read arg: path.join(REPO_ROOT, f)",
       "unresolved read arg: path.join(REPO_ROOT, key)",
       "unresolved read arg: this.tickStatePath()"
+    ],
+    "boyer-moore-majority": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "bra101": [
       "dynamic read arg: directSeam"

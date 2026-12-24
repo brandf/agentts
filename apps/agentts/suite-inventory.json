@@ -2050,6 +2050,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "boyer-moore-majority",
+   "file": "tests/test-boyer-moore-majority.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "boyer-moore-majority trap suite (PM sequence 2026-12-23x slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

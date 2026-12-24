@@ -9050,6 +9050,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.222 boyer-moore-majority trap (PM sequence 2026-12-23x slice 3)
+
+**What.** `boyerMooreMajority({name?, op, votes?})`
+durable named configure/compute/status, exact majority vote (candidate + verification count, strict > n/2) so an agent finds consensus among many sampled answers in O(1) memory, reconfigure / compute-before-configure / empty votes refused named per name
+per run, host-owned and journaled
+(`boyer-moore-majority-configured` / `boyer-moore-majority-computed` / `boyer-moore-majority-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records 1..64 votes (empty votes refused, reconfigure refused); compute runs Boyer-Moore candidate elimination in O(1) memory then a verification count, reporting candidate, count, n and majority=1 only when count is strictly over n/2: votes a,b,a,c,a,b,a give candidate=a count=4 n=7 majority=1, and a,b,c gives candidate=c count=1 majority=0 (compute before configure refused). Status reports the config or empty. Config carries a votes= entry, computation history carries candidate=/count=/n=/majority= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts boyer-moore-majority list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `BoyerMooreMajorityRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-boyer-moore-majority.ts`,
+section `boyer-moore-majority`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
