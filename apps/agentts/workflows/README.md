@@ -8367,6 +8367,27 @@ section `min-cost-flow`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.190 longest-increasing-subsequence trap (PM sequence 2026-12-23s slice 6)
+
+**What.** `longestIncreasingSubsequence({name?, op, values?})`
+durable named configure/lis/status, LIS length + one exact deterministic subsequence (patience/tails with reconstruction) so an agent finds the longest improving run in a metric sequence, reconfigure / before-configure / empty refused named per name
+per run, host-owned and journaled
+(`longest-increasing-subsequence-configured` / `longest-increasing-subsequence-lis` / `longest-increasing-subsequence-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure fixes the sequence once (1..128 integers, each -1000000..1000000); lis computes the strictly longest increasing subsequence by patience sorting (tails with predecessor reconstruction, lower-bound replacement) and reports its length as value and the subsequence values as items — deterministic for ties by that algorithm. Status reports the sequence or empty. The sequence carries its values comma-joined, lis history carries each subsequence comma-joined.
+Result: `{name, op, status, key, value, items, total, count, changed, sequence, subsequences}`. Queryable with
+`agentts longest-increasing-subsequence list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/values, empty sequence, reconfigure, lis before configure,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `LongestIncreasingSubsequenceRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-longest-increasing-subsequence.ts`,
+section `longest-increasing-subsequence`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

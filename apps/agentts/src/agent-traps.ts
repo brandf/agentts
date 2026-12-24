@@ -16991,3 +16991,118 @@ export function resolveMinCostFlowTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- longest-increasing-subsequence
+/** One longest-increasing-subsequence trap (2026-12-23s slice 6)
+ * — see agentts.ts longestIncreasingSubsequence(). Journal-derived per
+ * name per run (longest-increasing-subsequence-configured, longest-increasing-subsequence-lis, longest-increasing-subsequence-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveLongestIncreasingSubsequenceTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "LongestIncreasingSubsequenceRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`longest-increasing-subsequence trap ${trapId} for run ${runId} carries a non-object spec — longest-increasing-subsequence is {name?, op, values?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "values"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `longest-increasing-subsequence trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a longest-increasing-subsequence trap (they would journal); nothing journaled`
+      : `longest-increasing-subsequence trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`longest-increasing-subsequence trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`longest-increasing-subsequence trap ${trapId} name "${name}" is secret-named — name the longest-increasing-subsequence, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "lis", "status"].includes(op)) {
+    return refuse(`longest-increasing-subsequence "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "lis", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`longest-increasing-subsequence "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "configure") {
+    if (!Array.isArray(arg.values) || arg.values.length < 1 || arg.values.length > 128 ||
+        !arg.values.every((v: any) => validInt(v, -1000000, 1000000)))
+      return refuse(`longest-increasing-subsequence "${name}" trap ${trapId} values must be 1..128 integers -1000000..1000000 — an empty sequence has no subsequence; nothing journaled`);
+  }
+  if (op === "lis") {
+    if ((w = wrongOp(present("values"), "no fields"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("values"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["longest-increasing-subsequence-configured", "longest-increasing-subsequence-lis", "longest-increasing-subsequence-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "longest-increasing-subsequence", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`longest-increasing-subsequence "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.sequence ?? []) as string[])];
+  let history: string[] = [...((last?.subsequences ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    sequence: [...state], subsequences: [...history] });
+  const seq = state.length ? state[0].split(",").map(Number) : [];
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`longest-increasing-subsequence "${name}" trap ${trapId} reconfigure — the sequence is fixed once as ${state[0]}; nothing journaled`);
+    state = [(arg.values as number[]).join(",")];
+    value = base("configured", "sequence", arg.values.length,
+      (arg.values as number[]).map(String), 1, arg.values.length);
+    event = "longest-increasing-subsequence-configured";
+  } else if (op === "lis") {
+    if (!state.length)
+      return refuse(`longest-increasing-subsequence "${name}" trap ${trapId} lis before configure — configure the sequence first; nothing journaled`);
+    const tails: number[] = []; // indices into seq
+    const prev = new Array<number>(seq.length).fill(-1);
+    for (let i = 0; i < seq.length; i++) {
+      let lo = 0, hi = tails.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (seq[tails[mid]] < seq[i]) lo = mid + 1; else hi = mid;
+      }
+      if (lo > 0) prev[i] = tails[lo - 1];
+      if (lo === tails.length) tails.push(i); else tails[lo] = i;
+    }
+    const sub: number[] = [];
+    for (let i = tails[tails.length - 1]; i !== -1; i = prev[i]) sub.unshift(seq[i]);
+    history.push(sub.join(","));
+    value = base("lis", "lis", sub.length, sub.map(String), 1, seq.length);
+    event = "longest-increasing-subsequence-lis";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0, 0);
+    else value = base("status", "sequence", seq.length, seq.map(String), 0, seq.length);
+    event = "longest-increasing-subsequence-status";
+  }
+  writeTrapResult(host, "longest-increasing-subsequence", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

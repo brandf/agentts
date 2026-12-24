@@ -249,6 +249,7 @@ const TRAP_FRAME_NAMES = new Set([
   "linearRegression",
   "decisionTree",
   "minCostFlow",
+  "longestIncreasingSubsequence",
   "observe",
   "delegate",
   "checkpoint",
@@ -457,7 +458,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -8283,6 +8284,53 @@ export function minCostFlow(
     );
   }
   return trapAndRefreshBoundLocals("minCostFlow", withTrapSite(toJsonValue(spec, "minCostFlow arg"), captureTrapSite())) as MinCostFlowResult;
+}
+
+// ------------------------------------------------------- longest-increasing-subsequence
+/**
+ * LongestIncreasingSubsequence trap (PM sequence 2026-12-23s
+ * slice 6): durable named configure/lis/status, LIS length + one exact deterministic subsequence (patience/tails with reconstruction) so an agent finds the longest improving run in a metric sequence, reconfigure / before-configure / empty refused named,
+ * host-owned and journaled. `longestIncreasingSubsequence({name?, op, values?})` with op
+ * "configure" | "lis" | "status". Configure fixes the sequence once (1..128 integers, each -1000000..1000000); lis computes the strictly longest increasing subsequence by patience sorting (tails with predecessor reconstruction, lower-bound replacement) and reports its length as value and the subsequence values as items — deterministic for ties by that algorithm. Status reports the sequence or empty. The sequence carries its values comma-joined, lis history carries each subsequence comma-joined.
+ * Journaled
+ * (`longest-increasing-subsequence-configured` / `longest-increasing-subsequence-lis` / `longest-increasing-subsequence-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, sequence, subsequences}`. Queryable outside
+ * the run: `agentts longest-increasing-subsequence list <runId>
+ * [--name NAME] [--json]`. Bad op/values, empty sequence, reconfigure, lis before configure,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `LongestIncreasingSubsequenceRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface LongestIncreasingSubsequenceSpec {
+  name?: string;
+  op: "configure" | "lis" | "status";
+  values?: number[];
+}
+export interface LongestIncreasingSubsequenceResult {
+  name: string;
+  op: "configure" | "lis" | "status";
+  status: "configured" | "lis" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  sequence: string[];
+  subsequences: string[];
+}
+export function longestIncreasingSubsequence(
+  spec: LongestIncreasingSubsequenceSpec,
+): LongestIncreasingSubsequenceResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `longestIncreasingSubsequence spec ${JSON.stringify(spec)} is invalid — write longestIncreasingSubsequence({ op: "configure", values: [3, 1, 2] })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("longestIncreasingSubsequence", withTrapSite(toJsonValue(spec, "longestIncreasingSubsequence arg"), captureTrapSite())) as LongestIncreasingSubsequenceResult;
 }
 
 // --------------------------------------------------------------------- job

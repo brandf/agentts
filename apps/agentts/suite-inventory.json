@@ -1762,6 +1762,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "longest-increasing-subsequence",
+   "file": "tests/test-longest-increasing-subsequence.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "longest-increasing-subsequence trap suite (PM sequence 2026-12-23s slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
