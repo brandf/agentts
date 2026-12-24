@@ -10944,6 +10944,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.305 conjugate-gradient trap (PM sequence 2026-12-24j slice 2)
+
+**What.** `conjugateGradient({name?, op, matrix?, rhs?, probe?})`
+durable named configure/query/status, exact SPD linear solve over configured matrix+rhs (solution/residual journaled, solution exact, bad/non-symmetric/non-positive-definite matrix/bad rhs refused named) so an agent solves allocation/constraint systems reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`conjugate-gradient-configured` / `conjugate-gradient-queried` / `conjugate-gradient-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure matrix 4,1/1,3, rhs 1,2 journaling solution component1:0.090909|component2:0.636364, residual 0.000000 in 2 iterations; query probe 1 returns component1 0.090909 exact (bad matrix, non-symmetric matrix, non-positive-definite matrix, bad rhs, bad probe refused; query before configure refused). Status reports the solution/residual or empty. Config carries matrix=/rhs=/result=/residual=/iterations= entries, query history carries query=probeP:componentI:value entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts conjugate-gradient list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `ConjugateGradientRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-conjugate-gradient.ts`,
+section `conjugate-gradient`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

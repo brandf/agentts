@@ -713,6 +713,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-confusion-matrix.ts"
     ],
+    "conjugate-gradient": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-conjugate-gradient.ts"
+    ],
     "consensus-vote": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-consensus-vote.ts"
@@ -4012,6 +4016,18 @@
       "unresolved path segments: queue.json"
     ],
     "confusion-matrix": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "conjugate-gradient": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

@@ -33533,3 +33533,162 @@ export function resolvePowerIterationTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- conjugate-gradient
+/** One conjugate-gradient trap (2026-12-24j slice 2)
+ * — see agentts.ts conjugateGradient(). Journal-derived per
+ * name per run (conjugate-gradient-configured, conjugate-gradient-queried, conjugate-gradient-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveConjugateGradientTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ConjugateGradientRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`conjugate-gradient trap ${trapId} for run ${runId} carries a non-object spec — conjugateGradient is {name?, op, matrix?, rhs?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "matrix", "rhs", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `conjugate-gradient trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a conjugate-gradient trap (they would journal); nothing journaled`
+      : `conjugate-gradient trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`conjugate-gradient trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`conjugate-gradient trap ${trapId} name "${name}" is secret-named — name the conjugate-gradient, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`conjugate-gradient "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`conjugate-gradient "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "matrix/rhs"))) return w;
+    if (!validMatrix(arg.matrix, -1000, 1000, 2, 8))
+      return refuse(`conjugate-gradient "${name}" trap ${trapId} bad matrix — matrix is a square 2..8 finite [-1000, 1000] matrix; nothing journaled`);
+    if (!arg.matrix.every((r: number[], i: number) => r.every((x: number, j: number) => x === arg.matrix[j][i])))
+      return refuse(`conjugate-gradient "${name}" trap ${trapId} non-symmetric matrix — conjugate gradient needs a symmetric matrix; nothing journaled`);
+    if (!validNums(arg.rhs, -1000, 1000, arg.matrix.length, arg.matrix.length))
+      return refuse(`conjugate-gradient "${name}" trap ${trapId} bad rhs — rhs is ${arg.matrix.length} finite [-1000, 1000] numbers matching the matrix; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("matrix", "rhs"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`conjugate-gradient "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("matrix", "rhs", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["conjugate-gradient-configured", "conjugate-gradient-queried", "conjugate-gradient-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "conjugate-gradient", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`conjugate-gradient "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-2);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`conjugate-gradient "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const matrix = arg.matrix as number[][];
+    const rhs = arg.rhs as number[];
+    const dim = matrix.length;
+    const matvec = (v: number[]) => matrix.map((row) => row.reduce((a, x, j) => a + x * v[j], 0));
+    const dot = (a: number[], b: number[]) => a.reduce((s, x, i) => s + x * b[i], 0);
+    let x = rhs.map(() => 0);
+    let r = [...rhs];
+    let p = [...r];
+    let rs = dot(r, r);
+    let iterations = 0;
+    for (let k = 0; k < 100; k++) {
+      if (Math.sqrt(rs) < 1e-12) break;
+      const ap = matvec(p);
+      const pap = dot(p, ap);
+      if (pap <= 0)
+        return refuse(`conjugate-gradient "${name}" trap ${trapId} non-positive-definite matrix — pAp=${fmt(pap)} is not positive; nothing journaled`);
+      const alpha = rs / pap;
+      x = x.map((v, i) => v + alpha * p[i]);
+      r = r.map((v, i) => v - alpha * ap[i]);
+      iterations = k + 1;
+      const rsNext = dot(r, r);
+      if (Math.sqrt(rsNext) < 1e-12) { rs = rsNext; break; }
+      p = r.map((v, i) => v + (rsNext / rs) * p[i]);
+      rs = rsNext;
+    }
+    const resultEncoded = x.map((v, i) => `component${i + 1}:${fmt(v)}`).join("|");
+    state = [`matrix=${encodeMatrix(matrix)}`, `rhs=${rhs.join(",")}`,
+      `result=${resultEncoded}`, `residual=${fmt(Math.sqrt(rs))}`, `iterations=${iterations}`];
+    value = base("configured", `result=${resultEncoded}`, Number(fmt(x[0])),
+      [`result=${resultEncoded}`, `residual=${fmt(Math.sqrt(rs))}`, `iterations=${iterations}`], 1, dim);
+    event = "conjugate-gradient-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`conjugate-gradient "${name}" trap ${trapId} query before configure — configure matrix/rhs first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`conjugate-gradient "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "conjugate-gradient-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "conjugate-gradient-status";
+  }
+
+  writeTrapResult(host, "conjugate-gradient", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
