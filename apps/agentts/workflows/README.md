@@ -8598,6 +8598,27 @@ section `logistic-regression`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.201 principal-component trap (PM sequence 2026-12-23u slice 3)
+
+**What.** `principalComponent({name?, op, id?, x?, y?})`
+durable named add-point/compute/status, exact covariance + power-iteration first component (deterministic sign convention) so an agent reduces embedding dimensions along max variance, compute-over-<2 / duplicate point / zero-variance refused named per name
+per run, host-owned and journaled
+(`principal-component-point-added` / `principal-component-computed` / `principal-component-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-point records one 2-D point (at most 64 points, duplicate ids refused); compute forms the exact population covariance and runs 500 power-iteration steps seeded from the larger-norm covariance column, reporting the unit first principal component (sign fixed so its largest-magnitude entry is positive), its variance, and the explained share to 6 decimal places. Status reports the points or empty. Points carry id:x:y, component history carries pc1x=,pc1y=,variance=,explained=.
+Result: `{name, op, status, key, value, items, total, count, changed, points, components}`. Queryable with
+`agentts principal-component list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/id/x/y, duplicate point, compute over fewer than 2 points, zero-variance points,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `PrincipalComponentRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-principal-component.ts`,
+section `principal-component`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

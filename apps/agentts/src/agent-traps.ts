@@ -18371,3 +18371,128 @@ export function resolveLogisticRegressionTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- principal-component
+/** One principal-component trap (2026-12-23u slice 3)
+ * — see agentts.ts principalComponent(). Journal-derived per
+ * name per run (principal-component-point-added, principal-component-computed, principal-component-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolvePrincipalComponentTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "PrincipalComponentRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`principal-component trap ${trapId} for run ${runId} carries a non-object spec — principal-component is {name?, op, id?, x?, y?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "id", "x", "y"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `principal-component trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a principal-component trap (they would journal); nothing journaled`
+      : `principal-component trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`principal-component trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`principal-component trap ${trapId} name "${name}" is secret-named — name the principal-component, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-point", "compute", "status"].includes(op)) {
+    return refuse(`principal-component "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"add-point\", \"compute\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`principal-component "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-point") {
+    if (!validName(arg.id) || !validNum(arg.x, 1000000) || !validNum(arg.y, 1000000))
+      return refuse(`principal-component "${name}" trap ${trapId} id must be a name and x/y finite numbers; nothing journaled`);
+  }
+  if (op === "compute" || op === "status") {
+    if ((w = wrongOp(present("id", "x", "y"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["principal-component-point-added", "principal-component-computed", "principal-component-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "principal-component", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`principal-component "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.points ?? []) as string[])];
+  let history: string[] = [...((last?.components ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    points: [...state], components: [...history] });
+  if (op === "add-point") {
+    if (state.some((s) => s.split(":")[0] === arg.id))
+      return refuse(`principal-component "${name}" trap ${trapId} duplicate point "${arg.id}" — each point is added once; nothing journaled`);
+    if (state.length >= 64)
+      return refuse(`principal-component "${name}" trap ${trapId} point cap 64 reached; nothing journaled`);
+    const entry = `${arg.id}:${fmt(arg.x)}:${fmt(arg.y)}`;
+    state.push(entry);
+    value = base("point-added", arg.id, state.length, [entry], 1);
+    event = "principal-component-point-added";
+  } else if (op === "compute") {
+    if (state.length < 2)
+      return refuse(`principal-component "${name}" trap ${trapId} compute over fewer than 2 points — add at least 2 points first; nothing journaled`);
+    const pts = state.map((s) => {
+      const [, x, y] = s.split(":"); return [Number(x), Number(y)] as [number, number];
+    });
+    const mx = pts.reduce((a, p) => a + p[0], 0) / pts.length;
+    const my = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+    let cxx = 0, cxy = 0, cyy = 0;
+    for (const [x, y] of pts) {
+      cxx += (x - mx) * (x - mx); cxy += (x - mx) * (y - my); cyy += (y - my) * (y - my);
+    }
+    cxx /= pts.length; cxy /= pts.length; cyy /= pts.length;
+    const trace = cxx + cyy;
+    if (!(trace > 0))
+      return refuse(`principal-component "${name}" trap ${trapId} zero-variance points — every point is identical, no principal direction; nothing journaled`);
+    let v: [number, number] = Math.hypot(cxx, cxy) >= Math.hypot(cxy, cyy) ? [cxx, cxy] : [cxy, cyy];
+    for (let i = 0; i < 500; i++) {
+      const nv: [number, number] = [cxx * v[0] + cxy * v[1], cxy * v[0] + cyy * v[1]];
+      const norm = Math.hypot(nv[0], nv[1]);
+      v = [nv[0] / norm, nv[1] / norm];
+    }
+    if ((Math.abs(v[0]) >= Math.abs(v[1]) && v[0] < 0) ||
+        (Math.abs(v[1]) > Math.abs(v[0]) && v[1] < 0)) v = [-v[0], -v[1]];
+    const variance = v[0] * (cxx * v[0] + cxy * v[1]) + v[1] * (cxy * v[0] + cyy * v[1]);
+    const explained = variance / trace;
+    history.push(`pc1x=${fmt(v[0])},pc1y=${fmt(v[1])},variance=${fmt(variance)},explained=${fmt(explained)}`);
+    value = base("computed", `pc1=${fmt(v[0])},${fmt(v[1])}`, r6(variance),
+      [`pc1x=${fmt(v[0])}`, `pc1y=${fmt(v[1])}`, `variance=${fmt(variance)}`, `explained=${fmt(explained)}`], 1);
+    event = "principal-component-computed";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "points", state.length, [...state], 0);
+    event = "principal-component-status";
+  }
+  writeTrapResult(host, "principal-component", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
