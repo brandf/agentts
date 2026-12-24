@@ -9825,6 +9825,29 @@ mock leg; CLI cross-process).
 
 
 
+### 1.256 splay-tree trap (PM sequence 2026-12-24c slice 2)
+
+**What.** `splayTree({name?, op, keys?, target?})`
+durable named configure/query/status, exact splay tree over configured keys (root/preorder/inorder journaled, access splays target to root exact, duplicate/missing refused named) so an agent keeps hot keys at the root of ordered state, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`splay-tree-configured` / `splay-tree-queried` / `splay-tree-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure splay-inserts keys [8,3,10,1,6,14,4,7,13] journaling root=13 preorder 13|7|4|3|1|6|10|8|14 inorder sorted; query target=6 splays it to the root in 3 rotations, preorder 6|4|3|1|13|7|10|8|14 (duplicate key, missing target refused; query before configure refused). Status reports the preorder or empty. Config carries keys=/root=/inorder=/preorder= entries, query history carries access=target:root=target:rotations=N:preorder=... entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts splay-tree list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `SplayTreeRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-splay-tree.ts`,
+section `splay-tree`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

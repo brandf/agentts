@@ -26201,3 +26201,177 @@ export function resolveFibonacciHeapTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- splay-tree
+/** One splay-tree trap (2026-12-24c slice 2)
+ * — see agentts.ts splayTree(). Journal-derived per
+ * name per run (splay-tree-configured, splay-tree-queried, splay-tree-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveSplayTreeTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SplayTreeRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`splay-tree trap ${trapId} for run ${runId} carries a non-object spec — splay-tree is {name?, op, keys?, target?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "keys", "target"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `splay-tree trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a splay-tree trap (they would journal); nothing journaled`
+      : `splay-tree trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`splay-tree trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`splay-tree trap ${trapId} name "${name}" is secret-named — name the splay-tree, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`splay-tree "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`splay-tree "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("target"), "keys"))) return w;
+    if (!Array.isArray(arg.keys) || arg.keys.length < 1 || arg.keys.length > 32 ||
+        !arg.keys.every((x: any) => validInt(x, -1000000, 1000000)) ||
+        new Set(arg.keys).size !== arg.keys.length)
+      return refuse(`splay-tree "${name}" trap ${trapId} bad keys — keys are 1..32 distinct integers, duplicate/empty refused; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("keys"), "target"))) return w;
+    if (!validInt(arg.target, -1000000, 1000000))
+      return refuse(`splay-tree "${name}" trap ${trapId} bad target — target is an integer; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("keys", "target"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["splay-tree-configured", "splay-tree-queried", "splay-tree-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "splay-tree", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`splay-tree "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  interface SNode { k: number; l: SNode | null; r: SNode | null; p: SNode | null }
+  const mkNode = (k: number): SNode => ({ k, l: null, r: null, p: null });
+  let rotations = 0;
+  const rotate = (x: SNode) => {
+    const p = x.p!, g = p.p; rotations++;
+    if (p.l === x) { p.l = x.r; if (x.r) x.r.p = p; x.r = p; }
+    else { p.r = x.l; if (x.l) x.l.p = p; x.l = p; }
+    p.p = x; x.p = g;
+    if (g) { if (g.l === p) g.l = x; else g.r = x; }
+  };
+  const splay = (x: SNode): SNode => {
+    while (x.p) {
+      const p = x.p, g = p.p;
+      if (!g) rotate(x);
+      else if ((g.l === p) === (p.l === x)) { rotate(p); rotate(x); }
+      else { rotate(x); rotate(x); }
+    }
+    return x;
+  };
+  const splayInsert = (root: SNode | null, k: number): SNode => {
+    if (!root) return mkNode(k);
+    let x = root;
+    for (;;) {
+      if (k < x.k) { if (!x.l) break; x = x.l; }
+      else if (k > x.k) { if (!x.r) break; x = x.r; }
+      else break;
+    }
+    root = splay(x);
+    const n = mkNode(k);
+    if (k < root.k) {
+      n.r = root; n.l = root.l; if (n.l) n.l.p = n;
+      root.l = null; root.p = n;
+    } else {
+      n.l = root; n.r = root.r; if (n.r) n.r.p = n;
+      root.r = null; root.p = n;
+    }
+    return n;
+  };
+  const buildSplay = (keys: number[]): SNode => {
+    let root: SNode | null = null;
+    for (const k of keys) root = splayInsert(root, k);
+    return root!;
+  };
+  const preorder = (n: SNode | null): number[] =>
+    n ? [n.k, ...preorder(n.l), ...preorder(n.r)] : [];
+  const inorder = (n: SNode | null): number[] =>
+    n ? [...inorder(n.l), n.k, ...inorder(n.r)] : [];
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`splay-tree "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const keys = arg.keys as number[];
+    const root = buildSplay(keys);
+    const pre = preorder(root);
+    state = [`keys=${keys.join("|")}`, `root=${root.k}`,
+      `inorder=${inorder(root).join("|")}`, `preorder=${pre.join("|")}`];
+    value = base("configured", `root=${root.k}`, root.k, pre.map(String), 1);
+    event = "splay-tree-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`splay-tree "${name}" trap ${trapId} query before configure — configure keys first; nothing journaled`);
+    const keys = state[0].slice("keys=".length).split("|").map(Number);
+    if (!keys.includes(arg.target))
+      return refuse(`splay-tree "${name}" trap ${trapId} missing target — target=${arg.target} not in tree; nothing journaled`);
+    let root = buildSplay(keys);
+    let x: SNode | null = root;
+    while (x && x.k !== arg.target) x = arg.target < x.k ? x.l : x.r;
+    rotations = 0;
+    root = splay(x!);
+    const pre = preorder(root);
+    history.push(`access=${arg.target}:root=${root.k}:rotations=${rotations}:preorder=${pre.join("|")}`);
+    value = base("queried", `target=${arg.target}`, root.k, pre.map(String), 1);
+    event = "splay-tree-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const root = Number(state[1].slice("root=".length));
+      value = base("status", `root=${root}`, root,
+        state[3].slice("preorder=".length).split("|"), 0);
+    }
+    event = "splay-tree-status";
+  }
+
+  writeTrapResult(host, "splay-tree", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

@@ -391,6 +391,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-suffix-automaton.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-wavelet-tree.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-fibonacci-heap.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-splay-tree.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],
