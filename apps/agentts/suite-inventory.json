@@ -1411,6 +1411,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "hash-chain-audit",
+   "file": "tests/test-hash-chain-audit.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "hash-chain-audit trap suite (PM sequence 2026-12-23n slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

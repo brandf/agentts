@@ -7528,6 +7528,28 @@ section `capability-attenuation`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.151 hash-chain-audit trap (PM sequence 2026-12-23n slice 2)
+
+**What.** `hashChainAudit({ name?, op, payload?, entries? })`
+durable named append/verify/status, each record binds previous hash plus payload hash, tamper/gap/fork refused named per name
+per run, host-owned and journaled
+(`hash-chain-audit-appended` / `hash-chain-audit-verified` / `hash-chain-audit-status`;
+a SIGKILL replay returns the stored result exactly
+once). Append binds the payload to the chain head: hash is the first 16 hex of sha256(prevHash:payload), genesis prev is sixteen zeros. Verify with entries (seq:hash:payload) recomputes the chain from genesis — a hash that does not recompute is tamper, a non-contiguous sequence is a gap, a duplicate sequence or a record disagreeing with the journaled chain at its sequence is a fork, each refused named; verify without entries recomputes the journaled chain itself. Items encode seq:hash:prev:payload in order; total and count are records, key is the head hash.
+Result: `{name, op,
+status, key, value, items, total, count, changed}`. Queryable with
+`agentts hash-chain-audit list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/payload/entries, tampered hash, sequence gap, forked record,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `HashChainAuditRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-hash-chain-audit.ts`,
+section `hash-chain-audit`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

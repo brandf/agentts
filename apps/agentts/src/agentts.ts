@@ -210,6 +210,7 @@ const TRAP_FRAME_NAMES = new Set([
   "mvcc",
   "orSet",
   "capabilityAttenuation",
+  "hashChainAudit",
   "observe",
   "delegate",
   "checkpoint",
@@ -418,7 +419,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -6313,6 +6314,54 @@ export function capabilityAttenuation(
     );
   }
   return trapAndRefreshBoundLocals("capabilityAttenuation", withTrapSite(toJsonValue(spec, "capabilityAttenuation arg"), captureTrapSite())) as CapabilityAttenuationResult;
+}
+
+// ------------------------------------------------------- hash-chain-audit
+/**
+ * Hash-chain audit trap (PM sequence 2026-12-23n
+ * slice 2): durable named append/verify/status, each record binds previous hash plus payload hash, tamper/gap/fork refused named,
+ * host-owned and journaled. `hashChainAudit({
+ * name?, op, payload?, entries? })` with op
+ * "append" | "verify" | "status". Append binds the payload to the chain head: hash is the first 16 hex of sha256(prevHash:payload), genesis prev is sixteen zeros. Verify with entries (seq:hash:payload) recomputes the chain from genesis — a hash that does not recompute is tamper, a non-contiguous sequence is a gap, a duplicate sequence or a record disagreeing with the journaled chain at its sequence is a fork, each refused named; verify without entries recomputes the journaled chain itself. Items encode seq:hash:prev:payload in order; total and count are records, key is the head hash.
+ * Journaled
+ * (`hash-chain-audit-appended` / `hash-chain-audit-verified` / `hash-chain-audit-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * key, value, items, total, count, changed}`. Queryable outside
+ * the run: `agentts hash-chain-audit list <runId>
+ * [--name NAME] [--json]`. Bad op/payload/entries, tampered hash, sequence gap, forked record,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `HashChainAuditRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface HashChainAuditSpec {
+  name?: string;
+  op: "append" | "verify" | "status";
+  payload?: string;
+  entries?: string[];
+}
+export interface HashChainAuditResult {
+  name: string;
+  op: "append" | "verify" | "status";
+  status: "appended" | "verified" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+}
+export function hashChainAudit(
+  spec: HashChainAuditSpec,
+): HashChainAuditResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `hashChainAudit spec ${JSON.stringify(spec)} is invalid — write hashChainAudit({ op: "append", payload: "alpha" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("hashChainAudit", withTrapSite(toJsonValue(spec, "hashChainAudit arg"), captureTrapSite())) as HashChainAuditResult;
 }
 
 // --------------------------------------------------------------------- job

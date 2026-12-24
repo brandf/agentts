@@ -11861,3 +11861,126 @@ export function resolveCapabilityAttenuationTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- hash-chain-audit
+/** One hash-chain-audit trap (2026-12-23n slice 2)
+ * — see agentts.ts hashChainAudit(). Journal-derived per
+ * name per run (hash-chain-audit-appended, hash-chain-audit-verified, hash-chain-audit-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveHashChainAuditTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "HashChainAuditRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`hash-chain-audit trap ${trapId} for run ${runId} carries a non-object spec — hashChainAudit is {name?, op, payload?, entries?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "payload", "entries"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `hash-chain-audit trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a hash-chain-audit trap (they would journal); nothing journaled`
+      : `hash-chain-audit trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`hash-chain-audit trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`hash-chain-audit trap ${trapId} name "${name}" is secret-named — name the hash-chain-audit, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["append", "verify", "status"].includes(op)) {
+    return refuse(`hash-chain-audit "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["append", "verify", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`hash-chain-audit "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validEntries = (v: any) => Array.isArray(v) && v.length >= 1 && v.length <= 64 &&
+    v.every((e: any) => {
+      if (typeof e !== "string") return false;
+      const m = /^([1-9]\d*):([0-9a-f]{16}):([A-Za-z][A-Za-z0-9_-]*)$/.exec(e);
+      return !!m && !isSecretStateKey(m[3]);
+    });
+  if (op === "append") {
+    if (!validName(arg.payload))
+      return refuse(`hash-chain-audit "${name}" trap ${trapId} payload must be a non-secret name; nothing journaled`);
+    if ((w = wrongOp(present("entries"), "payload only"))) return w;
+  }
+  if (op === "verify") {
+    if (arg.entries !== undefined && !validEntries(arg.entries))
+      return refuse(`hash-chain-audit "${name}" trap ${trapId} entries must be 1..64 seq:hash16:payload strings; nothing journaled`);
+    if ((w = wrongOp(present("payload"), "entries only"))) return w;
+  }
+  if (op === "status" && (w = wrongOp(present("payload", "entries"), "none"))) return w;
+  const journal = host.journal(runId);
+  const events = ["hash-chain-audit-appended", "hash-chain-audit-verified", "hash-chain-audit-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "hash-chain-audit", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`hash-chain-audit "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  interface Rec { seq: number; hash: string; prev: string; payload: string }
+  const recs: Rec[] = ((last?.items ?? []) as string[]).map((it) => {
+    const [seq, hash, prev, payload] = it.split(":");
+    return { seq: Number(seq), hash, prev, payload };
+  });
+  const GENESIS = "0000000000000000";
+  const hashOf = (prev: string, payload: string) => sha256Hex(`${prev}:${payload}`).slice(0, 16);
+  const items = () => recs.map((r) => `${r.seq}:${r.hash}:${r.prev}:${r.payload}`);
+  const head = () => (recs.length ? recs[recs.length - 1].hash : null);
+  if (op === "append") {
+    const prev = head() ?? GENESIS;
+    const rec = { seq: recs.length + 1, hash: hashOf(prev, arg.payload), prev, payload: arg.payload };
+    recs.push(rec);
+    value = { name, op, status: "appended", key: arg.payload, value: rec.seq,
+      items: items(), total: recs.length, count: recs.length, changed: 1 };
+    event = "hash-chain-audit-appended";
+  } else if (op === "verify") {
+    const entries = (arg.entries as string[] | undefined)?.map((e) => {
+      const [seq, hash, payload] = e.split(":");
+      return { seq: Number(seq), hash, payload };
+    }) ?? recs.map((r) => ({ seq: r.seq, hash: r.hash, payload: r.payload }));
+    const seen = new Set<number>();
+    let prev = GENESIS;
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (seen.has(e.seq))
+        return refuse(`hash-chain-audit "${name}" trap ${trapId} verify fork at seq ${e.seq} — duplicate sequence, two records claim one position; nothing journaled`);
+      seen.add(e.seq);
+      if (e.seq !== i + 1)
+        return refuse(`hash-chain-audit "${name}" trap ${trapId} verify gap at position ${i + 1} — entry carries seq ${e.seq}, the chain is not contiguous from genesis; nothing journaled`);
+      const expect = hashOf(prev, e.payload);
+      if (e.hash !== expect)
+        return refuse(`hash-chain-audit "${name}" trap ${trapId} verify tamper at seq ${e.seq} — hash ${e.hash} does not recompute from prev ${prev} and payload "${e.payload}" (expected ${expect}); nothing journaled`);
+      const journaled = recs[e.seq - 1];
+      if (journaled && journaled.hash !== e.hash)
+        return refuse(`hash-chain-audit "${name}" trap ${trapId} verify fork at seq ${e.seq} — entry hash ${e.hash} disagrees with the journaled chain head record ${journaled.hash}; nothing journaled`);
+      prev = e.hash;
+    }
+    value = { name, op, status: entries.length ? "verified" : "empty", key: head(),
+      value: entries.length, items: items(), total: recs.length, count: recs.length, changed: 0 };
+    event = "hash-chain-audit-verified";
+  } else {
+    value = { name, op, status: recs.length ? "status" : "empty", key: head(),
+      value: recs.length, items: items(), total: recs.length, count: recs.length, changed: 0 };
+    event = "hash-chain-audit-status";
+  }
+  writeTrapResult(host, "hash-chain-audit", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
