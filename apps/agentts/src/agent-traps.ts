@@ -32201,3 +32201,156 @@ export function resolveSmithWatermanTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- tf-idf
+/** One tf-idf trap (2026-12-24i slice 1)
+ * — see agentts.ts tfIdf(). Journal-derived per
+ * name per run (tf-idf-configured, tf-idf-queried, tf-idf-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveTfIdfTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "TfIdfRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`tf-idf trap ${trapId} for run ${runId} carries a non-object spec — tfIdf is {name?, op, docs?, terms?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "docs", "terms", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `tf-idf trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a tf-idf trap (they would journal); nothing journaled`
+      : `tf-idf trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`tf-idf trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`tf-idf trap ${trapId} name "${name}" is secret-named — name the tf-idf, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`tf-idf "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`tf-idf "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "docs/terms"))) return w;
+    if (!Array.isArray(arg.docs) || arg.docs.length < 2 || arg.docs.length > 16 ||
+        !arg.docs.every((d: any) => Array.isArray(d) && d.length >= 1 && d.length <= 64 &&
+          d.every((t: any) => validWord(t))))
+      return refuse(`tf-idf "${name}" trap ${trapId} bad docs — docs are 2..16 non-empty token arrays (lowercase words); nothing journaled`);
+    if (new Set(arg.docs.map((d: string[]) => d.join(","))).size !== arg.docs.length)
+      return refuse(`tf-idf "${name}" trap ${trapId} duplicate docs — docs must be distinct; nothing journaled`);
+    if (!Array.isArray(arg.terms) || arg.terms.length < 1 || arg.terms.length > 16 ||
+        !arg.terms.every((t: any) => validWord(t)) ||
+        new Set(arg.terms).size !== arg.terms.length)
+      return refuse(`tf-idf "${name}" trap ${trapId} bad terms — terms are 1..16 distinct lowercase query words; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("docs", "terms"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 16))
+      return refuse(`tf-idf "${name}" trap ${trapId} bad probe — probe is an integer rank 1..16; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("docs", "terms", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["tf-idf-configured", "tf-idf-queried", "tf-idf-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "tf-idf", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`tf-idf "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const splitmix64 = (x0: bigint) => {
+    let x = (x0 + 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 30n)) * 0xBF58476D1CE4E5B9n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 27n)) * 0x94D049BB133111EBn) & ((1n << 64n) - 1n);
+    return x ^ (x >> 31n);
+  };
+  const rand01 = (seed: number, i: number) => {
+    const h = splitmix64((BigInt(seed) + BigInt(i) * 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n));
+    return (Number(h >> 11n) + 1) / 9007199254740992;
+  };
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`tf-idf "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const docs = arg.docs as string[][];
+    const terms = arg.terms as string[];
+    const nDocs = docs.length;
+    const idf = terms.map((t) => {
+      const df = docs.filter((d) => d.includes(t)).length;
+      return Math.log((1 + nDocs) / (1 + df)) + 1;
+    });
+    const scores = docs.map((d) => terms.reduce((a, t, i) =>
+      a + (d.filter((x) => x === t).length / d.length) * idf[i], 0));
+    const order = docs.map((_, i) => i)
+      .sort((x, y) => scores[y] - scores[x] || x - y);
+    const weightsEncoded = terms.map((t, i) => `${t}:${fmt(idf[i])}`).join("|");
+    const rankingEncoded = order.map((i) => `doc${i + 1}:${fmt(scores[i])}`).join("|");
+    state = [`docs=${docs.map((d) => d.join(",")).join(";")}`,
+      `terms=${terms.join("|")}`, `weights=${weightsEncoded}`,
+      `ranking=${rankingEncoded}`];
+    value = base("configured", `ranking=${rankingEncoded}`, Number(fmt(scores[order[0]])),
+      [`ranking=${rankingEncoded}`, `weights=${weightsEncoded}`], 1, nDocs);
+    event = "tf-idf-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`tf-idf "${name}" trap ${trapId} query before configure — configure docs/terms first; nothing journaled`);
+    const ranking = state[3].slice("ranking=".length).split("|");
+    if ((arg.probe as number) > ranking.length)
+      return refuse(`tf-idf "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${ranking.length} configured docs; nothing journaled`);
+    const [docPart, score] = ranking[(arg.probe as number) - 1].split(":");
+    const doc = docPart.slice("doc".length);
+    history.push(`query=probe${arg.probe}:doc${doc}:${score}`);
+    value = base("queried", `probe=${arg.probe}`, Number(score),
+      [`probe=${arg.probe}`, `doc=${doc}`, `score=${score}`], 1, ranking.length);
+    event = "tf-idf-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const ranking = state[3].slice("ranking=".length);
+      value = base("status", `ranking=${ranking}`,
+        Number(ranking.split("|")[0].split(":")[1]),
+        [state[3], state[2]], 0, ranking.split("|").length);
+    }
+    event = "tf-idf-status";
+  }
+
+  writeTrapResult(host, "tf-idf", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

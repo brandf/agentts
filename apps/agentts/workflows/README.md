@@ -10761,6 +10761,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.297 tf-idf trap (PM sequence 2026-12-24i slice 1)
+
+**What.** `tfIdf({name?, op, docs?, terms?, probe?})`
+durable named configure/query/status, exact TF-IDF over configured docs+query (term weights journaled, ranked docs exact, duplicate/bad docs/bad query refused named) so an agent ranks context/docs by relevance reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`tf-idf-configured` / `tf-idf-queried` / `tf-idf-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure docs cat,sat,mat;dog,sat;cat,dog,cat,bird;fish,swim, terms cat|sat journaling weights cat:1.510826|sat:1.510826 and ranking doc1:1.007217|doc2:0.755413|doc3:0.755413|doc4:0.000000; query probe 1 returns doc1 score 1.007217 exact (duplicate docs, bad docs, bad terms, bad probe refused; query before configure refused). Status reports the ranking/weights or empty. Config carries docs=/terms=/weights=/ranking= entries, query history carries query=probeP:docD:score entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts tf-idf list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `TfIdfRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-tf-idf.ts`,
+section `tf-idf`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
