@@ -11076,6 +11076,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.311 qr-decomposition trap (PM sequence 2026-12-24k slice 1)
+
+**What.** `qrDecomposition({name?, op, matrix?, probe?})`
+durable named configure/query/status, exact Gram-Schmidt QR decomposition over configured matrix (orthonormal Q journaled, Q entries exact, bad/dependent matrix refused named) so an agent orthogonalizes signal/context vectors reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`qr-decomposition-configured` / `qr-decomposition-queried` / `qr-decomposition-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure matrix 1,1/1,-1/0,2 journaling Q q11:0.707107|q12:0.408248|q21:0.707107|q22:-0.408248|q31:0.000000|q32:0.816497 and rDiagonal 1.414214,2.449490; query probe 1 returns q11 0.707107 exact (bad matrix, dependent columns, bad probe refused; query before configure refused). Status reports the Q entries/rDiagonal or empty. Config carries matrix=/result=/rDiagonal= entries, query history carries query=probeP:qIJ:value entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts qr-decomposition list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `QrDecompositionRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-qr-decomposition.ts`,
+section `qr-decomposition`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

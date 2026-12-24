@@ -2851,6 +2851,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "qr-decomposition",
+   "file": "tests/test-qr-decomposition.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "qr-decomposition trap suite (PM sequence 2026-12-24k slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
