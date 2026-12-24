@@ -9986,6 +9986,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.263 radix-tree trap (PM sequence 2026-12-24d slice 2)
+
+**What.** `radixTree({name?, op, keys?, prefix?})`
+durable named configure/query/status, exact compressed radix tree over configured keys (edges journaled, prefix matches exact, duplicate/bad key/unknown prefix refused named) so an agent routes by key prefix with compressed edges, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`radix-tree-configured` / `radix-tree-queried` / `radix-tree-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure keys apple,app,application,apply,banana,band,can,cane journaling sorted keys and compressed edges app*|appl|apple*|application*|apply*|ban|banana*|band*|can*|cane* (* = terminal); query prefix appl matches apple|application|apply exact (duplicate key, bad key, unknown prefix refused; query before configure refused). Status reports the edges or empty. Config carries keys=/edges= entries, query history carries query=prefix:count entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts radix-tree list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `RadixTreeRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-radix-tree.ts`,
+section `radix-tree`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

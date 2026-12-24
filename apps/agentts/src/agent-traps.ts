@@ -27301,3 +27301,145 @@ export function resolveIntervalTreeTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- radix-tree
+/** One radix-tree trap (2026-12-24d slice 2)
+ * — see agentts.ts radixTree(). Journal-derived per
+ * name per run (radix-tree-configured, radix-tree-queried, radix-tree-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveRadixTreeTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "RadixTreeRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`radix-tree trap ${trapId} for run ${runId} carries a non-object spec — radixTree is {name?, op, keys?, prefix?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "keys", "prefix"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `radix-tree trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a radix-tree trap (they would journal); nothing journaled`
+      : `radix-tree trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`radix-tree trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`radix-tree trap ${trapId} name "${name}" is secret-named — name the radix-tree, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`radix-tree "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`radix-tree "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("prefix"), "keys"))) return w;
+    const okKey = (v: any) => typeof v === "string" &&
+      /^[a-z][a-z0-9_-]*$/.test(v) && v.length <= 32 && !isSecretStateKey(v);
+    if (!Array.isArray(arg.keys) || arg.keys.length < 2 || arg.keys.length > 32 ||
+        !arg.keys.every(okKey) || new Set(arg.keys).size !== arg.keys.length)
+      return refuse(`radix-tree "${name}" trap ${trapId} bad key — keys are 2..32 unique lowercase keys; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("keys"), "prefix"))) return w;
+    if (typeof arg.prefix !== "string" || !/^[a-z][a-z0-9_-]*$/.test(arg.prefix) ||
+        arg.prefix.length > 32 || isSecretStateKey(arg.prefix))
+      return refuse(`radix-tree "${name}" trap ${trapId} bad prefix — prefix is a lowercase key prefix; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("keys", "prefix"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["radix-tree-configured", "radix-tree-queried", "radix-tree-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "radix-tree", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`radix-tree "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  type Trie = { children: Map<string, Trie>; terminal: boolean };
+  const edgesOf = (keys: string[]): string[] => {
+    const root: Trie = { children: new Map(), terminal: false };
+    for (const k of keys) {
+      let node = root;
+      for (const ch of k) {
+        if (!node.children.has(ch))
+          node.children.set(ch, { children: new Map(), terminal: false });
+        node = node.children.get(ch)!;
+      }
+      node.terminal = true;
+    }
+    const edges: string[] = [];
+    const walk = (node: Trie, prefix: string): void => {
+      for (const ch of [...node.children.keys()].sort()) {
+        let label = ch, cur = node.children.get(ch)!;
+        while (!cur.terminal && cur.children.size === 1) {
+          const next = [...cur.children.keys()][0];
+          label += next; cur = cur.children.get(next)!;
+        }
+        edges.push(`${prefix}${label}${cur.terminal ? "*" : ""}`);
+        walk(cur, `${prefix}${label}`);
+      }
+    };
+    walk(root, "");
+    return edges;
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`radix-tree "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const keys = [...(arg.keys as string[])].sort();
+    const edges = edgesOf(keys).join("|");
+    state = [`keys=${keys.join("|")}`, `edges=${edges}`];
+    value = base("configured", `keys=${keys.length}`, keys.length,
+      [`edges=${edges}`], 1, keys.length);
+    event = "radix-tree-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`radix-tree "${name}" trap ${trapId} query before configure — configure keys first; nothing journaled`);
+    const keys = state[0].slice("keys=".length).split("|");
+    const matches = keys.filter((k) => k.startsWith(arg.prefix));
+    if (!matches.length)
+      return refuse(`radix-tree "${name}" trap ${trapId} unknown prefix "${arg.prefix}" — no configured key starts with it; nothing journaled`);
+    history.push(`query=${arg.prefix}:${matches.length}`);
+    value = base("queried", `prefix=${arg.prefix}`, matches.length,
+      [`matches=${matches.join("|")}`], 1, keys.length);
+    event = "radix-tree-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const n = state[0].slice("keys=".length).split("|").length;
+      value = base("status", `keys=${n}`, n, [state[1]], 0, n);
+    }
+    event = "radix-tree-status";
+  }
+
+  writeTrapResult(host, "radix-tree", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
