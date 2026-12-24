@@ -20700,3 +20700,139 @@ export function resolveSetCoverTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- articulation-points
+/** One articulation-points trap (2026-12-23w slice 6)
+ * — see agentts.ts articulationPoints(). Journal-derived per
+ * name per run (articulation-points-edge-added, articulation-points-computed, articulation-points-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveArticulationPointsTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ArticulationPointsRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`articulation-points trap ${trapId} for run ${runId} carries a non-object spec — articulation-points is {name?, op, from?, to?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "from", "to"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `articulation-points trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a articulation-points trap (they would journal); nothing journaled`
+      : `articulation-points trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`articulation-points trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`articulation-points trap ${trapId} name "${name}" is secret-named — name the articulation-points, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-edge", "compute", "status"].includes(op)) {
+    return refuse(`articulation-points "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"add-edge\", \"compute\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`articulation-points "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "add-edge") {
+    if (!validName(arg.from) || !validName(arg.to))
+      return refuse(`articulation-points "${name}" trap ${trapId} add-edge needs valid from/to node names; nothing journaled`);
+  }
+  if (op === "compute" || op === "status") {
+    if ((w = wrongOp(present("from", "to"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["articulation-points-edge-added", "articulation-points-computed", "articulation-points-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "articulation-points", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`articulation-points "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.edges ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    edges: [...state], computations: [...history] });
+  if (op === "add-edge") {
+    if (arg.from === arg.to)
+      return refuse(`articulation-points "${name}" trap ${trapId} self-edge "${arg.from}" — an edge needs two distinct nodes; nothing journaled`);
+    if (state.includes(`${arg.from}|${arg.to}`) || state.includes(`${arg.to}|${arg.from}`))
+      return refuse(`articulation-points "${name}" trap ${trapId} duplicate edge "${arg.from}-${arg.to}" — edges are unique; nothing journaled`);
+    state.push(`${arg.from}|${arg.to}`);
+    value = base("edge-added", `${arg.from}-${arg.to}`, state.length, [...state], 1);
+    event = "articulation-points-edge-added";
+  } else if (op === "compute") {
+    if (!state.length)
+      return refuse(`articulation-points "${name}" trap ${trapId} compute over empty — add an edge first; nothing journaled`);
+    const adj = new Map<string, string[]>();
+    for (const e of state) {
+      const [a, b] = e.split("|");
+      if (!adj.has(a)) adj.set(a, []);
+      if (!adj.has(b)) adj.set(b, []);
+      adj.get(a)!.push(b); adj.get(b)!.push(a);
+    }
+    for (const list of adj.values()) list.sort();
+    const disc = new Map<string, number>(), low = new Map<string, number>();
+    const points = new Set<string>();
+    let time = 0, components = 0;
+    const dfs = (u: string, parent: string | null) => {
+      disc.set(u, ++time); low.set(u, time);
+      let children = 0;
+      for (const v of adj.get(u)!) {
+        if (v === parent) continue;
+        if (!disc.has(v)) {
+          children++;
+          dfs(v, u);
+          low.set(u, Math.min(low.get(u)!, low.get(v)!));
+          if (parent !== null && low.get(v)! >= disc.get(u)!) points.add(u);
+        } else {
+          low.set(u, Math.min(low.get(u)!, disc.get(v)!));
+        }
+      }
+      if (parent === null && children > 1) points.add(u);
+    };
+    for (const node of [...adj.keys()].sort()) {
+      if (!disc.has(node)) { components++; dfs(node, null); }
+    }
+    const sorted = [...points].sort();
+    history.push(`points=${sorted.length ? sorted.join("|") : "none"},components=${components}`);
+    value = base("computed", `points=${sorted.length ? sorted.join(",") : "none"}`, sorted.length,
+      sorted.length ? sorted : ["none"], 1);
+    event = "articulation-points-computed";
+
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "edges", state.length, [...state], 0);
+    event = "articulation-points-status";
+  }
+
+  writeTrapResult(host, "articulation-points", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

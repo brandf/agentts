@@ -8960,6 +8960,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.218 articulation-points trap (PM sequence 2026-12-23w slice 6)
+
+**What.** `articulationPoints({name?, op, from?, to?})`
+durable named add-edge/compute/status, exact DFS lowlink articulation points so an agent finds single points of failure in a dependency graph before relying on it, self-edge / duplicate edge / compute-over-empty refused named per name
+per run, host-owned and journaled
+(`articulation-points-edge-added` / `articulation-points-computed` / `articulation-points-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-edge records an undirected edge between named nodes (self-edge and duplicate edge in either direction refused); compute runs DFS discovery/lowlink over every component and reports the articulation points — nodes whose removal disconnects the graph — sorted, plus the component count: edges a-b, b-c, c-d, c-e give points b,c, components 1 (compute over empty refused). Status reports the edges or empty. Edges carry from|to entries, computation history carries points=/components= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, edges, computations}`. Queryable with
+`agentts articulation-points list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `ArticulationPointsRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-articulation-points.ts`,
+section `articulation-points`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

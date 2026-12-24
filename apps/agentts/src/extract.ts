@@ -235,6 +235,7 @@ export const WRAPPER_NAMES = new Set([
   "autocorrelation",
   "ridgeRegression",
   "setCover",
+  "articulationPoints",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -396,6 +397,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   autocorrelation: ["AutocorrelationSpec", "AutocorrelationResult"],
   ridgeRegression: ["RidgeRegressionSpec", "RidgeRegressionResult"],
   setCover: ["SetCoverSpec", "SetCoverResult"],
+  articulationPoints: ["ArticulationPointsSpec", "ArticulationPointsResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
