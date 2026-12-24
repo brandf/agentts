@@ -11469,3 +11469,141 @@ export function resolveWatermarkTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- mvcc
+/** One mvcc trap (2026-12-23m slice 6)
+ * — see agentts.ts mvcc(). Journal-derived per
+ * name per run (mvcc-begun, mvcc-written, mvcc-read, mvcc-committed, mvcc-aborted, mvcc-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveMvccTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "MvccRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`mvcc trap ${trapId} for run ${runId} carries a non-object spec — mvcc is {name?, op, tx?, key?, data?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "tx", "key", "data"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `mvcc trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a mvcc trap (they would journal); nothing journaled`
+      : `mvcc trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`mvcc trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`mvcc trap ${trapId} name "${name}" is secret-named — name the mvcc, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["begin", "write", "read", "commit", "abort", "status"].includes(op)) {
+    return refuse(`mvcc "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["begin", "write", "read", "commit", "abort", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+
+  if (op === "begin" || op === "commit" || op === "abort") {
+    if (!validName(arg.tx)) return refuse(`mvcc "${name}" trap ${trapId} tx must be a non-secret name; nothing journaled`);
+    if (arg.key !== undefined || arg.data !== undefined) return refuse(`mvcc "${name}" trap ${trapId} ${op} carries key/data — ${op} takes tx only; nothing journaled`);
+  }
+  if (op === "write") {
+    if (!validName(arg.tx) || !validName(arg.key) || !validName(arg.data)) return refuse(`mvcc "${name}" trap ${trapId} tx/key/data must be non-secret names; nothing journaled`);
+  }
+  if (op === "read") {
+    if (!validName(arg.tx) || !validName(arg.key)) return refuse(`mvcc "${name}" trap ${trapId} tx/key must be non-secret names; nothing journaled`);
+    if (arg.data !== undefined) return refuse(`mvcc "${name}" trap ${trapId} read carries data — read takes tx/key only; nothing journaled`);
+  }
+  if (op === "status" && (arg.tx !== undefined || arg.key !== undefined || arg.data !== undefined)) return refuse(`mvcc "${name}" trap ${trapId} status carries tx/key/data — status takes none; nothing journaled`);
+  const journal = host.journal(runId);
+  const events = ["mvcc-begun", "mvcc-written", "mvcc-read", "mvcc-committed", "mvcc-aborted", "mvcc-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "mvcc", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`mvcc "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+
+  const versions: { key: string; version: number; data: string }[] = [];
+  const txs = new Map<string, { snapshot: number; state: string; writes: Map<string, string> }>();
+  for (const it of (last?.items ?? []) as string[]) {
+    const eq = it.indexOf("=");
+    const head = it.slice(0, eq); const rest = it.slice(eq + 1);
+    const at = head.lastIndexOf("@");
+    const who = head.slice(0, at); const num = Number(head.slice(at + 1));
+    if (rest === "committed" || rest === "aborted" || rest === "open" || rest.startsWith("open:")) {
+      const writes = new Map<string, string>();
+      if (rest.startsWith("open:")) for (const w of rest.slice(5).split("+")) {
+        const we = w.indexOf("="); writes.set(w.slice(0, we), w.slice(we + 1));
+      }
+      txs.set(who, { snapshot: num, state: rest.startsWith("open") ? "open" : rest, writes });
+    } else {
+      versions.push({ key: who, version: num, data: rest });
+    }
+  }
+  const latest = () => versions.reduce((a, v) => Math.max(a, v.version), 0);
+  const items = () => [
+    ...versions.map((v) => `${v.key}@${v.version}=${v.data}`),
+    ...[...txs.entries()].map(([tx, t]) => t.state === "open" && t.writes.size
+      ? `${tx}@${t.snapshot}=open:${[...t.writes.entries()].sort().map(([k, d]) => `${k}=${d}`).join("+")}`
+      : `${tx}@${t.snapshot}=${t.state}`),
+  ].sort();
+  const openCount = () => [...txs.values()].filter((t) => t.state === "open").length;
+  const openTx = (tx: string) => {
+    const t = txs.get(tx);
+    if (!t) return null;
+    return t.state === "open" ? t : null;
+  };
+  let value: any; let event: string;
+  if (op === "begin") {
+    if (txs.has(arg.tx)) return refuse(`mvcc "${name}" trap ${trapId} transaction "${arg.tx}" already exists — begin each transaction once; nothing journaled`);
+    txs.set(arg.tx, { snapshot: latest(), state: "open", writes: new Map() });
+    value = { name, op, status: "begun", key: arg.tx, value: latest(), items: items(), total: versions.length, count: openCount(), changed: 1 };
+    event = "mvcc-begun";
+  } else if (op === "write") {
+    const t = openTx(arg.tx);
+    if (!t) return refuse(`mvcc "${name}" trap ${trapId} write in unknown or closed transaction "${arg.tx}" — begin it first; nothing journaled`);
+    t.writes.set(arg.key, arg.data);
+    value = { name, op, status: "written", key: arg.key, value: null, items: items(), total: versions.length, count: openCount(), changed: 1 };
+    event = "mvcc-written";
+  } else if (op === "read") {
+    const t = openTx(arg.tx);
+    if (!t) return refuse(`mvcc "${name}" trap ${trapId} read in unknown or closed transaction "${arg.tx}" — begin it first; nothing journaled`);
+    let version: number | null = null;
+    if (!t.writes.has(arg.key)) {
+      for (const v of versions) if (v.key === arg.key && v.version <= t.snapshot) version = Math.max(version ?? 0, v.version);
+    }
+    value = { name, op, status: "read", key: arg.key, value: version, items: items(), total: versions.length, count: openCount(), changed: 0 };
+    event = "mvcc-read";
+  } else if (op === "commit") {
+    const t = openTx(arg.tx);
+    if (!t) return refuse(`mvcc "${name}" trap ${trapId} commit of unknown or closed transaction "${arg.tx}" — begin it first; nothing journaled`);
+    for (const k of t.writes.keys()) {
+      const clash = versions.find((v) => v.key === k && v.version > t.snapshot);
+      if (clash) return refuse(`mvcc "${name}" trap ${trapId} write-write conflict on "${k}" — committed at version ${clash.version} after snapshot ${t.snapshot}; transaction stays open, nothing journaled`);
+    }
+    const version = t.writes.size ? latest() + 1 : t.snapshot;
+    for (const [k, d] of [...t.writes.entries()].sort()) versions.push({ key: k, version, data: d });
+    const changed = t.writes.size;
+    t.state = "committed"; t.writes.clear();
+    value = { name, op, status: "committed", key: arg.tx, value: version, items: items(), total: versions.length, count: openCount(), changed };
+    event = "mvcc-committed";
+  } else if (op === "abort") {
+    const t = openTx(arg.tx);
+    if (!t) return refuse(`mvcc "${name}" trap ${trapId} abort of unknown or closed transaction "${arg.tx}" — begin it first; nothing journaled`);
+    t.state = "aborted"; t.writes.clear();
+    value = { name, op, status: "aborted", key: arg.tx, value: t.snapshot, items: items(), total: versions.length, count: openCount(), changed: 1 };
+    event = "mvcc-aborted";
+  } else {
+    value = { name, op, status: versions.length || txs.size ? "status" : "empty", key: null, value: latest(), items: items(), total: versions.length, count: openCount(), changed: 0 };
+    event = "mvcc-status";
+  }
+  writeTrapResult(host, "mvcc", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

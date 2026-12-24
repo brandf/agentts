@@ -207,6 +207,7 @@ const TRAP_FRAME_NAMES = new Set([
   "unionFind",
   "invertedIndex",
   "watermark",
+  "mvcc",
   "observe",
   "delegate",
   "checkpoint",
@@ -415,7 +416,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -6159,6 +6160,55 @@ export function watermark(
     );
   }
   return trapAndRefreshBoundLocals("watermark", withTrapSite(toJsonValue(spec, "watermark arg"), captureTrapSite())) as WatermarkResult;
+}
+
+// ------------------------------------------------------- mvcc
+/**
+ * MVCC trap (PM sequence 2026-12-23m
+ * slice 6): durable named versions begin/write/read/commit, snapshot isolation exact, write-write conflict refused named,
+ * host-owned and journaled. `mvcc({
+ * name?, op, tx?, key?, data? })` with op
+ * "begin" | "write" | "read" | "commit" | "abort" | "status". Begin opens a transaction at the current committed version (its snapshot); write buffers a key/data pair in the transaction; read sees the latest committed version at or before the snapshot (snapshot isolation exact — later commits are invisible; an own buffered write reads back with value null, an unseen key value null); commit publishes buffered writes at the next version, refusing named when a written key gained a committed version after the snapshot (the transaction stays open to abort); abort discards it. Items encode committed versions as key@version=data and transactions as tx@snapshot=state[:key=data+...] sorted; total is committed versions, count is open transactions.
+ * Journaled
+ * (`mvcc-begun` / `mvcc-written` / `mvcc-read` / `mvcc-committed` / `mvcc-aborted` / `mvcc-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * key, value, items, total, count, changed}`. Queryable outside
+ * the run: `agentts mvcc list <runId>
+ * [--name NAME] [--json]`. Bad op/tx/key/data, duplicate or unknown or closed transaction, a write-write commit conflict,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `MvccRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface MvccSpec {
+  name?: string;
+  op: "begin" | "write" | "read" | "commit" | "abort" | "status";
+  tx?: string;
+  key?: string;
+  data?: string;
+}
+export interface MvccResult {
+  name: string;
+  op: "begin" | "write" | "read" | "commit" | "abort" | "status";
+  status: "begun" | "written" | "read" | "committed" | "aborted" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+}
+export function mvcc(
+  spec: MvccSpec,
+): MvccResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `mvcc spec ${JSON.stringify(spec)} is invalid — write mvcc({ op: "begin", tx: "tx1" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("mvcc", withTrapSite(toJsonValue(spec, "mvcc arg"), captureTrapSite())) as MvccResult;
 }
 
 // --------------------------------------------------------------------- job

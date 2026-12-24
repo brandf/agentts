@@ -1384,6 +1384,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "mvcc",
+   "file": "tests/test-mvcc.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "mvcc trap suite (PM sequence 2026-12-23m slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

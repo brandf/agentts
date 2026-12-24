@@ -7462,6 +7462,28 @@ section `watermark`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.148 mvcc trap (PM sequence 2026-12-23m slice 6)
+
+**What.** `mvcc({ name?, op, tx?, key?, data? })`
+durable named versions begin/write/read/commit, snapshot isolation exact, write-write conflict refused named per name
+per run, host-owned and journaled
+(`mvcc-begun` / `mvcc-written` / `mvcc-read` / `mvcc-committed` / `mvcc-aborted` / `mvcc-status`;
+a SIGKILL replay returns the stored result exactly
+once). Begin opens a transaction at the current committed version (its snapshot); write buffers a key/data pair in the transaction; read sees the latest committed version at or before the snapshot (snapshot isolation exact — later commits are invisible; an own buffered write reads back with value null, an unseen key value null); commit publishes buffered writes at the next version, refusing named when a written key gained a committed version after the snapshot (the transaction stays open to abort); abort discards it. Items encode committed versions as key@version=data and transactions as tx@snapshot=state[:key=data+...] sorted; total is committed versions, count is open transactions.
+Result: `{name, op,
+status, key, value, items, total, count, changed}`. Queryable with
+`agentts mvcc list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/tx/key/data, duplicate or unknown or closed transaction, a write-write commit conflict,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `MvccRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-mvcc.ts`,
+section `mvcc`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
