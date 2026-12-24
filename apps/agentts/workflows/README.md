@@ -8115,6 +8115,27 @@ section `bipartite-matching`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.178 bellman-ford trap (PM sequence 2026-12-23r slice 1)
+
+**What.** `bellmanFord({name?, op, from?, to?, weight?})`
+durable named add-edge/route/status, shortest directed path with negative edges exact so hops that pay back still route at least total cost, negative-cycle/self-edge/duplicate/unknown/unreachable refused named per name
+per run, host-owned and journaled
+(`bellman-ford-edge-added` / `bellman-ford-routed` / `bellman-ford-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-edge records a directed weighted edge (at most 128, weight -1000..1000); route runs Bellman-Ford relaxation in deterministic edge order and reports the exact shortest path and distance even when some edges are negative — hops that pay back (cache hits, rebates) still route at least total cost instead of Dijkstra-only positive weights. A negative cycle that can reach the target makes the distance unbounded and refuses named. Status reports the edges or empty. Edges carry from>to:weight, routes carry from>to:distance:path.
+Result: `{name, op, status, key, value, items, total, count, changed, edges, routes}`. Queryable with
+`agentts bellman-ford list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/from/to/weight, self-edge, duplicate edge, unknown endpoint, unreachable target, negative cycle on route,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `BellmanFordRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-bellman-ford.ts`,
+section `bellman-ford`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

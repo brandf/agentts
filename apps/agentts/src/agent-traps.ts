@@ -15301,3 +15301,144 @@ export function resolveBipartiteMatchingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- bellman-ford
+/** One bellman-ford trap (2026-12-23r slice 1)
+ * — see agentts.ts bellmanFord(). Journal-derived per
+ * name per run (bellman-ford-edge-added, bellman-ford-routed, bellman-ford-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveBellmanFordTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BellmanFordRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`bellman-ford trap ${trapId} for run ${runId} carries a non-object spec — bellman-ford is {name?, op, from?, to?, weight?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "from", "to", "weight"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `bellman-ford trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a bellman-ford trap (they would journal); nothing journaled`
+      : `bellman-ford trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`bellman-ford trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`bellman-ford trap ${trapId} name "${name}" is secret-named — name the bellman-ford, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-edge", "route", "status"].includes(op)) {
+    return refuse(`bellman-ford "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-edge", "route", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`bellman-ford "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-edge") {
+    if (!validName(arg.from) || !validName(arg.to) || !validInt(arg.weight, -1000, 1000))
+      return refuse(`bellman-ford "${name}" trap ${trapId} from/to must be names and weight an integer -1000..1000; nothing journaled`);
+  }
+  if (op === "route") {
+    if (!validName(arg.from) || !validName(arg.to))
+      return refuse(`bellman-ford "${name}" trap ${trapId} from/to must be names; nothing journaled`);
+    if ((w = wrongOp(present("weight"), "from/to only"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("from", "to", "weight"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["bellman-ford-edge-added", "bellman-ford-routed", "bellman-ford-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "bellmanFord", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`bellman-ford "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.edges ?? []) as string[])];
+  let history: string[] = [...((last?.routes ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: state.length, count: history.length, changed,
+    edges: [...state], routes: [...history] });
+  if (op === "add-edge") {
+    if (arg.from === arg.to)
+      return refuse(`bellman-ford "${name}" trap ${trapId} self-edge "${arg.from}>${arg.to}" — an edge joins two distinct nodes; nothing journaled`);
+    const edge = `${arg.from}>${arg.to}:${arg.weight}`;
+    if (state.some((e) => e.startsWith(`${arg.from}>${arg.to}:`)))
+      return refuse(`bellman-ford "${name}" trap ${trapId} duplicate edge "${arg.from}>${arg.to}" — each directed edge is added once; nothing journaled`);
+    if (state.length >= 128)
+      return refuse(`bellman-ford "${name}" trap ${trapId} edge cap 128 reached; nothing journaled`);
+    state.push(edge);
+    value = base("edge-added", edge, state.length, [edge], 1);
+    event = "bellman-ford-edge-added";
+  } else if (op === "route") {
+    const edges = state.map((e) => {
+      const m = e.match(/^(.+)>(.+):(-?\d+)$/)!;
+      return { from: m[1], to: m[2], weight: Number(m[3]) };
+    });
+    const nodes = new Set(edges.flatMap((e) => [e.from, e.to]));
+    if (!nodes.has(arg.from) || !nodes.has(arg.to))
+      return refuse(`bellman-ford "${name}" trap ${trapId} unknown endpoint "${!nodes.has(arg.from) ? arg.from : arg.to}" — route endpoints must appear in an edge; nothing journaled`);
+    if (arg.from === arg.to)
+      return refuse(`bellman-ford "${name}" trap ${trapId} route from a node to itself "${arg.from}" — name two distinct endpoints; nothing journaled`);
+    const dist = new Map<string, number>([...nodes].map((x) => [x, Infinity]));
+    const prevNode = new Map<string, string>();
+    dist.set(arg.from, 0);
+    for (let i = 0; i < nodes.size - 1; i++) {
+      let moved = false;
+      for (const e of edges) {
+        const du = dist.get(e.from)!;
+        if (du !== Infinity && du + e.weight < dist.get(e.to)!) {
+          dist.set(e.to, du + e.weight); prevNode.set(e.to, e.from); moved = true;
+        }
+      }
+      if (!moved) break;
+    }
+    const tainted = new Set<string>();
+    for (const e of edges) {
+      const du = dist.get(e.from)!;
+      if (du !== Infinity && du + e.weight < dist.get(e.to)!) tainted.add(e.to);
+    }
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const e of edges)
+        if (tainted.has(e.from) && !tainted.has(e.to)) { tainted.add(e.to); grew = true; }
+    }
+    if (tainted.has(arg.to))
+      return refuse(`bellman-ford "${name}" trap ${trapId} negative cycle reachable on route "${arg.from}>${arg.to}" — the shortest distance is unbounded; nothing journaled`);
+    if (dist.get(arg.to) === Infinity)
+      return refuse(`bellman-ford "${name}" trap ${trapId} unreachable target "${arg.to}" from "${arg.from}" — no directed path; nothing journaled`);
+    const path: string[] = [];
+    for (let cur: string | undefined = arg.to; cur !== undefined; cur = prevNode.get(cur)) {
+      path.unshift(cur);
+      if (cur === arg.from) break;
+    }
+    history.push(`${arg.from}>${arg.to}:${dist.get(arg.to)}:${path.join(">")}`);
+    value = base("routed", `${arg.from}>${arg.to}`, dist.get(arg.to)!, path, 1);
+    event = "bellman-ford-routed";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "graph", state.length, [...state], 0);
+    event = "bellman-ford-status";
+  }
+  writeTrapResult(host, "bellmanFord", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

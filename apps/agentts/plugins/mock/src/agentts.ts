@@ -237,6 +237,7 @@ const TRAP_FRAME_NAMES = new Set([
   "convexHull",
   "matrixChain",
   "bipartiteMatching",
+  "bellmanFord",
   "observe",
   "delegate",
   "checkpoint",
@@ -445,7 +446,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -7682,6 +7683,55 @@ export function bipartiteMatching(
     );
   }
   return trapAndRefreshBoundLocals("bipartiteMatching", withTrapSite(toJsonValue(spec, "bipartiteMatching arg"), captureTrapSite())) as BipartiteMatchingResult;
+}
+
+// ------------------------------------------------------- bellman-ford
+/**
+ * Bellman-Ford trap (PM sequence 2026-12-23r
+ * slice 1): durable named add-edge/route/status, shortest directed path with negative edges exact so hops that pay back still route at least total cost, negative-cycle/self-edge/duplicate/unknown/unreachable refused named,
+ * host-owned and journaled. `bellmanFord({name?, op, from?, to?, weight?})` with op
+ * "add-edge" | "route" | "status". Add-edge records a directed weighted edge (at most 128, weight -1000..1000); route runs Bellman-Ford relaxation in deterministic edge order and reports the exact shortest path and distance even when some edges are negative — hops that pay back (cache hits, rebates) still route at least total cost instead of Dijkstra-only positive weights. A negative cycle that can reach the target makes the distance unbounded and refuses named. Status reports the edges or empty. Edges carry from>to:weight, routes carry from>to:distance:path.
+ * Journaled
+ * (`bellman-ford-edge-added` / `bellman-ford-routed` / `bellman-ford-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, edges, routes}`. Queryable outside
+ * the run: `agentts bellman-ford list <runId>
+ * [--name NAME] [--json]`. Bad op/from/to/weight, self-edge, duplicate edge, unknown endpoint, unreachable target, negative cycle on route,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `BellmanFordRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface BellmanFordSpec {
+  name?: string;
+  op: "add-edge" | "route" | "status";
+  from?: string;
+  to?: string;
+  weight?: number;
+}
+export interface BellmanFordResult {
+  name: string;
+  op: "add-edge" | "route" | "status";
+  status: "edge-added" | "routed" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  edges: string[];
+  routes: string[];
+}
+export function bellmanFord(
+  spec: BellmanFordSpec,
+): BellmanFordResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `bellmanFord spec ${JSON.stringify(spec)} is invalid — write bellmanFord({ op: "add-edge", from: "a", to: "b", weight: 2 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("bellmanFord", withTrapSite(toJsonValue(spec, "bellmanFord arg"), captureTrapSite())) as BellmanFordResult;
 }
 
 // --------------------------------------------------------------------- job
