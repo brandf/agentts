@@ -188,6 +188,7 @@ const TRAP_FRAME_NAMES = new Set([
   "invite",
   "streak",
   "calibration",
+  "countMinSketch",
   "observe",
   "delegate",
   "checkpoint",
@@ -396,7 +397,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -5186,6 +5187,60 @@ export function calibration(
     );
   }
   return trapAndRefreshBoundLocals("calibration", withTrapSite(toJsonValue(spec, "calibration arg"), captureTrapSite())) as CalibrationResult;
+}
+
+// ------------------------------------------------------- count-min-sketch
+/**
+ * Count-min-sketch trap (PM sequence 2026-12-23k
+ * slice 1): durable named frequency sketch,
+ * host-owned and journaled. `countMinSketch({
+ * name?, op, item?, count? })` with op
+ * "add" | "estimate" | "status". Add increments the depth-4 width-16 counters by count (default 1); estimate is the counter minimum, exact and overestimate are named against the journal, and errorBound is ceil(e/width * total) exact.
+ * Journaled
+ * (`count-min-sketch-added` /
+`count-min-sketch-estimated` /
+`count-min-sketch-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * item, count, estimate, exact, overestimate, errorBound, total, distinct, width, depth}`. Queryable outside
+ * the run: `agentts count-min-sketch list <runId>
+ * [--name NAME] [--json]`. Bad op/item/count,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `CountMinSketchRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface CountMinSketchSpec {
+  name?: string;
+  op: "add" | "estimate" | "status";
+  item?: string;
+  count?: number;
+}
+export interface CountMinSketchResult {
+  name: string;
+  op: "add" | "estimate" | "status";
+  status: "added" | "estimated" | "status" | "empty";
+  item: string | null;
+  count: number | null;
+  estimate: number | null;
+  exact: number | null;
+  overestimate: number | null;
+  errorBound: number;
+  total: number;
+  distinct: number;
+  width: number;
+  depth: number;
+}
+export function countMinSketch(
+  spec: CountMinSketchSpec,
+): CountMinSketchResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `countMinSketch spec ${JSON.stringify(spec)} is invalid — write countMinSketch({ op: "add", item: "alpha" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("countMinSketch", withTrapSite(toJsonValue(spec, "countMinSketch arg"), captureTrapSite())) as CountMinSketchResult;
 }
 
 // --------------------------------------------------------------------- job

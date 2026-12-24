@@ -9438,3 +9438,119 @@ export function resolveCalibrationTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- count-min-sketch
+/** One count-min-sketch trap (2026-12-23k slice 1)
+ * — see agentts.ts countMinSketch(). Journal-derived per
+ * name per run (count-min-sketch-added, count-min-sketch-estimated, count-min-sketch-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveCountMinSketchTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "CountMinSketchRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`count-min-sketch trap ${trapId} for run ${runId} carries a non-object spec — countMinSketch is {name?, op, item?, count?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "item", "count"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `count-min-sketch trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a count-min-sketch trap (they would journal); nothing journaled`
+      : `count-min-sketch trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`count-min-sketch trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`count-min-sketch trap ${trapId} name "${name}" is secret-named — name the count-min-sketch, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add", "estimate", "status"].includes(op)) {
+    return refuse(`count-min-sketch "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"add\", \"estimate\", \"status\"]; nothing journaled`);
+  }
+  const validItem = (v: any) => typeof v === "string" && v.length >= 1 &&
+    v.length <= 64 && !isSecretStateKey(v);
+  if ((op === "add" || op === "estimate") && !validItem(arg.item)) {
+    return refuse(`count-min-sketch "${name}" trap ${trapId} item must be a non-empty non-secret string of at most 64 chars; nothing journaled`);
+  }
+  if (op === "add" && arg.count !== undefined &&
+      (!Number.isInteger(arg.count) || arg.count < 1 || arg.count > 1000)) {
+    return refuse(`count-min-sketch "${name}" trap ${trapId} count must be an integer in 1..1000; nothing journaled`);
+  }
+  if (op === "estimate" && arg.count !== undefined) {
+    return refuse(`count-min-sketch "${name}" trap ${trapId} estimate carries count — estimate takes item only; nothing journaled`);
+  }
+  if (op === "status" && (arg.item !== undefined || arg.count !== undefined)) {
+    return refuse(`count-min-sketch "${name}" trap ${trapId} status carries item/count — status takes none; nothing journaled`);
+  }
+
+  const journal = host.journal(runId);
+  const events = ["count-min-sketch-added", "count-min-sketch-estimated", "count-min-sketch-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "count-min-sketch", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`count-min-sketch "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const width = 16;
+  const depth = 4;
+  const counters: number[][] =
+    Array.from({ length: depth }, () => Array(width).fill(0));
+  const exactCounts = new Map<string, number>();
+  let total = 0;
+  const slot = (item: string, row: number): number => {
+    let h = (2166136261 ^ Math.imul(row, 0x9e3779b9)) >>> 0;
+    for (let i = 0; i < item.length; i++) {
+      h ^= item.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h % width;
+  };
+  const applyAdd = (item: string, count: number): void => {
+    for (let row = 0; row < depth; row++) counters[row][slot(item, row)] += count;
+    exactCounts.set(item, (exactCounts.get(item) ?? 0) + count);
+    total += count;
+  };
+  for (const e of journal) {
+    if (e.name === name && e.event === "count-min-sketch-added") {
+      applyAdd(e.item, e.count);
+    }
+  }
+  const snapshot = (item: string) => {
+    const estimate = Math.min(
+      ...counters.map((row, r) => row[slot(item, r)]));
+    const exact = exactCounts.get(item) ?? 0;
+    return { estimate, exact, overestimate: estimate - exact,
+      errorBound: Math.ceil((Math.E / width) * total),
+      total, distinct: exactCounts.size, width, depth };
+  };
+  let value: any;
+  let event: string;
+  if (op === "add") {
+    const count = arg.count ?? 1;
+    applyAdd(arg.item, count);
+    value = { name, op, status: "added", item: arg.item, count,
+      ...snapshot(arg.item) };
+    event = "count-min-sketch-added";
+  } else if (op === "estimate") {
+    value = { name, op, status: "estimated", item: arg.item, count: null,
+      ...snapshot(arg.item) };
+    event = "count-min-sketch-estimated";
+  } else {
+    value = { name, op, status: total === 0 ? "empty" : "status",
+      item: null, count: null, estimate: null, exact: null,
+      overestimate: null,
+      errorBound: Math.ceil((Math.E / width) * total),
+      total, distinct: exactCounts.size, width, depth };
+    event = "count-min-sketch-status";
+  }
+
+  writeTrapResult(host, "count-min-sketch", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

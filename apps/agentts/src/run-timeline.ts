@@ -1400,6 +1400,12 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind.startsWith("count-min-sketch-")) {
+          const line =
+            `count-min-sketch "${clean(str(ev.name) ?? "?", 60)}" ${kind.slice(17)} item=${str(ev.item) ?? "null"} estimate=${num(ev.estimate) ?? "null"} total=${num(ev.total) ?? "null"}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

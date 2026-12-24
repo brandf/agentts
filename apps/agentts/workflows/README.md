@@ -7020,6 +7020,31 @@ section `calibration`: record exact, Brier named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.129 count-min-sketch trap (PM sequence 2026-12-23k slice 1)
+
+**What.** `countMinSketch({ name?, op, item?, count? })`
+durable named frequency sketch per name
+per run, host-owned and journaled
+(`count-min-sketch-added` /
+`count-min-sketch-estimated` /
+`count-min-sketch-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add increments the depth-4 width-16 counters by count (default 1); estimate is the counter minimum, exact and overestimate are named against the journal, and errorBound is ceil(e/width * total) exact.
+Result: `{name, op,
+status, item, count, estimate, exact, overestimate, errorBound, total, distinct, width, depth}`. Queryable with
+`agentts count-min-sketch list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/item/count,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `CountMinSketchRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-count-min-sketch.ts`,
+section `count-min-sketch`: estimate exact, overestimate named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
