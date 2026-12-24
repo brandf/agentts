@@ -1906,6 +1906,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "random-forest",
+   "file": "tests/test-random-forest.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "random-forest trap suite (PM sequence 2026-12-23v slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

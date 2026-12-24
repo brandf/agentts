@@ -8703,6 +8703,27 @@ section `prim-mst`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.206 random-forest trap (PM sequence 2026-12-23v slice 1)
+
+**What.** `randomForest({name?, op, id?, label?, x?, y?, seed?, trees?})`
+durable named add-example/train/classify/status, seeded deterministic bootstrap ensemble of bounded decision stumps so an agent gets robust classification with vote share, classify-before-train / duplicate id / bad tree count refused named per name
+per run, host-owned and journaled
+(`random-forest-example-added` / `random-forest-trained` / `random-forest-classified` / `random-forest-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-example records one labelled point (label 1 or -1, at most 64 examples, duplicate ids refused); train takes a seed (0..2147483647) and an odd tree count (1..51), and for each tree draws a bootstrap resample of the examples from a seeded 32-bit LCG (Math.imul arithmetic, identical on every replay), picks the x or y feature from the next draw, and fits the decision stump (threshold at a bootstrap feature value, majority label each side, ties to the smallest threshold) with fewest bootstrap errors; classify reports the majority label, the winning votes, and the vote share. Status reports the examples or empty. Examples carry id:label:x:y, model history carries seed=/trees=/stumps= (stump feature<=threshold:left/right) and label=/votes=/share= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, examples, models}`. Queryable with
+`agentts random-forest list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/id/label/x/y, duplicate id, bad seed, bad tree count, train over one label, classify before train,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `RandomForestRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-random-forest.ts`,
+section `random-forest`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

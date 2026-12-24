@@ -18988,3 +18988,164 @@ export function resolvePrimMstTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- random-forest
+/** One random-forest trap (2026-12-23v slice 1)
+ * — see agentts.ts randomForest(). Journal-derived per
+ * name per run (random-forest-example-added, random-forest-trained, random-forest-classified, random-forest-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveRandomForestTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "RandomForestRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`random-forest trap ${trapId} for run ${runId} carries a non-object spec — random-forest is {name?, op, id?, label?, x?, y?, seed?, trees?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "id", "label", "x", "y", "seed", "trees"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `random-forest trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a random-forest trap (they would journal); nothing journaled`
+      : `random-forest trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`random-forest trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`random-forest trap ${trapId} name "${name}" is secret-named — name the random-forest, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-example", "train", "classify", "status"].includes(op)) {
+    return refuse(`random-forest "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"add-example\", \"train\", \"classify\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`random-forest "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-example") {
+    if (!validName(arg.id) || (arg.label !== 1 && arg.label !== -1) ||
+        !validNum(arg.x, 1000000) || !validNum(arg.y, 1000000))
+      return refuse(`random-forest "${name}" trap ${trapId} id must be a name, label 1 or -1, x/y finite numbers; nothing journaled`);
+    if ((w = wrongOp(present("seed", "trees"), "id/label/x/y"))) return w;
+  }
+  if (op === "train") {
+    if (!validInt(arg.seed, 0, 2147483647))
+      return refuse(`random-forest "${name}" trap ${trapId} seed must be an integer 0..2147483647; nothing journaled`);
+    if (!validInt(arg.trees, 1, 51) || arg.trees % 2 === 0)
+      return refuse(`random-forest "${name}" trap ${trapId} bad tree count trees=${JSON.stringify(arg.trees)} — trees must be an odd integer 1..51; nothing journaled`);
+    if ((w = wrongOp(present("id", "label", "x", "y"), "seed/trees"))) return w;
+  }
+  if (op === "classify") {
+    if (!validNum(arg.x, 1000000) || !validNum(arg.y, 1000000))
+      return refuse(`random-forest "${name}" trap ${trapId} x/y must be finite numbers; nothing journaled`);
+    if ((w = wrongOp(present("id", "label", "seed", "trees"), "x/y"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("id", "label", "x", "y", "seed", "trees"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["random-forest-example-added", "random-forest-trained", "random-forest-classified", "random-forest-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "random-forest", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`random-forest "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.examples ?? []) as string[])];
+  let history: string[] = [...((last?.models ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    examples: [...state], models: [...history] });
+  const parseExamples = () => state.map((s) => {
+    const [id, label, x, y] = s.split(":");
+    return { id, label: Number(label), x: Number(x), y: Number(y) };
+  });
+  if (op === "add-example") {
+    if (state.some((s) => s.split(":")[0] === arg.id))
+      return refuse(`random-forest "${name}" trap ${trapId} duplicate id "${arg.id}" — each example is added once; nothing journaled`);
+    if (state.length >= 64)
+      return refuse(`random-forest "${name}" trap ${trapId} example cap 64 reached; nothing journaled`);
+    const entry = `${arg.id}:${arg.label}:${fmt(arg.x)}:${fmt(arg.y)}`;
+    state.push(entry);
+    value = base("example-added", arg.id, state.length, [entry], 1);
+    event = "random-forest-example-added";
+  } else if (op === "train") {
+    const ex = parseExamples();
+    if (ex.length < 2 || !ex.some((e) => e.label === 1) || !ex.some((e) => e.label === -1))
+      return refuse(`random-forest "${name}" trap ${trapId} train needs examples of both labels — add positive and negative examples first; nothing journaled`);
+    let s = arg.seed >>> 0;
+    const next = () => {
+      s = (Math.imul(1103515245, s) + 12345) >>> 0;
+      return s / 4294967296;
+    };
+    const stumps: string[] = [];
+    for (let t = 0; t < arg.trees; t++) {
+      const boot = Array.from({ length: ex.length }, () => ex[Math.floor(next() * ex.length)]);
+      const feat = next() < 0.5 ? "x" : "y";
+      const vals = [...new Set(boot.map((e) => e[feat]))].sort((a, b) => a - b);
+      let best: { err: number; thr: number; left: number; right: number } | null = null;
+      for (const thr of vals) {
+        const leftSide = boot.filter((e) => e[feat] <= thr);
+        const rightSide = boot.filter((e) => e[feat] > thr);
+        const maj = (side: typeof boot) =>
+          !side.length || side.reduce((a, e) => a + e.label, 0) >= 0 ? 1 : -1;
+        const left = maj(leftSide), right = maj(rightSide);
+        const err = leftSide.filter((e) => e.label !== left).length +
+          rightSide.filter((e) => e.label !== right).length;
+        if (!best || err < best.err) best = { err, thr, left, right };
+      }
+      stumps.push(`${feat}<=${fmt(best!.thr)}:${best!.left}/${best!.right}`);
+    }
+    history.push(`seed=${arg.seed},trees=${arg.trees},stumps=${stumps.join("|")}`);
+    value = base("trained", `trees=${arg.trees}`, arg.trees, stumps, 1);
+    event = "random-forest-trained";
+  } else if (op === "classify") {
+    const model = [...history].reverse().find((s2) => s2.startsWith("seed="));
+    if (!model)
+      return refuse(`random-forest "${name}" trap ${trapId} classify before train — train the random-forest first; nothing journaled`);
+    const stumpStr = model.split(",stumps=")[1];
+    const votes = stumpStr.split("|").map((st) => {
+      const m = /^([xy])<=([^:]+):(-?1)\/(-?1)$/.exec(st)!;
+      const v = m[1] === "x" ? arg.x : arg.y;
+      return v <= Number(m[2]) ? Number(m[3]) : Number(m[4]);
+    });
+    const pos = votes.filter((v) => v === 1).length;
+    const label = pos * 2 > votes.length ? 1 : -1;
+    const winning = label === 1 ? pos : votes.length - pos;
+    const share = winning / votes.length;
+    history.push(`label=${label},votes=${winning}/${votes.length},share=${fmt(share)}`);
+    value = base("classified", `label=${label}`, label,
+      [`label=${label}`, `votes=${winning}/${votes.length}`, `share=${fmt(share)}`], 1);
+    event = "random-forest-classified";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "examples", state.length, [...state], 0);
+    event = "random-forest-status";
+  }
+  writeTrapResult(host, "random-forest", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
