@@ -10871,3 +10871,113 @@ export function resolveMinHashTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- t-digest
+/** One t-digest trap (2026-12-23l slice 7)
+ * — see agentts.ts tDigest(). Journal-derived per
+ * name per run (t-digest-added, t-digest-merged, t-digest-quantile, t-digest-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveTDigestTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "TDigestRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`t-digest trap ${trapId} for run ${runId} carries a non-object spec — tDigest is {name?, sample?, centroids?, permille?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "sample", "centroids", "permille"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `t-digest trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a t-digest trap (they would journal); nothing journaled`
+      : `t-digest trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`t-digest trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`t-digest trap ${trapId} name "${name}" is secret-named — name the t-digest, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add", "merge", "quantile", "status"].includes(op)) {
+    return refuse(`t-digest "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add", "merge", "quantile", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+
+  const validCentroids = (v: any) => Array.isArray(v) && v.length >= 1 && v.length <= 64 &&
+    v.every((c: any) => typeof c === "string" && /^\d+(\.\d{1,3})?:[1-9]\d*$/.test(c));
+  if (op === "add") {
+    if (!Number.isInteger(arg.sample) || arg.sample < 0 || arg.sample > 1000000) return refuse(`t-digest "${name}" trap ${trapId} sample must be an integer in 0..1000000; nothing journaled`);
+    if (arg.centroids !== undefined || arg.permille !== undefined) return refuse(`t-digest "${name}" trap ${trapId} add carries centroids/permille — add takes sample only; nothing journaled`);
+  }
+  if (op === "merge") {
+    if (!validCentroids(arg.centroids)) return refuse(`t-digest "${name}" trap ${trapId} centroids must be 1..64 mean:count strings with a positive count; nothing journaled`);
+    if (arg.sample !== undefined || arg.permille !== undefined) return refuse(`t-digest "${name}" trap ${trapId} merge carries sample/permille — merge takes centroids only; nothing journaled`);
+  }
+  if (op === "quantile") {
+    if (!Number.isInteger(arg.permille) || arg.permille < 0 || arg.permille > 1000) return refuse(`t-digest "${name}" trap ${trapId} permille must be an integer in 0..1000; nothing journaled`);
+    if (arg.sample !== undefined || arg.centroids !== undefined) return refuse(`t-digest "${name}" trap ${trapId} quantile carries sample/centroids — quantile takes permille only; nothing journaled`);
+  }
+  if (op === "status" && (arg.sample !== undefined || arg.centroids !== undefined || arg.permille !== undefined)) return refuse(`t-digest "${name}" trap ${trapId} status carries sample/centroids/permille — status takes none; nothing journaled`);
+  const journal = host.journal(runId);
+  const events = ["t-digest-added", "t-digest-merged", "t-digest-quantile", "t-digest-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "t-digest", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`t-digest "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let centroids: { mean: number; count: number }[] = ((last?.items ?? []) as string[]).map((it) => {
+    const [m, c] = it.split(":");
+    return { mean: Number(m), count: Number(c) };
+  });
+  const fmt = (mean: number) => String(Math.round(mean * 1000) / 1000);
+  const items = () => centroids.map((c) => `${fmt(c.mean)}:${c.count}`);
+  const total = () => centroids.reduce((a, c) => a + c.count, 0);
+  const compress = () => {
+    centroids.sort((a, b) => a.mean - b.mean);
+    while (centroids.length > 4) {
+      let best = 0;
+      for (let i = 1; i + 1 < centroids.length; i++) {
+        if (centroids[i + 1].mean - centroids[i].mean < centroids[best + 1].mean - centroids[best].mean) best = i;
+      }
+      const a = centroids[best]; const b = centroids[best + 1];
+      centroids.splice(best, 2, { mean: (a.mean * a.count + b.mean * b.count) / (a.count + b.count), count: a.count + b.count });
+    }
+  };
+  let value: any; let event: string;
+  if (op === "add") {
+    centroids.push({ mean: arg.sample, count: 1 });
+    compress();
+    value = { name, op, status: "added", key: null, value: arg.sample, items: items(), total: total(), count: centroids.length, changed: 1 };
+    event = "t-digest-added";
+  } else if (op === "merge") {
+    for (const c of arg.centroids as string[]) {
+      const [m, n] = c.split(":");
+      centroids.push({ mean: Number(m), count: Number(n) });
+    }
+    compress();
+    value = { name, op, status: "merged", key: null, value: null, items: items(), total: total(), count: centroids.length, changed: arg.centroids.length };
+    event = "t-digest-merged";
+  } else if (op === "quantile") {
+    if (centroids.length === 0) return refuse(`t-digest "${name}" trap ${trapId} quantile of an empty digest — add a sample first; nothing journaled`);
+    const rank = Math.max(1, Math.ceil((arg.permille / 1000) * total()));
+    let seenCount = 0; let answer = centroids[centroids.length - 1].mean;
+    for (const c of centroids) { seenCount += c.count; if (seenCount >= rank) { answer = c.mean; break; } }
+    value = { name, op, status: "quantile", key: null, value: Math.round(answer * 1000) / 1000, items: items(), total: total(), count: centroids.length, changed: 0 };
+    event = "t-digest-quantile";
+  } else {
+    value = { name, op, status: centroids.length ? "status" : "empty", key: null, value: null, items: items(), total: total(), count: centroids.length, changed: 0 };
+    event = "t-digest-status";
+  }
+  writeTrapResult(host, "t-digest", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

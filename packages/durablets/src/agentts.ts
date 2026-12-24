@@ -201,6 +201,7 @@ const TRAP_FRAME_NAMES = new Set([
   "quorumRead",
   "shardMap",
   "minHash",
+  "tDigest",
   "observe",
   "delegate",
   "checkpoint",
@@ -409,7 +410,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -5863,6 +5864,55 @@ export function minHash(
     );
   }
   return trapAndRefreshBoundLocals("minHash", withTrapSite(toJsonValue(spec, "minHash arg"), captureTrapSite())) as MinHashResult;
+}
+
+// ------------------------------------------------------- t-digest
+/**
+ * T-digest trap (PM sequence 2026-12-23l
+ * slice 7): durable named quantile sketch add/merge/quantile, error bounded named,
+ * host-owned and journaled. `tDigest({
+ * name?, sample?, centroids?, permille? })` with op
+ * "add" | "merge" | "quantile" | "status". Add folds one integer sample into at most 4 centroids (mean:count, sorted; past 4 the closest adjacent pair merges at its weighted mean exact); merge folds in foreign centroids the same way; quantile at permille returns the nearest-rank centroid mean as value — exact while centroids stay unmerged, and after a merge the answer lies inside the merged centroid's span, the named error bound. Items encode centroids as mean:count; total is samples, count is centroids.
+ * Journaled
+ * (`t-digest-added` / `t-digest-merged` / `t-digest-quantile` / `t-digest-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * key, value, items, total, count, changed}`. Queryable outside
+ * the run: `agentts t-digest list <runId>
+ * [--name NAME] [--json]`. Bad op/sample/centroids/permille, quantile of an empty digest,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `TDigestRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface TDigestSpec {
+  name?: string;
+  op: "add" | "merge" | "quantile" | "status";
+  sample?: number;
+  centroids?: string[];
+  permille?: number;
+}
+export interface TDigestResult {
+  name: string;
+  op: "add" | "merge" | "quantile" | "status";
+  status: "added" | "merged" | "quantile" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+}
+export function tDigest(
+  spec: TDigestSpec,
+): TDigestResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `tDigest spec ${JSON.stringify(spec)} is invalid — write tDigest({ op: "add", sample: 10 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("tDigest", withTrapSite(toJsonValue(spec, "tDigest arg"), captureTrapSite())) as TDigestResult;
 }
 
 // --------------------------------------------------------------------- job

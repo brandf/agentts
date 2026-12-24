@@ -7330,6 +7330,28 @@ section `minhash`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.142 t-digest trap (PM sequence 2026-12-23l slice 7)
+
+**What.** `tDigest({ name?, sample?, centroids?, permille? })`
+durable named quantile sketch add/merge/quantile, error bounded named per name
+per run, host-owned and journaled
+(`t-digest-added` / `t-digest-merged` / `t-digest-quantile` / `t-digest-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add folds one integer sample into at most 4 centroids (mean:count, sorted; past 4 the closest adjacent pair merges at its weighted mean exact); merge folds in foreign centroids the same way; quantile at permille returns the nearest-rank centroid mean as value — exact while centroids stay unmerged, and after a merge the answer lies inside the merged centroid's span, the named error bound. Items encode centroids as mean:count; total is samples, count is centroids.
+Result: `{name, op,
+status, key, value, items, total, count, changed}`. Queryable with
+`agentts t-digest list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/sample/centroids/permille, quantile of an empty digest,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `TDigestRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-t-digest.ts`,
+section `t-digest`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
