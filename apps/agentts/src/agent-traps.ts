@@ -17221,3 +17221,130 @@ export function resolveClosestPairTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- traveling-salesman
+/** One traveling-salesman trap (2026-12-23t slice 1)
+ * — see agentts.ts travelingSalesman(). Journal-derived per
+ * name per run (traveling-salesman-configured, traveling-salesman-tour, traveling-salesman-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveTravelingSalesmanTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "TravelingSalesmanRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`traveling-salesman trap ${trapId} for run ${runId} carries a non-object spec — traveling-salesman is {name?, op, cities?, distances?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "cities", "distances"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `traveling-salesman trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a traveling-salesman trap (they would journal); nothing journaled`
+      : `traveling-salesman trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`traveling-salesman trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`traveling-salesman trap ${trapId} name "${name}" is secret-named — name the traveling-salesman, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "tour", "status"].includes(op)) {
+    return refuse(`traveling-salesman "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "tour", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`traveling-salesman "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "configure") {
+    if (!validNames(arg.cities, 2, 10) || !Array.isArray(arg.distances) ||
+        arg.distances.length !== arg.cities.length * arg.cities.length ||
+        !arg.distances.every((d: any) => validInt(d, 0, 1000000)))
+      return refuse(`traveling-salesman "${name}" trap ${trapId} cities must be 2 to 10 unique names and distances a flat square matrix of integers 0..1000000 — duplicate city or bad matrix; nothing journaled`);
+    const n = arg.cities.length;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      if (i === j && arg.distances[i * n + j] !== 0)
+        return refuse(`traveling-salesman "${name}" trap ${trapId} diagonal distance for "${arg.cities[i]}" must be 0; nothing journaled`);
+      if (i !== j && arg.distances[i * n + j] <= 0)
+        return refuse(`traveling-salesman "${name}" trap ${trapId} off-diagonal distances must be positive; nothing journaled`);
+      if (arg.distances[i * n + j] !== arg.distances[j * n + i])
+        return refuse(`traveling-salesman "${name}" trap ${trapId} asymmetric distances between "${arg.cities[i]}" and "${arg.cities[j]}" — the matrix must be symmetric; nothing journaled`);
+    }
+  }
+  if (op === "tour" || op === "status") {
+    if ((w = wrongOp(present("cities", "distances"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["traveling-salesman-configured", "traveling-salesman-tour", "traveling-salesman-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "traveling-salesman", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`traveling-salesman "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.cities ?? []) as string[])];
+  let history: string[] = [...((last?.tours ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    cities: [...state], tours: [...history] });
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`traveling-salesman "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const n = arg.cities.length;
+    state = arg.cities.map((c: string, i: number) =>
+      `${c}:${arg.distances.slice(i * n, i * n + n).join(",")}`);
+    value = base("configured", arg.cities.join(","), n, [...state], 1);
+    event = "traveling-salesman-configured";
+  } else if (op === "tour") {
+    if (!state.length)
+      return refuse(`traveling-salesman "${name}" trap ${trapId} tour before configure — configure cities and distances first; nothing journaled`);
+    const cities = state.map((s) => s.split(":")[0]);
+    const dist = state.map((s) => s.split(":")[1].split(",").map(Number));
+    const rest = cities.slice(1).sort();
+    let best: { tour: string[]; cost: number } | null = null;
+    const permute = (prefix: string[], left: string[]) => {
+      if (!left.length) {
+        const tour = [cities[0], ...prefix, cities[0]];
+        let cost = 0;
+        for (let i = 0; i + 1 < tour.length; i++)
+          cost += dist[cities.indexOf(tour[i])][cities.indexOf(tour[i + 1])];
+        if (!best || cost < best.cost) best = { tour, cost };
+        return;
+      }
+      for (let i = 0; i < left.length; i++)
+        permute([...prefix, left[i]], left.filter((_, j) => j !== i));
+    };
+    permute([], rest);
+    const tourStr = best!.tour.join(">");
+    history.push(`${tourStr}:${best!.cost}`);
+    value = base("tour", tourStr, best!.cost, [`tour=${tourStr}`, `cost=${best!.cost}`], 1);
+    event = "traveling-salesman-tour";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "cities", state.length, [...state], 0);
+    event = "traveling-salesman-status";
+  }
+  writeTrapResult(host, "traveling-salesman", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

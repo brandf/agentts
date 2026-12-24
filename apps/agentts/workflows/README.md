@@ -8409,6 +8409,27 @@ section `closest-pair`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.192 traveling-salesman trap (PM sequence 2026-12-23t slice 1)
+
+**What.** `travelingSalesman({name?, op, cities?, distances?})`
+durable named configure/tour/status, exact optimal tour (bounded permutation search, lexicographic tie-break) so an agent routes visits at provably least total distance instead of greedy nearest-neighbour, reconfigure / tour-before-configure / asymmetric distances / duplicate city refused named per name
+per run, host-owned and journaled
+(`traveling-salesman-configured` / `traveling-salesman-tour` / `traveling-salesman-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records 2 to 10 unique cities with a flat row-major symmetric distance matrix (zero diagonal, positive off-diagonal integers at most 1000000; asymmetric or duplicate-city matrices refused); tour finds the exact least-cost round trip from the first city by bounded exhaustive permutation (ties by lexicographic city sequence) and reports items tour=/cost=, value the cost. Status reports the city rows or empty. Cities carry city:row, tour history carries tour:cost.
+Result: `{name, op, status, key, value, items, total, count, changed, cities, tours}`. Queryable with
+`agentts traveling-salesman list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/cities/distances, reconfigure, tour before configure, asymmetric distances, duplicate city,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `TravelingSalesmanRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-traveling-salesman.ts`,
+section `traveling-salesman`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
