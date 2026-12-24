@@ -10285,6 +10285,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.276 counting-bloom-filter trap (PM sequence 2026-12-24f slice 1)
+
+**What.** `countingBloomFilter({name?, op, items?, size?, hashes?, item?})`
+durable named configure/query/status, exact counting bloom filter over configured items (counters journaled, item count estimate exact, bad items/bad size/bad hashes/bad item refused named) so an agent tracks how often tools/files recur before spending a lookup, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`counting-bloom-filter-configured` / `counting-bloom-filter-queried` / `counting-bloom-filter-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure items alpha|beta|alpha|gamma|beta|alpha size 16 hashes 3 journaling counters 0|0|0|0|1|2|2|3|0|0|1|3|3|3|0|0 (sum 18, nonzero 8); query item alpha returns estimate 3 exact at positions 11|12|13 (bad items, bad size, bad hashes, bad item refused; query before configure refused). Status reports the counters/sum or empty. Config carries items=/size=/hashes=/counters= entries, query history carries query=item:estimate entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts counting-bloom-filter list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `CountingBloomFilterRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-counting-bloom-filter.ts`,
+section `counting-bloom-filter`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

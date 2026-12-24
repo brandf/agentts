@@ -29058,3 +29058,148 @@ export function resolvePersistentArrayTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- counting-bloom-filter
+/** One counting-bloom-filter trap (2026-12-24f slice 1)
+ * — see agentts.ts countingBloomFilter(). Journal-derived per
+ * name per run (counting-bloom-filter-configured, counting-bloom-filter-queried, counting-bloom-filter-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveCountingBloomFilterTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "CountingBloomFilterRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`counting-bloom-filter trap ${trapId} for run ${runId} carries a non-object spec — countingBloomFilter is {name?, op, items?, size?, hashes?, item?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "items", "size", "hashes", "item"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `counting-bloom-filter trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a counting-bloom-filter trap (they would journal); nothing journaled`
+      : `counting-bloom-filter trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`counting-bloom-filter trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`counting-bloom-filter trap ${trapId} name "${name}" is secret-named — name the counting-bloom-filter, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`counting-bloom-filter "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`counting-bloom-filter "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  if (op === "configure") {
+    if ((w = wrongOp(present("item"), "items/size/hashes"))) return w;
+    if (!Array.isArray(arg.items) || arg.items.length < 1 || arg.items.length > 32 ||
+        !arg.items.every(validWord))
+      return refuse(`counting-bloom-filter "${name}" trap ${trapId} bad items — items are 1..32 lowercase words; nothing journaled`);
+    if (!validInt(arg.size, 4, 256))
+      return refuse(`counting-bloom-filter "${name}" trap ${trapId} bad size — size is an integer 4..256; nothing journaled`);
+    if (!validInt(arg.hashes, 1, 8))
+      return refuse(`counting-bloom-filter "${name}" trap ${trapId} bad hashes — hashes is an integer 1..8; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("items", "size", "hashes"), "item"))) return w;
+    if (!validWord(arg.item))
+      return refuse(`counting-bloom-filter "${name}" trap ${trapId} bad item — item is a lowercase word; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("items", "size", "hashes", "item"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["counting-bloom-filter-configured", "counting-bloom-filter-queried", "counting-bloom-filter-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "counting-bloom-filter", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`counting-bloom-filter "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const fnv = (s: string, basis: number) => {
+    let h = basis >>> 0;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h >>> 0;
+  };
+  const positions = (item: string, size: number, hashes: number) => {
+    const h1 = fnv(item, 2166136261);
+    const h2 = (fnv(item, (2166136261 ^ 0x9e3779b9) >>> 0) | 1) >>> 0;
+    return Array.from({ length: hashes }, (_, i) => (h1 + i * h2) % size);
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`counting-bloom-filter "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const items = arg.items as string[];
+    const size = arg.size as number;
+    const hashes = arg.hashes as number;
+    const counters = new Array(size).fill(0) as number[];
+    for (const item of items)
+      for (const p of positions(item, size, hashes)) counters[p]++;
+    const sum = counters.reduce((a, b) => a + b, 0);
+    const nonzero = counters.filter((c) => c > 0).length;
+    state = [`items=${items.join("|")}`, `size=${size}`, `hashes=${hashes}`,
+      `counters=${counters.join("|")}`];
+    value = base("configured", `size=${size}`, sum,
+      [`counters=${counters.join("|")}`, `nonzero=${nonzero}`], 1, size);
+    event = "counting-bloom-filter-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`counting-bloom-filter "${name}" trap ${trapId} query before configure — configure items/size/hashes first; nothing journaled`);
+    const size = Number(state[1].slice("size=".length));
+    const hashes = Number(state[2].slice("hashes=".length));
+    const counters = state[3].slice("counters=".length).split("|").map(Number);
+    const pos = positions(arg.item, size, hashes);
+    const seen = pos.map((p) => counters[p]);
+    const estimate = Math.min(...seen);
+    history.push(`query=${arg.item}:${estimate}`);
+    value = base("queried", `item=${arg.item}`, estimate,
+      [`estimate=${estimate}`, `positions=${pos.join("|")}`,
+       `counters=${seen.join("|")}`], 1, size);
+    event = "counting-bloom-filter-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const size = Number(state[1].slice("size=".length));
+      const counters = state[3].slice("counters=".length).split("|").map(Number);
+      const sum = counters.reduce((a, b) => a + b, 0);
+      const nonzero = counters.filter((c) => c > 0).length;
+      value = base("status", `size=${size}`, sum,
+        [state[3], `nonzero=${nonzero}`], 0, size);
+    }
+    event = "counting-bloom-filter-status";
+  }
+
+  writeTrapResult(host, "counting-bloom-filter", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
