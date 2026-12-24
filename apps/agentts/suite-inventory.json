@@ -2005,6 +2005,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "set-cover",
+   "file": "tests/test-set-cover.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "set-cover trap suite (PM sequence 2026-12-23w slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

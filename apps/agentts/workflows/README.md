@@ -8938,6 +8938,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.217 set-cover trap (PM sequence 2026-12-23w slice 5)
+
+**What.** `setCover({name?, op, id?, elements?, universe?})`
+durable named add-set/cover/status, exact minimum set cover (bounded subsets, lex tie-break) so an agent picks the fewest tools/capabilities covering a requirement set, cover-over-empty / duplicate set / uncoverable refused named per name
+per run, host-owned and journaled
+(`set-cover-set-added` / `set-cover-covered` / `set-cover-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-set records a named set of 1..16 elements (duplicate id refused, at most 16 sets); cover takes a universe of 1..16 elements and finds the exact minimum number of sets covering it by enumerating subsets in increasing size (lexicographic id tie-break; cover over empty, unknown element and uncoverable refused) — sets s1={a,b}, s2={b,c}, s3={c,d}, s4={a,d} over universe {a,b,c,d} gives cover s1,s3, size 2. Status reports the sets or empty. Sets carry id:elements entries, cover history carries universe=/cover= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, sets, covers}`. Queryable with
+`agentts set-cover list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `SetCoverRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-set-cover.ts`,
+section `set-cover`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
