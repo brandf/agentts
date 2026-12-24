@@ -12501,3 +12501,134 @@ export function resolveAStarPlannerTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- topological-plan
+/** One topological-plan trap (2026-12-23n slice 7)
+ * — see agentts.ts topologicalPlan(). Journal-derived per
+ * name per run (topological-plan-edge-added, topological-plan-planned, topological-plan-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveTopologicalPlanTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "TopologicalPlanRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`topological-plan trap ${trapId} for run ${runId} carries a non-object spec — topologicalPlan is {name?, op, from?, to?, node?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "from", "to", "node"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `topological-plan trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a topological-plan trap (they would journal); nothing journaled`
+      : `topological-plan trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`topological-plan trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`topological-plan trap ${trapId} name "${name}" is secret-named — name the topological-plan, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["addEdge", "plan", "status"].includes(op)) {
+    return refuse(`topological-plan "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["addEdge", "plan", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`topological-plan "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "addEdge") {
+    if (!validName(arg.from) || !validName(arg.to))
+      return refuse(`topological-plan "${name}" trap ${trapId} from/to must be non-secret names; nothing journaled`);
+    if ((w = wrongOp(present("node"), "from/to only"))) return w;
+  }
+  if (op === "plan" && (w = wrongOp(present("from", "to", "node"), "none"))) return w;
+  if (op === "status") {
+    if (arg.node !== undefined && !validName(arg.node))
+      return refuse(`topological-plan "${name}" trap ${trapId} node must be a non-secret name; nothing journaled`);
+    if ((w = wrongOp(present("from", "to"), "node only"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["topological-plan-edge-added", "topological-plan-planned", "topological-plan-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "topological-plan", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`topological-plan "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  const edges: string[] = [...((last?.edges ?? []) as string[])];
+  const nodesOf = () => new Set(edges.flatMap((e) => e.split(">")));
+  const order = (): string[] => {
+    const nodes = nodesOf();
+    const indeg = new Map<string, number>([...nodes].map((n) => [n, 0]));
+    const adj = new Map<string, string[]>();
+    for (const e of edges) {
+      const [from, to] = e.split(">");
+      indeg.set(to, indeg.get(to)! + 1);
+      adj.set(from, [...(adj.get(from) ?? []), to].sort());
+    }
+    const ready = [...nodes].filter((n) => indeg.get(n) === 0).sort();
+    const out: string[] = [];
+    while (ready.length) {
+      const cur = ready.shift()!;
+      out.push(cur);
+      for (const nxt of adj.get(cur) ?? []) {
+        indeg.set(nxt, indeg.get(nxt)! - 1);
+        if (indeg.get(nxt) === 0) { ready.push(nxt); ready.sort(); }
+      }
+    }
+    return out;
+  };
+  if (op === "addEdge") {
+    if (arg.from === arg.to)
+      return refuse(`topological-plan "${name}" trap ${trapId} self-edge "${arg.from}>${arg.to}" — a node does not depend on itself; nothing journaled`);
+    const edge = `${arg.from}>${arg.to}`;
+    if (edges.includes(edge))
+      return refuse(`topological-plan "${name}" trap ${trapId} duplicate edge "${edge}"; nothing journaled`);
+    const adj = new Map<string, string[]>();
+    for (const e of edges) {
+      const [from, to] = e.split(">");
+      adj.set(from, [...(adj.get(from) ?? []), to].sort());
+    }
+    const path: string[] = [];
+    const visit = (cur: string): boolean => {
+      path.push(cur);
+      if (cur === arg.from) return true;
+      for (const nxt of adj.get(cur) ?? [])
+        if (!path.includes(nxt) && visit(nxt)) return true;
+      path.pop();
+      return false;
+    };
+    if (visit(arg.to))
+      return refuse(`topological-plan "${name}" trap ${trapId} edge "${edge}" closes a cycle ${[...path, arg.to].join(">")} — cycle members ${[...new Set(path)].sort().join(",")}; nothing journaled`);
+    edges.push(edge);
+    edges.sort();
+    value = { name, op, status: "added", key: edge, value: edges.length,
+      items: [...edges], total: nodesOf().size, count: edges.length, changed: 1, edges: [...edges] };
+    event = "topological-plan-edge-added";
+  } else {
+    const ord = order();
+    if (op === "status" && arg.node !== undefined && !nodesOf().has(arg.node))
+      return refuse(`topological-plan "${name}" trap ${trapId} status of unknown node "${arg.node}"; nothing journaled`);
+    value = { name, op, status: edges.length ? (op === "plan" ? "planned" : "status") : "empty",
+      key: op === "status" && arg.node !== undefined ? arg.node : null,
+      value: op === "status" && arg.node !== undefined ? ord.indexOf(arg.node) + 1 : ord.length,
+      items: ord, total: nodesOf().size, count: edges.length, changed: 0, edges: [...edges] };
+    event = op === "plan" ? "topological-plan-planned" : "topological-plan-status";
+  }
+  writeTrapResult(host, "topological-plan", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

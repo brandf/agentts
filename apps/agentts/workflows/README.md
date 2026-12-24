@@ -7638,6 +7638,28 @@ section `a-star-planner`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.156 topological-plan trap (PM sequence 2026-12-23n slice 7)
+
+**What.** `topologicalPlan({ name?, op, from?, to?, node? })`
+durable named add-edge/plan/status, deterministic dependency order exact, cycle/self-edge/unknown refused named with cycle members per name
+per run, host-owned and journaled
+(`topological-plan-edge-added` / `topological-plan-planned` / `topological-plan-status`;
+a SIGKILL replay returns the stored result exactly
+once). AddEdge records that from must precede to; an edge closing a cycle refuses named with the cycle members in order, as do self-edges and duplicates. Plan returns the deterministic dependency order (Kahn, lexicographically smallest ready node first); status does the same and, given a node, reports its 1-based position — an unknown node refuses named. Items are the sorted edges on addEdge and the order on plan/status, with edges carried alongside; total is nodes, count is edges.
+Result: `{name, op,
+status, key, value, items, total, count, changed, edges}`. Queryable with
+`agentts topological-plan list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/from/to/node, self-edge, duplicate edge, cycle with members, unknown node,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `TopologicalPlanRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-topological-plan.ts`,
+section `topological-plan`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

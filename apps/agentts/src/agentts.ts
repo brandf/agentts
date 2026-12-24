@@ -215,6 +215,7 @@ const TRAP_FRAME_NAMES = new Set([
   "edfScheduler",
   "weightedFairQueue",
   "aStarPlanner",
+  "topologicalPlan",
   "observe",
   "delegate",
   "checkpoint",
@@ -423,7 +424,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -6571,6 +6572,56 @@ export function aStarPlanner(
     );
   }
   return trapAndRefreshBoundLocals("aStarPlanner", withTrapSite(toJsonValue(spec, "aStarPlanner arg"), captureTrapSite())) as AStarPlannerResult;
+}
+
+// ------------------------------------------------------- topological-plan
+/**
+ * Topological-plan trap (PM sequence 2026-12-23n
+ * slice 7): durable named add-edge/plan/status, deterministic dependency order exact, cycle/self-edge/unknown refused named with cycle members,
+ * host-owned and journaled. `topologicalPlan({
+ * name?, op, from?, to?, node? })` with op
+ * "addEdge" | "plan" | "status". AddEdge records that from must precede to; an edge closing a cycle refuses named with the cycle members in order, as do self-edges and duplicates. Plan returns the deterministic dependency order (Kahn, lexicographically smallest ready node first); status does the same and, given a node, reports its 1-based position — an unknown node refuses named. Items are the sorted edges on addEdge and the order on plan/status, with edges carried alongside; total is nodes, count is edges.
+ * Journaled
+ * (`topological-plan-edge-added` / `topological-plan-planned` / `topological-plan-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * key, value, items, total, count, changed, edges}`. Queryable outside
+ * the run: `agentts topological-plan list <runId>
+ * [--name NAME] [--json]`. Bad op/from/to/node, self-edge, duplicate edge, cycle with members, unknown node,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `TopologicalPlanRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface TopologicalPlanSpec {
+  name?: string;
+  op: "addEdge" | "plan" | "status";
+  from?: string;
+  to?: string;
+  node?: string;
+}
+export interface TopologicalPlanResult {
+  name: string;
+  op: "addEdge" | "plan" | "status";
+  status: "added" | "planned" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  edges: string[];
+}
+export function topologicalPlan(
+  spec: TopologicalPlanSpec,
+): TopologicalPlanResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `topologicalPlan spec ${JSON.stringify(spec)} is invalid — write topologicalPlan({ op: "addEdge", from: "fetch", to: "build" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("topologicalPlan", withTrapSite(toJsonValue(spec, "topologicalPlan arg"), captureTrapSite())) as TopologicalPlanResult;
 }
 
 // --------------------------------------------------------------------- job

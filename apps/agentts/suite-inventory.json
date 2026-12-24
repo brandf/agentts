@@ -1456,6 +1456,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "topological-plan",
+   "file": "tests/test-topological-plan.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "topological-plan trap suite (PM sequence 2026-12-23n slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
