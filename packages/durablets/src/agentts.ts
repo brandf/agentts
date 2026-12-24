@@ -192,6 +192,7 @@ const TRAP_FRAME_NAMES = new Set([
   "reservoir",
   "gossip",
   "antiEntropy",
+  "twoPhaseCommit",
   "observe",
   "delegate",
   "checkpoint",
@@ -400,7 +401,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -5404,6 +5405,57 @@ export function antiEntropy(
     );
   }
   return trapAndRefreshBoundLocals("antiEntropy", withTrapSite(toJsonValue(spec, "antiEntropy arg"), captureTrapSite())) as AntiEntropyResult;
+}
+
+// ------------------------------------------------------- two-phase-commit
+/**
+ * Two-phase-commit trap (PM sequence 2026-12-23k
+ * slice 5): durable named two-phase commit decision,
+ * host-owned and journaled. `twoPhaseCommit({
+ * name?, op, participant?, vote? })` with op
+ * "prepare" | "commit" | "abort" | "status". Prepare records one participant vote exactly once; commit requires at least one prepare and every vote yes (a mixed decision refuses named); abort and commit are each exactly once and prepare after a decision refuses named.
+ * Journaled
+ * (`two-phase-commit-prepared` /
+`two-phase-commit-committed` /
+`two-phase-commit-aborted` /
+`two-phase-commit-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * participant, vote, participants, yesVotes, noVotes, decision}`. Queryable outside
+ * the run: `agentts two-phase-commit list <runId>
+ * [--name NAME] [--json]`. Bad op/participant/vote, repeat participant, mixed decision, decision twice, prepare after decision,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `TwoPhaseCommitRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface TwoPhaseCommitSpec {
+  name?: string;
+  op: "prepare" | "commit" | "abort" | "status";
+  participant?: string;
+  vote?: "yes" | "no";
+}
+export interface TwoPhaseCommitResult {
+  name: string;
+  op: "prepare" | "commit" | "abort" | "status";
+  status: "prepared" | "committed" | "aborted" | "status" | "empty";
+  participant: string | null;
+  vote: "yes" | "no" | null;
+  participants: number;
+  yesVotes: number;
+  noVotes: number;
+  decision: "commit" | "abort" | null;
+}
+export function twoPhaseCommit(
+  spec: TwoPhaseCommitSpec,
+): TwoPhaseCommitResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `twoPhaseCommit spec ${JSON.stringify(spec)} is invalid — write twoPhaseCommit({ op: "prepare", participant: "ada", vote: "yes" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("twoPhaseCommit", withTrapSite(toJsonValue(spec, "twoPhaseCommit arg"), captureTrapSite())) as TwoPhaseCommitResult;
 }
 
 // --------------------------------------------------------------------- job

@@ -7121,6 +7121,32 @@ section `anti-entropy`: repair exact, divergence named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.133 two-phase-commit trap (PM sequence 2026-12-23k slice 5)
+
+**What.** `twoPhaseCommit({ name?, op, participant?, vote? })`
+durable named two-phase commit decision per name
+per run, host-owned and journaled
+(`two-phase-commit-prepared` /
+`two-phase-commit-committed` /
+`two-phase-commit-aborted` /
+`two-phase-commit-status`;
+a SIGKILL replay returns the stored result exactly
+once). Prepare records one participant vote exactly once; commit requires at least one prepare and every vote yes (a mixed decision refuses named); abort and commit are each exactly once and prepare after a decision refuses named.
+Result: `{name, op,
+status, participant, vote, participants, yesVotes, noVotes, decision}`. Queryable with
+`agentts two-phase-commit list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/participant/vote, repeat participant, mixed decision, decision twice, prepare after decision,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `TwoPhaseCommitRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-two-phase-commit.ts`,
+section `two-phase-commit`: decision exact, mixed named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

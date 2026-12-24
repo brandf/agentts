@@ -9930,3 +9930,122 @@ export function resolveAntiEntropyTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- two-phase-commit
+/** One two-phase-commit trap (2026-12-23k slice 5)
+ * — see agentts.ts twoPhaseCommit(). Journal-derived per
+ * name per run (two-phase-commit-prepared, two-phase-commit-committed, two-phase-commit-aborted, two-phase-commit-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveTwoPhaseCommitTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "TwoPhaseCommitRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`two-phase-commit trap ${trapId} for run ${runId} carries a non-object spec — twoPhaseCommit is {name?, op, participant?, vote?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "participant", "vote"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `two-phase-commit trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a two-phase-commit trap (they would journal); nothing journaled`
+      : `two-phase-commit trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`two-phase-commit trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`two-phase-commit trap ${trapId} name "${name}" is secret-named — name the two-phase-commit, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["prepare", "commit", "abort", "status"].includes(op)) {
+    return refuse(`two-phase-commit "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"prepare\", \"commit\", \"abort\", \"status\"]; nothing journaled`);
+  }
+  const validParticipant = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  if (op === "prepare") {
+    if (!validParticipant(arg.participant)) {
+      return refuse(`two-phase-commit "${name}" trap ${trapId} participant must be a valid non-secret participant name; nothing journaled`);
+    }
+    if (!["yes", "no"].includes(arg.vote)) {
+      return refuse(`two-phase-commit "${name}" trap ${trapId} vote must be "yes" or "no"; nothing journaled`);
+    }
+  }
+  if (op !== "prepare" && (arg.participant !== undefined || arg.vote !== undefined)) {
+    return refuse(`two-phase-commit "${name}" trap ${trapId} ${op} carries participant/vote — ${op} takes none; nothing journaled`);
+  }
+
+  const journal = host.journal(runId);
+  const events = ["two-phase-commit-prepared", "two-phase-commit-committed", "two-phase-commit-aborted", "two-phase-commit-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "two-phase-commit", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`two-phase-commit "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const votes = new Map<string, string>();
+  let decision: string | null = null;
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "two-phase-commit-prepared") votes.set(e.participant, e.vote);
+    else if (e.event === "two-phase-commit-committed") decision = "commit";
+    else if (e.event === "two-phase-commit-aborted") decision = "abort";
+  }
+  const snapshot = () => ({
+    participants: votes.size,
+    yesVotes: [...votes.values()].filter((v) => v === "yes").length,
+    noVotes: [...votes.values()].filter((v) => v === "no").length,
+    decision,
+  });
+  let value: any;
+  let event: string;
+  if (op === "prepare") {
+    if (decision !== null) {
+      return refuse(`two-phase-commit "${name}" trap ${trapId} prepare after the ${decision} decision — the decision is exactly once and final; nothing journaled`);
+    }
+    if (votes.has(arg.participant)) {
+      return refuse(`two-phase-commit "${name}" trap ${trapId} participant "${arg.participant}" already prepared with vote "${votes.get(arg.participant)}" — each participant prepares exactly once; nothing journaled`);
+    }
+    votes.set(arg.participant, arg.vote);
+    value = { name, op, status: "prepared", participant: arg.participant,
+      vote: arg.vote, ...snapshot() };
+    event = "two-phase-commit-prepared";
+  } else if (op === "commit") {
+    if (decision !== null) {
+      return refuse(`two-phase-commit "${name}" trap ${trapId} commit after the ${decision} decision — the decision is exactly once; nothing journaled`);
+    }
+    if (votes.size === 0) {
+      return refuse(`two-phase-commit "${name}" trap ${trapId} commit with no prepared participants — prepare first; nothing journaled`);
+    }
+    const no = [...votes.entries()].filter(([, v]) => v === "no")
+      .map(([p]) => p);
+    if (no.length > 0) {
+      return refuse(`two-phase-commit "${name}" trap ${trapId} commit is a mixed decision — participant(s) ${no.join(", ")} voted no; abort instead; nothing journaled`);
+    }
+    decision = "commit";
+    value = { name, op, status: "committed", participant: null,
+      vote: null, ...snapshot() };
+    event = "two-phase-commit-committed";
+  } else if (op === "abort") {
+    if (decision !== null) {
+      return refuse(`two-phase-commit "${name}" trap ${trapId} abort after the ${decision} decision — the decision is exactly once; nothing journaled`);
+    }
+    decision = "abort";
+    value = { name, op, status: "aborted", participant: null,
+      vote: null, ...snapshot() };
+    event = "two-phase-commit-aborted";
+  } else {
+    value = { name, op,
+      status: votes.size === 0 && decision === null ? "empty" : "status",
+      participant: null, vote: null, ...snapshot() };
+    event = "two-phase-commit-status";
+  }
+
+  writeTrapResult(host, "two-phase-commit", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
