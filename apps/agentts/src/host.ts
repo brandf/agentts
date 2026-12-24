@@ -120,6 +120,7 @@ import {
   resolveSchemaMigrationTrap,
   resolveQuotaTrap,
   resolveSnapshotDiffTrap,
+  resolveVectorClockTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -8632,6 +8633,30 @@ export class Host {
       }));
   }
 
+
+  /** Queryable vector-clock (PM 2026-12-23i slice 3):
+   * journaled vector-clock-ticked, vector-clock-merged, vector-clock-compared, vector-clock-status records, optionally filtered by name. */
+  listVectorClock(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`vector-clock refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`vector-clock refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["vector-clock-ticked", "vector-clock-merged", "vector-clock-compared", "vector-clock-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        vectorClockStatus: e.status ?? null,
+        node: e.node ?? null,
+        relation: e.relation ?? null,
+        ticks: e.ticks ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -11850,6 +11875,11 @@ export class Host {
         // Snapshot-diff trap (PM 2026-12-23i slice 2):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveSnapshotDiffTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "vectorClock": {
+        // Vector-clock trap (PM 2026-12-23i slice 3):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveVectorClockTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

@@ -8021,3 +8021,131 @@ export function resolveSnapshotDiffTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- vector-clock
+/** One vector-clock trap (2026-12-23i slice 3)
+ * — see agentts.ts vectorClock(). Journal-derived per
+ * name per run (vector-clock-ticked, vector-clock-merged, vector-clock-compared, vector-clock-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveVectorClockTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "VectorClockRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`vector-clock trap ${trapId} for run ${runId} carries a non-object spec — vectorClock is {name?, op, node?, clock?, other?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "node", "clock", "other"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `vector-clock trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a vector-clock trap (they would journal); nothing journaled`
+      : `vector-clock trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`vector-clock trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`vector-clock trap ${trapId} name "${name}" is secret-named — name the vector-clock, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["tick", "merge", "compare", "status"].includes(op)) {
+    return refuse(`vector-clock "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["tick", "merge", "compare", "status"]; nothing journaled`);
+  }
+
+  const validNode = (v: any) => typeof v === "string" && v.length <= 64 &&
+    AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validClock = (v: any) => v && typeof v === "object" &&
+    !Array.isArray(v) && Object.keys(v).length <= 64 &&
+    Object.entries(v).every(([k, val]) => validNode(k) &&
+      Number.isInteger(val) && (val as number) >= 0);
+  if (op === "status" && (arg.node !== undefined ||
+      arg.clock !== undefined || arg.other !== undefined)) {
+    return refuse(`vector-clock "${name}" trap ${trapId} status carries node/clock/other — status takes none; nothing journaled`);
+  }
+  if (op === "tick") {
+    if (!validNode(arg.node)) {
+      return refuse(`vector-clock "${name}" trap ${trapId} tick node must be a valid non-secret node name; nothing journaled`);
+    }
+    if (arg.clock !== undefined || arg.other !== undefined) {
+      return refuse(`vector-clock "${name}" trap ${trapId} tick carries clock/other — tick takes node only; nothing journaled`);
+    }
+  }
+  if (op === "merge") {
+    if (!validClock(arg.clock)) {
+      return refuse(`vector-clock "${name}" trap ${trapId} merge clock must map valid node names to non-negative integers; nothing journaled`);
+    }
+    if (arg.node !== undefined || arg.other !== undefined) {
+      return refuse(`vector-clock "${name}" trap ${trapId} merge carries node/other — merge takes clock only; nothing journaled`);
+    }
+  }
+  if (op === "compare") {
+    if (!validClock(arg.other)) {
+      return refuse(`vector-clock "${name}" trap ${trapId} compare other must map valid node names to non-negative integers; nothing journaled`);
+    }
+    if (arg.node !== undefined || arg.clock !== undefined) {
+      return refuse(`vector-clock "${name}" trap ${trapId} compare carries node/clock — compare takes other only; nothing journaled`);
+    }
+  }
+  const journal = host.journal(runId);
+  const events = ["vector-clock-ticked", "vector-clock-merged", "vector-clock-compared", "vector-clock-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "vector-clock", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`vector-clock "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  let clock: Record<string, number> = {};
+  let ticks = 0;
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "vector-clock-ticked" || e.event === "vector-clock-merged") {
+      clock = { ...e.clock }; ticks = e.ticks;
+    }
+  }
+  let value: any;
+  let event: string;
+  if (op === "tick") {
+    clock = { ...clock, [arg.node]: (clock[arg.node] ?? 0) + 1 };
+    ticks++;
+    value = { name, op, status: "ticked", node: arg.node, clock,
+      relation: null, ticks };
+    event = "vector-clock-ticked";
+  } else if (op === "merge") {
+    clock = { ...clock };
+    for (const [k, v] of Object.entries(arg.clock) as [string, number][]) {
+      clock[k] = Math.max(clock[k] ?? 0, v);
+    }
+    ticks++;
+    value = { name, op, status: "merged", node: null, clock,
+      relation: null, ticks };
+    event = "vector-clock-merged";
+  } else if (op === "compare") {
+    const keys = new Set([...Object.keys(clock), ...Object.keys(arg.other)]);
+    let less = false;
+    let greater = false;
+    for (const k of keys) {
+      const a = clock[k] ?? 0;
+      const b = arg.other[k] ?? 0;
+      if (a < b) less = true;
+      if (a > b) greater = true;
+    }
+    const relation = less && greater ? "concurrent"
+      : less ? "before" : greater ? "after" : "equal";
+    value = { name, op, status: "compared", node: null, clock,
+      relation, ticks };
+    event = "vector-clock-compared";
+  } else {
+    value = { name, op, status: ticks ? "status" : "empty", node: null,
+      clock, relation: null, ticks };
+    event = "vector-clock-status";
+  }
+  writeTrapResult(host, "vector-clock", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

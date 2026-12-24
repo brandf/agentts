@@ -176,6 +176,7 @@ const TRAP_FRAME_NAMES = new Set([
   "schemaMigration",
   "quota",
   "snapshotDiff",
+  "vectorClock",
   "observe",
   "delegate",
   "checkpoint",
@@ -384,7 +385,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -4521,6 +4522,59 @@ export function snapshotDiff(
     );
   }
   return trapAndRefreshBoundLocals("snapshotDiff", withTrapSite(toJsonValue(spec, "snapshotDiff arg"), captureTrapSite())) as SnapshotDiffResult;
+}
+
+
+// ------------------------------------------------------- vector-clock
+/**
+ * Vector-clock trap (PM sequence 2026-12-23i
+ * slice 3): durable named causal
+ * clock, host-owned and journaled. `vectorClock({
+ * name?, op, node?, clock?, other? })` with op
+ * "tick" | "merge" | "compare" | "status": tick
+ * increments node's entry, merge folds a received
+ * clock in elementwise-max (never regresses),
+ * compare classifies the current clock against
+ * `other` as "equal" | "before" | "after" |
+ * "concurrent" exact. Journaled
+ * (`vector-clock-ticked` / `vector-clock-merged` /
+ * `vector-clock-compared` / `vector-clock-status`),
+ * exact across SIGKILL replay, which returns the
+ * stored result exactly once per call. Result:
+ * `{name, op, status, node, clock, relation,
+ * ticks}`. Queryable outside the run: `agentts
+ * vector-clock list <runId> [--name NAME]
+ * [--json]`. Bad op/node/clock, fields on the
+ * wrong op, secret-named name/node/field, unknown
+ * fields, and direct-trap garbage refuse named
+ * `VectorClockRefusal`, nothing journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface VectorClockSpec {
+  name?: string;
+  op: "tick" | "merge" | "compare" | "status";
+  node?: string;
+  clock?: { [node: string]: number };
+  other?: { [node: string]: number };
+}
+export interface VectorClockResult {
+  name: string;
+  op: "tick" | "merge" | "compare" | "status";
+  status: "ticked" | "merged" | "compared" | "status" | "empty";
+  node: string | null;
+  clock: { [node: string]: number };
+  relation: "equal" | "before" | "after" | "concurrent" | null;
+  ticks: number;
+}
+export function vectorClock(
+  spec: VectorClockSpec,
+): VectorClockResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `vectorClock spec ${JSON.stringify(spec)} is invalid — write vectorClock({ op: "tick", node: "ada" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("vectorClock", withTrapSite(toJsonValue(spec, "vectorClock arg"), captureTrapSite())) as VectorClockResult;
 }
 
 // --------------------------------------------------------------------- job

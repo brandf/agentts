@@ -1328,6 +1328,12 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind.startsWith("vector-clock-")) {
+          const line =
+            `vector-clock "${clean(str(ev.name) ?? "?", 60)}" ${kind.slice(13)} node=${str(ev.node) ?? "null"} relation=${str(ev.relation) ?? "null"} ticks=${num(ev.ticks) ?? "?"}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

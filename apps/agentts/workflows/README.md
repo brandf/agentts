@@ -6690,6 +6690,34 @@ unknown named, hostile + direct refusals, SIGKILL
 cross-shift exactly-once, mock leg; CLI
 cross-process).
 
+
+### 1.117 vector-clock trap (PM sequence 2026-12-23i slice 3)
+
+**What.** `vectorClock({ name?, op, node?,
+clock?, other? })` is a durable named causal clock
+per name per run, host-owned and journaled
+(`vector-clock-ticked` / `vector-clock-merged` /
+`vector-clock-compared` / `vector-clock-status`; a
+SIGKILL replay returns the stored result exactly
+once). Tick increments a node's entry, merge folds
+a received clock in elementwise-max and never
+regresses, compare classifies the current clock
+against `other` as equal / before / after /
+concurrent exact. Result: `{name, op, status, node,
+clock, relation, ticks}`. Queryable with `agentts
+vector-clock list <runId> [--name NAME] [--json]`;
+timeline plain words. Bad op/node/clock, fields on
+the wrong op, secret-named name/node/field,
+unknown fields, and direct-trap garbage refuse
+named `VectorClockRefusal`. Host-owned: the mock
+adapter clocks identically.
+
+**State.** Tested (`tests/test-vector-clock.ts`,
+section `vector-clock`: tick/merge/compare exact,
+concurrent named, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI
+cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
