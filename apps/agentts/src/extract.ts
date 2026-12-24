@@ -269,6 +269,7 @@ export const WRAPPER_NAMES = new Set([
   "arithmeticCoding",
   "bTree",
   "redBlackTree",
+  "pairingHeap",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -464,6 +465,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   arithmeticCoding: ["ArithmeticCodingSpec", "ArithmeticCodingResult"],
   bTree: ["BTreeSpec", "BTreeResult"],
   redBlackTree: ["RedBlackTreeSpec", "RedBlackTreeResult"],
+  pairingHeap: ["PairingHeapSpec", "PairingHeapResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

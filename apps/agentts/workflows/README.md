@@ -9733,6 +9733,29 @@ mock leg; CLI cross-process).
 
 
 
+### 1.252 pairing-heap trap (PM sequence 2026-12-24b slice 5)
+
+**What.** `pairingHeap({name?, op, entries?, decreases?, takes?})`
+durable named configure/extract/status, exact pairing-heap meld/insert/extract-min sequence (extraction order journaled, decrease-key exact, extract-empty/duplicate refused named) so an agent schedules by priority with cheap melds, reconfigure / extract-before-configure refused named per name
+per run, host-owned and journaled
+(`pairing-heap-configured` / `pairing-heap-extracted` / `pairing-heap-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure meld-inserts entries a:5|b:3|c:8|d:1|e:3 into a pairing heap (compare priority then insertion order), applies decrease-key e:0 (cut + meld with root), and journals the exact extract-min order e|d|b|a|c (two-pass pairing of root children); extract takes=2 returns e,d leaving 3 (duplicate entry, unknown/not-lower decrease, extract-empty refused; extract before configure refused). Status reports the remaining order or empty. Config carries entries=/decreases=/order= entries, extract history carries extract=takes:names entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts pairing-heap list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `PairingHeapRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-pairing-heap.ts`,
+section `pairing-heap`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

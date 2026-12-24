@@ -255,6 +255,7 @@ import {
   resolveArithmeticCodingTrap,
   resolveBTreeTrap,
   resolveRedBlackTreeTrap,
+  resolvePairingHeapTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -12012,6 +12013,30 @@ export class Host {
       }));
   }
 
+  /** Queryable pairing-heap (PM 2026-12-24b slice 5):
+   * journaled pairing-heap-configured, pairing-heap-extracted, pairing-heap-status records, optionally filtered by name. */
+  listPairingHeap(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`pairing-heap refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`pairing-heap refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["pairing-heap-configured", "pairing-heap-extracted", "pairing-heap-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        pairingHeapStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -15905,6 +15930,11 @@ export class Host {
         // RedBlackTree trap (PM 2026-12-24b slice 4):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveRedBlackTreeTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "pairingHeap": {
+        // PairingHeap trap (PM 2026-12-24b slice 5):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolvePairingHeapTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

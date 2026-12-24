@@ -25502,3 +25502,186 @@ export function resolveRedBlackTreeTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- pairing-heap
+/** One pairing-heap trap (2026-12-24b slice 5)
+ * — see agentts.ts pairingHeap(). Journal-derived per
+ * name per run (pairing-heap-configured, pairing-heap-extracted, pairing-heap-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolvePairingHeapTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "PairingHeapRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`pairing-heap trap ${trapId} for run ${runId} carries a non-object spec — pairing-heap is {name?, op, entries?, decreases?, takes?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "entries", "decreases", "takes"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `pairing-heap trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a pairing-heap trap (they would journal); nothing journaled`
+      : `pairing-heap trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`pairing-heap trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`pairing-heap trap ${trapId} name "${name}" is secret-named — name the pairing-heap, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "extract", "status"].includes(op)) {
+    return refuse(`pairing-heap "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"extract\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`pairing-heap "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  const entryRe = /^[A-Za-z][A-Za-z0-9_-]*:-?\d{1,6}$/;
+  if (op === "configure") {
+    if ((w = wrongOp(present("takes"), "entries/decreases"))) return w;
+    if (!Array.isArray(arg.entries) || arg.entries.length < 1 || arg.entries.length > 32 ||
+        !arg.entries.every((s: any) => typeof s === "string" && entryRe.test(s) &&
+          validName(s.split(":")[0])))
+      return refuse(`pairing-heap "${name}" trap ${trapId} bad entries — entries are "name:priority" strings, empty refused; nothing journaled`);
+    const names = (arg.entries as string[]).map((s) => s.split(":")[0]);
+    if (new Set(names).size !== names.length)
+      return refuse(`pairing-heap "${name}" trap ${trapId} duplicate entry — each entry name at most once; nothing journaled`);
+    if (arg.decreases !== undefined) {
+      if (!Array.isArray(arg.decreases) || arg.decreases.length > 32 ||
+          !arg.decreases.every((s: any) => typeof s === "string" && entryRe.test(s)))
+        return refuse(`pairing-heap "${name}" trap ${trapId} bad decreases — decreases are "name:newPriority" strings; nothing journaled`);
+      const dn = (arg.decreases as string[]).map((s) => s.split(":")[0]);
+      if (new Set(dn).size !== dn.length)
+        return refuse(`pairing-heap "${name}" trap ${trapId} duplicate decrease — each entry decreased at most once; nothing journaled`);
+      const prio = new Map((arg.entries as string[]).map((s) => {
+        const [n, p] = s.split(":"); return [n, Number(p)] as [string, number];
+      }));
+      for (const d of arg.decreases as string[]) {
+        const [n, p] = d.split(":");
+        if (!prio.has(n))
+          return refuse(`pairing-heap "${name}" trap ${trapId} unknown decrease — "${n}" is not a configured entry; nothing journaled`);
+        if (Number(p) >= prio.get(n)!)
+          return refuse(`pairing-heap "${name}" trap ${trapId} decrease not lower — "${n}" must decrease below ${prio.get(n)}; nothing journaled`);
+      }
+    }
+  }
+  if (op === "extract") {
+    if ((w = wrongOp(present("entries", "decreases"), "takes"))) return w;
+    if (!validInt(arg.takes, 1, 32))
+      return refuse(`pairing-heap "${name}" trap ${trapId} bad takes — takes is 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("entries", "decreases", "takes"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["pairing-heap-configured", "pairing-heap-extracted", "pairing-heap-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "pairing-heap", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`pairing-heap "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`pairing-heap "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    type PH = { name: string; prio: number; seq: number; children: PH[]; parent: PH | null };
+    const less = (a: PH, b: PH) => a.prio < b.prio || (a.prio === b.prio && a.seq < b.seq);
+    const meld = (a: PH | null, b: PH | null): PH | null => {
+      if (!a) return b;
+      if (!b) return a;
+      const [win, lose] = less(a, b) ? [a, b] : [b, a];
+      lose.parent = win; win.children.push(lose);
+      return win;
+    };
+    const nodes = new Map<string, PH>();
+    let root: PH | null = null;
+    (arg.entries as string[]).forEach((s, i) => {
+      const [n, p] = s.split(":");
+      const node: PH = { name: n, prio: Number(p), seq: i, children: [], parent: null };
+      nodes.set(n, node);
+      root = meld(root, node);
+    });
+    for (const d of (arg.decreases ?? []) as string[]) {
+      const [n, p] = d.split(":");
+      const node = nodes.get(n)!;
+      node.prio = Number(p);
+      if (node.parent) {
+        node.parent.children = node.parent.children.filter((c) => c !== node);
+        node.parent = null;
+        root = meld(root, node);
+      }
+    }
+    const order: string[] = [];
+    while (root) {
+      order.push(root.name);
+      const kids = root.children;
+      for (const k of kids) k.parent = null;
+      const paired: (PH | null)[] = [];
+      for (let i = 0; i < kids.length; i += 2)
+        paired.push(meld(kids[i], kids[i + 1] ?? null));
+      root = null;
+      for (let i = paired.length - 1; i >= 0; i--) root = meld(paired[i], root);
+    }
+    state = [`entries=${(arg.entries as string[]).join("|")}`,
+      `decreases=${((arg.decreases ?? []) as string[]).join("|") || "-"}`,
+      `order=${order.join("|")}`];
+    value = base("configured", `entries=${order.length}`, order.length, order, 1);
+    event = "pairing-heap-configured";
+  } else if (op === "extract") {
+    if (!state.length)
+      return refuse(`pairing-heap "${name}" trap ${trapId} extract before configure — configure entries first; nothing journaled`);
+    const order = state[2].slice("order=".length).split("|");
+    const done = history.reduce((a, h) => a + Number(h.slice("extract=".length).split(":")[0]), 0);
+    const remaining = order.length - done;
+    if (arg.takes > remaining)
+      return refuse(`pairing-heap "${name}" trap ${trapId} extract empty — ${remaining} entries remain, takes=${arg.takes}; nothing journaled`);
+    const items = order.slice(done, done + arg.takes);
+    history.push(`extract=${arg.takes}:${items.join("|")}`);
+    value = base("extracted", `takes=${arg.takes}`, remaining - arg.takes, items, 1);
+    event = "pairing-heap-extracted";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const order = state[2].slice("order=".length).split("|");
+      const done = history.reduce((a, h) => a + Number(h.slice("extract=".length).split(":")[0]), 0);
+      const remaining = order.slice(done);
+      value = base("status", `entries=${order.length}`, remaining.length, remaining, 0);
+    }
+    event = "pairing-heap-status";
+  }
+
+  writeTrapResult(host, "pairing-heap", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
