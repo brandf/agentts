@@ -12632,3 +12632,140 @@ export function resolveTopologicalPlanTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- knapsack
+/** One knapsack trap (2026-12-23o slice 1)
+ * — see agentts.ts knapsack(). Journal-derived per
+ * name per run (knapsack-item-added, knapsack-selected, knapsack-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveKnapsackTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "KnapsackRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`knapsack trap ${trapId} for run ${runId} carries a non-object spec — knapsack is {name?, op, item?, weight?, value?, capacity?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "item", "weight", "value", "capacity"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `knapsack trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a knapsack trap (they would journal); nothing journaled`
+      : `knapsack trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`knapsack trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`knapsack trap ${trapId} name "${name}" is secret-named — name the knapsack, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["addItem", "select", "status"].includes(op)) {
+    return refuse(`knapsack "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["addItem", "select", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`knapsack "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "addItem") {
+    if (!validName(arg.item))
+      return refuse(`knapsack "${name}" trap ${trapId} item must be a non-secret name; nothing journaled`);
+    if (!validInt(arg.weight, 1, 1000))
+      return refuse(`knapsack "${name}" trap ${trapId} weight ${JSON.stringify(arg.weight)?.slice(0, 40)} — weight must be a positive integer at most 1000 (non-positive weight refused); nothing journaled`);
+    if (!validInt(arg.value, 1, 1000000))
+      return refuse(`knapsack "${name}" trap ${trapId} value ${JSON.stringify(arg.value)?.slice(0, 40)} — value must be a positive integer at most 1000000 (non-positive value refused); nothing journaled`);
+    if ((w = wrongOp(present("capacity"), "item/weight/value only"))) return w;
+  }
+  if (op === "select") {
+    if (!validInt(arg.capacity, 0, 10000))
+      return refuse(`knapsack "${name}" trap ${trapId} capacity ${JSON.stringify(arg.capacity)?.slice(0, 40)} is over-bound — capacity must be an integer 0..10000; nothing journaled`);
+    if ((w = wrongOp(present("item", "weight", "value"), "capacity only"))) return w;
+  }
+  if (op === "status") {
+    if (arg.item !== undefined && !validName(arg.item))
+      return refuse(`knapsack "${name}" trap ${trapId} item must be a non-secret name; nothing journaled`);
+    if ((w = wrongOp(present("weight", "value", "capacity"), "item only"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["knapsack-item-added", "knapsack-selected", "knapsack-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "knapsack", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`knapsack "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  const detail: string[] = [...((last?.detail ?? []) as string[])];
+  let picks: string[] = [...((last?.picks ?? []) as string[])];
+  const parse = (d: string) => { const [item, wt, val] = d.split(":"); return { item, weight: Number(wt), value: Number(val) }; };
+  const names = () => detail.map((d) => parse(d).item);
+  const sumW = () => detail.reduce((a, d) => a + parse(d).weight, 0);
+  if (op === "addItem") {
+    if (names().includes(arg.item))
+      return refuse(`knapsack "${name}" trap ${trapId} duplicate item "${arg.item}"; nothing journaled`);
+    if (detail.length >= 64)
+      return refuse(`knapsack "${name}" trap ${trapId} already holds 64 items — item bound reached; nothing journaled`);
+    detail.push(`${arg.item}:${arg.weight}:${arg.value}`);
+    detail.sort();
+    value = { name, op, status: "added", key: arg.item, value: arg.value,
+      items: names(), total: sumW(), count: detail.length, changed: 1, picks, detail: [...detail] };
+    event = "knapsack-item-added";
+  } else if (op === "select") {
+    if (!detail.length)
+      return refuse(`knapsack "${name}" trap ${trapId} select with no items — addItem first; nothing journaled`);
+    const cap = arg.capacity as number;
+    // Exact 0/1 DP: dp[w] = best {value, picks} at exact weight w.
+    const dp: ({ value: number; picks: string[] } | null)[] =
+      Array.from({ length: cap + 1 }, () => null);
+    dp[0] = { value: 0, picks: [] };
+    for (const d of detail) {
+      const it = parse(d);
+      for (let wt = cap - it.weight; wt >= 0; wt--) {
+        const prev = dp[wt];
+        if (!prev) continue;
+        const cand = { value: prev.value + it.value, picks: [...prev.picks, it.item].sort() };
+        const cur = dp[wt + it.weight];
+        if (!cur || cand.value > cur.value ||
+            (cand.value === cur.value && cand.picks.join(",") < cur.picks.join(",")))
+          dp[wt + it.weight] = cand;
+      }
+    }
+    let best = dp[0]!; let used = 0;
+    for (let wt = 0; wt <= cap; wt++) {
+      const cell = dp[wt];
+      if (!cell) continue;
+      if (cell.value > best.value ||
+          (cell.value === best.value && cell.picks.join(",") < best.picks.join(","))) {
+        best = cell; used = wt;
+      }
+    }
+    picks = best.picks;
+    value = { name, op, status: "selected", key: `capacity-${cap}`, value: best.value,
+      items: [...picks], total: used, count: detail.length, changed: 0, picks: [...picks], detail: [...detail] };
+    event = "knapsack-selected";
+  } else {
+    if (arg.item !== undefined && !names().includes(arg.item))
+      return refuse(`knapsack "${name}" trap ${trapId} status of unknown item "${arg.item}"; nothing journaled`);
+    const found = arg.item !== undefined ? parse(detail.find((d) => parse(d).item === arg.item)!) : null;
+    value = { name, op, status: detail.length ? "status" : "empty",
+      key: arg.item ?? null,
+      value: found ? found.weight : detail.reduce((a, d) => a + parse(d).value, 0),
+      items: names(), total: sumW(), count: detail.length, changed: 0, picks, detail: [...detail] };
+    event = "knapsack-status";
+  }
+  writeTrapResult(host, "knapsack", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

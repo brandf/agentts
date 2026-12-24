@@ -216,6 +216,7 @@ const TRAP_FRAME_NAMES = new Set([
   "weightedFairQueue",
   "aStarPlanner",
   "topologicalPlan",
+  "knapsack",
   "observe",
   "delegate",
   "checkpoint",
@@ -424,7 +425,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -6622,6 +6623,57 @@ export function topologicalPlan(
     );
   }
   return trapAndRefreshBoundLocals("topologicalPlan", withTrapSite(toJsonValue(spec, "topologicalPlan arg"), captureTrapSite())) as TopologicalPlanResult;
+}
+
+
+// ------------------------------------------------------- knapsack
+/**
+ * Knapsack trap (PM sequence 2026-12-23o
+ * slice 1): durable named add-item/select/status, exact 0/1 knapsack max-value subset under a hard capacity, duplicate/non-positive/over-bound refused named,
+ * host-owned and journaled. `knapsack({name?, op, item?, weight?, value?, capacity?})` with op
+ * "addItem" | "select" | "status". AddItem records a named item with positive integer weight and value (at most 64 items); select runs the exact 0/1 dynamic program under the given capacity (0..10000) and returns the maximum-value subset — ties break to the lexicographically smallest sorted pick list — with items as the picks, value the total value, and total the weight used. Status lists every item and, given an item, reports its weight; an unknown item refuses named. Detail carries every item as item:weight:value sorted, picks carries the last selection.
+ * Journaled
+ * (`knapsack-item-added` / `knapsack-selected` / `knapsack-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, picks, detail}`. Queryable outside
+ * the run: `agentts knapsack list <runId>
+ * [--name NAME] [--json]`. Bad op/item/weight/value/capacity, duplicate item, non-positive weight or value, over-bound capacity, unknown item,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `KnapsackRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface KnapsackSpec {
+  name?: string;
+  op: "addItem" | "select" | "status";
+  item?: string;
+  weight?: number;
+  value?: number;
+  capacity?: number;
+}
+export interface KnapsackResult {
+  name: string;
+  op: "addItem" | "select" | "status";
+  status: "added" | "selected" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  picks: string[];
+  detail: string[];
+}
+export function knapsack(
+  spec: KnapsackSpec,
+): KnapsackResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `knapsack spec ${JSON.stringify(spec)} is invalid — write knapsack({ op: "addItem", item: "alpha", weight: 3, value: 4 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("knapsack", withTrapSite(toJsonValue(spec, "knapsack arg"), captureTrapSite())) as KnapsackResult;
 }
 
 // --------------------------------------------------------------------- job

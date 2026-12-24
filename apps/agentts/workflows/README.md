@@ -7660,6 +7660,28 @@ section `topological-plan`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.157 knapsack trap (PM sequence 2026-12-23o slice 1)
+
+**What.** `knapsack({name?, op, item?, weight?, value?, capacity?})`
+durable named add-item/select/status, exact 0/1 knapsack max-value subset under a hard capacity, duplicate/non-positive/over-bound refused named per name
+per run, host-owned and journaled
+(`knapsack-item-added` / `knapsack-selected` / `knapsack-status`;
+a SIGKILL replay returns the stored result exactly
+once). AddItem records a named item with positive integer weight and value (at most 64 items); select runs the exact 0/1 dynamic program under the given capacity (0..10000) and returns the maximum-value subset — ties break to the lexicographically smallest sorted pick list — with items as the picks, value the total value, and total the weight used. Status lists every item and, given an item, reports its weight; an unknown item refuses named. Detail carries every item as item:weight:value sorted, picks carries the last selection.
+Result: `{name, op, status, key, value, items, total, count, changed, picks, detail}`. Queryable with
+`agentts knapsack list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/item/weight/value/capacity, duplicate item, non-positive weight or value, over-bound capacity, unknown item,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `KnapsackRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-knapsack.ts`,
+section `knapsack`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

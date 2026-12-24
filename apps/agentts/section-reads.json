@@ -800,6 +800,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-join.ts"
     ],
+    "knapsack": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-knapsack.ts"
+    ],
     "land-queue": [
       "apps/agentts/run.sh",
       "apps/agentts/scripts/suite-inventory.ts",
@@ -3670,6 +3674,18 @@
       "unresolved path segments: queue.json"
     ],
     "join": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "knapsack": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
