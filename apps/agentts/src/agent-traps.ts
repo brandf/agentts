@@ -32044,3 +32044,160 @@ export function resolveXorFilterTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- smith-waterman
+/** One smith-waterman trap (2026-12-24h slice 7)
+ * — see agentts.ts smithWaterman(). Journal-derived per
+ * name per run (smith-waterman-configured, smith-waterman-queried, smith-waterman-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveSmithWatermanTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SmithWatermanRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`smith-waterman trap ${trapId} for run ${runId} carries a non-object spec — smithWaterman is {name?, op, seqA?, seqB?, scores?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "seqA", "seqB", "scores", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `smith-waterman trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a smith-waterman trap (they would journal); nothing journaled`
+      : `smith-waterman trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`smith-waterman trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`smith-waterman trap ${trapId} name "${name}" is secret-named — name the smith-waterman, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`smith-waterman "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`smith-waterman "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "seqA/seqB/scores"))) return w;
+    if (typeof arg.seqA !== "string" || !/^[a-z]{1,64}$/.test(arg.seqA))
+      return refuse(`smith-waterman "${name}" trap ${trapId} bad seqA — seqA is 1..64 lowercase letters; nothing journaled`);
+    if (typeof arg.seqB !== "string" || !/^[a-z]{1,64}$/.test(arg.seqB))
+      return refuse(`smith-waterman "${name}" trap ${trapId} bad seqB — seqB is 1..64 lowercase letters; nothing journaled`);
+    if (!Array.isArray(arg.scores) || arg.scores.length !== 3 ||
+        !validInt(arg.scores[0], 1, 10) || !validInt(arg.scores[1], -10, -1) ||
+        !validInt(arg.scores[2], -10, -1))
+      return refuse(`smith-waterman "${name}" trap ${trapId} bad scores — scores are [match 1..10, mismatch -10..-1, gap -10..-1] integers; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("seqA", "seqB", "scores"), "probe"))) return w;
+    if (!validInt(arg.probe, 0, 10000))
+      return refuse(`smith-waterman "${name}" trap ${trapId} bad probe — probe is an integer score threshold 0..10000; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("seqA", "seqB", "scores", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["smith-waterman-configured", "smith-waterman-queried", "smith-waterman-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "smith-waterman", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`smith-waterman "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const splitmix64 = (x0: bigint) => {
+    let x = (x0 + 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 30n)) * 0xBF58476D1CE4E5B9n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 27n)) * 0x94D049BB133111EBn) & ((1n << 64n) - 1n);
+    return x ^ (x >> 31n);
+  };
+  const rand01 = (seed: number, i: number) => {
+    const h = splitmix64((BigInt(seed) + BigInt(i) * 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n));
+    return (Number(h >> 11n) + 1) / 9007199254740992;
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`smith-waterman "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const a = arg.seqA as string;
+    const b = arg.seqB as string;
+    const [match, mismatch, gap] = arg.scores as number[];
+    const H: number[][] = Array.from({ length: a.length + 1 },
+      () => new Array(b.length + 1).fill(0));
+    let best = 0, bi = 0, bj = 0;
+    for (let i = 1; i <= a.length; i++) {
+      for (let j = 1; j <= b.length; j++) {
+        const s = a[i - 1] === b[j - 1] ? match : mismatch;
+        H[i][j] = Math.max(0, H[i - 1][j - 1] + s, H[i - 1][j] + gap, H[i][j - 1] + gap);
+        if (H[i][j] > best) { best = H[i][j]; bi = i; bj = j; }
+      }
+    }
+    let i = bi, j = bj;
+    const aa: string[] = [], bb: string[] = [];
+    while (i > 0 && j > 0 && H[i][j] > 0) {
+      const s = a[i - 1] === b[j - 1] ? match : mismatch;
+      if (H[i][j] === H[i - 1][j - 1] + s) { aa.push(a[i - 1]); bb.push(b[j - 1]); i--; j--; }
+      else if (H[i][j] === H[i - 1][j] + gap) { aa.push(a[i - 1]); bb.push("-"); i--; }
+      else { aa.push("-"); bb.push(b[j - 1]); j--; }
+    }
+    const alignedA = aa.reverse().join("");
+    const alignedB = bb.reverse().join("");
+    state = [`seqA=${a}`, `seqB=${b}`,
+      `scores=${(arg.scores as number[]).join("|")}`, `best=${best}`,
+      `alignedA=${alignedA}`, `alignedB=${alignedB}`];
+    value = base("configured", `best=${best}`, best,
+      [`best=${best}`, `alignedA=${alignedA}`, `alignedB=${alignedB}`], 1, a.length);
+    event = "smith-waterman-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`smith-waterman "${name}" trap ${trapId} query before configure — configure seqA/seqB/scores first; nothing journaled`);
+    const best = Number(state[3].slice("best=".length));
+    const above = best >= (arg.probe as number) ? 1 : 0;
+    history.push(`query=probe${arg.probe}:${best}`);
+    value = base("queried", `probe=${arg.probe}`, best,
+      [`probe=${arg.probe}`, `best=${best}`, `above=${above}`],
+      1, state[0].slice("seqA=".length).length);
+    event = "smith-waterman-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const best = Number(state[3].slice("best=".length));
+      value = base("status", `best=${best}`, best,
+        [state[3], state[4], state[5]], 0, state[0].slice("seqA=".length).length);
+    }
+    event = "smith-waterman-status";
+  }
+
+  writeTrapResult(host, "smith-waterman", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

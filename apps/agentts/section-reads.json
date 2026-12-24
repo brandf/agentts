@@ -1751,6 +1751,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-skip-list.ts"
     ],
+    "smith-waterman": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-smith-waterman.ts"
+    ],
     "snapshot-diff": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-snapshot-diff.ts"
@@ -6564,6 +6568,18 @@
       "unresolved path segments: queue.json"
     ],
     "skip-list": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "smith-waterman": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
