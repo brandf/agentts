@@ -2770,6 +2770,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "apriori",
+   "file": "tests/test-apriori.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "apriori trap suite (PM sequence 2026-12-24i slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

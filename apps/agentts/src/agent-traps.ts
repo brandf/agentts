@@ -33010,3 +33010,196 @@ export function resolveHierarchicalClusteringTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- apriori
+/** One apriori trap (2026-12-24i slice 6)
+ * — see agentts.ts apriori(). Journal-derived per
+ * name per run (apriori-configured, apriori-queried, apriori-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveAprioriTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "AprioriRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`apriori trap ${trapId} for run ${runId} carries a non-object spec — apriori is {name?, op, transactions?, minSupport?, minConfidence?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "transactions", "minSupport", "minConfidence", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `apriori trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a apriori trap (they would journal); nothing journaled`
+      : `apriori trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`apriori trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`apriori trap ${trapId} name "${name}" is secret-named — name the apriori, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`apriori "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`apriori "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "transactions/minSupport/minConfidence"))) return w;
+    if (!Array.isArray(arg.transactions) || arg.transactions.length < 2 ||
+        arg.transactions.length > 32 ||
+        !arg.transactions.every((t: any) => Array.isArray(t) && t.length >= 1 &&
+          t.length <= 16 && t.every((x: any) => validWord(x)) &&
+          new Set(t).size === t.length))
+      return refuse(`apriori "${name}" trap ${trapId} bad transactions — transactions are 2..32 non-empty arrays of distinct lowercase items; nothing journaled`);
+    if (new Set(arg.transactions.map((t: string[]) =>
+        [...t].sort().join("+"))).size !== arg.transactions.length)
+      return refuse(`apriori "${name}" trap ${trapId} duplicate transactions — transactions must be distinct as sets; nothing journaled`);
+    if (!validInt(arg.minSupport, 1, 32) ||
+        (arg.minSupport as number) > arg.transactions.length)
+      return refuse(`apriori "${name}" trap ${trapId} bad minSupport — minSupport is an integer count 1..transactions; nothing journaled`);
+    if (!validNum(arg.minConfidence, 0, 1) || (arg.minConfidence as number) === 0)
+      return refuse(`apriori "${name}" trap ${trapId} bad minConfidence — minConfidence is a number in (0, 1]; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("transactions", "minSupport", "minConfidence"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 10000))
+      return refuse(`apriori "${name}" trap ${trapId} bad probe — probe is an integer rule index 1..10000; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("transactions", "minSupport", "minConfidence", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["apriori-configured", "apriori-queried", "apriori-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "apriori", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`apriori "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const splitmix64 = (x0: bigint) => {
+    let x = (x0 + 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 30n)) * 0xBF58476D1CE4E5B9n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 27n)) * 0x94D049BB133111EBn) & ((1n << 64n) - 1n);
+    return x ^ (x >> 31n);
+  };
+  const rand01 = (seed: number, i: number) => {
+    const h = splitmix64((BigInt(seed) + BigInt(i) * 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n));
+    return (Number(h >> 11n) + 1) / 9007199254740992;
+  };
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`apriori "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const transactions = arg.transactions as string[][];
+    const minSupport = arg.minSupport as number;
+    const minConfidence = arg.minConfidence as number;
+    const items = [...new Set(transactions.flat())].sort();
+    const support = (set: string[]) => transactions
+      .filter((t) => set.every((x) => t.includes(x))).length;
+    const frequent: string[][] = [];
+    const combos = (start: number, size: number, acc: string[]) => {
+      if (acc.length === size) {
+        if (support(acc) >= minSupport) frequent.push([...acc]);
+        return;
+      }
+      for (let i = start; i < items.length; i++) {
+        acc.push(items[i]); combos(i + 1, size, acc); acc.pop();
+      }
+    };
+    for (let size = 1; size <= items.length; size++) combos(0, size, []);
+    frequent.sort((a, b) => a.length - b.length ||
+      (a.join("+") < b.join("+") ? -1 : 1));
+    const rules: { rule: string; confidence: string;
+      antecedent: string[]; consequent: string }[] = [];
+    for (const set of frequent) {
+      if (set.length < 2) continue;
+      for (const consequent of set) {
+        const antecedent = set.filter((x) => x !== consequent);
+        const confidence = support(set) / support(antecedent);
+        if (confidence >= minConfidence)
+          rules.push({ rule: `${antecedent.join("+")}->${consequent}`,
+            confidence: fmt(confidence), antecedent, consequent });
+      }
+    }
+    rules.sort((a, b) => {
+      const shared = Math.min(a.antecedent.length, b.antecedent.length);
+      for (let i = 0; i < shared; i++) {
+        if (a.antecedent[i] !== b.antecedent[i])
+          return a.antecedent[i] < b.antecedent[i] ? -1 : 1;
+      }
+      if (a.antecedent.length !== b.antecedent.length)
+        return a.antecedent.length - b.antecedent.length;
+      return a.consequent < b.consequent ? -1 : 1;
+    });
+    const itemsetsEncoded = frequent
+      .map((s) => `${s.join("+")}:${support(s)}`).join("|");
+    const rulesEncoded = rules
+      .map((r) => `${r.rule}:${r.confidence}`).join("|");
+    state = [`transactions=${transactions.map((t) => t.join("+")).join(";")}`,
+      `minSupport=${minSupport}`, `minConfidence=${minConfidence}`,
+      `itemsets=${itemsetsEncoded}`, `rules=${rulesEncoded}`];
+    value = base("configured", `rules=${rules.length}`, rules.length,
+      [`rules=${rulesEncoded}`, `itemsets=${itemsetsEncoded}`], 1, transactions.length);
+    event = "apriori-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`apriori "${name}" trap ${trapId} query before configure — configure transactions/minSupport/minConfidence first; nothing journaled`);
+    const rules = state[4].slice("rules=".length)
+      ? state[4].slice("rules=".length).split("|") : [];
+    if ((arg.probe as number) > rules.length)
+      return refuse(`apriori "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${rules.length} configured rules; nothing journaled`);
+    const entry = rules[(arg.probe as number) - 1];
+    const confidence = entry.slice(entry.lastIndexOf(":") + 1);
+    const rule = entry.slice(0, entry.lastIndexOf(":"));
+    const nTx = state[0].slice("transactions=".length).split(";").length;
+    history.push(`query=probe${arg.probe}:${rule}:${confidence}`);
+    value = base("queried", `probe=${arg.probe}`, Number(confidence),
+      [`probe=${arg.probe}`, `rule=${rule}`, `confidence=${confidence}`], 1, nTx);
+    event = "apriori-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const rules = state[4].slice("rules=".length)
+        ? state[4].slice("rules=".length).split("|") : [];
+      const nTx = state[0].slice("transactions=".length).split(";").length;
+      value = base("status", `rules=${rules.length}`, rules.length,
+        [state[4], state[3]], 0, nTx);
+    }
+    event = "apriori-status";
+  }
+
+  writeTrapResult(host, "apriori", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

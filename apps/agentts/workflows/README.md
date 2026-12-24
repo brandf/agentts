@@ -10876,6 +10876,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.302 apriori trap (PM sequence 2026-12-24i slice 6)
+
+**What.** `apriori({name?, op, transactions?, minSupport?, minConfidence?, probe?})`
+durable named configure/query/status, exact frequent itemsets/rules over configured transactions+support+confidence (itemsets journaled, rules exact, duplicate/bad transactions/bad thresholds refused named) so an agent mines co-occurring tools/errors reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`apriori-configured` / `apriori-queried` / `apriori-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure 5 transactions (bread+milk; bread+diaper+beer+eggs; milk+diaper+beer+cola; bread+milk+diaper+beer; bread+milk+diaper+cola), minSupport 2, minConfidence 0.6 journaling 17 frequent itemsets (beer:3|bread:4|cola:2|diaper:4|milk:4|beer+bread:2|beer+diaper:3|beer+milk:2|bread+diaper:3|bread+milk:3|cola+diaper:2|cola+milk:2|diaper+milk:3|beer+bread+diaper:2|beer+diaper+milk:2|bread+diaper+milk:2|cola+diaper+milk:2) and 24 rules; query probe 2 returns beer->diaper confidence 1.000000 exact (duplicate transactions, bad transactions, bad minSupport, bad minConfidence, bad probe refused; query before configure refused). Status reports the rules/itemsets or empty. Config carries transactions=/minSupport=/minConfidence=/itemsets=/rules= entries, query history carries query=probeP:rule:confidence entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts apriori list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `AprioriRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-apriori.ts`,
+section `apriori`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
