@@ -327,6 +327,7 @@ export const WRAPPER_NAMES = new Set([
   "karatsubaMultiplication",
   "strassenMultiplication",
   "gaussSeidel",
+  "lassoRegression",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -580,6 +581,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   karatsubaMultiplication: ["KaratsubaMultiplicationSpec", "KaratsubaMultiplicationResult"],
   strassenMultiplication: ["StrassenMultiplicationSpec", "StrassenMultiplicationResult"],
   gaussSeidel: ["GaussSeidelSpec", "GaussSeidelResult"],
+  lassoRegression: ["LassoRegressionSpec", "LassoRegressionResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

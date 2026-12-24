@@ -11054,6 +11054,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.310 lasso-regression trap (PM sequence 2026-12-24j slice 7)
+
+**What.** `lassoRegression({name?, op, samples?, targets?, lambda?, iterations?, probe?})`
+durable named configure/query/status, exact L1 coordinate-descent fit over configured samples+targets+lambda+iterations (sparse coefficients journaled, coefficients exact, bad samples/targets/lambda/iterations refused named) so an agent selects which signals matter reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`lasso-regression-configured` / `lasso-regression-queried` / `lasso-regression-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure samples 1,0/0,1/1,1/2,1, targets 3,1,4,7, lambda 1, iterations 50 journaling coefficients coefficient1:2.833333|coefficient2:0.000000 and nonzero 1; query probe 1 returns coefficient1 2.833333 exact (bad samples, bad targets, bad lambda, bad iterations, bad probe refused; query before configure refused). Status reports the coefficients/nonzero or empty. Config carries samples=/targets=/lambda=/iterations=/result=/nonzero= entries, query history carries query=probeP:coefficientI:value entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts lasso-regression list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `LassoRegressionRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-lasso-regression.ts`,
+section `lasso-regression`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
