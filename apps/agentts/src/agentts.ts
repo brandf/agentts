@@ -212,6 +212,7 @@ const TRAP_FRAME_NAMES = new Set([
   "capabilityAttenuation",
   "hashChainAudit",
   "policyDecision",
+  "edfScheduler",
   "observe",
   "delegate",
   "checkpoint",
@@ -420,7 +421,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -6417,6 +6418,56 @@ export function policyDecision(
     );
   }
   return trapAndRefreshBoundLocals("policyDecision", withTrapSite(toJsonValue(spec, "policyDecision arg"), captureTrapSite())) as PolicyDecisionResult;
+}
+
+// ------------------------------------------------------- edf-scheduler
+/**
+ * EDF-scheduler trap (PM sequence 2026-12-23n
+ * slice 4): durable named submit/complete/next/status, earliest-deadline-first with admission feasibility exact, infeasible/duplicate refused named,
+ * host-owned and journaled. `edfScheduler({
+ * name?, op, job?, deadline?, duration?, now? })` with op
+ * "submit" | "complete" | "next" | "status". Submit admits a job only if the pending set plus it is EDF-feasible from now: sorted by deadline (ties by submission sequence), cumulative duration must meet every deadline, else the job that would miss refuses named. Next names the earliest-deadline pending job with its slack; complete tombstones a pending job. Duplicate job names (pending or completed), completing an unknown job, and next on an empty schedule refuse named. Items encode [!]job|deadline|duration|seq in deadline order; total is pending jobs, count is pending duration.
+ * Journaled
+ * (`edf-scheduler-submitted` / `edf-scheduler-completed` / `edf-scheduler-next` / `edf-scheduler-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * key, value, items, total, count, changed}`. Queryable outside
+ * the run: `agentts edf-scheduler list <runId>
+ * [--name NAME] [--json]`. Bad op/job/deadline/duration/now, duplicate job, infeasible admission, unknown completion, empty next,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `EdfSchedulerRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface EdfSchedulerSpec {
+  name?: string;
+  op: "submit" | "complete" | "next" | "status";
+  job?: string;
+  deadline?: number;
+  duration?: number;
+  now?: number;
+}
+export interface EdfSchedulerResult {
+  name: string;
+  op: "submit" | "complete" | "next" | "status";
+  status: "submitted" | "completed" | "next" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+}
+export function edfScheduler(
+  spec: EdfSchedulerSpec,
+): EdfSchedulerResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `edfScheduler spec ${JSON.stringify(spec)} is invalid — write edfScheduler({ op: "submit", job: "alpha", deadline: 10, duration: 4, now: 0 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("edfScheduler", withTrapSite(toJsonValue(spec, "edfScheduler arg"), captureTrapSite())) as EdfSchedulerResult;
 }
 
 // --------------------------------------------------------------------- job

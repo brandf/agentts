@@ -7572,6 +7572,28 @@ section `policy-decision`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.153 edf-scheduler trap (PM sequence 2026-12-23n slice 4)
+
+**What.** `edfScheduler({ name?, op, job?, deadline?, duration?, now? })`
+durable named submit/complete/next/status, earliest-deadline-first with admission feasibility exact, infeasible/duplicate refused named per name
+per run, host-owned and journaled
+(`edf-scheduler-submitted` / `edf-scheduler-completed` / `edf-scheduler-next` / `edf-scheduler-status`;
+a SIGKILL replay returns the stored result exactly
+once). Submit admits a job only if the pending set plus it is EDF-feasible from now: sorted by deadline (ties by submission sequence), cumulative duration must meet every deadline, else the job that would miss refuses named. Next names the earliest-deadline pending job with its slack; complete tombstones a pending job. Duplicate job names (pending or completed), completing an unknown job, and next on an empty schedule refuse named. Items encode [!]job|deadline|duration|seq in deadline order; total is pending jobs, count is pending duration.
+Result: `{name, op,
+status, key, value, items, total, count, changed}`. Queryable with
+`agentts edf-scheduler list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/job/deadline/duration/now, duplicate job, infeasible admission, unknown completion, empty next,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `EdfSchedulerRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-edf-scheduler.ts`,
+section `edf-scheduler`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

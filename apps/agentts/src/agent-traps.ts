@@ -12104,3 +12104,128 @@ export function resolvePolicyDecisionTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- edf-scheduler
+/** One edf-scheduler trap (2026-12-23n slice 4)
+ * — see agentts.ts edfScheduler(). Journal-derived per
+ * name per run (edf-scheduler-submitted, edf-scheduler-completed, edf-scheduler-next, edf-scheduler-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveEdfSchedulerTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "EdfSchedulerRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`edf-scheduler trap ${trapId} for run ${runId} carries a non-object spec — edfScheduler is {name?, op, job?, deadline?, duration?, now?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "job", "deadline", "duration", "now"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `edf-scheduler trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a edf-scheduler trap (they would journal); nothing journaled`
+      : `edf-scheduler trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`edf-scheduler trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`edf-scheduler trap ${trapId} name "${name}" is secret-named — name the edf-scheduler, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["submit", "complete", "next", "status"].includes(op)) {
+    return refuse(`edf-scheduler "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["submit", "complete", "next", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`edf-scheduler "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "submit") {
+    if (!validName(arg.job) || !validInt(arg.deadline, 1, 1000000000) ||
+      !validInt(arg.duration, 1, 1000000) || !validInt(arg.now, 0, 1000000000))
+      return refuse(`edf-scheduler "${name}" trap ${trapId} job/deadline/duration/now must be a non-secret job, deadline 1..1000000000, duration 1..1000000, now 0..1000000000; nothing journaled`);
+    if (arg.deadline <= arg.now)
+      return refuse(`edf-scheduler "${name}" trap ${trapId} job "${arg.job}" deadline ${arg.deadline} is not after now ${arg.now}; nothing journaled`);
+  }
+  if (op === "complete") {
+    if (!validName(arg.job))
+      return refuse(`edf-scheduler "${name}" trap ${trapId} job must be a non-secret name; nothing journaled`);
+    if ((w = wrongOp(present("deadline", "duration", "now"), "job only"))) return w;
+  }
+  if (op === "next") {
+    if (!validInt(arg.now, 0, 1000000000))
+      return refuse(`edf-scheduler "${name}" trap ${trapId} now must be a tick 0..1000000000; nothing journaled`);
+    if ((w = wrongOp(present("job", "deadline", "duration"), "now only"))) return w;
+  }
+  if (op === "status" && (w = wrongOp(present("job", "deadline", "duration", "now"), "none"))) return w;
+  const journal = host.journal(runId);
+  const events = ["edf-scheduler-submitted", "edf-scheduler-completed", "edf-scheduler-next", "edf-scheduler-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "edf-scheduler", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`edf-scheduler "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  interface Job { done: boolean; job: string; deadline: number; duration: number; seq: number }
+  const jobs: Job[] = ((last?.items ?? []) as string[]).map((it) => {
+    const done = it.startsWith("!");
+    const [job, deadline, duration, seq] = (done ? it.slice(1) : it).split("|");
+    return { done, job, deadline: Number(deadline), duration: Number(duration), seq: Number(seq) };
+  });
+  const byEdf = (a: Job, b: Job) => a.deadline - b.deadline || a.seq - b.seq;
+  const items = () => [...jobs].sort(byEdf)
+    .map((j) => `${j.done ? "!" : ""}${j.job}|${j.deadline}|${j.duration}|${j.seq}`);
+  const pending = () => jobs.filter((j) => !j.done);
+  const totals = () => ({ total: pending().length,
+    count: pending().reduce((a, j) => a + j.duration, 0) });
+  if (op === "submit") {
+    if (jobs.some((j) => j.job === arg.job))
+      return refuse(`edf-scheduler "${name}" trap ${trapId} duplicate job "${arg.job}" — job names are submitted once; nothing journaled`);
+    const candidate: Job = { done: false, job: arg.job, deadline: arg.deadline,
+      duration: arg.duration, seq: jobs.length + 1 };
+    let t = arg.now as number;
+    for (const j of [...pending(), candidate].sort(byEdf)) {
+      t += j.duration;
+      if (t > j.deadline)
+        return refuse(`edf-scheduler "${name}" trap ${trapId} submit "${arg.job}" is infeasible — EDF from ${arg.now} finishes "${j.job}" at ${t}, past its deadline ${j.deadline}; nothing journaled`);
+    }
+    jobs.push(candidate);
+    value = { name, op, status: "submitted", key: arg.job, value: arg.deadline,
+      items: items(), ...totals(), changed: 1 };
+    event = "edf-scheduler-submitted";
+  } else if (op === "complete") {
+    const job = jobs.find((j) => j.job === arg.job && !j.done);
+    if (!job)
+      return refuse(`edf-scheduler "${name}" trap ${trapId} complete of unknown or completed job "${arg.job}"; nothing journaled`);
+    job.done = true;
+    value = { name, op, status: "completed", key: arg.job, value: job.duration,
+      items: items(), ...totals(), changed: 1 };
+    event = "edf-scheduler-completed";
+  } else if (op === "next") {
+    const next = [...pending()].sort(byEdf)[0];
+    if (!next)
+      return refuse(`edf-scheduler "${name}" trap ${trapId} next on an empty schedule — no pending job; nothing journaled`);
+    value = { name, op, status: "next", key: next.job, value: next.deadline - arg.now,
+      items: items(), ...totals(), changed: 0 };
+    event = "edf-scheduler-next";
+  } else {
+    value = { name, op, status: jobs.length ? "status" : "empty", key: null,
+      value: totals().total, items: items(), ...totals(), changed: 0 };
+    event = "edf-scheduler-status";
+  }
+  writeTrapResult(host, "edf-scheduler", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
