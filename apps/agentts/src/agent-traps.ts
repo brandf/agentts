@@ -11984,3 +11984,123 @@ export function resolveHashChainAuditTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- policy-decision
+/** One policy-decision trap (2026-12-23n slice 3)
+ * — see agentts.ts policyDecision(). Journal-derived per
+ * name per run (policy-decision-added, policy-decision-evaluated, policy-decision-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolvePolicyDecisionTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "PolicyDecisionRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`policy-decision trap ${trapId} for run ${runId} carries a non-object spec — policyDecision is {name?, op, rule?, effect?, action?, attr?, value?, obligations?, attrs?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "rule", "effect", "action", "attr", "value", "obligations", "attrs"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `policy-decision trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a policy-decision trap (they would journal); nothing journaled`
+      : `policy-decision trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`policy-decision trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`policy-decision trap ${trapId} name "${name}" is secret-named — name the policy-decision, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add", "evaluate", "status"].includes(op)) {
+    return refuse(`policy-decision "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add", "evaluate", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`policy-decision "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validAttrs = (v: any) => Array.isArray(v) && v.length >= 1 && v.length <= 16 &&
+    v.every((e: any) => {
+      if (typeof e !== "string") return false;
+      const m = /^([A-Za-z][A-Za-z0-9_-]*)=([A-Za-z][A-Za-z0-9_-]*)$/.exec(e);
+      return !!m && !isSecretStateKey(m[1]) && !isSecretStateKey(m[2]);
+    }) && new Set(v.map((e: string) => e.split("=")[0])).size === v.length;
+  if (op === "add") {
+    if (!validName(arg.rule) || !["allow", "deny"].includes(arg.effect) ||
+      !validName(arg.action) || !validName(arg.attr) || !validName(arg.value) ||
+      (arg.obligations !== undefined && !validNames(arg.obligations, 0, 8)))
+      return refuse(`policy-decision "${name}" trap ${trapId} rule/effect/action/attr/value/obligations must be non-secret names, effect allow or deny, obligations 0..8 distinct; nothing journaled`);
+    if ((w = wrongOp(present("attrs"), "rule/effect/action/attr/value/obligations only"))) return w;
+  }
+  if (op === "evaluate") {
+    if (!validName(arg.action) || !validAttrs(arg.attrs))
+      return refuse(`policy-decision "${name}" trap ${trapId} action/attrs must be a non-secret action and 1..16 distinct attr=value pairs; nothing journaled`);
+    if ((w = wrongOp(present("rule", "effect", "attr", "value", "obligations"), "action/attrs only"))) return w;
+  }
+  if (op === "status" && (w = wrongOp(present("rule", "effect", "action", "attr", "value", "obligations", "attrs"), "none"))) return w;
+  const journal = host.journal(runId);
+  const events = ["policy-decision-added", "policy-decision-evaluated", "policy-decision-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "policy-decision", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`policy-decision "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  interface Rule { rule: string; effect: string; action: string; attr: string; value: string; obligations: string[] }
+  const rules: Rule[] = ((last?.items ?? []) as string[]).map((it) => {
+    const [rule, effect, action, pair, obs] = it.split("|");
+    const [attr, value] = pair.split("=");
+    return { rule, effect, action, attr, value, obligations: obs === "-" ? [] : obs.split("+") };
+  });
+  const items = () => rules.map((r) =>
+    `${r.rule}|${r.effect}|${r.action}|${r.attr}=${r.value}|${[...r.obligations].sort().join("+") || "-"}`).sort();
+  const totals = () => ({ total: rules.length, count: new Set(rules.map((r) => r.action)).size });
+  if (op === "add") {
+    if (rules.some((r) => r.rule === arg.rule))
+      return refuse(`policy-decision "${name}" trap ${trapId} rule "${arg.rule}" already exists — rule names are registered once; nothing journaled`);
+    rules.push({ rule: arg.rule, effect: arg.effect, action: arg.action, attr: arg.attr,
+      value: arg.value, obligations: [...(arg.obligations ?? [])] });
+    value = { name, op, status: "added", key: arg.rule, value: 1,
+      items: items(), ...totals(), changed: 1, obligations: [...(arg.obligations ?? [])].sort() };
+    event = "policy-decision-added";
+  } else if (op === "evaluate") {
+    const forAction = rules.filter((r) => r.action === arg.action);
+    if (!forAction.length)
+      return refuse(`policy-decision "${name}" trap ${trapId} evaluate unknown action "${arg.action}" — no rule covers it; nothing journaled`);
+    const known = new Set(forAction.map((r) => r.attr));
+    const presented = new Map((arg.attrs as string[]).map((e) => {
+      const [k, v] = e.split("="); return [k, v] as [string, string];
+    }));
+    for (const k of presented.keys())
+      if (!known.has(k))
+        return refuse(`policy-decision "${name}" trap ${trapId} evaluate unknown attribute "${k}" for action "${arg.action}" — no rule for the action knows it; nothing journaled`);
+    const matching = forAction.filter((r) => presented.get(r.attr) === r.value);
+    const denies = matching.filter((r) => r.effect === "deny");
+    const allows = matching.filter((r) => r.effect === "allow");
+    const deciding = denies.length ? denies : allows;
+    value = { name, op, status: denies.length ? "denied" : allows.length ? "allowed" : "denied",
+      key: arg.action, value: deciding.length, items: items(), ...totals(), changed: 0,
+      obligations: [...new Set(deciding.flatMap((r) => r.obligations))].sort() };
+    event = "policy-decision-evaluated";
+  } else {
+    value = { name, op, status: rules.length ? "status" : "empty", key: null,
+      value: rules.length, items: items(), ...totals(), changed: 0, obligations: [] };
+    event = "policy-decision-status";
+  }
+  writeTrapResult(host, "policy-decision", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

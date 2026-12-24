@@ -602,6 +602,7 @@ function usage(): never {
   agentts or-set list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (or-set trap, PM 2026-12-23m slice 7: list a run's journaled or-set records — workflows orSet({name?, op, element?, replica?, entries?}) durable named observed-remove set add/remove/merge, concurrent add wins exact, remove of unseen refused named)
   agentts capability-attenuation list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (capability-attenuation trap, PM 2026-12-23n slice 1: list a run's journaled capability-attenuation records — workflows capabilityAttenuation({name?, op, cap?, parent?, rights?, expiry?, depth?, right?, now?}) durable named grant/attenuate/check/revoke, child rights a strict subset with expiry/depth bounds, widening or expired use refused named)
   agentts hash-chain-audit list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (hash-chain-audit trap, PM 2026-12-23n slice 2: list a run's journaled hash-chain-audit records — workflows hashChainAudit({name?, op, payload?, entries?}) durable named append/verify/status, each record binds previous hash plus payload hash, tamper/gap/fork refused named)
+  agentts policy-decision list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (policy-decision trap, PM 2026-12-23n slice 3: list a run's journaled policy-decision records — workflows policyDecision({name?, op, rule?, effect?, action?, attr?, value?, obligations?, attrs?}) durable named rule add/evaluate/status, deny-overrides with obligations exact, unknown attribute/action refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -5857,6 +5858,54 @@ async function cmdHashChainAudit(args: string[]): Promise<number> {
   }
 }
 
+/** Policy-decision list (PM 2026-12-23n slice 3):
+ * a run's journaled policy-decision records. Flag
+ * discipline matches lineage. */
+async function cmdPolicyDecision(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`policy-decision refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listPolicyDecision(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, policyDecision: entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no policy-decision for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`policy-decision "${e.name}" ${e.op} ${e.policyDecisionStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -8282,6 +8331,8 @@ async function main(): Promise<number> {
         return await cmdCapabilityAttenuation(args);
       case "hash-chain-audit":
         return await cmdHashChainAudit(args);
+      case "policy-decision":
+        return await cmdPolicyDecision(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

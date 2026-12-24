@@ -211,6 +211,7 @@ const TRAP_FRAME_NAMES = new Set([
   "orSet",
   "capabilityAttenuation",
   "hashChainAudit",
+  "policyDecision",
   "observe",
   "delegate",
   "checkpoint",
@@ -419,7 +420,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -6362,6 +6363,60 @@ export function hashChainAudit(
     );
   }
   return trapAndRefreshBoundLocals("hashChainAudit", withTrapSite(toJsonValue(spec, "hashChainAudit arg"), captureTrapSite())) as HashChainAuditResult;
+}
+
+// ------------------------------------------------------- policy-decision
+/**
+ * Policy-decision trap (PM sequence 2026-12-23n
+ * slice 3): durable named rule add/evaluate/status, deny-overrides with obligations exact, unknown attribute/action refused named,
+ * host-owned and journaled. `policyDecision({
+ * name?, op, rule?, effect?, action?, attr?, value?, obligations?, attrs? })` with op
+ * "add" | "evaluate" | "status". Add registers a rule (effect allow or deny) matching one action when attr=value, carrying obligations. Evaluate matches rules for the action against the presented attrs: any matching deny decides denied (deny-overrides) with the union of matching deny obligations, else any matching allow decides allowed with its obligations union, else default denied with none. An action no rule covers, or an attribute key no rule for that action knows, refuses named. Items encode rule|effect|action|attr=value|obligations sorted; total is rules, count is distinct actions, value on evaluate is deciding matches.
+ * Journaled
+ * (`policy-decision-added` / `policy-decision-evaluated` / `policy-decision-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * key, value, items, total, count, changed, obligations}`. Queryable outside
+ * the run: `agentts policy-decision list <runId>
+ * [--name NAME] [--json]`. Bad op/rule/effect/action/attr/value/obligations/attrs, duplicate rule, unknown action, unknown attribute,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `PolicyDecisionRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface PolicyDecisionSpec {
+  name?: string;
+  op: "add" | "evaluate" | "status";
+  rule?: string;
+  effect?: string;
+  action?: string;
+  attr?: string;
+  value?: string;
+  obligations?: string[];
+  attrs?: string[];
+}
+export interface PolicyDecisionResult {
+  name: string;
+  op: "add" | "evaluate" | "status";
+  status: "added" | "allowed" | "denied" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  obligations: string[];
+}
+export function policyDecision(
+  spec: PolicyDecisionSpec,
+): PolicyDecisionResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `policyDecision spec ${JSON.stringify(spec)} is invalid — write policyDecision({ op: "add", rule: "allow-read", effect: "allow", action: "read", attr: "role", value: "viewer" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("policyDecision", withTrapSite(toJsonValue(spec, "policyDecision arg"), captureTrapSite())) as PolicyDecisionResult;
 }
 
 // --------------------------------------------------------------------- job

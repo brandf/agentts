@@ -7550,6 +7550,28 @@ section `hash-chain-audit`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.152 policy-decision trap (PM sequence 2026-12-23n slice 3)
+
+**What.** `policyDecision({ name?, op, rule?, effect?, action?, attr?, value?, obligations?, attrs? })`
+durable named rule add/evaluate/status, deny-overrides with obligations exact, unknown attribute/action refused named per name
+per run, host-owned and journaled
+(`policy-decision-added` / `policy-decision-evaluated` / `policy-decision-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add registers a rule (effect allow or deny) matching one action when attr=value, carrying obligations. Evaluate matches rules for the action against the presented attrs: any matching deny decides denied (deny-overrides) with the union of matching deny obligations, else any matching allow decides allowed with its obligations union, else default denied with none. An action no rule covers, or an attribute key no rule for that action knows, refuses named. Items encode rule|effect|action|attr=value|obligations sorted; total is rules, count is distinct actions, value on evaluate is deciding matches.
+Result: `{name, op,
+status, key, value, items, total, count, changed, obligations}`. Queryable with
+`agentts policy-decision list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/rule/effect/action/attr/value/obligations/attrs, duplicate rule, unknown action, unknown attribute,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `PolicyDecisionRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-policy-decision.ts`,
+section `policy-decision`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
