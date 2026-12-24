@@ -10308,3 +10308,92 @@ export function resolveCrdtCounterTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- bulkhead
+/** One bulkhead trap (2026-12-23l slice 1)
+ * — see agentts.ts bulkhead(). Journal-derived per
+ * name per run (bulkhead-opened, bulkhead-acquired, bulkhead-released, bulkhead-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveBulkheadTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BulkheadRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`bulkhead trap ${trapId} for run ${runId} carries a non-object spec — bulkhead is {name?, pool?, capacity?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "pool", "capacity"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `bulkhead trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a bulkhead trap (they would journal); nothing journaled`
+      : `bulkhead trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`bulkhead trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`bulkhead trap ${trapId} name "${name}" is secret-named — name the bulkhead, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["open", "acquire", "release", "status"].includes(op)) {
+    return refuse(`bulkhead "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["open", "acquire", "release", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+
+  if (op === "open") {
+    if (!validName(arg.pool)) return refuse(`bulkhead "${name}" trap ${trapId} pool must be a valid non-secret pool name; nothing journaled`);
+    if (!Number.isInteger(arg.capacity) || arg.capacity < 1 || arg.capacity > 1000000) return refuse(`bulkhead "${name}" trap ${trapId} capacity must be an integer in 1..1000000; nothing journaled`);
+  }
+  if (op === "acquire" || op === "release") {
+    if (!validName(arg.pool)) return refuse(`bulkhead "${name}" trap ${trapId} pool must be a valid non-secret pool name; nothing journaled`);
+    if (arg.capacity !== undefined) return refuse(`bulkhead "${name}" trap ${trapId} ${op} carries capacity — ${op} takes pool only; nothing journaled`);
+  }
+  if (op === "status" && arg.capacity !== undefined) return refuse(`bulkhead "${name}" trap ${trapId} status carries capacity — status takes pool at most; nothing journaled`);
+  if (op === "status" && arg.pool !== undefined && !validName(arg.pool)) return refuse(`bulkhead "${name}" trap ${trapId} pool must be a valid non-secret pool name; nothing journaled`);
+  const journal = host.journal(runId);
+  const events = ["bulkhead-opened", "bulkhead-acquired", "bulkhead-released", "bulkhead-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "bulkhead", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`bulkhead "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  const pools = new Map<string, { used: number; cap: number }>();
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  for (const it of (last?.items ?? []) as string[]) {
+    const m = /^(.+)=(\d+)\/(\d+)$/.exec(it);
+    if (m) pools.set(m[1], { used: Number(m[2]), cap: Number(m[3]) });
+  }
+  const items = () => [...pools.keys()].sort().map((p) => `${p}=${pools.get(p)!.used}/${pools.get(p)!.cap}`);
+  const total = () => [...pools.values()].reduce((a, p) => a + p.used, 0);
+  let value: any; let event: string;
+  if (op === "open") {
+    if (pools.has(arg.pool)) return refuse(`bulkhead "${name}" trap ${trapId} pool "${arg.pool}" is already open — pools open exactly once; nothing journaled`);
+    pools.set(arg.pool, { used: 0, cap: arg.capacity });
+    value = { name, op, status: "opened", key: arg.pool, value: arg.capacity, items: items(), total: total(), count: pools.size, changed: 1 };
+    event = "bulkhead-opened";
+  } else if (op === "acquire" || op === "release") {
+    const p = pools.get(arg.pool);
+    if (!p) return refuse(`bulkhead "${name}" trap ${trapId} pool "${arg.pool}" is not open — open it before ${op}; nothing journaled`);
+    if (op === "acquire" && p.used >= p.cap) return refuse(`bulkhead "${name}" trap ${trapId} pool "${arg.pool}" is full (${p.used}/${p.cap}) — bulkhead isolation refuses overflow, other pools unaffected; nothing journaled`);
+    if (op === "release" && p.used <= 0) return refuse(`bulkhead "${name}" trap ${trapId} pool "${arg.pool}" is empty (0/${p.cap}) — nothing to release; nothing journaled`);
+    p.used += op === "acquire" ? 1 : -1;
+    value = { name, op, status: op === "acquire" ? "acquired" : "released", key: arg.pool, value: p.used, items: items(), total: total(), count: pools.size, changed: 1 };
+    event = op === "acquire" ? "bulkhead-acquired" : "bulkhead-released";
+  } else {
+    const p = arg.pool !== undefined ? pools.get(arg.pool) : undefined;
+    if (arg.pool !== undefined && !p) return refuse(`bulkhead "${name}" trap ${trapId} pool "${arg.pool}" is not open — nothing to report; nothing journaled`);
+    value = { name, op, status: pools.size === 0 ? "empty" : "status", key: arg.pool ?? null, value: p ? p.used : null, items: items(), total: total(), count: pools.size, changed: 0 };
+    event = "bulkhead-status";
+  }
+  writeTrapResult(host, "bulkhead", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

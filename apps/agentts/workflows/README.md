@@ -7198,6 +7198,28 @@ section `crdt-counter`: merge exact, regression named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.136 bulkhead trap (PM sequence 2026-12-23l slice 1)
+
+**What.** `bulkhead({ name?, pool?, capacity? })`
+durable named isolation pools, pool-full refusal named, pools independent per name
+per run, host-owned and journaled
+(`bulkhead-opened` / `bulkhead-acquired` / `bulkhead-released` / `bulkhead-status`;
+a SIGKILL replay returns the stored result exactly
+once). Open creates a named pool with a fixed capacity; acquire takes one slot from that pool only (a full pool refuses named, other pools are unaffected); release returns one slot (releasing an empty pool refuses named). Items encode every pool as pool=inUse/capacity sorted; total is slots in use, count is pools, value is the named pool's slots in use (capacity on open).
+Result: `{name, op,
+status, key, value, items, total, count, changed}`. Queryable with
+`agentts bulkhead list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/pool/capacity, pool full, release of an empty or unknown pool, reopening a pool,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `BulkheadRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-bulkhead.ts`,
+section `bulkhead`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

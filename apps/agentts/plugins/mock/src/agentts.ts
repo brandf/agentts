@@ -195,6 +195,7 @@ const TRAP_FRAME_NAMES = new Set([
   "twoPhaseCommit",
   "logReplication",
   "crdtCounter",
+  "bulkhead",
   "observe",
   "delegate",
   "checkpoint",
@@ -403,7 +404,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -5562,6 +5563,54 @@ export function crdtCounter(
     );
   }
   return trapAndRefreshBoundLocals("crdtCounter", withTrapSite(toJsonValue(spec, "crdtCounter arg"), captureTrapSite())) as CrdtCounterResult;
+}
+
+// ------------------------------------------------------- bulkhead
+/**
+ * Bulkhead trap (PM sequence 2026-12-23l
+ * slice 1): durable named isolation pools, pool-full refusal named, pools independent,
+ * host-owned and journaled. `bulkhead({
+ * name?, pool?, capacity? })` with op
+ * "open" | "acquire" | "release" | "status". Open creates a named pool with a fixed capacity; acquire takes one slot from that pool only (a full pool refuses named, other pools are unaffected); release returns one slot (releasing an empty pool refuses named). Items encode every pool as pool=inUse/capacity sorted; total is slots in use, count is pools, value is the named pool's slots in use (capacity on open).
+ * Journaled
+ * (`bulkhead-opened` / `bulkhead-acquired` / `bulkhead-released` / `bulkhead-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * key, value, items, total, count, changed}`. Queryable outside
+ * the run: `agentts bulkhead list <runId>
+ * [--name NAME] [--json]`. Bad op/pool/capacity, pool full, release of an empty or unknown pool, reopening a pool,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `BulkheadRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface BulkheadSpec {
+  name?: string;
+  op: "open" | "acquire" | "release" | "status";
+  pool?: string;
+  capacity?: number;
+}
+export interface BulkheadResult {
+  name: string;
+  op: "open" | "acquire" | "release" | "status";
+  status: "opened" | "acquired" | "released" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+}
+export function bulkhead(
+  spec: BulkheadSpec,
+): BulkheadResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `bulkhead spec ${JSON.stringify(spec)} is invalid — write bulkhead({ op: "open", pool: "ada", capacity: 2 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("bulkhead", withTrapSite(toJsonValue(spec, "bulkhead arg"), captureTrapSite())) as BulkheadResult;
 }
 
 // --------------------------------------------------------------------- job

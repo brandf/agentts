@@ -153,6 +153,7 @@ export const WRAPPER_NAMES = new Set([
   "twoPhaseCommit",
   "logReplication",
   "crdtCounter",
+  "bulkhead",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -232,6 +233,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   twoPhaseCommit: ["TwoPhaseCommitSpec", "TwoPhaseCommitResult"],
   logReplication: ["LogReplicationSpec", "LogReplicationResult"],
   crdtCounter: ["CrdtCounterSpec", "CrdtCounterResult"],
+  bulkhead: ["BulkheadSpec", "BulkheadResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
