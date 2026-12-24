@@ -12229,3 +12229,126 @@ export function resolveEdfSchedulerTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- weighted-fair-queue
+/** One weighted-fair-queue trap (2026-12-23n slice 5)
+ * — see agentts.ts weightedFairQueue(). Journal-derived per
+ * name per run (weighted-fair-queue-enqueued, weighted-fair-queue-dequeued, weighted-fair-queue-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveWeightedFairQueueTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "WeightedFairQueueRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`weighted-fair-queue trap ${trapId} for run ${runId} carries a non-object spec — weightedFairQueue is {name?, op, queue?, weight?, item?, size?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "queue", "weight", "item", "size"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `weighted-fair-queue trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a weighted-fair-queue trap (they would journal); nothing journaled`
+      : `weighted-fair-queue trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`weighted-fair-queue trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`weighted-fair-queue trap ${trapId} name "${name}" is secret-named — name the weighted-fair-queue, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["enqueue", "dequeue", "status"].includes(op)) {
+    return refuse(`weighted-fair-queue "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["enqueue", "dequeue", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`weighted-fair-queue "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "enqueue") {
+    if (!validName(arg.queue) || !validInt(arg.weight, 1, 1000) ||
+      !validName(arg.item) || !validInt(arg.size, 1, 1000000))
+      return refuse(`weighted-fair-queue "${name}" trap ${trapId} queue/weight/item/size must be non-secret names, weight 1..1000, size 1..1000000; nothing journaled`);
+  }
+  if (op === "dequeue") {
+    if (arg.queue !== undefined && !validName(arg.queue))
+      return refuse(`weighted-fair-queue "${name}" trap ${trapId} queue must be a non-secret name; nothing journaled`);
+    if ((w = wrongOp(present("weight", "item", "size"), "queue only"))) return w;
+  }
+  if (op === "status" && (w = wrongOp(present("queue", "weight", "item", "size"), "none"))) return w;
+  const journal = host.journal(runId);
+  const events = ["weighted-fair-queue-enqueued", "weighted-fair-queue-dequeued", "weighted-fair-queue-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "weighted-fair-queue", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`weighted-fair-queue "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  interface Q { queue: string; weight: number; vfinish: number }
+  interface It { seq: number; queue: string; item: string; size: number; finish: number }
+  const queues = new Map<string, Q>();
+  const pending: It[] = [];
+  for (const it of (last?.items ?? []) as string[]) {
+    const parts = it.split("|");
+    if (parts[0] === "Q") queues.set(parts[1],
+      { queue: parts[1], weight: Number(parts[2]), vfinish: Number(parts[3]) });
+    else pending.push({ seq: Number(parts[1]), queue: parts[2], item: parts[3],
+      size: Number(parts[4]), finish: Number(parts[5]) });
+  }
+  const items = () => [
+    ...pending.map((i) => `I|${i.seq}|${i.queue}|${i.item}|${i.size}|${i.finish}`),
+    ...[...queues.values()].map((q) => `Q|${q.queue}|${q.weight}|${q.vfinish}`),
+  ].sort();
+  const totals = () => ({ total: pending.length, count: queues.size });
+  if (op === "enqueue") {
+    const existing = queues.get(arg.queue);
+    if (existing && existing.weight !== arg.weight)
+      return refuse(`weighted-fair-queue "${name}" trap ${trapId} queue "${arg.queue}" weight is fixed at ${existing.weight}, enqueue carries ${arg.weight}; nothing journaled`);
+    if ((arg.size * 1000) % arg.weight !== 0)
+      return refuse(`weighted-fair-queue "${name}" trap ${trapId} size ${arg.size} at weight ${arg.weight} has no exact milli finish tag — size*1000 must divide by weight; nothing journaled`);
+    if (pending.some((i) => i.item === arg.item))
+      return refuse(`weighted-fair-queue "${name}" trap ${trapId} duplicate pending item "${arg.item}"; nothing journaled`);
+    const q = existing ?? { queue: arg.queue, weight: arg.weight, vfinish: 0 };
+    const vtime = pending.length ? Math.min(...pending.map((i) => i.finish)) : 0;
+    const finish = Math.max(q.vfinish, vtime) + (arg.size * 1000) / arg.weight;
+    q.vfinish = finish;
+    queues.set(arg.queue, q);
+    pending.push({ seq: (last?.seqHigh ?? 0) + 1, queue: arg.queue, item: arg.item,
+      size: arg.size, finish });
+    value = { name, op, status: "enqueued", key: arg.item, value: finish,
+      items: items(), ...totals(), changed: 1, seqHigh: (last?.seqHigh ?? 0) + 1 };
+    event = "weighted-fair-queue-enqueued";
+  } else if (op === "dequeue") {
+    if (arg.queue !== undefined && !queues.has(arg.queue))
+      return refuse(`weighted-fair-queue "${name}" trap ${trapId} dequeue of unknown queue "${arg.queue}"; nothing journaled`);
+    const candidates = pending.filter((i) => arg.queue === undefined || i.queue === arg.queue)
+      .sort((a, b) => a.finish - b.finish || a.seq - b.seq);
+    if (!candidates.length)
+      return refuse(`weighted-fair-queue "${name}" trap ${trapId} dequeue from an empty ${arg.queue ? `queue "${arg.queue}"` : "weighted-fair-queue"}; nothing journaled`);
+    const out = candidates[0];
+    pending.splice(pending.indexOf(out), 1);
+    value = { name, op, status: "dequeued", key: out.item, value: out.finish,
+      items: items(), ...totals(), changed: 1, seqHigh: last?.seqHigh ?? 0 };
+    event = "weighted-fair-queue-dequeued";
+  } else {
+    value = { name, op, status: queues.size ? "status" : "empty", key: null,
+      value: pending.length, items: items(), ...totals(), changed: 0,
+      seqHigh: last?.seqHigh ?? 0 };
+    event = "weighted-fair-queue-status";
+  }
+  writeTrapResult(host, "weighted-fair-queue", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

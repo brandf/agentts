@@ -7594,6 +7594,28 @@ section `edf-scheduler`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.154 weighted-fair-queue trap (PM sequence 2026-12-23n slice 5)
+
+**What.** `weightedFairQueue({ name?, op, queue?, weight?, item?, size? })`
+durable named enqueue/dequeue/status, virtual-finish ordering exact across weights, empty/unknown queue refused named per name
+per run, host-owned and journaled
+(`weighted-fair-queue-enqueued` / `weighted-fair-queue-dequeued` / `weighted-fair-queue-status`;
+a SIGKILL replay returns the stored result exactly
+once). Enqueue stamps the item with a virtual finish tag in milli-units: start is the later of the queue's last finish tag and the virtual time (the smallest finish tag still pending, else zero), finish is start plus size*1000/weight, which must divide exactly. Dequeue removes the smallest finish tag (ties by sequence), globally or within a named queue; a queue's weight is fixed at first enqueue. Empty dequeue, unknown queue, weight change, duplicate pending item, and indivisible size/weight refuse named. Items encode I|seq|queue|item|size|finishMilli and Q|queue|weight|vfinishMilli sorted; total is pending items, count is queues.
+Result: `{name, op,
+status, key, value, items, total, count, changed, seqHigh}`. Queryable with
+`agentts weighted-fair-queue list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/queue/weight/item/size, weight change, indivisible size, duplicate item, empty dequeue, unknown queue,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `WeightedFairQueueRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-weighted-fair-queue.ts`,
+section `weighted-fair-queue`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

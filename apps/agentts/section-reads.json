@@ -1393,6 +1393,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-webhooks.ts"
     ],
+    "weighted-fair-queue": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-weighted-fair-queue.ts"
+    ],
     "window-counter": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-window-counter.ts"
@@ -4941,6 +4945,18 @@
       "unresolved path segments: server.pid",
       "unresolved path segments: webhooks.json",
       "unresolved read arg: this.tickStatePath()"
+    ],
+    "weighted-fair-queue": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "window-counter": [
       "dynamic read arg: c",
