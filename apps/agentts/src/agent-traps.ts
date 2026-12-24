@@ -11607,3 +11607,115 @@ export function resolveMvccTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- or-set
+/** One or-set trap (2026-12-23m slice 7)
+ * — see agentts.ts orSet(). Journal-derived per
+ * name per run (or-set-added, or-set-removed, or-set-merged, or-set-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveOrSetTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "OrSetRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`or-set trap ${trapId} for run ${runId} carries a non-object spec — orSet is {name?, op, element?, replica?, entries?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "element", "replica", "entries"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `or-set trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a or-set trap (they would journal); nothing journaled`
+      : `or-set trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`or-set trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`or-set trap ${trapId} name "${name}" is secret-named — name the or-set, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add", "remove", "merge", "status"].includes(op)) {
+    return refuse(`or-set "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add", "remove", "merge", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+
+  const validEntries = (v: any) => Array.isArray(v) && v.length >= 1 && v.length <= 64 &&
+    v.every((e: any) => {
+      if (typeof e !== "string") return false;
+      const m = /^(!?)([A-Za-z][A-Za-z0-9_-]*)@([A-Za-z][A-Za-z0-9_-]*):([1-9]\d*)$/.exec(e);
+      return !!m && !isSecretStateKey(m[2]) && !isSecretStateKey(m[3]);
+    }) && new Set(v).size === v.length;
+  if (op === "add") {
+    if (!validName(arg.element) || !validName(arg.replica)) return refuse(`or-set "${name}" trap ${trapId} element/replica must be non-secret names; nothing journaled`);
+    if (arg.entries !== undefined) return refuse(`or-set "${name}" trap ${trapId} add carries entries — add takes element/replica only; nothing journaled`);
+  }
+  if (op === "remove") {
+    if (!validName(arg.element)) return refuse(`or-set "${name}" trap ${trapId} element must be a non-secret name; nothing journaled`);
+    if (arg.replica !== undefined || arg.entries !== undefined) return refuse(`or-set "${name}" trap ${trapId} remove carries replica/entries — remove takes element only; nothing journaled`);
+  }
+  if (op === "merge") {
+    if (!validEntries(arg.entries)) return refuse(`or-set "${name}" trap ${trapId} entries must be 1..64 distinct [!]element@replica:counter strings; nothing journaled`);
+    if (arg.element !== undefined || arg.replica !== undefined) return refuse(`or-set "${name}" trap ${trapId} merge carries element/replica — merge takes entries only; nothing journaled`);
+  }
+  if (op === "status" && (arg.element !== undefined || arg.replica !== undefined || arg.entries !== undefined)) return refuse(`or-set "${name}" trap ${trapId} status carries element/replica/entries — status takes none; nothing journaled`);
+  const journal = host.journal(runId);
+  const events = ["or-set-added", "or-set-removed", "or-set-merged", "or-set-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "or-set", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`or-set "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+
+  const live = new Set<string>();
+  const tomb = new Set<string>();
+  for (const it of (last?.items ?? []) as string[]) {
+    if (it.startsWith("!")) tomb.add(it.slice(1)); else live.add(it);
+  }
+  const items = () => [...[...tomb].map((t) => `!${t}`), ...live].sort();
+  const distinct = () => new Set([...live].map((t) => t.split("@")[0])).size;
+  let value: any; let event: string;
+  if (op === "add") {
+    let counter = 0;
+    for (const t of [...live, ...tomb]) {
+      const m = /^[^@]*@([^:]*):(\d+)$/.exec(t);
+      if (m && m[1] === arg.replica) counter = Math.max(counter, Number(m[2]));
+    }
+    counter++;
+    live.add(`${arg.element}@${arg.replica}:${counter}`);
+    value = { name, op, status: "added", key: arg.element, value: counter, items: items(), total: distinct(), count: live.size, changed: 1 };
+    event = "or-set-added";
+  } else if (op === "remove") {
+    const observed = [...live].filter((t) => t.split("@")[0] === arg.element);
+    if (!observed.length) return refuse(`or-set "${name}" trap ${trapId} remove of unseen element "${arg.element}" — no live tag observed; nothing journaled`);
+    for (const t of observed) { live.delete(t); tomb.add(t); }
+    value = { name, op, status: "removed", key: arg.element, value: observed.length, items: items(), total: distinct(), count: live.size, changed: observed.length };
+    event = "or-set-removed";
+  } else if (op === "merge") {
+    let changed = 0;
+    for (const e of arg.entries as string[]) {
+      if (e.startsWith("!")) {
+        const tag = e.slice(1);
+        if (!tomb.has(tag)) { tomb.add(tag); changed++; }
+        live.delete(tag);
+      } else if (!tomb.has(e) && !live.has(e)) {
+        live.add(e); changed++;
+      }
+    }
+    value = { name, op, status: "merged", key: null, value: null, items: items(), total: distinct(), count: live.size, changed };
+    event = "or-set-merged";
+  } else {
+    value = { name, op, status: live.size || tomb.size ? "status" : "empty", key: null, value: distinct(), items: items(), total: distinct(), count: live.size, changed: 0 };
+    event = "or-set-status";
+  }
+  writeTrapResult(host, "or-set", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

@@ -208,6 +208,7 @@ const TRAP_FRAME_NAMES = new Set([
   "invertedIndex",
   "watermark",
   "mvcc",
+  "orSet",
   "observe",
   "delegate",
   "checkpoint",
@@ -416,7 +417,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -6209,6 +6210,55 @@ export function mvcc(
     );
   }
   return trapAndRefreshBoundLocals("mvcc", withTrapSite(toJsonValue(spec, "mvcc arg"), captureTrapSite())) as MvccResult;
+}
+
+// ------------------------------------------------------- or-set
+/**
+ * OR-set trap (PM sequence 2026-12-23m
+ * slice 7): durable named observed-remove set add/remove/merge, concurrent add wins exact, remove of unseen refused named,
+ * host-owned and journaled. `orSet({
+ * name?, op, element?, replica?, entries? })` with op
+ * "add" | "remove" | "merge" | "status". Add tags the element with the replica's next counter (element@replica:counter); remove tombstones exactly the tags observed live (a concurrent add under an unobserved tag survives — add wins); merge unions foreign entries (live or !-tombstoned), a tombstone beating the same tag, changed counting entries that were new. Items encode live entries and !tombstones sorted; total is distinct live elements, count is live tags.
+ * Journaled
+ * (`or-set-added` / `or-set-removed` / `or-set-merged` / `or-set-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * key, value, items, total, count, changed}`. Queryable outside
+ * the run: `agentts or-set list <runId>
+ * [--name NAME] [--json]`. Bad op/element/replica/entries, remove of an element with no live tag,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `OrSetRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface OrSetSpec {
+  name?: string;
+  op: "add" | "remove" | "merge" | "status";
+  element?: string;
+  replica?: string;
+  entries?: string[];
+}
+export interface OrSetResult {
+  name: string;
+  op: "add" | "remove" | "merge" | "status";
+  status: "added" | "removed" | "merged" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+}
+export function orSet(
+  spec: OrSetSpec,
+): OrSetResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `orSet spec ${JSON.stringify(spec)} is invalid — write orSet({ op: "add", element: "alpha", replica: "r1" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("orSet", withTrapSite(toJsonValue(spec, "orSet arg"), captureTrapSite())) as OrSetResult;
 }
 
 // --------------------------------------------------------------------- job

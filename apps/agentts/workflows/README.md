@@ -7484,6 +7484,28 @@ section `mvcc`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.149 or-set trap (PM sequence 2026-12-23m slice 7)
+
+**What.** `orSet({ name?, op, element?, replica?, entries? })`
+durable named observed-remove set add/remove/merge, concurrent add wins exact, remove of unseen refused named per name
+per run, host-owned and journaled
+(`or-set-added` / `or-set-removed` / `or-set-merged` / `or-set-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add tags the element with the replica's next counter (element@replica:counter); remove tombstones exactly the tags observed live (a concurrent add under an unobserved tag survives — add wins); merge unions foreign entries (live or !-tombstoned), a tombstone beating the same tag, changed counting entries that were new. Items encode live entries and !tombstones sorted; total is distinct live elements, count is live tags.
+Result: `{name, op,
+status, key, value, items, total, count, changed}`. Queryable with
+`agentts or-set list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/element/replica/entries, remove of an element with no live tag,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `OrSetRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-or-set.ts`,
+section `or-set`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

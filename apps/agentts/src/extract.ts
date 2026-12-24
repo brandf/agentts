@@ -166,6 +166,7 @@ export const WRAPPER_NAMES = new Set([
   "invertedIndex",
   "watermark",
   "mvcc",
+  "orSet",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -258,6 +259,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   invertedIndex: ["InvertedIndexSpec", "InvertedIndexResult"],
   watermark: ["WatermarkSpec", "WatermarkResult"],
   mvcc: ["MvccSpec", "MvccResult"],
+  orSet: ["OrSetSpec", "OrSetResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
