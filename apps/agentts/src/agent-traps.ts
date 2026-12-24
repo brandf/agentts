@@ -8988,3 +8988,137 @@ export function resolveEscrowTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- auction
+/** One auction trap (2026-12-23j slice 4)
+ * — see agentts.ts auction(). Journal-derived per
+ * name per run (auction-opened, auction-bid, auction-closed, auction-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveAuctionTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "AuctionRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`auction trap ${trapId} for run ${runId} carries a non-object spec — auction is {name?, op, item?, reserve?, bidder?, amount?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "item", "reserve", "bidder", "amount"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `auction trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a auction trap (they would journal); nothing journaled`
+      : `auction trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`auction trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`auction trap ${trapId} name "${name}" is secret-named — name the auction, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["open", "bid", "close", "status"].includes(op)) {
+    return refuse(`auction "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["open", "bid", "close", "status"]; nothing journaled`);
+  }
+
+  if (op === "open") {
+    if (typeof arg.item !== "string" || arg.item.length < 1 || arg.item.length > 128) {
+      return refuse(`auction "${name}" trap ${trapId} item must be a string of 1..128 chars; nothing journaled`);
+    }
+    if (arg.reserve !== undefined && (typeof arg.reserve !== "number" ||
+        !Number.isFinite(arg.reserve) || arg.reserve < 0)) {
+      return refuse(`auction "${name}" trap ${trapId} reserve must be a non-negative number; nothing journaled`);
+    }
+    if (arg.bidder !== undefined || arg.amount !== undefined) {
+      return refuse(`auction "${name}" trap ${trapId} open carries bidder/amount — open takes item/reserve; nothing journaled`);
+    }
+  }
+  if (op === "bid") {
+    if (typeof arg.bidder !== "string" || arg.bidder.length > 64 ||
+        !AGENT_NAME_RE.test(arg.bidder)) {
+      return refuse(`auction "${name}" trap ${trapId} bidder must match ${AGENT_NAME_RE}; nothing journaled`);
+    }
+    if (typeof arg.amount !== "number" || !Number.isFinite(arg.amount) ||
+        arg.amount <= 0) {
+      return refuse(`auction "${name}" trap ${trapId} amount must be a positive number; nothing journaled`);
+    }
+    if (arg.item !== undefined || arg.reserve !== undefined) {
+      return refuse(`auction "${name}" trap ${trapId} bid carries item/reserve — bid takes bidder/amount; nothing journaled`);
+    }
+  }
+  if ((op === "close" || op === "status") &&
+      (arg.item !== undefined || arg.reserve !== undefined ||
+       arg.bidder !== undefined || arg.amount !== undefined)) {
+    return refuse(`auction "${name}" trap ${trapId} ${op} carries item/reserve/bidder/amount — ${op} takes none; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const events = ["auction-opened", "auction-bid", "auction-closed", "auction-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "auction", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`auction "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  let opened: any = null;
+  let closed: any = null;
+  let highBid: number | null = null;
+  let highBidder: string | null = null;
+  let bids = 0;
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "auction-opened") opened = e;
+    if (e.event === "auction-bid") {
+      bids++; highBid = e.highBid; highBidder = e.highBidder;
+    }
+    if (e.event === "auction-closed") closed = e;
+  }
+  const base = () => ({ item: opened?.item ?? null,
+    reserve: opened?.reserve ?? null, highBid, highBidder, bids,
+    winner: closed?.winner ?? null });
+  let value: any;
+  let event: string;
+  if (op === "open") {
+    if (opened !== null) {
+      return refuse(`auction "${name}" trap ${trapId} already opened for "${opened.item}" — re-open refuses; nothing journaled`);
+    }
+    opened = { item: arg.item, reserve: arg.reserve ?? 0 };
+    value = { name, op, status: "opened", ...base() };
+    event = "auction-opened";
+  } else if (op === "bid") {
+    if (opened === null) {
+      return refuse(`auction "${name}" trap ${trapId} bid before open — open first; nothing journaled`);
+    }
+    if (closed !== null) {
+      return refuse(`auction "${name}" trap ${trapId} bid after close — late bid refuses; nothing journaled`);
+    }
+    if (highBid !== null && arg.amount <= highBid) {
+      return refuse(`auction "${name}" trap ${trapId} bid ${arg.amount} does not beat high bid ${highBid} by ${highBidder}; nothing journaled`);
+    }
+    bids++; highBid = arg.amount; highBidder = arg.bidder;
+    value = { name, op, status: "leading", ...base() };
+    event = "auction-bid";
+  } else if (op === "close") {
+    if (opened === null) {
+      return refuse(`auction "${name}" trap ${trapId} close before open — open first; nothing journaled`);
+    }
+    if (closed !== null) {
+      return refuse(`auction "${name}" trap ${trapId} already closed — double-close refuses; nothing journaled`);
+    }
+    const sold = highBid !== null && highBid >= opened.reserve;
+    closed = { winner: sold ? highBidder : null };
+    value = { name, op, status: sold ? "sold" : "no-sale", ...base() };
+    event = "auction-closed";
+  } else {
+    value = { name, op,
+      status: opened === null ? "empty" : closed !== null ? "closed" : "open",
+      ...base() };
+    event = "auction-status";
+  }
+  writeTrapResult(host, "auction", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

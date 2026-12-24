@@ -184,6 +184,7 @@ const TRAP_FRAME_NAMES = new Set([
   "bloomFilter",
   "hyperLogLog",
   "escrow",
+  "auction",
   "observe",
   "delegate",
   "checkpoint",
@@ -392,7 +393,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -4973,6 +4974,60 @@ export function escrow(
     );
   }
   return trapAndRefreshBoundLocals("escrow", withTrapSite(toJsonValue(spec, "escrow arg"), captureTrapSite())) as EscrowResult;
+}
+
+
+// ------------------------------------------------------- auction
+/**
+ * Auction trap (PM sequence 2026-12-23j
+ * slice 4): durable named auctions,
+ * host-owned and journaled. `auction({
+ * name?, op, item?, reserve?, bidder?, amount? })` with op
+ * "open" | "bid" | "close" | "status". Open fixes item and reserve; each bid must beat the high bid; close names the winner exact at or above reserve, otherwise no-sale — bidding before open or after close and low bids refuse named.
+ * Journaled
+ * (`auction-opened` /
+`auction-bid` /
+`auction-closed` /
+`auction-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * item, reserve, highBid, highBidder, bids, winner}`. Queryable outside
+ * the run: `agentts auction list <runId>
+ * [--name NAME] [--json]`. Bad op/item/reserve/bid,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `AuctionRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface AuctionSpec {
+  name?: string;
+  op: "open" | "bid" | "close" | "status";
+  item?: string;
+  reserve?: number;
+  bidder?: string;
+  amount?: number;
+}
+export interface AuctionResult {
+  name: string;
+  op: "open" | "bid" | "close" | "status";
+  status: "opened" | "leading" | "sold" | "no-sale" | "open" | "closed" | "empty";
+  item: string | null;
+  reserve: number | null;
+  highBid: number | null;
+  highBidder: string | null;
+  bids: number;
+  winner: string | null;
+}
+export function auction(
+  spec: AuctionSpec,
+): AuctionResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `auction spec ${JSON.stringify(spec)} is invalid — write auction({ op: "open", item: "vase", reserve: 50 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("auction", withTrapSite(toJsonValue(spec, "auction arg"), captureTrapSite())) as AuctionResult;
 }
 
 // --------------------------------------------------------------------- job

@@ -6916,6 +6916,33 @@ section `escrow`: hold/release exact, settle named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.125 auction trap (PM sequence 2026-12-23j slice 4)
+
+**What.** `auction({ name?, op, item?, reserve?, bidder?, amount? })`
+durable named auctions per name
+per run, host-owned and journaled
+(`auction-opened` /
+`auction-bid` /
+`auction-closed` /
+`auction-status`;
+a SIGKILL replay returns the stored result exactly
+once). Open fixes item and reserve; each bid must beat the high bid; close names the winner exact at or above reserve, otherwise no-sale — bidding before open or after close and low bids refuse named.
+Result: `{name, op,
+status, item, reserve, highBid, highBidder, bids, winner}`. Queryable with
+`agentts auction list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad
+op/item/reserve/bid, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named
+`AuctionRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-auction.ts`,
+section `auction`: open/bid/close exact, winner named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
