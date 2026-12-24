@@ -26695,3 +26695,147 @@ export function resolveBytePairEncodingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- fm-index
+/** One fm-index trap (2026-12-24c slice 5)
+ * — see agentts.ts fmIndex(). Journal-derived per
+ * name per run (fm-index-configured, fm-index-queried, fm-index-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveFmIndexTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "FmIndexRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`fm-index trap ${trapId} for run ${runId} carries a non-object spec — fm-index is {name?, op, text?, pattern?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "text", "pattern"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `fm-index trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a fm-index trap (they would journal); nothing journaled`
+      : `fm-index trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`fm-index trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`fm-index trap ${trapId} name "${name}" is secret-named — name the fm-index, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`fm-index "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`fm-index "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  const validLower = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[a-z]+$/.test(v);
+  if (op === "configure") {
+    if ((w = wrongOp(present("pattern"), "text"))) return w;
+    if (!validLower(arg.text, 64))
+      return refuse(`fm-index "${name}" trap ${trapId} bad text — text is 1..64 lowercase letters, empty refused; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("text"), "pattern"))) return w;
+    if (!validLower(arg.pattern, 32))
+      return refuse(`fm-index "${name}" trap ${trapId} bad pattern — pattern is 1..32 lowercase letters, empty refused; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("text", "pattern"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["fm-index-configured", "fm-index-queried", "fm-index-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "fm-index", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`fm-index "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const buildFm = (text: string) => {
+    const s = text + "$";
+    const sa = [...s].map((_, i) => i)
+      .sort((a, b) => (s.slice(a) < s.slice(b) ? -1 : 1));
+    const bwt = sa.map((i) => s[(i + s.length - 1) % s.length]).join("");
+    const counts = new Map<string, number>();
+    for (const ch of s) counts.set(ch, (counts.get(ch) ?? 0) + 1);
+    const cTable = new Map<string, number>(); let acc = 0;
+    for (const ch of [...counts.keys()].sort()) { cTable.set(ch, acc); acc += counts.get(ch)!; }
+    return { s, sa, bwt, cTable };
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`fm-index "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const fm = buildFm(arg.text as string);
+    state = [`text=${arg.text}`, `bwt=${fm.bwt}`, `sa=${fm.sa.join("|")}`,
+      `c=${[...fm.cTable.entries()].map(([ch, v]) => `${ch}:${v}`).join("|")}`];
+    value = base("configured", `text=${arg.text}`, (arg.text as string).length,
+      [`bwt=${fm.bwt}`, `sa=${fm.sa.join("|")}`], 1);
+    event = "fm-index-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`fm-index "${name}" trap ${trapId} query before configure — configure text first; nothing journaled`);
+    const text = state[0].slice("text=".length);
+    if ((arg.pattern as string).length > text.length)
+      return refuse(`fm-index "${name}" trap ${trapId} bad pattern — pattern longer than the ${text.length}-char text; nothing journaled`);
+    const fm = buildFm(text);
+    const occ = (ch: string, i: number) =>
+      [...fm.bwt.slice(0, i)].filter((c) => c === ch).length;
+    let lo = 0, hi = fm.s.length;
+    for (const ch of [...(arg.pattern as string)].reverse()) {
+      if (!fm.cTable.has(ch)) { lo = hi = 0; break; }
+      lo = fm.cTable.get(ch)! + occ(ch, lo);
+      hi = fm.cTable.get(ch)! + occ(ch, hi);
+      if (lo >= hi) { hi = lo; break; }
+    }
+    const positions = fm.sa.slice(lo, hi).sort((a, b) => a - b);
+    history.push(`query=${arg.pattern}:${positions.length}:${lo}-${hi}:${positions.join("|") || "none"}`);
+    value = base("queried", `pattern=${arg.pattern}`, positions.length,
+      [`occ=${positions.length}`, `interval=${lo}-${hi}`,
+       `positions=${positions.join("|") || "none"}`], 1);
+    event = "fm-index-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const text = state[0].slice("text=".length);
+      value = base("status", `text=${text}`, text.length,
+        [state[1], state[2]], 0);
+    }
+    event = "fm-index-status";
+  }
+
+  writeTrapResult(host, "fm-index", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

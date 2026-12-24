@@ -709,6 +709,7 @@ function usage(): never {
   agentts splay-tree list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (splay-tree trap, PM 2026-12-24c slice 2: list a run's journaled splay-tree records — workflows splayTree({name?, op, keys?, target?}) durable named configure/query/status, exact splay tree over configured keys (root/preorder/inorder journaled, access splays target to root exact, duplicate/missing refused named) so an agent keeps hot keys at the root of ordered state, reconfigure / query-before-configure refused named)
   agentts kd-tree list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (kd-tree trap, PM 2026-12-24c slice 3: list a run's journaled kd-tree records — workflows kdTree({name?, op, points?, x?, y?}) durable named configure/query/status, exact kd-tree over configured points (root/preorder journaled, nearest-neighbor + visited count exact, duplicate/bad point refused named) so an agent finds the nearest site/tool/resource in space fast, reconfigure / query-before-configure refused named)
   agentts byte-pair-encoding list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (byte-pair-encoding trap, PM 2026-12-24c slice 4: list a run's journaled byte-pair-encoding records — workflows bytePairEncoding({name?, op, text?, merges?, word?}) durable named configure/encode/status, exact BPE merges learned from configured text (merges/vocab journaled, encode exact tokens, empty text/bad merges/unknown char refused named) so an agent budgets tokens with the real tokenizer merges, reconfigure / encode-before-configure refused named)
+  agentts fm-index list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (fm-index trap, PM 2026-12-24c slice 5: list a run's journaled fm-index records — workflows fmIndex({name?, op, text?, pattern?}) durable named configure/query/status, exact FM-index over configured text (BWT/suffix-array/C-table journaled, backward-search interval + occurrence positions exact, empty text/pattern refused named) so an agent counts and locates log patterns without scanning, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -11100,6 +11101,54 @@ async function cmdBytePairEncoding(args: string[]): Promise<number> {
   }
 }
 
+/** FmIndex list (PM 2026-12-24c slice 5):
+ * a run's journaled fm-index records. Flag
+ * discipline matches lineage. */
+async function cmdFmIndex(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`fm-index refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listFmIndex(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "fm-index": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no fm-index for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`fm-index "${e.name}" ${e.op} ${e.fmIndexStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -13739,6 +13788,8 @@ async function main(): Promise<number> {
         return await cmdKdTree(args);
       case "byte-pair-encoding":
         return await cmdBytePairEncoding(args);
+      case "fm-index":
+        return await cmdFmIndex(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

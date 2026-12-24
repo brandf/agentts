@@ -276,6 +276,7 @@ export const WRAPPER_NAMES = new Set([
   "splayTree",
   "kdTree",
   "bytePairEncoding",
+  "fmIndex",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -478,6 +479,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   splayTree: ["SplayTreeSpec", "SplayTreeResult"],
   kdTree: ["KdTreeSpec", "KdTreeResult"],
   bytePairEncoding: ["BytePairEncodingSpec", "BytePairEncodingResult"],
+  fmIndex: ["FmIndexSpec", "FmIndexResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

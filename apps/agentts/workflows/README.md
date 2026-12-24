@@ -9894,6 +9894,29 @@ mock leg; CLI cross-process).
 
 
 
+### 1.259 fm-index trap (PM sequence 2026-12-24c slice 5)
+
+**What.** `fmIndex({name?, op, text?, pattern?})`
+durable named configure/query/status, exact FM-index over configured text (BWT/suffix-array/C-table journaled, backward-search interval + occurrence positions exact, empty text/pattern refused named) so an agent counts and locates log patterns without scanning, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`fm-index-configured` / `fm-index-queried` / `fm-index-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure builds the FM-index of banana (sentinel $) journaling bwt=annb$aa, suffix array 6|5|3|1|0|4|2, C-table $:0|a:1|b:4|n:5; query pattern=ana backward-searches to interval 2-4, occ=2 at positions 1|3 exact (empty text/pattern, pattern longer than text refused; query before configure refused). Status reports the BWT/suffix array or empty. Config carries text=/bwt=/sa=/c= entries, query history carries query=pattern:occ:lo-hi:pos|... entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts fm-index list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `FmIndexRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-fm-index.ts`,
+section `fm-index`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

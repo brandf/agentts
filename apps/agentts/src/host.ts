@@ -262,6 +262,7 @@ import {
   resolveSplayTreeTrap,
   resolveKdTreeTrap,
   resolveBytePairEncodingTrap,
+  resolveFmIndexTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -12187,6 +12188,30 @@ export class Host {
       }));
   }
 
+  /** Queryable fm-index (PM 2026-12-24c slice 5):
+   * journaled fm-index-configured, fm-index-queried, fm-index-status records, optionally filtered by name. */
+  listFmIndex(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`fm-index refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`fm-index refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["fm-index-configured", "fm-index-queried", "fm-index-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        fmIndexStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -16115,6 +16140,11 @@ export class Host {
         // BytePairEncoding trap (PM 2026-12-24c slice 4):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveBytePairEncodingTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "fmIndex": {
+        // FmIndex trap (PM 2026-12-24c slice 5):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveFmIndexTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

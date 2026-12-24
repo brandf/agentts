@@ -2383,6 +2383,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "fm-index",
+   "file": "tests/test-fm-index.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "fm-index trap suite (PM sequence 2026-12-24c slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
