@@ -6718,6 +6718,36 @@ concurrent named, hostile + direct refusals,
 SIGKILL cross-shift exactly-once, mock leg; CLI
 cross-process).
 
+
+### 1.118 leader-election trap (PM sequence 2026-12-23i slice 4)
+
+**What.** `leaderElection({ name?, op, candidate?,
+term?, votes?, quorum? })` runs a term/quorum
+leader election per name per run, host-owned and
+journaled (`leader-election-elected` /
+`leader-election-lost` / `leader-election-heartbeat`
+/ `leader-election-status`; a SIGKILL replay
+returns the stored result exactly once). Campaign
+wins with `votes >= quorum` in a newer term;
+insufficient votes journal a lost campaign. A stale
+term, a same-term rival winner (split-brain), and
+a heartbeat from a non-leader or stale term refuse
+named. Result: `{name, op, status, leader, term,
+votes, quorum, heartbeats}`. Queryable with
+`agentts leader-election list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad
+op/candidate/term/votes/quorum, fields on the
+wrong op, secret-named name/candidate/field,
+unknown fields, and direct-trap garbage refuse
+named `LeaderElectionRefusal`. Host-owned: the
+mock adapter elects identically.
+
+**State.** Tested (`tests/test-leader-election.ts`,
+section `leader-election`: election/heartbeat
+exact, stale/split-brain named, hostile + direct
+refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

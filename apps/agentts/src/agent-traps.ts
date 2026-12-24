@@ -8149,3 +8149,123 @@ export function resolveVectorClockTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- leader-election
+/** One leader-election trap (2026-12-23i slice 4)
+ * — see agentts.ts leaderElection(). Journal-derived per
+ * name per run (leader-election-elected, leader-election-lost, leader-election-heartbeat, leader-election-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveLeaderElectionTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "LeaderElectionRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`leader-election trap ${trapId} for run ${runId} carries a non-object spec — leaderElection is {name?, op, candidate?, term?, votes?, quorum?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "candidate", "term", "votes", "quorum"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `leader-election trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a leader-election trap (they would journal); nothing journaled`
+      : `leader-election trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`leader-election trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`leader-election trap ${trapId} name "${name}" is secret-named — name the leader-election, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["campaign", "heartbeat", "status"].includes(op)) {
+    return refuse(`leader-election "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["campaign", "heartbeat", "status"]; nothing journaled`);
+  }
+
+  const validCand = (v: any) => typeof v === "string" && v.length <= 64 &&
+    AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  if (op === "status" && (arg.candidate !== undefined ||
+      arg.term !== undefined || arg.votes !== undefined ||
+      arg.quorum !== undefined)) {
+    return refuse(`leader-election "${name}" trap ${trapId} status carries candidate/term/votes/quorum — status takes none; nothing journaled`);
+  }
+  if (op === "campaign" || op === "heartbeat") {
+    if (!validCand(arg.candidate)) {
+      return refuse(`leader-election "${name}" trap ${trapId} candidate must be a valid non-secret name; nothing journaled`);
+    }
+    if (!Number.isInteger(arg.term) || arg.term < 1) {
+      return refuse(`leader-election "${name}" trap ${trapId} carries term ${JSON.stringify(arg.term)?.slice(0, 40)} — term must be a positive integer; nothing journaled`);
+    }
+  }
+  if (op === "campaign") {
+    if (!Number.isInteger(arg.votes) || arg.votes < 0) {
+      return refuse(`leader-election "${name}" trap ${trapId} carries votes ${JSON.stringify(arg.votes)?.slice(0, 40)} — votes must be a non-negative integer; nothing journaled`);
+    }
+    if (!Number.isInteger(arg.quorum) || arg.quorum < 1) {
+      return refuse(`leader-election "${name}" trap ${trapId} carries quorum ${JSON.stringify(arg.quorum)?.slice(0, 40)} — quorum must be a positive integer; nothing journaled`);
+    }
+  }
+  if (op === "heartbeat" && (arg.votes !== undefined || arg.quorum !== undefined)) {
+    return refuse(`leader-election "${name}" trap ${trapId} heartbeat carries votes/quorum — heartbeat takes candidate+term; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const events = ["leader-election-elected", "leader-election-lost", "leader-election-heartbeat", "leader-election-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "leader-election", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`leader-election "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  let leader: string | null = null;
+  let term = 0;
+  let heartbeats = 0;
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "leader-election-elected") {
+      leader = e.leader; term = e.term; heartbeats = 0;
+    } else if (e.event === "leader-election-heartbeat") heartbeats++;
+  }
+  let value: any;
+  let event: string;
+  if (op === "campaign") {
+    if (arg.term < term) {
+      return refuse(`leader-election "${name}" trap ${trapId} campaign term ${arg.term} is a stale term — current term is ${term}; nothing journaled`);
+    }
+    if (arg.term === term && leader !== null && arg.candidate !== leader &&
+        arg.votes >= arg.quorum) {
+      return refuse(`leader-election "${name}" trap ${trapId} campaign "${arg.candidate}" term ${arg.term} is split-brain — "${leader}" already leads term ${term}; nothing journaled`);
+    }
+    if (arg.votes >= arg.quorum && arg.term > term) {
+      value = { name, op, status: "elected", leader: arg.candidate,
+        term: arg.term, votes: arg.votes, quorum: arg.quorum,
+        heartbeats: 0 };
+      event = "leader-election-elected";
+    } else {
+      value = { name, op, status: "lost", leader, term: arg.term,
+        votes: arg.votes, quorum: arg.quorum, heartbeats };
+      event = "leader-election-lost";
+    }
+  } else if (op === "heartbeat") {
+    if (leader === null || arg.candidate !== leader) {
+      return refuse(`leader-election "${name}" trap ${trapId} heartbeat from non-leader "${arg.candidate}" — leader is ${leader ?? "none"}; nothing journaled`);
+    }
+    if (arg.term !== term) {
+      return refuse(`leader-election "${name}" trap ${trapId} heartbeat term ${arg.term} is a stale term — current term is ${term}; nothing journaled`);
+    }
+    heartbeats++;
+    value = { name, op, status: "heartbeat", leader, term,
+      votes: null, quorum: null, heartbeats };
+    event = "leader-election-heartbeat";
+  } else {
+    value = { name, op, status: leader === null ? "leaderless" : "status",
+      leader, term, votes: null, quorum: null, heartbeats };
+    event = "leader-election-status";
+  }
+  writeTrapResult(host, "leader-election", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

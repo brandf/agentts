@@ -177,6 +177,7 @@ const TRAP_FRAME_NAMES = new Set([
   "quota",
   "snapshotDiff",
   "vectorClock",
+  "leaderElection",
   "observe",
   "delegate",
   "checkpoint",
@@ -385,7 +386,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -4575,6 +4576,65 @@ export function vectorClock(
     );
   }
   return trapAndRefreshBoundLocals("vectorClock", withTrapSite(toJsonValue(spec, "vectorClock arg"), captureTrapSite())) as VectorClockResult;
+}
+
+
+// ------------------------------------------------------- leader-election
+/**
+ * Leader-election trap (PM sequence 2026-12-23i
+ * slice 4): term/quorum leader
+ * election, host-owned and journaled.
+ * `leaderElection({ name?, op, candidate?, term?,
+ * votes?, quorum? })` with op "campaign" |
+ * "heartbeat" | "status": campaign wins when
+ * votes >= quorum in a term newer than the
+ * journaled term (insufficient votes journal a
+ * lost campaign, not a refusal); a stale term, a
+ * same-term rival winner (split-brain), and a
+ * heartbeat from a non-leader or stale term refuse
+ * named. Journaled (`leader-election-elected` /
+ * `leader-election-lost` /
+ * `leader-election-heartbeat` /
+ * `leader-election-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * leader, term, votes, quorum, heartbeats}`.
+ * Queryable outside the run: `agentts
+ * leader-election list <runId> [--name NAME]
+ * [--json]`. Bad op/candidate/term/votes/quorum,
+ * fields on the wrong op, secret-named
+ * name/candidate/field, unknown fields, and
+ * direct-trap garbage refuse named
+ * `LeaderElectionRefusal`, nothing journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface LeaderElectionSpec {
+  name?: string;
+  op: "campaign" | "heartbeat" | "status";
+  candidate?: string;
+  term?: number;
+  votes?: number;
+  quorum?: number;
+}
+export interface LeaderElectionResult {
+  name: string;
+  op: "campaign" | "heartbeat" | "status";
+  status: "elected" | "lost" | "heartbeat" | "status" | "leaderless";
+  leader: string | null;
+  term: number;
+  votes: number | null;
+  quorum: number | null;
+  heartbeats: number;
+}
+export function leaderElection(
+  spec: LeaderElectionSpec,
+): LeaderElectionResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `leaderElection spec ${JSON.stringify(spec)} is invalid — write leaderElection({ op: "campaign", candidate: "ada", term: 1, votes: 2, quorum: 2 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("leaderElection", withTrapSite(toJsonValue(spec, "leaderElection arg"), captureTrapSite())) as LeaderElectionResult;
 }
 
 // --------------------------------------------------------------------- job
