@@ -1690,6 +1690,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "tarjan-scc",
+   "file": "tests/test-tarjan-scc.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "tarjan-scc trap suite (PM sequence 2026-12-23r slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

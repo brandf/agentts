@@ -8199,6 +8199,27 @@ section `suffix-array`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.182 tarjan-scc trap (PM sequence 2026-12-23r slice 5)
+
+**What.** `tarjanScc({name?, op, from?, to?})`
+durable named add-edge/components/status, strongly connected components exact in deterministic order so mutually-reachable clusters in a dependency graph are found instead of guessed, self-edge/duplicate/components-over-empty refused named per name
+per run, host-owned and journaled
+(`tarjan-scc-edge-added` / `tarjan-scc-componented` / `tarjan-scc-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-edge records a directed edge (at most 128); components runs Tarjan's algorithm over the graph and reports the strongly connected components exact — each component sorted, components ordered by first member — so mutually-reachable clusters (deadlock and cycle groups) in a dependency graph are found instead of guessed. Status reports the edges or empty. Edges carry from>to, components carry member+member per component.
+Result: `{name, op, status, key, value, items, total, count, changed, edges, components}`. Queryable with
+`agentts tarjan-scc list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/from/to, self-edge, duplicate edge, components over empty graph,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `TarjanSccRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-tarjan-scc.ts`,
+section `tarjan-scc`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

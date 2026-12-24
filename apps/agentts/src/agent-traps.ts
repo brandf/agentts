@@ -15830,3 +15830,139 @@ export function resolveSuffixArrayTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- tarjan-scc
+/** One tarjan-scc trap (2026-12-23r slice 5)
+ * — see agentts.ts tarjanScc(). Journal-derived per
+ * name per run (tarjan-scc-edge-added, tarjan-scc-componented, tarjan-scc-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveTarjanSccTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "TarjanSccRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`tarjan-scc trap ${trapId} for run ${runId} carries a non-object spec — tarjan-scc is {name?, op, from?, to?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "from", "to"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `tarjan-scc trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a tarjan-scc trap (they would journal); nothing journaled`
+      : `tarjan-scc trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`tarjan-scc trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`tarjan-scc trap ${trapId} name "${name}" is secret-named — name the tarjan-scc, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-edge", "components", "status"].includes(op)) {
+    return refuse(`tarjan-scc "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-edge", "components", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`tarjan-scc "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-edge") {
+    if (!validName(arg.from) || !validName(arg.to))
+      return refuse(`tarjan-scc "${name}" trap ${trapId} from/to must be names; nothing journaled`);
+  }
+  if (op === "components") {
+    if ((w = wrongOp(present("from", "to"), "no fields"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("from", "to"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["tarjan-scc-edge-added", "tarjan-scc-componented", "tarjan-scc-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "tarjanScc", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`tarjan-scc "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.edges ?? []) as string[])];
+  let history: string[] = [...((last?.components ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: state.length, count: history.length, changed,
+    edges: [...state], components: [...history] });
+  if (op === "add-edge") {
+    if (arg.from === arg.to)
+      return refuse(`tarjan-scc "${name}" trap ${trapId} self-edge "${arg.from}>${arg.to}" — an edge joins two distinct nodes; nothing journaled`);
+    const edge = `${arg.from}>${arg.to}`;
+    if (state.includes(edge))
+      return refuse(`tarjan-scc "${name}" trap ${trapId} duplicate edge "${edge}" — each directed edge is added once; nothing journaled`);
+    if (state.length >= 128)
+      return refuse(`tarjan-scc "${name}" trap ${trapId} edge cap 128 reached; nothing journaled`);
+    state.push(edge);
+    value = base("edge-added", edge, state.length, [edge], 1);
+    event = "tarjan-scc-edge-added";
+  } else if (op === "components") {
+    if (!state.length)
+      return refuse(`tarjan-scc "${name}" trap ${trapId} components over empty graph — add an edge first; nothing journaled`);
+    const adj = new Map<string, string[]>();
+    for (const e of state) {
+      const [f, t] = e.split(">");
+      if (!adj.has(f)) adj.set(f, []);
+      if (!adj.has(t)) adj.set(t, []);
+      adj.get(f)!.push(t);
+    }
+    for (const v of adj.values()) v.sort();
+    const index = new Map<string, number>();
+    const low = new Map<string, number>();
+    const onStack = new Set<string>();
+    const stack: string[] = [];
+    const found: string[][] = [];
+    let counter = 0;
+    const strongconnect = (v: string): void => {
+      index.set(v, counter); low.set(v, counter); counter++;
+      stack.push(v); onStack.add(v);
+      for (const wNode of adj.get(v) ?? []) {
+        if (!index.has(wNode)) {
+          strongconnect(wNode);
+          low.set(v, Math.min(low.get(v)!, low.get(wNode)!));
+        } else if (onStack.has(wNode)) {
+          low.set(v, Math.min(low.get(v)!, index.get(wNode)!));
+        }
+      }
+      if (low.get(v) === index.get(v)) {
+        const comp: string[] = [];
+        let wNode = "";
+        do { wNode = stack.pop()!; onStack.delete(wNode); comp.push(wNode); } while (wNode !== v);
+        found.push(comp.sort());
+      }
+    };
+    for (const v of [...adj.keys()].sort())
+      if (!index.has(v)) strongconnect(v);
+    found.sort((a, b) => a[0] < b[0] ? -1 : 1);
+    const items = found.map((c) => c.join("+"));
+    history.push(items.join(","));
+    value = base("componented", "components", found.length, items, 1);
+    event = "tarjan-scc-componented";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "graph", state.length, [...state], 0);
+    event = "tarjan-scc-status";
+  }
+  writeTrapResult(host, "tarjanScc", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

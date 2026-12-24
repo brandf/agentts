@@ -199,6 +199,7 @@ export const WRAPPER_NAMES = new Set([
   "segmentTree",
   "rabinKarp",
   "suffixArray",
+  "tarjanScc",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -324,6 +325,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   segmentTree: ["SegmentTreeSpec", "SegmentTreeResult"],
   rabinKarp: ["RabinKarpSpec", "RabinKarpResult"],
   suffixArray: ["SuffixArraySpec", "SuffixArrayResult"],
+  tarjanScc: ["TarjanSccSpec", "TarjanSccResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
