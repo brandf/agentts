@@ -18732,3 +18732,129 @@ export function resolveMonteCarloTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- simulated-annealing
+/** One simulated-annealing trap (2026-12-23u slice 6)
+ * — see agentts.ts simulatedAnnealing(). Journal-derived per
+ * name per run (simulated-annealing-configured, simulated-annealing-optimized, simulated-annealing-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveSimulatedAnnealingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SimulatedAnnealingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`simulated-annealing trap ${trapId} for run ${runId} carries a non-object spec — simulated-annealing is {name?, op, seed?, start?, t0?, t1?, steps?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "seed", "start", "t0", "t1", "steps"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `simulated-annealing trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a simulated-annealing trap (they would journal); nothing journaled`
+      : `simulated-annealing trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`simulated-annealing trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`simulated-annealing trap ${trapId} name "${name}" is secret-named — name the simulated-annealing, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "optimize", "status"].includes(op)) {
+    return refuse(`simulated-annealing "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"optimize\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`simulated-annealing "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "configure") {
+    if (!validInt(arg.seed, 0, 2147483647) || !validInt(arg.start, -30, 30) ||
+        !validInt(arg.steps, 1, 100000))
+      return refuse(`simulated-annealing "${name}" trap ${trapId} seed must be an integer 0..2147483647, start an integer -30..30, steps an integer 1..100000; nothing journaled`);
+    if (!validNum(arg.t0, 1000000) || !validNum(arg.t1, 1000000) ||
+        arg.t0 <= 0 || arg.t1 <= 0 || arg.t1 >= arg.t0)
+      return refuse(`simulated-annealing "${name}" trap ${trapId} bad temperature schedule t0=${typeof arg.t0 === "number" ? fmt(arg.t0) : JSON.stringify(arg.t0)} t1=${typeof arg.t1 === "number" ? fmt(arg.t1) : JSON.stringify(arg.t1)} — need t0 > t1 > 0; nothing journaled`);
+  }
+  if (op === "optimize" || op === "status") {
+    if ((w = wrongOp(present("seed", "start", "t0", "t1", "steps"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["simulated-annealing-configured", "simulated-annealing-optimized", "simulated-annealing-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "simulated-annealing", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`simulated-annealing "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.runs ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], runs: [...history] });
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`simulated-annealing "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    state = [`seed=${arg.seed}`, `start=${arg.start}`, `t0=${fmt(arg.t0)}`,
+      `t1=${fmt(arg.t1)}`, `steps=${arg.steps}`];
+    value = base("configured", state.join(","), arg.steps, [...state], 1);
+    event = "simulated-annealing-configured";
+  } else if (op === "optimize") {
+    if (!state.length)
+      return refuse(`simulated-annealing "${name}" trap ${trapId} optimize before configure — configure seed/start/temperatures first; nothing journaled`);
+    const cfg = new Map(state.map((s) => {
+      const [k, v] = s.split("="); return [k, Number(v)] as [string, number];
+    }));
+    const f = (x: number) => Math.min((x + 6) * (x + 6) + 2, (x - 8) * (x - 8));
+    let s = cfg.get("seed")! >>> 0;
+    const next = () => {
+      s = (Math.imul(1103515245, s) + 12345) >>> 0;
+      return s / 4294967296;
+    };
+    const steps = cfg.get("steps")!, t0 = cfg.get("t0")!, t1 = cfg.get("t1")!;
+    let x = cfg.get("start")!, best = x, bestF = f(x);
+    for (let i = 0; i < steps; i++) {
+      const T = steps > 1 ? t0 * Math.pow(t1 / t0, i / (steps - 1)) : t1;
+      let delta = Math.floor(next() * 21) - 10;
+      if (delta === 0) delta = 1;
+      const cand = Math.max(-30, Math.min(30, x + delta));
+      const df = f(cand) - f(x);
+      if (df <= 0 || next() < Math.exp(-df / T)) {
+        x = cand;
+        if (f(x) < bestF) { bestF = f(x); best = x; }
+      }
+    }
+    history.push(`best=${best},f=${bestF},final=${x}`);
+    value = base("optimized", `best=${best}`, best,
+      [`best=${best}`, `f=${bestF}`, `final=${x}`], 1);
+    event = "simulated-annealing-optimized";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "config", state.length, [...state], 0);
+    event = "simulated-annealing-status";
+  }
+  writeTrapResult(host, "simulated-annealing", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

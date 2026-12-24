@@ -1423,6 +1423,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-shard-map.ts"
     ],
+    "simulated-annealing": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-simulated-annealing.ts"
+    ],
     "singleflight": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-singleflight.ts"
@@ -5212,6 +5216,18 @@
       "unresolved read arg: this.tickStatePath()"
     ],
     "shard-map": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "simulated-annealing": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

@@ -8661,6 +8661,27 @@ section `monte-carlo`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.204 simulated-annealing trap (PM sequence 2026-12-23u slice 6)
+
+**What.** `simulatedAnnealing({name?, op, seed?, start?, t0?, t1?, steps?})`
+durable named configure/optimize/status, seeded deterministic annealing on a bounded discrete objective so an agent escapes local optima reproducibly, reconfigure / optimize-before-configure / bad temperature schedule refused named per name
+per run, host-owned and journaled
+(`simulated-annealing-configured` / `simulated-annealing-optimized` / `simulated-annealing-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records a seed, integer start in -30..30, temperatures t0>t1>0, and steps 1..100000; optimize anneals the two-well objective f(x)=min((x+6)^2+2,(x-8)^2) over integers -30..30 with a seeded 32-bit LCG, geometric cooling t0 to t1, proposals within +/-10, and reports the best x, its f, and the final x — identical on every replay. Status reports the config or empty. Config carries seed=/start=/t0=/t1=/steps= entries, run history carries best=,f=,final=.
+Result: `{name, op, status, key, value, items, total, count, changed, config, runs}`. Queryable with
+`agentts simulated-annealing list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/seed/start/steps, bad temperature schedule, reconfigure, optimize before configure,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `SimulatedAnnealingRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-simulated-annealing.ts`,
+section `simulated-annealing`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

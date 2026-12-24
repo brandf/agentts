@@ -221,6 +221,7 @@ export const WRAPPER_NAMES = new Set([
   "principalComponent",
   "dynamicTimeWarping",
   "monteCarlo",
+  "simulatedAnnealing",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -368,6 +369,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   principalComponent: ["PrincipalComponentSpec", "PrincipalComponentResult"],
   dynamicTimeWarping: ["DynamicTimeWarpingSpec", "DynamicTimeWarpingResult"],
   monteCarlo: ["MonteCarloSpec", "MonteCarloResult"],
+  simulatedAnnealing: ["SimulatedAnnealingSpec", "SimulatedAnnealingResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
