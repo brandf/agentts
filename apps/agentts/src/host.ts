@@ -191,6 +191,7 @@ import {
   resolveFloydWarshallTrap,
   resolveWelfordTrap,
   resolveLinearRegressionTrap,
+  resolveDecisionTreeTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -10412,6 +10413,30 @@ export class Host {
       }));
   }
 
+  /** Queryable decision-tree (PM 2026-12-23s slice 4):
+   * journaled decision-tree-example-added, decision-tree-trained, decision-tree-classified, decision-tree-status records, optionally filtered by name. */
+  listDecisionTree(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`decision-tree refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`decision-tree refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["decision-tree-example-added", "decision-tree-trained", "decision-tree-classified", "decision-tree-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        decisionTreeStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -13985,6 +14010,11 @@ export class Host {
         // LinearRegression trap (PM 2026-12-23s slice 3):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveLinearRegressionTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "decisionTree": {
+        // DecisionTree trap (PM 2026-12-23s slice 4):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveDecisionTreeTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

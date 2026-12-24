@@ -16641,3 +16641,195 @@ export function resolveLinearRegressionTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- decision-tree
+/** One decision-tree trap (2026-12-23s slice 4)
+ * — see agentts.ts decisionTree(). Journal-derived per
+ * name per run (decision-tree-example-added, decision-tree-trained, decision-tree-classified, decision-tree-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveDecisionTreeTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "DecisionTreeRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`decision-tree trap ${trapId} for run ${runId} carries a non-object spec — decision-tree is {name?, op, features?, label?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "features", "label"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `decision-tree trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a decision-tree trap (they would journal); nothing journaled`
+      : `decision-tree trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`decision-tree trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`decision-tree trap ${trapId} name "${name}" is secret-named — name the decision-tree, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-example", "train", "classify", "status"].includes(op)) {
+    return refuse(`decision-tree "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-example", "train", "classify", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`decision-tree "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validFeatures = (v: any) => Array.isArray(v) && v.length >= 1 && v.length <= 8 &&
+    v.every((f: any) => typeof f === "string" && /^[A-Za-z][A-Za-z0-9_-]*=[A-Za-z0-9_-]+$/.test(f) &&
+      !isSecretStateKey(f.split("=")[0])) &&
+    new Set(v.map((f: string) => f.split("=")[0])).size === v.length;
+  if (op === "add-example") {
+    if (!validFeatures(arg.features) || !validText(arg.label, 64))
+      return refuse(`decision-tree "${name}" trap ${trapId} features must be 1..8 key=value strings with distinct keys and label a plain word; nothing journaled`);
+  }
+  if (op === "train") {
+    if ((w = wrongOp(present("features", "label"), "no fields"))) return w;
+  }
+  if (op === "classify") {
+    if ((w = wrongOp(present("label"), "features only"))) return w;
+    if (!validFeatures(arg.features))
+      return refuse(`decision-tree "${name}" trap ${trapId} features must be 1..8 key=value strings with distinct keys; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("features", "label"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["decision-tree-example-added", "decision-tree-trained", "decision-tree-classified", "decision-tree-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "decision-tree", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`decision-tree "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.examples ?? []) as string[])];
+  let history: string[] = [...((last?.trees ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    examples: [...state], trees: [...history] });
+  const encodeFeatures = (fs: string[]) => [...fs].sort().join(",");
+  if (op === "add-example") {
+    if (state.length >= 64)
+      return refuse(`decision-tree "${name}" trap ${trapId} example cap 64 reached; nothing journaled`);
+    const example = `${encodeFeatures(arg.features)}=>${arg.label}`;
+    state.push(example);
+    value = base("example-added", example, state.length, [example], 1);
+    event = "decision-tree-example-added";
+  } else if (op === "train") {
+    if (!state.length)
+      return refuse(`decision-tree "${name}" trap ${trapId} train over empty — add an example first; nothing journaled`);
+    const examples = state.map((e) => {
+      const [feat, label] = e.split("=>");
+      const map = new Map(feat.split(",").map((kv) => kv.split("=") as [string, string]));
+      return { map, label, feat };
+    });
+    const keySets = new Set(examples.map((e) => [...e.map.keys()].sort().join(",")));
+    if (keySets.size !== 1)
+      return refuse(`decision-tree "${name}" trap ${trapId} inconsistent feature keys — every example needs the same feature keys; nothing journaled`);
+    const byFeat = new Map<string, string>();
+    for (const e of examples) {
+      const prev = byFeat.get(e.feat);
+      if (prev !== undefined && prev !== e.label)
+        return refuse(`decision-tree "${name}" trap ${trapId} inconsistent labels for "${e.feat}" — both "${prev}" and "${e.label}"; nothing journaled`);
+      byFeat.set(e.feat, e.label);
+    }
+    const entropy = (rows: typeof examples) => {
+      const counts = new Map<string, number>();
+      for (const r of rows) counts.set(r.label, (counts.get(r.label) ?? 0) + 1);
+      let h = 0;
+      for (const c of counts.values()) { const p = c / rows.length; h -= p * Math.log2(p); }
+      return h;
+    };
+    const majority = (rows: typeof examples) => {
+      const counts = new Map<string, number>();
+      for (const r of rows) counts.set(r.label, (counts.get(r.label) ?? 0) + 1);
+      return [...counts.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0][0];
+    };
+    const build = (rows: typeof examples, features: string[], depth: number): any => {
+      if (new Set(rows.map((r) => r.label)).size === 1 || !features.length || depth >= 4)
+        return { label: majority(rows) };
+      const baseH = entropy(rows);
+      let bestFeature: string | null = null; let bestGain = 0;
+      for (const f of [...features].sort()) {
+        const groups = new Map<string, typeof examples>();
+        for (const r of rows) {
+          const v = r.map.get(f)!;
+          if (!groups.has(v)) groups.set(v, []);
+          groups.get(v)!.push(r);
+        }
+        let rest = 0;
+        for (const g of groups.values()) rest += (g.length / rows.length) * entropy(g);
+        const gain = baseH - rest;
+        if (gain > bestGain + 1e-12) { bestGain = gain; bestFeature = f; }
+      }
+      if (!bestFeature) return { label: majority(rows) };
+      const groups = new Map<string, typeof examples>();
+      for (const r of rows) {
+        const v = r.map.get(bestFeature)!;
+        if (!groups.has(v)) groups.set(v, []);
+        groups.get(v)!.push(r);
+      }
+      const branches: Record<string, any> = {};
+      for (const v of [...groups.keys()].sort())
+        branches[v] = build(groups.get(v)!, features.filter((f) => f !== bestFeature), depth + 1);
+      return { feature: bestFeature, branches };
+    };
+    const tree = build(examples, [...examples[0].map.keys()], 0);
+    const rules: string[] = [];
+    const walk = (node: any, path: string[]) => {
+      if (node.label !== undefined) { rules.push(`${path.length ? path.join(",") : "*"}=>${node.label}`); return; }
+      for (const v of Object.keys(node.branches).sort())
+        walk(node.branches[v], [...path, `${node.feature}=${v}`]);
+    };
+    walk(tree, []);
+    history.push(JSON.stringify(tree));
+    value = base("trained", "tree", rules.length, rules, 1);
+    event = "decision-tree-trained";
+  } else if (op === "classify") {
+    if (!history.length)
+      return refuse(`decision-tree "${name}" trap ${trapId} classify before train — train the examples first; nothing journaled`);
+    const input = new Map((arg.features as string[]).map((kv) => kv.split("=") as [string, string]));
+    let node = JSON.parse(history[history.length - 1]);
+    const path: string[] = [];
+    while (node.label === undefined) {
+      const v = input.get(node.feature);
+      if (v === undefined)
+        return refuse(`decision-tree "${name}" trap ${trapId} missing feature "${node.feature}" — classify needs every split feature; nothing journaled`);
+      if (!(v in node.branches))
+        return refuse(`decision-tree "${name}" trap ${trapId} unknown feature value "${node.feature}=${v}" — trained values are ${Object.keys(node.branches).sort().join(",")}; nothing journaled`);
+      path.push(`${node.feature}=${v}`);
+      node = node.branches[v];
+    }
+    const items = [`label=${node.label}`, `path=${path.length ? path.join(",") : "*"}`];
+    value = base("classified", node.label, path.length, items, 1);
+    event = "decision-tree-classified";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "examples", state.length, [...state], 0);
+    event = "decision-tree-status";
+  }
+  writeTrapResult(host, "decision-tree", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

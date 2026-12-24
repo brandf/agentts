@@ -8325,6 +8325,27 @@ section `linear-regression`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.188 decision-tree trap (PM sequence 2026-12-23s slice 4)
+
+**What.** `decisionTree({name?, op, features?, label?})`
+durable named add-example/train/classify/status, ID3 entropy split exact deterministic bounded depth so an agent learns an interpretable routing/classification rule from labelled cases, inconsistent labels / classify-before-train / unknown feature value refused named per name
+per run, host-owned and journaled
+(`decision-tree-example-added` / `decision-tree-trained` / `decision-tree-classified` / `decision-tree-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-example records one labelled case (at most 64 examples, 1..8 features as key=value strings, same feature keys on every example); train builds an ID3 tree by maximum information gain (entropy, ties by sorted feature name, values in sorted order, depth at most 4, majority leaf ties by sorted label) and reports leaf rules path=>label, value the leaf count; classify walks the most recent trained tree and reports label=/path=. Status reports the examples or empty. Examples carry sorted key=value features=>label, trees carry the exact tree JSON.
+Result: `{name, op, status, key, value, items, total, count, changed, examples, trees}`. Queryable with
+`agentts decision-tree list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/features/label, train over empty, inconsistent labels, inconsistent feature keys, classify before train, unknown feature value, missing feature,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `DecisionTreeRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-decision-tree.ts`,
+section `decision-tree`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

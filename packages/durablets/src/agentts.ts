@@ -247,6 +247,7 @@ const TRAP_FRAME_NAMES = new Set([
   "floydWarshall",
   "welford",
   "linearRegression",
+  "decisionTree",
   "observe",
   "delegate",
   "checkpoint",
@@ -455,7 +456,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -8180,6 +8181,54 @@ export function linearRegression(
     );
   }
   return trapAndRefreshBoundLocals("linearRegression", withTrapSite(toJsonValue(spec, "linearRegression arg"), captureTrapSite())) as LinearRegressionResult;
+}
+
+// ------------------------------------------------------- decision-tree
+/**
+ * DecisionTree trap (PM sequence 2026-12-23s
+ * slice 4): durable named add-example/train/classify/status, ID3 entropy split exact deterministic bounded depth so an agent learns an interpretable routing/classification rule from labelled cases, inconsistent labels / classify-before-train / unknown feature value refused named,
+ * host-owned and journaled. `decisionTree({name?, op, features?, label?})` with op
+ * "add-example" | "train" | "classify" | "status". Add-example records one labelled case (at most 64 examples, 1..8 features as key=value strings, same feature keys on every example); train builds an ID3 tree by maximum information gain (entropy, ties by sorted feature name, values in sorted order, depth at most 4, majority leaf ties by sorted label) and reports leaf rules path=>label, value the leaf count; classify walks the most recent trained tree and reports label=/path=. Status reports the examples or empty. Examples carry sorted key=value features=>label, trees carry the exact tree JSON.
+ * Journaled
+ * (`decision-tree-example-added` / `decision-tree-trained` / `decision-tree-classified` / `decision-tree-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, examples, trees}`. Queryable outside
+ * the run: `agentts decision-tree list <runId>
+ * [--name NAME] [--json]`. Bad op/features/label, train over empty, inconsistent labels, inconsistent feature keys, classify before train, unknown feature value, missing feature,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `DecisionTreeRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface DecisionTreeSpec {
+  name?: string;
+  op: "add-example" | "train" | "classify" | "status";
+  features?: string[];
+  label?: string;
+}
+export interface DecisionTreeResult {
+  name: string;
+  op: "add-example" | "train" | "classify" | "status";
+  status: "example-added" | "trained" | "classified" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  examples: string[];
+  trees: string[];
+}
+export function decisionTree(
+  spec: DecisionTreeSpec,
+): DecisionTreeResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `decisionTree spec ${JSON.stringify(spec)} is invalid — write decisionTree({ op: "add-example", features: ["color=red"], label: "yes" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("decisionTree", withTrapSite(toJsonValue(spec, "decisionTree arg"), captureTrapSite())) as DecisionTreeResult;
 }
 
 // --------------------------------------------------------------------- job
