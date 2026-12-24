@@ -30959,3 +30959,142 @@ export function resolveSuccessiveHalvingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- gumbel-topk
+/** One gumbel-topk trap (2026-12-24g slice 7)
+ * — see agentts.ts gumbelTopk(). Journal-derived per
+ * name per run (gumbel-topk-configured, gumbel-topk-queried, gumbel-topk-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveGumbelTopkTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "GumbelTopkRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`gumbel-topk trap ${trapId} for run ${runId} carries a non-object spec — gumbelTopk is {name?, op, items?, weights?, seed?, k?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "items", "weights", "seed", "k"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `gumbel-topk trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a gumbel-topk trap (they would journal); nothing journaled`
+      : `gumbel-topk trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`gumbel-topk trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`gumbel-topk trap ${trapId} name "${name}" is secret-named — name the gumbel-topk, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`gumbel-topk "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`gumbel-topk "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("k"), "items/weights/seed"))) return w;
+    if (!Array.isArray(arg.items) || arg.items.length < 2 || arg.items.length > 16 ||
+        !arg.items.every(validWord) || new Set(arg.items).size !== arg.items.length)
+      return refuse(`gumbel-topk "${name}" trap ${trapId} bad items — items are 2..16 distinct lowercase words; nothing journaled`);
+    if (!Array.isArray(arg.weights) || arg.weights.length !== arg.items.length ||
+        !arg.weights.every((x: any) => typeof x === "number" && Number.isFinite(x) && x > 0 && x <= 1000))
+      return refuse(`gumbel-topk "${name}" trap ${trapId} bad weights — weights are one finite (0, 1000] number per item; nothing journaled`);
+    if (!validInt(arg.seed, 0, 2147483647))
+      return refuse(`gumbel-topk "${name}" trap ${trapId} bad seed — seed is an integer 0..2147483647; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("items", "weights", "seed"), "k"))) return w;
+    if (!validInt(arg.k, 1, 16))
+      return refuse(`gumbel-topk "${name}" trap ${trapId} bad k — k is an integer 1..16; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("items", "weights", "seed", "k"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["gumbel-topk-configured", "gumbel-topk-queried", "gumbel-topk-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "gumbel-topk", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`gumbel-topk "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+
+  const splitmix64 = (x0: bigint) => {
+    let x = (x0 + 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 30n)) * 0xBF58476D1CE4E5B9n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 27n)) * 0x94D049BB133111EBn) & ((1n << 64n) - 1n);
+    return x ^ (x >> 31n);
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`gumbel-topk "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const items = arg.items as string[];
+    const weights = arg.weights as number[];
+    const perturbed = items.map((item, i) => {
+      const h = splitmix64((BigInt(arg.seed) + BigInt(i) * 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n));
+      const u = (Number(h >> 11n) + 1) / 9007199254740992;
+      return { item, score: Math.log(weights[i]) - Math.log(-Math.log(u)), i };
+    });
+    const order = [...perturbed].sort((a, z) => z.score - a.score || a.i - z.i)
+      .map((p) => p.item).join("|");
+    const perturbedEncoded = perturbed
+      .map((p) => `${p.item}:${p.score.toFixed(6)}`).join("|");
+    state = [`items=${items.join("|")}`, `weights=${weights.join("|")}`,
+      `seed=${arg.seed}`, `perturbed=${perturbedEncoded}`, `order=${order}`];
+    value = base("configured", `seed=${arg.seed}`, arg.seed as number,
+      [`order=${order}`, `seed=${arg.seed}`], 1, items.length);
+    event = "gumbel-topk-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`gumbel-topk "${name}" trap ${trapId} query before configure — configure items/weights/seed first; nothing journaled`);
+    const order = state[4].slice("order=".length).split("|");
+    if ((arg.k as number) > order.length)
+      return refuse(`gumbel-topk "${name}" trap ${trapId} bad k — k ${arg.k} exceeds ${order.length} configured items; nothing journaled`);
+    const sampled = order.slice(0, arg.k as number).join("|");
+    history.push(`query=k${arg.k}:${order[0]}`);
+    value = base("queried", `k=${arg.k}`, arg.k as number,
+      [`sampled=${sampled}`, `top=${order[0]}`], 1, order.length);
+    event = "gumbel-topk-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const nItems = state[0].slice("items=".length).split("|").length;
+      const seed = Number(state[2].slice("seed=".length));
+      value = base("status", `seed=${seed}`, seed,
+        [state[4], state[2]], 0, nItems);
+    }
+    event = "gumbel-topk-status";
+  }
+
+  writeTrapResult(host, "gumbel-topk", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

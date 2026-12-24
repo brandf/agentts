@@ -739,6 +739,7 @@ function usage(): never {
   agentts count-sketch list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (count-sketch trap, PM 2026-12-24g slice 4: list a run's journaled count-sketch records — workflows countSketch({name?, op, width?, depth?, events?, item?}) durable named configure/query/status, exact count sketch over configured stream (signed counters journaled, item estimate exact, bad stream/bad width/bad depth/bad item refused named) so an agent estimates signed frequencies under collisions, reconfigure / query-before-configure refused named)
   agentts multiplicative-weights list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (multiplicative-weights trap, PM 2026-12-24g slice 5: list a run's journaled multiplicative-weights records — workflows multiplicativeWeights({name?, op, experts?, losses?, rate?, probe?}) durable named configure/query/status, exact multiplicative-weights expert allocation over configured experts+losses (weights journaled, normalized allocation exact, duplicate/bad experts/bad losses/bad rate refused named) so an agent shifts work toward experts/models that keep winning, reconfigure / query-before-configure refused named)
   agentts successive-halving list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (successive-halving trap, PM 2026-12-24g slice 6: list a run's journaled successive-halving records — workflows successiveHalving({name?, op, arms?, scores?, budget?, probe?}) durable named configure/query/status, exact successive-halving elimination over configured arms+scores+budget (rounds journaled, survivor/winner exact, duplicate/bad arms/bad scores/bad budget refused named) so an agent spends eval budget on promising candidates and drops losers early, reconfigure / query-before-configure refused named)
+  agentts gumbel-topk list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (gumbel-topk trap, PM 2026-12-24g slice 7: list a run's journaled gumbel-topk records — workflows gumbelTopk({name?, op, items?, weights?, seed?, k?}) durable named configure/query/status, exact Gumbel-top-k sampling without replacement over configured items+weights+seed (perturbed scores journaled, sampled order exact, duplicate/bad items/bad weights/bad k/bad seed refused named) so an agent draws diverse candidate sets reproducibly, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -12597,6 +12598,55 @@ async function cmdSuccessiveHalving(args: string[]): Promise<number> {
   }
 }
 
+
+/** GumbelTopk list (PM 2026-12-24g slice 7):
+ * a run's journaled gumbel-topk records. Flag
+ * discipline matches lineage. */
+async function cmdGumbelTopk(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`gumbel-topk refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listGumbelTopk(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "gumbel-topk": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no gumbel-topk for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`gumbel-topk "${e.name}" ${e.op} ${e.gumbelTopkStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -15296,6 +15346,8 @@ async function main(): Promise<number> {
         return await cmdMultiplicativeWeights(args);
       case "successive-halving":
         return await cmdSuccessiveHalving(args);
+      case "gumbel-topk":
+        return await cmdGumbelTopk(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

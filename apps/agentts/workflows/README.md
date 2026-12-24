@@ -10578,6 +10578,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.289 gumbel-topk trap (PM sequence 2026-12-24g slice 7)
+
+**What.** `gumbelTopk({name?, op, items?, weights?, seed?, k?})`
+durable named configure/query/status, exact Gumbel-top-k sampling without replacement over configured items+weights+seed (perturbed scores journaled, sampled order exact, duplicate/bad items/bad weights/bad k/bad seed refused named) so an agent draws diverse candidate sets reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`gumbel-topk-configured` / `gumbel-topk-queried` / `gumbel-topk-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure items alpha|beta|gamma|delta|epsilon|zeta, weights 1|2|3|4|5|6, seed 42 journaling perturbed alpha:1.207336|beta:0.087116|gamma:0.853336|delta:1.321856|epsilon:0.424839|zeta:3.748624 and order zeta|delta|alpha|gamma|epsilon|beta; query k 3 returns sampled zeta|delta|alpha exact (duplicate/bad items, bad weights, bad seed, bad k refused; query before configure refused). Status reports the order/seed or empty. Config carries items=/weights=/seed=/perturbed=/order= entries, query history carries query=kK:top entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts gumbel-topk list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `GumbelTopkRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-gumbel-topk.ts`,
+section `gumbel-topk`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
