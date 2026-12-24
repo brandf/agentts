@@ -21544,3 +21544,131 @@ export function resolveManacherPalindromeTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- range-minimum-query
+/** One range-minimum-query trap (2026-12-23x slice 6)
+ * — see agentts.ts rangeMinimumQuery(). Journal-derived per
+ * name per run (range-minimum-query-configured, range-minimum-query-queried, range-minimum-query-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveRangeMinimumQueryTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "RangeMinimumQueryRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`range-minimum-query trap ${trapId} for run ${runId} carries a non-object spec — range-minimum-query is {name?, op, series?, lo?, hi?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "series", "lo", "hi"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `range-minimum-query trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a range-minimum-query trap (they would journal); nothing journaled`
+      : `range-minimum-query trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`range-minimum-query trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`range-minimum-query trap ${trapId} name "${name}" is secret-named — name the range-minimum-query, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`range-minimum-query "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"query\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`range-minimum-query "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if (Array.isArray(arg.series) && arg.series.length === 0)
+      return refuse(`range-minimum-query "${name}" trap ${trapId} empty series — configure at least one sample; nothing journaled`);
+    if (!validNums(arg.series, 1, 64))
+      return refuse(`range-minimum-query "${name}" trap ${trapId} series must be 1..64 finite numbers; nothing journaled`);
+    if ((w = wrongOp(present("lo", "hi"), "no lo/hi"))) return w;
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("series"), "no series"))) return w;
+    if (!Number.isInteger(arg.lo) || !Number.isInteger(arg.hi))
+      return refuse(`range-minimum-query "${name}" trap ${trapId} bad range — lo and hi must be integers; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("series", "lo", "hi"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["range-minimum-query-configured", "range-minimum-query-queried", "range-minimum-query-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "range-minimum-query", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`range-minimum-query "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`range-minimum-query "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    state = [`series=${arg.series.map(fmt).join("|")}`];
+    value = base("configured", `series=${arg.series.map(fmt).join(",")}`, arg.series.length, [...state], 1);
+    event = "range-minimum-query-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`range-minimum-query "${name}" trap ${trapId} query before configure — configure a series first; nothing journaled`);
+    const series = state[0].slice("series=".length).split("|").map(Number);
+    if (arg.lo < 0 || arg.hi >= series.length || arg.lo > arg.hi)
+      return refuse(`range-minimum-query "${name}" trap ${trapId} bad range ${arg.lo}..${arg.hi} for series length ${series.length}; nothing journaled`);
+    const table: number[][] = [series.map((_, i) => i)];
+    for (let k = 1; (1 << k) <= series.length; k++) {
+      const prev = table[k - 1], row: number[] = [];
+      for (let i = 0; i + (1 << k) <= series.length; i++) {
+        const a = prev[i], b = prev[i + (1 << (k - 1))];
+        row.push(series[a] <= series[b] ? a : b);
+      }
+      table.push(row);
+    }
+    const len = arg.hi - arg.lo + 1;
+    const k = Math.floor(Math.log2(len));
+    const a = table[k][arg.lo], b = table[k][arg.hi - (1 << k) + 1];
+    const index = series[a] <= series[b] ? a : b;
+    const min = r6(series[index]);
+    history.push(`min=${fmt(min)},index=${index},lo=${arg.lo},hi=${arg.hi}`);
+    value = base("queried", `min=${fmt(min)}`, min,
+      [`min=${fmt(min)}`, `index=${index}`, `lo=${arg.lo}`, `hi=${arg.hi}`], 1);
+    event = "range-minimum-query-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "config", state.length, [...state], 0);
+    event = "range-minimum-query-status";
+  }
+
+  writeTrapResult(host, "range-minimum-query", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

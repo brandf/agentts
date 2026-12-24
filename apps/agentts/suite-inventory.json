@@ -2077,6 +2077,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "range-minimum-query",
+   "file": "tests/test-range-minimum-query.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "range-minimum-query trap suite (PM sequence 2026-12-23x slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

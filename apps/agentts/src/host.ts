@@ -228,6 +228,7 @@ import {
   resolveBoyerMooreMajorityTrap,
   resolveMaxSubarrayTrap,
   resolveManacherPalindromeTrap,
+  resolveRangeMinimumQueryTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -11337,6 +11338,30 @@ export class Host {
       }));
   }
 
+  /** Queryable range-minimum-query (PM 2026-12-23x slice 6):
+   * journaled range-minimum-query-configured, range-minimum-query-queried, range-minimum-query-status records, optionally filtered by name. */
+  listRangeMinimumQuery(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`range-minimum-query refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`range-minimum-query refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["range-minimum-query-configured", "range-minimum-query-queried", "range-minimum-query-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        rangeMinimumQueryStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -15095,6 +15120,11 @@ export class Host {
         // ManacherPalindrome trap (PM 2026-12-23x slice 5):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveManacherPalindromeTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "rangeMinimumQuery": {
+        // RangeMinimumQuery trap (PM 2026-12-23x slice 6):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveRangeMinimumQueryTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

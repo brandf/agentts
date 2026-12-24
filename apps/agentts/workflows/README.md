@@ -9119,6 +9119,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.225 range-minimum-query trap (PM sequence 2026-12-23x slice 6)
+
+**What.** `rangeMinimumQuery({name?, op, series?, lo?, hi?})`
+durable named configure/query/status, exact sparse-table RMQ (value + earliest index) so an agent answers many window-minimum queries over a metric series in O(1), reconfigure / query-before-configure / bad range refused named per name
+per run, host-owned and journaled
+(`range-minimum-query-configured` / `range-minimum-query-queried` / `range-minimum-query-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records a series of 1..64 finite numbers (empty series refused, reconfigure refused); query({lo, hi}) answers the inclusive window minimum from a sparse table in O(1), reporting value plus earliest index: series 5,2,8,1,9,3 query 0..5 gives min=1 index=3 and query 1..2 gives min=2 index=1 (query before configure and bad range refused). Status reports the config or empty. Config carries a series= entry, query history carries min=/index=/lo=/hi= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts range-minimum-query list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `RangeMinimumQueryRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-range-minimum-query.ts`,
+section `range-minimum-query`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
