@@ -15442,3 +15442,140 @@ export function resolveBellmanFordTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- segment-tree
+/** One segment-tree trap (2026-12-23r slice 2)
+ * — see agentts.ts segmentTree(). Journal-derived per
+ * name per run (segment-tree-configured, segment-tree-updated, segment-tree-ranged, segment-tree-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveSegmentTreeTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SegmentTreeRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`segment-tree trap ${trapId} for run ${runId} carries a non-object spec — segment-tree is {name?, op, size?, index?, value?, lo?, hi?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "size", "index", "value", "lo", "hi"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `segment-tree trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a segment-tree trap (they would journal); nothing journaled`
+      : `segment-tree trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`segment-tree trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`segment-tree trap ${trapId} name "${name}" is secret-named — name the segment-tree, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "update", "range", "status"].includes(op)) {
+    return refuse(`segment-tree "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "update", "range", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`segment-tree "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "configure") {
+    if (!validInt(arg.size, 1, 64))
+      return refuse(`segment-tree "${name}" trap ${trapId} size must be an integer 1..64; nothing journaled`);
+    if ((w = wrongOp(present("index", "value", "lo", "hi"), "size only"))) return w;
+  }
+  if (op === "update") {
+    if (!validInt(arg.index, 1, 64) || !validInt(arg.value, -1000000, 1000000))
+      return refuse(`segment-tree "${name}" trap ${trapId} index must be an integer 1..64 and value an integer -1000000..1000000; nothing journaled`);
+    if ((w = wrongOp(present("size", "lo", "hi"), "index/value only"))) return w;
+  }
+  if (op === "range") {
+    if (!validInt(arg.lo, 1, 64) || !validInt(arg.hi, 1, 64))
+      return refuse(`segment-tree "${name}" trap ${trapId} lo/hi must be integers 1..64; nothing journaled`);
+    if ((w = wrongOp(present("size", "index", "value"), "lo/hi only"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("size", "index", "value", "lo", "hi"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["segment-tree-configured", "segment-tree-updated", "segment-tree-ranged", "segment-tree-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "segmentTree", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`segment-tree "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.cells ?? []) as string[])];
+  let history: string[] = [...((last?.queries ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: state.length, count: history.length, changed,
+    cells: [...state], queries: [...history] });
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`segment-tree "${name}" trap ${trapId} already configured — configure fixes the size once; nothing journaled`);
+    state = Array.from({ length: arg.size }, () => "0");
+    value = base("configured", "cells", arg.size, [...state], 1);
+    event = "segment-tree-configured";
+  } else if (op === "update" || op === "range") {
+    if (!state.length)
+      return refuse(`segment-tree "${name}" trap ${trapId} ${op} before configure — configure first; nothing journaled`);
+    if (op === "update") {
+      if (arg.index > state.length)
+        return refuse(`segment-tree "${name}" trap ${trapId} index ${arg.index} out of bounds 1..${state.length}; nothing journaled`);
+      state[arg.index - 1] = String(arg.value);
+      history.push(`${arg.index}=${arg.value}`);
+      value = base("updated", String(arg.index), arg.value, [String(arg.value)], 1);
+      event = "segment-tree-updated";
+    } else {
+      if (arg.lo > arg.hi || arg.hi > state.length)
+        return refuse(`segment-tree "${name}" trap ${trapId} range ${arg.lo}-${arg.hi} out of bounds 1..${state.length} with lo<=hi; nothing journaled`);
+      const nums = state.map(Number);
+      const tree: { sum: number; min: number; max: number }[] = [];
+      const build = (node: number, l: number, r: number): void => {
+        if (l === r) { tree[node] = { sum: nums[l], min: nums[l], max: nums[l] }; return; }
+        const mid = (l + r) >> 1;
+        build(node * 2, l, mid); build(node * 2 + 1, mid + 1, r);
+        const a = tree[node * 2], b = tree[node * 2 + 1];
+        tree[node] = { sum: a.sum + b.sum, min: Math.min(a.min, b.min), max: Math.max(a.max, b.max) };
+      };
+      build(1, 0, nums.length - 1);
+      const query = (node: number, l: number, r: number, ql: number, qr: number): { sum: number; min: number; max: number } | null => {
+        if (qr < l || r < ql) return null;
+        if (ql <= l && r <= qr) return tree[node];
+        const mid = (l + r) >> 1;
+        const a = query(node * 2, l, mid, ql, qr);
+        const b = query(node * 2 + 1, mid + 1, r, ql, qr);
+        if (!a) return b;
+        if (!b) return a;
+        return { sum: a.sum + b.sum, min: Math.min(a.min, b.min), max: Math.max(a.max, b.max) };
+      };
+      const agg = query(1, 0, nums.length - 1, arg.lo - 1, arg.hi - 1)!;
+      history.push(`${arg.lo}-${arg.hi}:${agg.sum}/${agg.min}/${agg.max}`);
+      value = base("ranged", `${arg.lo}-${arg.hi}`, agg.sum,
+        [`sum=${agg.sum}`, `min=${agg.min}`, `max=${agg.max}`], 1);
+      event = "segment-tree-ranged";
+    }
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "cells",
+      state.reduce((a, c) => a + Number(c), 0), [...state], 0);
+    event = "segment-tree-status";
+  }
+  writeTrapResult(host, "segmentTree", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

@@ -238,6 +238,7 @@ const TRAP_FRAME_NAMES = new Set([
   "matrixChain",
   "bipartiteMatching",
   "bellmanFord",
+  "segmentTree",
   "observe",
   "delegate",
   "checkpoint",
@@ -446,7 +447,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -7732,6 +7733,57 @@ export function bellmanFord(
     );
   }
   return trapAndRefreshBoundLocals("bellmanFord", withTrapSite(toJsonValue(spec, "bellmanFord arg"), captureTrapSite())) as BellmanFordResult;
+}
+
+// ------------------------------------------------------- segment-tree
+/**
+ * Segment-tree trap (PM sequence 2026-12-23r
+ * slice 2): durable named configure/update/range/status, bounded point updates and range sum/min/max exact so any window aggregate answers in log time instead of rescanning history, reconfigure/update-or-range-before-configure/out-of-bounds refused named,
+ * host-owned and journaled. `segmentTree({name?, op, size?, index?, value?, lo?, hi?})` with op
+ * "configure" | "update" | "range" | "status". Configure fixes the size once (1..64 cells, zeroed); update sets one cell (1-based index, value -1000000..1000000); range builds a segment tree over the cells and reports the exact sum, minimum, and maximum over any 1-based inclusive window in log time instead of rescanning history. Status reports the cells and their total or empty. Cells carry values in index order, queries carry lo-hi:sum/min/max per range.
+ * Journaled
+ * (`segment-tree-configured` / `segment-tree-updated` / `segment-tree-ranged` / `segment-tree-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, cells, queries}`. Queryable outside
+ * the run: `agentts segment-tree list <runId>
+ * [--name NAME] [--json]`. Bad op/size/index/value/lo/hi, reconfigure, update or range before configure, index or range out of bounds,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `SegmentTreeRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface SegmentTreeSpec {
+  name?: string;
+  op: "configure" | "update" | "range" | "status";
+  size?: number;
+  index?: number;
+  value?: number;
+  lo?: number;
+  hi?: number;
+}
+export interface SegmentTreeResult {
+  name: string;
+  op: "configure" | "update" | "range" | "status";
+  status: "configured" | "updated" | "ranged" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  cells: string[];
+  queries: string[];
+}
+export function segmentTree(
+  spec: SegmentTreeSpec,
+): SegmentTreeResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `segmentTree spec ${JSON.stringify(spec)} is invalid — write segmentTree({ op: "configure", size: 5 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("segmentTree", withTrapSite(toJsonValue(spec, "segmentTree arg"), captureTrapSite())) as SegmentTreeResult;
 }
 
 // --------------------------------------------------------------------- job

@@ -182,6 +182,7 @@ import {
   resolveMatrixChainTrap,
   resolveBipartiteMatchingTrap,
   resolveBellmanFordTrap,
+  resolveSegmentTreeTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -10187,6 +10188,30 @@ export class Host {
       }));
   }
 
+  /** Queryable segment-tree (PM 2026-12-23r slice 2):
+   * journaled segment-tree-configured, segment-tree-updated, segment-tree-ranged, segment-tree-status records, optionally filtered by name. */
+  listSegmentTree(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`segment-tree refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`segment-tree refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["segment-tree-configured", "segment-tree-updated", "segment-tree-ranged", "segment-tree-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        segmentTreeStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -13715,6 +13740,11 @@ export class Host {
         // Bellman-Ford trap (PM 2026-12-23r slice 1):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveBellmanFordTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "segmentTree": {
+        // Segment-tree trap (PM 2026-12-23r slice 2):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveSegmentTreeTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

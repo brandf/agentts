@@ -8136,6 +8136,27 @@ section `bellman-ford`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.179 segment-tree trap (PM sequence 2026-12-23r slice 2)
+
+**What.** `segmentTree({name?, op, size?, index?, value?, lo?, hi?})`
+durable named configure/update/range/status, bounded point updates and range sum/min/max exact so any window aggregate answers in log time instead of rescanning history, reconfigure/update-or-range-before-configure/out-of-bounds refused named per name
+per run, host-owned and journaled
+(`segment-tree-configured` / `segment-tree-updated` / `segment-tree-ranged` / `segment-tree-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure fixes the size once (1..64 cells, zeroed); update sets one cell (1-based index, value -1000000..1000000); range builds a segment tree over the cells and reports the exact sum, minimum, and maximum over any 1-based inclusive window in log time instead of rescanning history. Status reports the cells and their total or empty. Cells carry values in index order, queries carry lo-hi:sum/min/max per range.
+Result: `{name, op, status, key, value, items, total, count, changed, cells, queries}`. Queryable with
+`agentts segment-tree list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/size/index/value/lo/hi, reconfigure, update or range before configure, index or range out of bounds,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `SegmentTreeRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-segment-tree.ts`,
+section `segment-tree`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
