@@ -832,6 +832,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-kalman-filter.ts"
     ],
+    "kmp": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-kmp.ts"
+    ],
     "knapsack": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-knapsack.ts"
@@ -3831,6 +3835,18 @@
       "unresolved path segments: queue.json"
     ],
     "kalman-filter": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "kmp": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

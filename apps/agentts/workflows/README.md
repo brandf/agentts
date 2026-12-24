@@ -8010,6 +8010,27 @@ section `fenwick-tree`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.173 kmp trap (PM sequence 2026-12-23q slice 3)
+
+**What.** `kmp({name?, op, pattern?, text?})`
+durable named configure/scan/status, Knuth-Morris-Pratt scan reports every pattern offset exact including overlaps so every occurrence is found in one pass, reconfigure/scan-before-configure/bad-charset refused named per name
+per run, host-owned and journaled
+(`kmp-configured` / `kmp-scanned` / `kmp-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure fixes the pattern once (1..64 chars, letters/digits/-/_); scan runs Knuth-Morris-Pratt over the text (1..256 chars, same charset) and reports every match offset exact, overlaps included — every occurrence in one linear pass instead of rescanning per offset. Status reports the pattern or empty before configure. Patterns carry the pattern, scans carry text=offset,offset per scan.
+Result: `{name, op, status, key, value, items, total, count, changed, patterns, scans}`. Queryable with
+`agentts kmp list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/pattern/text, reconfigure, scan before configure, empty or bad-charset pattern/text,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `KmpRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-kmp.ts`,
+section `kmp`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
