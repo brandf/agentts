@@ -655,6 +655,7 @@ function usage(): never {
   agentts dynamic-time-warping list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (dynamic-time-warping trap, PM 2026-12-23u slice 4: list a run's journaled dynamic-time-warping records — workflows dynamicTimeWarping({name?, op, a?, b?}) durable named configure/distance/status, exact DTW distance + alignment cost so an agent compares time series with phase shifts instead of naive point-wise distance, reconfigure / distance-before-configure / empty series refused named)
   agentts monte-carlo list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (monte-carlo trap, PM 2026-12-23u slice 5: list a run's journaled monte-carlo records — workflows monteCarlo({name?, op, seed?, samples?}) durable named configure/estimate/status, seeded deterministic Monte Carlo estimate with exact reproducible value so an agent estimates intractable quantities reproducibly, reconfigure / estimate-before-configure / bad sample count refused named)
   agentts simulated-annealing list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (simulated-annealing trap, PM 2026-12-23u slice 6: list a run's journaled simulated-annealing records — workflows simulatedAnnealing({name?, op, seed?, start?, t0?, t1?, steps?}) durable named configure/optimize/status, seeded deterministic annealing on a bounded discrete objective so an agent escapes local optima reproducibly, reconfigure / optimize-before-configure / bad temperature schedule refused named)
+  agentts prim-mst list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (prim-mst trap, PM 2026-12-23u slice 7: list a run's journaled prim-mst records — workflows primMst({name?, op, from?, to?, weight?}) durable named add-edge/tree/status, exact minimum spanning tree (Prim, deterministic tie-break) so an agent connects all nodes at least total cost, self-edge / duplicate edge / disconnected graph refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -8454,6 +8455,54 @@ async function cmdSimulatedAnnealing(args: string[]): Promise<number> {
   }
 }
 
+/** PrimMst list (PM 2026-12-23u slice 7):
+ * a run's journaled prim-mst records. Flag
+ * discipline matches lineage. */
+async function cmdPrimMst(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`prim-mst refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listPrimMst(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "prim-mst": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no prim-mst for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`prim-mst "${e.name}" ${e.op} ${e.primMstStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -10985,6 +11034,8 @@ async function main(): Promise<number> {
         return await cmdMonteCarlo(args);
       case "simulated-annealing":
         return await cmdSimulatedAnnealing(args);
+      case "prim-mst":
+        return await cmdPrimMst(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

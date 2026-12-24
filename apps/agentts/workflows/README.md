@@ -8682,6 +8682,27 @@ section `simulated-annealing`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.205 prim-mst trap (PM sequence 2026-12-23u slice 7)
+
+**What.** `primMst({name?, op, from?, to?, weight?})`
+durable named add-edge/tree/status, exact minimum spanning tree (Prim, deterministic tie-break) so an agent connects all nodes at least total cost, self-edge / duplicate edge / disconnected graph refused named per name
+per run, host-owned and journaled
+(`prim-mst-edge-added` / `prim-mst-spanned` / `prim-mst-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-edge records one undirected weighted edge (weight positive, at most 12 nodes and 66 edges, self-edges and duplicate edges in either direction refused); tree runs Prim from the smallest node, always taking the cheapest crossing edge with ties broken by the sorted edge string, and reports the chosen edges in Prim order plus the total cost — a disconnected graph refuses named. Status reports the edges or empty. Edges carry from~to:weight with sorted endpoints, tree history carries the chosen edges joined by +.
+Result: `{name, op, status, key, value, items, total, count, changed, edges, trees}`. Queryable with
+`agentts prim-mst list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/from/to/weight, self-edge, duplicate edge, tree over no edges, disconnected graph,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `PrimMstRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-prim-mst.ts`,
+section `prim-mst`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

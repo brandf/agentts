@@ -18858,3 +18858,133 @@ export function resolveSimulatedAnnealingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- prim-mst
+/** One prim-mst trap (2026-12-23u slice 7)
+ * — see agentts.ts primMst(). Journal-derived per
+ * name per run (prim-mst-edge-added, prim-mst-spanned, prim-mst-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolvePrimMstTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "PrimMstRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`prim-mst trap ${trapId} for run ${runId} carries a non-object spec — prim-mst is {name?, op, from?, to?, weight?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "from", "to", "weight"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `prim-mst trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a prim-mst trap (they would journal); nothing journaled`
+      : `prim-mst trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`prim-mst trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`prim-mst trap ${trapId} name "${name}" is secret-named — name the prim-mst, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-edge", "tree", "status"].includes(op)) {
+    return refuse(`prim-mst "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"add-edge\", \"tree\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`prim-mst "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-edge") {
+    if (!validName(arg.from) || !validName(arg.to) ||
+        !validNum(arg.weight, 1000000) || arg.weight <= 0)
+      return refuse(`prim-mst "${name}" trap ${trapId} from/to must be names and weight a positive finite number; nothing journaled`);
+    if (arg.from === arg.to)
+      return refuse(`prim-mst "${name}" trap ${trapId} self-edge "${arg.from}" — an edge needs two distinct nodes; nothing journaled`);
+  }
+  if (op === "tree" || op === "status") {
+    if ((w = wrongOp(present("from", "to", "weight"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["prim-mst-edge-added", "prim-mst-spanned", "prim-mst-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "prim-mst", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`prim-mst "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.edges ?? []) as string[])];
+  let history: string[] = [...((last?.trees ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    edges: [...state], trees: [...history] });
+  const parseEdges = () => state.map((s) => {
+    const [ends, weight] = s.split(":");
+    const [u, v] = ends.split("~");
+    return { u, v, weight: Number(weight), str: s };
+  });
+  if (op === "add-edge") {
+    const [u, v] = [arg.from, arg.to].sort();
+    const edge = `${u}~${v}:${fmt(arg.weight)}`;
+    if (state.some((s) => s.startsWith(`${u}~${v}:`)))
+      return refuse(`prim-mst "${name}" trap ${trapId} duplicate edge "${u}~${v}" — each edge is added once; nothing journaled`);
+    const nodes = new Set(parseEdges().flatMap((e) => [e.u, e.v]));
+    nodes.add(u); nodes.add(v);
+    if (nodes.size > 12)
+      return refuse(`prim-mst "${name}" trap ${trapId} node cap 12 reached; nothing journaled`);
+    if (state.length >= 66)
+      return refuse(`prim-mst "${name}" trap ${trapId} edge cap 66 reached; nothing journaled`);
+    state.push(edge);
+    value = base("edge-added", edge, state.length, [edge], 1);
+    event = "prim-mst-edge-added";
+  } else if (op === "tree") {
+    if (!state.length)
+      return refuse(`prim-mst "${name}" trap ${trapId} tree over no edges — add weighted edges first; nothing journaled`);
+    const edges = parseEdges();
+    const nodes = [...new Set(edges.flatMap((e) => [e.u, e.v]))].sort();
+    const inTree = new Set([nodes[0]]);
+    const chosen: string[] = [];
+    let total = 0;
+    while (inTree.size < nodes.length) {
+      const crossing = edges
+        .filter((e) => inTree.has(e.u) !== inTree.has(e.v))
+        .sort((x, y) => x.weight - y.weight || (x.str < y.str ? -1 : 1));
+      if (!crossing.length)
+        return refuse(`prim-mst "${name}" trap ${trapId} disconnected graph — no edge reaches ${nodes.filter((nd) => !inTree.has(nd)).join(",")}; nothing journaled`);
+      const pick = crossing[0];
+      chosen.push(pick.str);
+      total += pick.weight;
+      inTree.add(inTree.has(pick.u) ? pick.v : pick.u);
+    }
+    history.push(chosen.join("+"));
+    value = base("spanned", `total=${fmt(total)}`, r6(total), chosen, 1);
+    event = "prim-mst-spanned";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "edges", state.length, [...state], 0);
+    event = "prim-mst-status";
+  }
+  writeTrapResult(host, "prim-mst", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
