@@ -7924,6 +7924,28 @@ section `k-means`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.169 naive-bayes trap (PM sequence 2026-12-23p slice 6)
+
+**What.** `naiveBayes({name?, op, label?, features?})`
+durable named train/classify/status, Laplace-smoothed milli log-scores over labeled feature examples exact so intent classifies from labeled history, duplicate example/classify-untrained refused named per name
+per run, host-owned and journaled
+(`naive-bayes-trained` / `naive-bayes-classified` / `naive-bayes-status`;
+a SIGKILL replay returns the stored result exactly
+once). Train registers a labeled feature example (bounded 128, features canonicalized sorted); classify scores every label by milli log prior plus Laplace-smoothed milli log feature likelihoods (unseen features smoothed, never zero) and returns label:milli in items best-first with key the winning label and value its score — intent classified from the agent's own labeled history, exact. Status reports one label's examples or every example. Examples carries label:feature,feature sorted, scores carries the last classification.
+Result: `{name, op, status, key, value, items, total, count, changed, examples, scores}`. Queryable with
+`agentts naive-bayes list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/label/features, duplicate example, classify with no training, unknown label,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `NaiveBayesRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-naive-bayes.ts`,
+section `naive-bayes`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

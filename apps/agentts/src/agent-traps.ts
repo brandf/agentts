@@ -14229,3 +14229,128 @@ export function resolveKMeansTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- naive-bayes
+/** One naive-bayes trap (2026-12-23p slice 6)
+ * — see agentts.ts naiveBayes(). Journal-derived per
+ * name per run (naive-bayes-trained, naive-bayes-classified, naive-bayes-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveNaiveBayesTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "NaiveBayesRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`naive-bayes trap ${trapId} for run ${runId} carries a non-object spec — naive-bayes is {name?, op, label?, features?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "label", "features"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `naive-bayes trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a naive-bayes trap (they would journal); nothing journaled`
+      : `naive-bayes trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`naive-bayes trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`naive-bayes trap ${trapId} name "${name}" is secret-named — name the naive-bayes, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["train", "classify", "status"].includes(op)) {
+    return refuse(`naive-bayes "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["train", "classify", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`naive-bayes "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "train") {
+    if (!validName(arg.label) || !validNames(arg.features, 1, 16))
+      return refuse(`naive-bayes "${name}" trap ${trapId} label must be a non-secret name and features 1..16 distinct non-secret names; nothing journaled`);
+  }
+  if (op === "classify") {
+    if (!validNames(arg.features, 1, 16))
+      return refuse(`naive-bayes "${name}" trap ${trapId} features must be 1..16 distinct non-secret names; nothing journaled`);
+    if ((w = wrongOp(present("label"), "features only"))) return w;
+  }
+  if (op === "status") {
+    if (arg.label !== undefined && !validName(arg.label))
+      return refuse(`naive-bayes "${name}" trap ${trapId} label must be a non-secret name; nothing journaled`);
+    if ((w = wrongOp(present("features"), "label only"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["naive-bayes-trained", "naive-bayes-classified", "naive-bayes-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "naiveBayes", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`naive-bayes "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let examples: string[] = [...((last?.examples ?? []) as string[])];
+  let scores: string[] = [...((last?.scores ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: examples.length, count: scores.length, changed,
+    examples: [...examples], scores: [...scores] });
+  const parse = (s: string) => {
+    const i = s.indexOf(":");
+    return { label: s.slice(0, i), features: s.slice(i + 1).split(",") };
+  };
+  if (op === "train") {
+    const render = `${arg.label}:${[...arg.features].sort().join(",")}`;
+    if (examples.includes(render))
+      return refuse(`naive-bayes "${name}" trap ${trapId} duplicate example "${render}" — training already holds it; nothing journaled`);
+    if (examples.length >= 128)
+      return refuse(`naive-bayes "${name}" trap ${trapId} already holds 128 examples — example bound reached; nothing journaled`);
+    examples.push(render);
+    examples.sort();
+    value = base("trained", arg.label,
+      examples.filter((s) => parse(s).label === arg.label).length, [render], 1);
+    event = "naive-bayes-trained";
+  } else if (op === "classify") {
+    if (!examples.length)
+      return refuse(`naive-bayes "${name}" trap ${trapId} classify with no training — train first; nothing journaled`);
+    const parsed = examples.map(parse);
+    const vocab = new Set(parsed.flatMap((e) => e.features));
+    const labels = [...new Set(parsed.map((e) => e.label))].sort();
+    const scored = labels.map((label) => {
+      const docs = parsed.filter((e) => e.label === label);
+      const totalFeatures = docs.reduce((s, e) => s + e.features.length, 0);
+      let score = Math.log(docs.length / parsed.length);
+      for (const f of arg.features) {
+        const hits = docs.reduce((s, e) => s + e.features.filter((x) => x === f).length, 0);
+        score += Math.log((hits + 1) / (totalFeatures + vocab.size));
+      }
+      return { label, milli: Math.round(score * 1000) };
+    }).sort((x, y) => y.milli - x.milli || (x.label < y.label ? -1 : 1));
+    scores = scored.map((s) => `${s.label}:${s.milli}`);
+    value = base("classified", scored[0].label, scored[0].milli, [...scores], scored.length);
+    event = "naive-bayes-classified";
+  } else {
+    if (arg.label !== undefined) {
+      const mine = examples.filter((s) => parse(s).label === arg.label);
+      if (!mine.length)
+        return refuse(`naive-bayes "${name}" trap ${trapId} status of unknown label "${arg.label}"; nothing journaled`);
+      value = base("status", arg.label, mine.length, mine, 0);
+    } else {
+      value = base(examples.length ? "status" : "empty", null, examples.length, [...examples], 0);
+    }
+    event = "naive-bayes-status";
+  }
+  writeTrapResult(host, "naiveBayes", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

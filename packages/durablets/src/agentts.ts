@@ -228,6 +228,7 @@ const TRAP_FRAME_NAMES = new Set([
   "huffman",
   "kruskal",
   "kMeans",
+  "naiveBayes",
   "observe",
   "delegate",
   "checkpoint",
@@ -436,7 +437,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -7232,6 +7233,54 @@ export function kMeans(
     );
   }
   return trapAndRefreshBoundLocals("kMeans", withTrapSite(toJsonValue(spec, "kMeans arg"), captureTrapSite())) as KMeansResult;
+}
+
+// ------------------------------------------------------- naive-bayes
+/**
+ * Naive-Bayes trap (PM sequence 2026-12-23p
+ * slice 6): durable named train/classify/status, Laplace-smoothed milli log-scores over labeled feature examples exact so intent classifies from labeled history, duplicate example/classify-untrained refused named,
+ * host-owned and journaled. `naiveBayes({name?, op, label?, features?})` with op
+ * "train" | "classify" | "status". Train registers a labeled feature example (bounded 128, features canonicalized sorted); classify scores every label by milli log prior plus Laplace-smoothed milli log feature likelihoods (unseen features smoothed, never zero) and returns label:milli in items best-first with key the winning label and value its score — intent classified from the agent's own labeled history, exact. Status reports one label's examples or every example. Examples carries label:feature,feature sorted, scores carries the last classification.
+ * Journaled
+ * (`naive-bayes-trained` / `naive-bayes-classified` / `naive-bayes-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, examples, scores}`. Queryable outside
+ * the run: `agentts naive-bayes list <runId>
+ * [--name NAME] [--json]`. Bad op/label/features, duplicate example, classify with no training, unknown label,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `NaiveBayesRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface NaiveBayesSpec {
+  name?: string;
+  op: "train" | "classify" | "status";
+  label?: string;
+  features?: string[];
+}
+export interface NaiveBayesResult {
+  name: string;
+  op: "train" | "classify" | "status";
+  status: "trained" | "classified" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  examples: string[];
+  scores: string[];
+}
+export function naiveBayes(
+  spec: NaiveBayesSpec,
+): NaiveBayesResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `naiveBayes spec ${JSON.stringify(spec)} is invalid — write naiveBayes({ op: "train", label: "spam", features: ["free", "offer"] })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("naiveBayes", withTrapSite(toJsonValue(spec, "naiveBayes arg"), captureTrapSite())) as NaiveBayesResult;
 }
 
 // --------------------------------------------------------------------- job
