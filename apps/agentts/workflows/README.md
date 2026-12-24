@@ -9871,6 +9871,29 @@ mock leg; CLI cross-process).
 
 
 
+### 1.258 byte-pair-encoding trap (PM sequence 2026-12-24c slice 4)
+
+**What.** `bytePairEncoding({name?, op, text?, merges?, word?})`
+durable named configure/encode/status, exact BPE merges learned from configured text (merges/vocab journaled, encode exact tokens, empty text/bad merges/unknown char refused named) so an agent budgets tokens with the real tokenizer merges, reconfigure / encode-before-configure refused named per name
+per run, host-owned and journaled
+(`byte-pair-encoding-configured` / `byte-pair-encoding-encoded` / `byte-pair-encoding-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure learns 3 BPE merges from aaabdaaabac (most-frequent pair, lexicographic tie-break) journaling merges a+a|a+b|aa+ab, vocab a|aa|aaab|ab|b|c|d, corpus tokens aaab|d|aaab|a|c; encode word=aaabac applies merges in order giving tokens aaab,a,c (empty text, bad merges, unknown char refused; encode before configure refused). Status reports the merges or empty. Config carries text=/merges=/vocab=/tokens= entries, encode history carries encode=word:token|... entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts byte-pair-encoding list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `BytePairEncodingRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-byte-pair-encoding.ts`,
+section `byte-pair-encoding`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

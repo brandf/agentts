@@ -26540,3 +26540,158 @@ export function resolveKdTreeTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- byte-pair-encoding
+/** One byte-pair-encoding trap (2026-12-24c slice 4)
+ * — see agentts.ts bytePairEncoding(). Journal-derived per
+ * name per run (byte-pair-encoding-configured, byte-pair-encoding-encoded, byte-pair-encoding-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveBytePairEncodingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BytePairEncodingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`byte-pair-encoding trap ${trapId} for run ${runId} carries a non-object spec — byte-pair-encoding is {name?, op, text?, merges?, word?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "text", "merges", "word"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `byte-pair-encoding trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a byte-pair-encoding trap (they would journal); nothing journaled`
+      : `byte-pair-encoding trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`byte-pair-encoding trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`byte-pair-encoding trap ${trapId} name "${name}" is secret-named — name the byte-pair-encoding, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "encode", "status"].includes(op)) {
+    return refuse(`byte-pair-encoding "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "encode", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`byte-pair-encoding "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  const validLower = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[a-z]+$/.test(v);
+  if (op === "configure") {
+    if ((w = wrongOp(present("word"), "text/merges"))) return w;
+    if (!validLower(arg.text, 64) || arg.text.length < 2)
+      return refuse(`byte-pair-encoding "${name}" trap ${trapId} bad text — text is 2..64 lowercase letters, empty refused; nothing journaled`);
+    if (!validInt(arg.merges, 1, 16))
+      return refuse(`byte-pair-encoding "${name}" trap ${trapId} bad merges — merges is an integer 1..16; nothing journaled`);
+  }
+  if (op === "encode") {
+    if ((w = wrongOp(present("text", "merges"), "word"))) return w;
+    if (!validLower(arg.word, 32))
+      return refuse(`byte-pair-encoding "${name}" trap ${trapId} bad word — word is 1..32 lowercase letters, empty refused; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("text", "merges", "word"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["byte-pair-encoding-configured", "byte-pair-encoding-encoded", "byte-pair-encoding-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "byte-pair-encoding", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`byte-pair-encoding "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const applyMerge = (syms: string[], a: string, b: string): string[] => {
+    const out: string[] = [];
+    for (let i = 0; i < syms.length; i++) {
+      if (i + 1 < syms.length && syms[i] === a && syms[i + 1] === b) {
+        out.push(a + b); i++;
+      } else out.push(syms[i]);
+    }
+    return out;
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`byte-pair-encoding "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    let syms = [...(arg.text as string)];
+    const merges: [string, string][] = [];
+    for (let m = 0; m < arg.merges; m++) {
+      const counts = new Map<string, number>();
+      for (let i = 0; i + 1 < syms.length; i++) {
+        const k = `${syms[i]}\u0000${syms[i + 1]}`;
+        counts.set(k, (counts.get(k) ?? 0) + 1);
+      }
+      if (!counts.size)
+        return refuse(`byte-pair-encoding "${name}" trap ${trapId} bad merges — merges=${arg.merges} past the ${merges.length} merges this text supports; nothing journaled`);
+      const best = [...counts.entries()].sort((p, q) =>
+        q[1] - p[1] || (p[0] < q[0] ? -1 : 1))[0][0].split("\u0000") as [string, string];
+      merges.push(best);
+      syms = applyMerge(syms, best[0], best[1]);
+    }
+    const vocab = [...new Set([...(arg.text as string), ...merges.map(([a, b]) => a + b)])].sort();
+    state = [`text=${arg.text}`,
+      `merges=${merges.map(([a, b]) => `${a}+${b}`).join("|")}`,
+      `vocab=${vocab.join("|")}`,
+      `tokens=${syms.join("|")}`];
+    value = base("configured", `merges=${merges.length}`, vocab.length,
+      merges.map(([a, b]) => `${a}+${b}`), 1);
+    event = "byte-pair-encoding-configured";
+  } else if (op === "encode") {
+    if (!state.length)
+      return refuse(`byte-pair-encoding "${name}" trap ${trapId} encode before configure — configure text/merges first; nothing journaled`);
+    const baseChars = new Set(state[0].slice("text=".length));
+    for (const ch of arg.word as string) {
+      if (!baseChars.has(ch))
+        return refuse(`byte-pair-encoding "${name}" trap ${trapId} unknown char — "${ch}" is not in the configured vocab; nothing journaled`);
+    }
+    let syms = [...(arg.word as string)];
+    for (const m of state[1].slice("merges=".length).split("|")) {
+      const [a, b] = m.split("+");
+      syms = applyMerge(syms, a, b);
+    }
+    history.push(`encode=${arg.word}:${syms.join("|")}`);
+    value = base("encoded", `word=${arg.word}`, syms.length, syms, 1);
+    event = "byte-pair-encoding-encoded";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const merges = state[1].slice("merges=".length).split("|");
+      const vocab = state[2].slice("vocab=".length).split("|");
+      value = base("status", `merges=${merges.length}`, vocab.length, merges, 0);
+    }
+    event = "byte-pair-encoding-status";
+  }
+
+  writeTrapResult(host, "byte-pair-encoding", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
