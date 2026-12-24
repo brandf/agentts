@@ -2482,6 +2482,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "lzw-compression",
+   "file": "tests/test-lzw-compression.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "lzw-compression trap suite (PM sequence 2026-12-24e slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

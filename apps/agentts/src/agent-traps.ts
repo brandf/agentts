@@ -28226,3 +28226,131 @@ export function resolveRunLengthEncodingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- lzw-compression
+/** One lzw-compression trap (2026-12-24e slice 2)
+ * — see agentts.ts lzwCompression(). Journal-derived per
+ * name per run (lzw-compression-configured, lzw-compression-queried, lzw-compression-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveLzwCompressionTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "LzwCompressionRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`lzw-compression trap ${trapId} for run ${runId} carries a non-object spec — lzwCompression is {name?, op, text?, index?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "text", "index"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `lzw-compression trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a lzw-compression trap (they would journal); nothing journaled`
+      : `lzw-compression trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`lzw-compression trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`lzw-compression trap ${trapId} name "${name}" is secret-named — name the lzw-compression, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`lzw-compression "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`lzw-compression "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("index"), "text"))) return w;
+    if (typeof arg.text !== "string" || !/^[a-z]{2,64}$/.test(arg.text))
+      return refuse(`lzw-compression "${name}" trap ${trapId} bad text — text is 2..64 lowercase letters; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("text"), "index"))) return w;
+    if (!validInt(arg.index, 0, 100000))
+      return refuse(`lzw-compression "${name}" trap ${trapId} bad index — index is a non-negative integer; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("text", "index"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["lzw-compression-configured", "lzw-compression-queried", "lzw-compression-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "lzw-compression", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`lzw-compression "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`lzw-compression "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const text = arg.text as string;
+    const entries = [...new Set(text.split(""))].sort();
+    const dict = new Map(entries.map((e, i) => [e, i]));
+    const codes: number[] = [];
+    let wStr = text[0];
+    for (const ch of text.slice(1)) {
+      const wc = wStr + ch;
+      if (dict.has(wc)) wStr = wc;
+      else {
+        codes.push(dict.get(wStr)!);
+        dict.set(wc, entries.length); entries.push(wc);
+        wStr = ch;
+      }
+    }
+    codes.push(dict.get(wStr)!);
+    state = [`text=${text}`, `codes=${codes.join("|")}`, `dict=${entries.join("|")}`];
+    value = base("configured", `codes=${codes.length}`, codes.length,
+      [`codes=${codes.join("|")}`, `dict=${entries.join("|")}`], 1, text.length);
+    event = "lzw-compression-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`lzw-compression "${name}" trap ${trapId} query before configure — configure text first; nothing journaled`);
+    const codes = state[1].slice("codes=".length).split("|").map(Number);
+    const entries = state[2].slice("dict=".length).split("|");
+    if (arg.index >= codes.length)
+      return refuse(`lzw-compression "${name}" trap ${trapId} bad index — index ${arg.index} is past ${codes.length} codes; nothing journaled`);
+    const code = codes[arg.index];
+    history.push(`query=${arg.index}:${code}:${entries[code]}`);
+    value = base("queried", `index=${arg.index}`, code,
+      [`code=${code}`, `entry=${entries[code]}`], 1,
+      state[0].length - "text=".length);
+    event = "lzw-compression-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const n = state[1].slice("codes=".length).split("|").length;
+      value = base("status", `codes=${n}`, n,
+        [state[1], state[2]], 0, state[0].length - "text=".length);
+    }
+    event = "lzw-compression-status";
+  }
+
+  writeTrapResult(host, "lzw-compression", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

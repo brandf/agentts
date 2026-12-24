@@ -10147,6 +10147,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.270 lzw-compression trap (PM sequence 2026-12-24e slice 2)
+
+**What.** `lzwCompression({name?, op, text?, index?})`
+durable named configure/query/status, exact LZW compression of configured text (codes/dictionary journaled, code entry exact, bad text/bad index refused named) so an agent compresses repeated substrings into dictionary codes, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`lzw-compression-configured` / `lzw-compression-queried` / `lzw-compression-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure text ababcbabab journaling codes 0|1|3|2|4|7 and dictionary a|b|c|ab|ba|abc|cb|bab; query index 4 returns code 4 entry ba exact (bad text, bad index refused; query before configure refused). Status reports the codes/dictionary or empty. Config carries text=/codes=/dict= entries, query history carries query=index:code:entry entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts lzw-compression list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `LzwCompressionRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-lzw-compression.ts`,
+section `lzw-compression`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
