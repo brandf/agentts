@@ -1339,6 +1339,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "ucb-bandit",
+   "file": "tests/test-ucb-bandit.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "ucb-bandit trap suite (PM sequence 2026-12-23m slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

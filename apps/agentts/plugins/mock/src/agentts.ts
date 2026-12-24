@@ -202,6 +202,7 @@ const TRAP_FRAME_NAMES = new Set([
   "shardMap",
   "minHash",
   "tDigest",
+  "ucbBandit",
   "observe",
   "delegate",
   "checkpoint",
@@ -410,7 +411,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -5913,6 +5914,54 @@ export function tDigest(
     );
   }
   return trapAndRefreshBoundLocals("tDigest", withTrapSite(toJsonValue(spec, "tDigest arg"), captureTrapSite())) as TDigestResult;
+}
+
+// ------------------------------------------------------- ucb-bandit
+/**
+ * UCB-bandit trap (PM sequence 2026-12-23m
+ * slice 1): durable named arms pull/reward/choose, UCB1 score exact milli, unpulled arm first, unknown arm refused named,
+ * host-owned and journaled. `ucbBandit({
+ * name?, op, arm?, rewardMilli? })` with op
+ * "add" | "pull" | "choose" | "status". Add registers an arm (duplicate refused); pull records an integer rewardMilli in 0..1000 for a known arm; choose returns the UCB1 arm as key — an unpulled arm first (insertion order, value null: its bonus is unbounded, named), else the arm maximizing meanMilli + round(1000*sqrt(2*ln(totalPulls)/pulls)) as value, ties by insertion order. Items encode arms as arm:pulls:rewardSumMilli in insertion order; total is pulls, count is arms.
+ * Journaled
+ * (`ucb-bandit-added` / `ucb-bandit-pulled` / `ucb-bandit-chosen` / `ucb-bandit-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * key, value, items, total, count, changed}`. Queryable outside
+ * the run: `agentts ucb-bandit list <runId>
+ * [--name NAME] [--json]`. Bad op/arm/rewardMilli, duplicate arm, pull of an unknown arm, choose with no arms,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `UcbBanditRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface UcbBanditSpec {
+  name?: string;
+  op: "add" | "pull" | "choose" | "status";
+  arm?: string;
+  rewardMilli?: number;
+}
+export interface UcbBanditResult {
+  name: string;
+  op: "add" | "pull" | "choose" | "status";
+  status: "added" | "pulled" | "chosen" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+}
+export function ucbBandit(
+  spec: UcbBanditSpec,
+): UcbBanditResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `ucbBandit spec ${JSON.stringify(spec)} is invalid — write ucbBandit({ op: "add", arm: "alpha" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("ucbBandit", withTrapSite(toJsonValue(spec, "ucbBandit arg"), captureTrapSite())) as UcbBanditResult;
 }
 
 // --------------------------------------------------------------------- job

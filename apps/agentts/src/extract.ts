@@ -160,6 +160,7 @@ export const WRAPPER_NAMES = new Set([
   "shardMap",
   "minHash",
   "tDigest",
+  "ucbBandit",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -246,6 +247,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   shardMap: ["ShardMapSpec", "ShardMapResult"],
   minHash: ["MinHashSpec", "MinHashResult"],
   tDigest: ["TDigestSpec", "TDigestResult"],
+  ucbBandit: ["UcbBanditSpec", "UcbBanditResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

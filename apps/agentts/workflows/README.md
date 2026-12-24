@@ -7352,6 +7352,28 @@ section `t-digest`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.143 ucb-bandit trap (PM sequence 2026-12-23m slice 1)
+
+**What.** `ucbBandit({ name?, op, arm?, rewardMilli? })`
+durable named arms pull/reward/choose, UCB1 score exact milli, unpulled arm first, unknown arm refused named per name
+per run, host-owned and journaled
+(`ucb-bandit-added` / `ucb-bandit-pulled` / `ucb-bandit-chosen` / `ucb-bandit-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add registers an arm (duplicate refused); pull records an integer rewardMilli in 0..1000 for a known arm; choose returns the UCB1 arm as key — an unpulled arm first (insertion order, value null: its bonus is unbounded, named), else the arm maximizing meanMilli + round(1000*sqrt(2*ln(totalPulls)/pulls)) as value, ties by insertion order. Items encode arms as arm:pulls:rewardSumMilli in insertion order; total is pulls, count is arms.
+Result: `{name, op,
+status, key, value, items, total, count, changed}`. Queryable with
+`agentts ucb-bandit list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/arm/rewardMilli, duplicate arm, pull of an unknown arm, choose with no arms,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `UcbBanditRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-ucb-bandit.ts`,
+section `ucb-bandit`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

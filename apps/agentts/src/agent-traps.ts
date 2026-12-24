@@ -10981,3 +10981,101 @@ export function resolveTDigestTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- ucb-bandit
+/** One ucb-bandit trap (2026-12-23m slice 1)
+ * — see agentts.ts ucbBandit(). Journal-derived per
+ * name per run (ucb-bandit-added, ucb-bandit-pulled, ucb-bandit-chosen, ucb-bandit-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveUcbBanditTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "UcbBanditRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`ucb-bandit trap ${trapId} for run ${runId} carries a non-object spec — ucbBandit is {name?, op, arm?, rewardMilli?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "arm", "rewardMilli"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `ucb-bandit trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a ucb-bandit trap (they would journal); nothing journaled`
+      : `ucb-bandit trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`ucb-bandit trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`ucb-bandit trap ${trapId} name "${name}" is secret-named — name the ucb-bandit, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add", "pull", "choose", "status"].includes(op)) {
+    return refuse(`ucb-bandit "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add", "pull", "choose", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+
+  if (op === "add") {
+    if (!validName(arg.arm)) return refuse(`ucb-bandit "${name}" trap ${trapId} arm must be a non-secret name; nothing journaled`);
+    if (arg.rewardMilli !== undefined) return refuse(`ucb-bandit "${name}" trap ${trapId} add carries rewardMilli — add takes arm only; nothing journaled`);
+  }
+  if (op === "pull") {
+    if (!validName(arg.arm)) return refuse(`ucb-bandit "${name}" trap ${trapId} arm must be a non-secret name; nothing journaled`);
+    if (!Number.isInteger(arg.rewardMilli) || arg.rewardMilli < 0 || arg.rewardMilli > 1000) return refuse(`ucb-bandit "${name}" trap ${trapId} rewardMilli must be an integer in 0..1000; nothing journaled`);
+  }
+  if ((op === "choose" || op === "status") && (arg.arm !== undefined || arg.rewardMilli !== undefined)) return refuse(`ucb-bandit "${name}" trap ${trapId} ${op} carries arm/rewardMilli — ${op} takes none; nothing journaled`);
+  const journal = host.journal(runId);
+  const events = ["ucb-bandit-added", "ucb-bandit-pulled", "ucb-bandit-chosen", "ucb-bandit-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "ucb-bandit", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`ucb-bandit "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+
+  const arms: { arm: string; pulls: number; sum: number }[] = ((last?.items ?? []) as string[]).map((it) => {
+    const [arm, pulls, sum] = it.split(":");
+    return { arm, pulls: Number(pulls), sum: Number(sum) };
+  });
+  const items = () => arms.map((a) => `${a.arm}:${a.pulls}:${a.sum}`);
+  const totalPulls = () => arms.reduce((a, x) => a + x.pulls, 0);
+  let value: any; let event: string;
+  if (op === "add") {
+    if (arms.some((a) => a.arm === arg.arm)) return refuse(`ucb-bandit "${name}" trap ${trapId} arm "${arg.arm}" already exists — add each arm once; nothing journaled`);
+    arms.push({ arm: arg.arm, pulls: 0, sum: 0 });
+    value = { name, op, status: "added", key: arg.arm, value: null, items: items(), total: totalPulls(), count: arms.length, changed: 1 };
+    event = "ucb-bandit-added";
+  } else if (op === "pull") {
+    const a = arms.find((x) => x.arm === arg.arm);
+    if (!a) return refuse(`ucb-bandit "${name}" trap ${trapId} pull of unknown arm "${arg.arm}" — add it first; nothing journaled`);
+    a.pulls++; a.sum += arg.rewardMilli;
+    value = { name, op, status: "pulled", key: arg.arm, value: arg.rewardMilli, items: items(), total: totalPulls(), count: arms.length, changed: 1 };
+    event = "ucb-bandit-pulled";
+  } else if (op === "choose") {
+    if (!arms.length) return refuse(`ucb-bandit "${name}" trap ${trapId} choose with no arms — add an arm first; nothing journaled`);
+    const unpulled = arms.find((a) => a.pulls === 0);
+    let key: string; let score: number | null;
+    if (unpulled) { key = unpulled.arm; score = null; }
+    else {
+      let best = arms[0]; let bestScore = -Infinity;
+      for (const a of arms) {
+        const s = Math.round(a.sum / a.pulls) + Math.round(1000 * Math.sqrt((2 * Math.log(totalPulls())) / a.pulls));
+        if (s > bestScore) { bestScore = s; best = a; }
+      }
+      key = best.arm; score = bestScore;
+    }
+    value = { name, op, status: "chosen", key, value: score, items: items(), total: totalPulls(), count: arms.length, changed: 0 };
+    event = "ucb-bandit-chosen";
+  } else {
+    value = { name, op, status: arms.length ? "status" : "empty", key: null, value: null, items: items(), total: totalPulls(), count: arms.length, changed: 0 };
+    event = "ucb-bandit-status";
+  }
+  writeTrapResult(host, "ucb-bandit", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
