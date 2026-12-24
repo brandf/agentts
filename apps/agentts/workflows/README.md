@@ -8829,6 +8829,27 @@ section `thompson-sampling`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.212 fourier-transform trap (PM sequence 2026-12-23v slice 7)
+
+**What.** `fourierTransform({name?, op, series?})`
+durable named configure/transform/status, exact bounded DFT magnitude/phase (scaled integers) so an agent finds dominant periodicities in a metric series, reconfigure / transform-before-configure / empty series refused named per name
+per run, host-owned and journaled
+(`fourier-transform-configured` / `fourier-transform-transformed` / `fourier-transform-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records a series of 1..64 finite numbers (empty series and reconfiguring refused); transform computes the exact discrete Fourier transform X_k = sum_n x_n * exp(-2*pi*i*k*n/N) for every bin k and reports magnitude and phase as scaled integers (magnitudeMilli = round(1000*|X_k|), phaseMilliRad = round(1000*atan2(Im,Re)), phase 0 when the magnitude rounds to 0), plus the dominant bin — the largest magnitude excluding the DC bin 0 when N>1, ties to the smallest k. Status reports the config or empty. Config carries a series= entry with |-joined values, transform history carries dominant=/bins= entries (bin bin:magnitudeMilli:phaseMilliRad).
+Result: `{name, op, status, key, value, items, total, count, changed, config, transforms}`. Queryable with
+`agentts fourier-transform list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/series, empty series, reconfigure, transform before configure,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `FourierTransformRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-fourier-transform.ts`,
+section `fourier-transform`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

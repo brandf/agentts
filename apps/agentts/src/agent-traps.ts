@@ -19919,3 +19919,121 @@ export function resolveThompsonSamplingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- fourier-transform
+/** One fourier-transform trap (2026-12-23v slice 7)
+ * — see agentts.ts fourierTransform(). Journal-derived per
+ * name per run (fourier-transform-configured, fourier-transform-transformed, fourier-transform-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveFourierTransformTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "FourierTransformRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`fourier-transform trap ${trapId} for run ${runId} carries a non-object spec — fourier-transform is {name?, op, series?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "series"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `fourier-transform trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a fourier-transform trap (they would journal); nothing journaled`
+      : `fourier-transform trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`fourier-transform trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`fourier-transform trap ${trapId} name "${name}" is secret-named — name the fourier-transform, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "transform", "status"].includes(op)) {
+    return refuse(`fourier-transform "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"transform\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`fourier-transform "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "configure") {
+    if (Array.isArray(arg.series) && arg.series.length === 0)
+      return refuse(`fourier-transform "${name}" trap ${trapId} empty series — configure at least one sample; nothing journaled`);
+    if (!validNums(arg.series, 1, 64))
+      return refuse(`fourier-transform "${name}" trap ${trapId} series must be 1..64 finite numbers; nothing journaled`);
+  }
+  if (op === "transform" || op === "status") {
+    if ((w = wrongOp(present("series"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["fourier-transform-configured", "fourier-transform-transformed", "fourier-transform-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "fourier-transform", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`fourier-transform "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.transforms ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], transforms: [...history] });
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`fourier-transform "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    state = [`series=${arg.series.map(fmt).join("|")}`];
+    value = base("configured", `series=${arg.series.map(fmt).join(",")}`, arg.series.length, [...state], 1);
+    event = "fourier-transform-configured";
+  } else if (op === "transform") {
+    if (!state.length)
+      return refuse(`fourier-transform "${name}" trap ${trapId} transform before configure — configure a series first; nothing journaled`);
+    const series = state[0].slice("series=".length).split("|").map(Number);
+    const n = series.length;
+    const bins = series.map((_, k) => {
+      let re = 0, im = 0;
+      for (let t = 0; t < n; t++) {
+        const angle = 2 * Math.PI * k * t / n;
+        re += series[t] * Math.cos(angle);
+        im -= series[t] * Math.sin(angle);
+      }
+      const mag = Math.round(1000 * Math.hypot(re, im));
+      const phase = mag === 0 ? 0 : Math.round(1000 * Math.atan2(im, re));
+      return { k, mag, phase };
+    });
+    let dominant = bins[n > 1 ? 1 : 0];
+    for (const bin of bins.slice(n > 1 ? 1 : 0)) {
+      if (bin.mag > dominant.mag) dominant = bin;
+    }
+    const items = bins.map((b) => `${b.k}:${b.mag}:${b.phase}`);
+    history.push(`dominant=${dominant.k},bins=${items.join("|")}`);
+    value = base("transformed", `dominant=${dominant.k}`, dominant.mag, items, 1);
+    event = "fourier-transform-transformed";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "config", state.length, [...state], 0);
+    event = "fourier-transform-status";
+  }
+  writeTrapResult(host, "fourier-transform", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
