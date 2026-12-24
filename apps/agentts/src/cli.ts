@@ -669,6 +669,7 @@ function usage(): never {
   agentts ridge-regression list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (ridge-regression trap, PM 2026-12-23w slice 4: list a run's journaled ridge-regression records — workflows ridgeRegression({name?, op, id?, x?, y?, lambda?}) durable named add-example/train/predict/status, closed-form L2-regularized linear fit (exact scaled slope/intercept) so an agent gets a stable predictor from few noisy points instead of an overfit line, predict-before-train / duplicate id / singular-or-bad-lambda refused named)
   agentts set-cover list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (set-cover trap, PM 2026-12-23w slice 5: list a run's journaled set-cover records — workflows setCover({name?, op, id?, elements?, universe?}) durable named add-set/cover/status, exact minimum set cover (bounded subsets, lex tie-break) so an agent picks the fewest tools/capabilities covering a requirement set, cover-over-empty / duplicate set / uncoverable refused named)
   agentts articulation-points list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (articulation-points trap, PM 2026-12-23w slice 6: list a run's journaled articulation-points records — workflows articulationPoints({name?, op, from?, to?}) durable named add-edge/compute/status, exact DFS lowlink articulation points so an agent finds single points of failure in a dependency graph before relying on it, self-edge / duplicate edge / compute-over-empty refused named)
+  agentts roc-auc list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (roc-auc trap, PM 2026-12-23w slice 7: list a run's journaled roc-auc records — workflows rocAuc({name?, op, id?, label?, score?}) durable named add-example/compute/status, exact Mann-Whitney ROC AUC (ties half, scaled integer) so an agent judges classifier ranking quality instead of raw accuracy, compute-over-empty / single-class / duplicate id / bad label-score refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -9140,6 +9141,54 @@ async function cmdArticulationPoints(args: string[]): Promise<number> {
   }
 }
 
+/** RocAuc list (PM 2026-12-23w slice 7):
+ * a run's journaled roc-auc records. Flag
+ * discipline matches lineage. */
+async function cmdRocAuc(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`roc-auc refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listRocAuc(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "roc-auc": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no roc-auc for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`roc-auc "${e.name}" ${e.op} ${e.rocAucStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -11699,6 +11748,8 @@ async function main(): Promise<number> {
         return await cmdSetCover(args);
       case "articulation-points":
         return await cmdArticulationPoints(args);
+      case "roc-auc":
+        return await cmdRocAuc(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

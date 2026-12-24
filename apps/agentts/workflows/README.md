@@ -8982,6 +8982,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.219 roc-auc trap (PM sequence 2026-12-23w slice 7)
+
+**What.** `rocAuc({name?, op, id?, label?, score?})`
+durable named add-example/compute/status, exact Mann-Whitney ROC AUC (ties half, scaled integer) so an agent judges classifier ranking quality instead of raw accuracy, compute-over-empty / single-class / duplicate id / bad label-score refused named per name
+per run, host-owned and journaled
+(`roc-auc-example-added` / `roc-auc-computed` / `roc-auc-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-example records id, binary label (0/1) and score (0..1; duplicate id refused); compute reports the exact Mann-Whitney ROC AUC — P(positive score > negative score) + 0.5*P(tie) — as a scaled integer round(1000*AUC) with positive/negative counts: positives scored 0.9, 0.7 and negatives 0.6, 0.8 give aucMilli 750 (compute over empty and single-class refused). Status reports the examples or empty. Examples carry id:label:score entries, computation history carries aucMilli=/positives=/negatives= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, examples, computations}`. Queryable with
+`agentts roc-auc list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `RocAucRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-roc-auc.ts`,
+section `roc-auc`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
