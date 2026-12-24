@@ -15696,3 +15696,137 @@ export function resolveRabinKarpTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- suffix-array
+/** One suffix-array trap (2026-12-23r slice 4)
+ * — see agentts.ts suffixArray(). Journal-derived per
+ * name per run (suffix-array-configured, suffix-array-searched, suffix-array-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveSuffixArrayTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SuffixArrayRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`suffix-array trap ${trapId} for run ${runId} carries a non-object spec — suffix-array is {name?, op, text?, pattern?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "text", "pattern"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `suffix-array trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a suffix-array trap (they would journal); nothing journaled`
+      : `suffix-array trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`suffix-array trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`suffix-array trap ${trapId} name "${name}" is secret-named — name the suffix-array, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "search", "status"].includes(op)) {
+    return refuse(`suffix-array "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "search", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`suffix-array "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "configure") {
+    if (!validText(arg.text, 64))
+      return refuse(`suffix-array "${name}" trap ${trapId} text must be 1..64 chars of [A-Za-z0-9_-]; nothing journaled`);
+    if ((w = wrongOp(present("pattern"), "text only"))) return w;
+  }
+  if (op === "search") {
+    if (!validText(arg.pattern, 64))
+      return refuse(`suffix-array "${name}" trap ${trapId} pattern must be 1..64 chars of [A-Za-z0-9_-]; nothing journaled`);
+    if ((w = wrongOp(present("text"), "pattern only"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("text", "pattern"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["suffix-array-configured", "suffix-array-searched", "suffix-array-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "suffixArray", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`suffix-array "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.suffixes ?? []) as string[])];
+  let history: string[] = [...((last?.searches ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: state.length, count: history.length, changed,
+    suffixes: [...state], searches: [...history] });
+  const buildIndex = (text: string) => {
+    const sa = [...text].map((_, i) => i)
+      .sort((a, b) => text.slice(a) < text.slice(b) ? -1 : 1);
+    const rank = new Array<number>(text.length);
+    sa.forEach((pos, i) => { rank[pos] = i; });
+    const lcp = new Array<number>(text.length).fill(0);
+    for (let i = 0, h = 0; i < text.length; i++) {
+      const r = rank[i];
+      if (r === 0) continue;
+      const j = sa[r - 1];
+      while (text[i + h] !== undefined && text[i + h] === text[j + h]) h++;
+      lcp[r] = h;
+      if (h > 0) h--;
+    }
+    return { sa, lcp };
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`suffix-array "${name}" trap ${trapId} already configured — configure fixes the text once; nothing journaled`);
+    const { sa, lcp } = buildIndex(arg.text);
+    state = sa.map((i) => arg.text.slice(i));
+    value = base("configured", "suffix-array", arg.text.length,
+      [`sa=${sa.join(",")}`, `lcp=${lcp.join(",")}`], 1);
+    event = "suffix-array-configured";
+  } else if (op === "search") {
+    if (!state.length)
+      return refuse(`suffix-array "${name}" trap ${trapId} search before configure — configure first; nothing journaled`);
+    const text = state.reduce((a, s) => s.length > a.length ? s : a, "");
+    const { sa } = buildIndex(text);
+    let lo = 0, hi = sa.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (text.slice(sa[mid], sa[mid] + arg.pattern.length) < arg.pattern) lo = mid + 1;
+      else hi = mid;
+    }
+    const offsets: number[] = [];
+    for (let i = lo; i < sa.length &&
+      text.slice(sa[i], sa[i] + arg.pattern.length) === arg.pattern; i++)
+      offsets.push(sa[i]);
+    offsets.sort((a, b) => a - b);
+    history.push(`${arg.pattern}=${offsets.join(",") || "-"}`);
+    value = base("searched", "pattern", offsets.length, offsets.map(String), 1);
+    event = "suffix-array-searched";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const text = state.reduce((a, s) => s.length > a.length ? s : a, "");
+      const { sa, lcp } = buildIndex(text);
+      value = base("status", "suffix-array", text.length,
+        [`sa=${sa.join(",")}`, `lcp=${lcp.join(",")}`], 0);
+    }
+    event = "suffix-array-status";
+  }
+  writeTrapResult(host, "suffixArray", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

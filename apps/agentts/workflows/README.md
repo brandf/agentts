@@ -8178,6 +8178,27 @@ section `rabin-karp`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.181 suffix-array trap (PM sequence 2026-12-23r slice 4)
+
+**What.** `suffixArray({name?, op, text?, pattern?})`
+durable named configure/search/status, suffix array and LCP exact for a bounded string with substring occurrence offsets exact so a corpus is indexed once and every substring hit is found, reconfigure/search-before-configure/bad-charset refused named per name
+per run, host-owned and journaled
+(`suffix-array-configured` / `suffix-array-searched` / `suffix-array-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure fixes the text once (1..64 chars, [A-Za-z0-9_-]) and reports its suffix array and Kasai LCP array exact; search binary-searches the suffix array and reports every offset where the pattern occurs exact, ascending. Status reports the suffix array and LCP or empty. Suffixes carry the suffixes in suffix-array order, searches carry pattern=offsets per search; configure/status items carry sa=<indices> and lcp=<lengths>.
+Result: `{name, op, status, key, value, items, total, count, changed, suffixes, searches}`. Queryable with
+`agentts suffix-array list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/text/pattern, reconfigure, search before configure, empty or bad-charset text/pattern,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `SuffixArrayRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-suffix-array.ts`,
+section `suffix-array`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

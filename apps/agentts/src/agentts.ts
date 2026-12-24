@@ -240,6 +240,7 @@ const TRAP_FRAME_NAMES = new Set([
   "bellmanFord",
   "segmentTree",
   "rabinKarp",
+  "suffixArray",
   "observe",
   "delegate",
   "checkpoint",
@@ -448,7 +449,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -7833,6 +7834,54 @@ export function rabinKarp(
     );
   }
   return trapAndRefreshBoundLocals("rabinKarp", withTrapSite(toJsonValue(spec, "rabinKarp arg"), captureTrapSite())) as RabinKarpResult;
+}
+
+// ------------------------------------------------------- suffix-array
+/**
+ * Suffix-array trap (PM sequence 2026-12-23r
+ * slice 4): durable named configure/search/status, suffix array and LCP exact for a bounded string with substring occurrence offsets exact so a corpus is indexed once and every substring hit is found, reconfigure/search-before-configure/bad-charset refused named,
+ * host-owned and journaled. `suffixArray({name?, op, text?, pattern?})` with op
+ * "configure" | "search" | "status". Configure fixes the text once (1..64 chars, [A-Za-z0-9_-]) and reports its suffix array and Kasai LCP array exact; search binary-searches the suffix array and reports every offset where the pattern occurs exact, ascending. Status reports the suffix array and LCP or empty. Suffixes carry the suffixes in suffix-array order, searches carry pattern=offsets per search; configure/status items carry sa=<indices> and lcp=<lengths>.
+ * Journaled
+ * (`suffix-array-configured` / `suffix-array-searched` / `suffix-array-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, suffixes, searches}`. Queryable outside
+ * the run: `agentts suffix-array list <runId>
+ * [--name NAME] [--json]`. Bad op/text/pattern, reconfigure, search before configure, empty or bad-charset text/pattern,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `SuffixArrayRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface SuffixArraySpec {
+  name?: string;
+  op: "configure" | "search" | "status";
+  text?: string;
+  pattern?: string;
+}
+export interface SuffixArrayResult {
+  name: string;
+  op: "configure" | "search" | "status";
+  status: "configured" | "searched" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  suffixes: string[];
+  searches: string[];
+}
+export function suffixArray(
+  spec: SuffixArraySpec,
+): SuffixArrayResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `suffixArray spec ${JSON.stringify(spec)} is invalid — write suffixArray({ op: "configure", text: "banana" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("suffixArray", withTrapSite(toJsonValue(spec, "suffixArray arg"), captureTrapSite())) as SuffixArrayResult;
 }
 
 // --------------------------------------------------------------------- job
