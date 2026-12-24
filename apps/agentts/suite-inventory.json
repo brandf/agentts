@@ -2293,6 +2293,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "arithmetic-coding",
+   "file": "tests/test-arithmetic-coding.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "arithmetic-coding trap suite (PM sequence 2026-12-24b slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

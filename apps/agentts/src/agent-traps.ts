@@ -24978,3 +24978,178 @@ export function resolveReedSolomonTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- arithmetic-coding
+/** One arithmetic-coding trap (2026-12-24b slice 2)
+ * — see agentts.ts arithmeticCoding(). Journal-derived per
+ * name per run (arithmetic-coding-configured, arithmetic-coding-decoded, arithmetic-coding-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveArithmeticCodingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ArithmeticCodingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`arithmetic-coding trap ${trapId} for run ${runId} carries a non-object spec — arithmetic-coding is {name?, op, text?, probs?, code?, chars?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "text", "probs", "code", "chars"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `arithmetic-coding trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a arithmetic-coding trap (they would journal); nothing journaled`
+      : `arithmetic-coding trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`arithmetic-coding trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`arithmetic-coding trap ${trapId} name "${name}" is secret-named — name the arithmetic-coding, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "decode", "status"].includes(op)) {
+    return refuse(`arithmetic-coding "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"decode\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`arithmetic-coding "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("code", "chars"), "text/probs"))) return w;
+    if (!validText(arg.text, 32) || !/^[a-z]+$/.test(arg.text))
+      return refuse(`arithmetic-coding "${name}" trap ${trapId} bad text — text is 1..32 lowercase letters, empty refused; nothing journaled`);
+    if (!Array.isArray(arg.probs) || arg.probs.length < 1 || arg.probs.length > 16 ||
+        !arg.probs.every((s: any) => typeof s === "string" && /^[a-z]=[1-9]\d{0,3}$/.test(s)))
+      return refuse(`arithmetic-coding "${name}" trap ${trapId} bad probabilities — probs are "symbol=weight" with weight >= 1, zero refused; nothing journaled`);
+    const syms = (arg.probs as string[]).map((s) => s[0]);
+    if (new Set(syms).size !== syms.length)
+      return refuse(`arithmetic-coding "${name}" trap ${trapId} duplicate symbol — each symbol at most once in probs; nothing journaled`);
+    if (!(arg.text as string).split("").every((c) => syms.includes(c)))
+      return refuse(`arithmetic-coding "${name}" trap ${trapId} missing symbol — every text symbol needs a probability; nothing journaled`);
+  }
+  if (op === "decode") {
+    if ((w = wrongOp(present("text", "probs"), "code/chars"))) return w;
+    if (typeof arg.code !== "string" || !/^\d{1,18}\/\d{1,18}$/.test(arg.code) ||
+        BigInt(arg.code.split("/")[1]) === 0n ||
+        BigInt(arg.code.split("/")[0]) >= BigInt(arg.code.split("/")[1]))
+      return refuse(`arithmetic-coding "${name}" trap ${trapId} bad code — code is a fraction in [0,1); nothing journaled`);
+    if (!validInt(arg.chars, 1, 32))
+      return refuse(`arithmetic-coding "${name}" trap ${trapId} bad chars — chars is 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("text", "probs", "code", "chars"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["arithmetic-coding-configured", "arithmetic-coding-decoded", "arithmetic-coding-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "arithmetic-coding", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`arithmetic-coding "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const gcd = (a: bigint, b: bigint): bigint => b === 0n ? a : gcd(b, a % b);
+  const frac = (n: bigint, d: bigint): [bigint, bigint] => {
+    const g = gcd(n < 0n ? -n : n, d); return [n / g, d / g];
+  };
+  const fstr = (f: [bigint, bigint]) => `${f[0]}/${f[1]}`;
+  const parseProbs = (entries: string[]) => entries
+    .map((s) => ({ sym: s[0], w: BigInt(s.slice(2)) }))
+    .sort((a, b) => a.sym < b.sym ? -1 : 1);
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`arithmetic-coding "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const probs = parseProbs(arg.probs as string[]);
+    const totalW = probs.reduce((a, p) => a + p.w, 0n);
+    let lo: [bigint, bigint] = [0n, 1n]; let hi: [bigint, bigint] = [1n, 1n];
+    for (const ch of arg.text as string) {
+      let cum = 0n; let wgt = 0n;
+      for (const p of probs) { if (p.sym === ch) { wgt = p.w; break; } cum += p.w; }
+      const width: [bigint, bigint] = frac(hi[0] * lo[1] - lo[0] * hi[1], hi[1] * lo[1]);
+      const newHi = frac(lo[0] * width[1] * totalW + width[0] * (cum + wgt) * lo[1],
+        lo[1] * width[1] * totalW);
+      const newLo = frac(lo[0] * width[1] * totalW + width[0] * cum * lo[1],
+        lo[1] * width[1] * totalW);
+      lo = newLo; hi = newHi;
+    }
+    const mid = frac(lo[0] * hi[1] + hi[0] * lo[1], 2n * lo[1] * hi[1]);
+    const items = [`lo=${fstr(lo)}`, `hi=${fstr(hi)}`, `code=${fstr(mid)}`];
+    state = [`text=${arg.text}`,
+      `probs=${probs.map((p) => `${p.sym}=${p.w}`).join("|")}`,
+      `interval=${fstr(lo)}|${fstr(hi)}`];
+    value = base("configured", `len=${(arg.text as string).length}`, probs.length, items, 1);
+    event = "arithmetic-coding-configured";
+  } else if (op === "decode") {
+    if (!state.length)
+      return refuse(`arithmetic-coding "${name}" trap ${trapId} decode before configure — configure text/probs first; nothing journaled`);
+    const probs = parseProbs(state[1].slice("probs=".length).split("|"));
+    const totalW = probs.reduce((a, p) => a + p.w, 0n);
+    const [cn, cd] = (arg.code as string).split("/").map(BigInt);
+    let lo: [bigint, bigint] = [0n, 1n]; let hi: [bigint, bigint] = [1n, 1n];
+    let out = "";
+    for (let i = 0; i < arg.chars; i++) {
+      const width: [bigint, bigint] = frac(hi[0] * lo[1] - lo[0] * hi[1], hi[1] * lo[1]);
+      let cum = 0n; let picked = probs[probs.length - 1]; let pickedCum = 0n;
+      for (const p of probs) {
+        // code < lo + width*(cum+p.w)/totalW ?
+        const boundN = lo[0] * width[1] * totalW + width[0] * (cum + p.w) * lo[1];
+        const boundD = lo[1] * width[1] * totalW;
+        if (cn * boundD < boundN * cd) { picked = p; pickedCum = cum; break; }
+        cum += p.w;
+      }
+      out += picked.sym;
+      const newHi = frac(lo[0] * width[1] * totalW + width[0] * (pickedCum + picked.w) * lo[1],
+        lo[1] * width[1] * totalW);
+      const newLo = frac(lo[0] * width[1] * totalW + width[0] * pickedCum * lo[1],
+        lo[1] * width[1] * totalW);
+      lo = newLo; hi = newHi;
+    }
+    history.push(`decode=${arg.code}:${out}`);
+    value = base("decoded", `len=${arg.chars}`, arg.chars, [out], 1);
+    event = "arithmetic-coding-decoded";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const [loS, hiS] = state[2].slice("interval=".length).split("|");
+      const [ln, ld] = loS.split("/").map(BigInt);
+      const [hn, hd] = hiS.split("/").map(BigInt);
+      const mid = frac(ln * hd + hn * ld, 2n * ld * hd);
+      value = base("status", `len=${state[0].slice("text=".length).length}`,
+        state[1].slice("probs=".length).split("|").length,
+        [`lo=${loS}`, `hi=${hiS}`, `code=${fstr(mid)}`], 0);
+    }
+    event = "arithmetic-coding-status";
+  }
+
+  writeTrapResult(host, "arithmetic-coding", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

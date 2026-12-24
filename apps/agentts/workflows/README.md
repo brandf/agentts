@@ -9664,6 +9664,29 @@ mock leg; CLI cross-process).
 
 
 
+### 1.249 arithmetic-coding trap (PM sequence 2026-12-24b slice 2)
+
+**What.** `arithmeticCoding({name?, op, text?, probs?, code?, chars?})`
+durable named configure/decode/status, exact arithmetic coding of configured text under configured symbol probabilities (interval/code journaled, decode reconstructs exactly, bad probabilities/empty text refused named) so an agent compresses journal payloads near entropy, reconfigure / decode-before-configure refused named per name
+per run, host-owned and journaled
+(`arithmetic-coding-configured` / `arithmetic-coding-decoded` / `arithmetic-coding-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure encodes banana under weights a=3|b=1|n=2 (total 6, symbols sorted) to the exact rational interval lo=61/108 hi=245/432 with midpoint code=163/288 (BigInt fractions, reduced); decode of 163/288 for 6 chars reconstructs banana exactly (bad probabilities/missing symbol/empty text/bad code refused; decode before configure refused). Status reports the interval or empty. Config carries text=/probs=/interval= entries, decode history carries decode=code:text entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts arithmetic-coding list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `ArithmeticCodingRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-arithmetic-coding.ts`,
+section `arithmetic-coding`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
