@@ -18616,3 +18616,119 @@ export function resolveDynamicTimeWarpingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- monte-carlo
+/** One monte-carlo trap (2026-12-23u slice 5)
+ * — see agentts.ts monteCarlo(). Journal-derived per
+ * name per run (monte-carlo-configured, monte-carlo-estimated, monte-carlo-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveMonteCarloTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "MonteCarloRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`monte-carlo trap ${trapId} for run ${runId} carries a non-object spec — monte-carlo is {name?, op, seed?, samples?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "seed", "samples"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `monte-carlo trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a monte-carlo trap (they would journal); nothing journaled`
+      : `monte-carlo trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`monte-carlo trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`monte-carlo trap ${trapId} name "${name}" is secret-named — name the monte-carlo, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "estimate", "status"].includes(op)) {
+    return refuse(`monte-carlo "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"estimate\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`monte-carlo "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "configure") {
+    if (!validInt(arg.seed, 0, 2147483647))
+      return refuse(`monte-carlo "${name}" trap ${trapId} seed must be an integer 0..2147483647; nothing journaled`);
+    if (!validInt(arg.samples, 1, 1000000))
+      return refuse(`monte-carlo "${name}" trap ${trapId} bad sample count samples=${JSON.stringify(arg.samples)} — samples must be an integer 1..1000000; nothing journaled`);
+  }
+  if (op === "estimate" || op === "status") {
+    if ((w = wrongOp(present("seed", "samples"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["monte-carlo-configured", "monte-carlo-estimated", "monte-carlo-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "monte-carlo", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`monte-carlo "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.estimates ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], estimates: [...history] });
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`monte-carlo "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    state = [`seed=${arg.seed}`, `samples=${arg.samples}`];
+    value = base("configured", state.join(","), arg.samples, [...state], 1);
+    event = "monte-carlo-configured";
+  } else if (op === "estimate") {
+    if (!state.length)
+      return refuse(`monte-carlo "${name}" trap ${trapId} estimate before configure — configure seed/samples first; nothing journaled`);
+    const cfg = new Map(state.map((s) => {
+      const [k, v] = s.split("="); return [k, Number(v)] as [string, number];
+    }));
+    let s = cfg.get("seed")! >>> 0;
+    const next = () => {
+      s = (Math.imul(1103515245, s) + 12345) >>> 0;
+      return s / 4294967296;
+    };
+    let inside = 0;
+    const samples = cfg.get("samples")!;
+    for (let i = 0; i < samples; i++) {
+      const x = next(), y = next();
+      if (x * x + y * y <= 1) inside++;
+    }
+    const pi = 4 * inside / samples;
+    history.push(`pi=${fmt(pi)},inside=${inside},samples=${samples}`);
+    value = base("estimated", `pi=${fmt(pi)}`, r6(pi),
+      [`pi=${fmt(pi)}`, `inside=${inside}`, `samples=${samples}`], 1);
+    event = "monte-carlo-estimated";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "config", state.length, [...state], 0);
+    event = "monte-carlo-status";
+  }
+  writeTrapResult(host, "monte-carlo", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

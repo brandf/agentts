@@ -8640,6 +8640,27 @@ section `dynamic-time-warping`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.203 monte-carlo trap (PM sequence 2026-12-23u slice 5)
+
+**What.** `monteCarlo({name?, op, seed?, samples?})`
+durable named configure/estimate/status, seeded deterministic Monte Carlo estimate with exact reproducible value so an agent estimates intractable quantities reproducibly, reconfigure / estimate-before-configure / bad sample count refused named per name
+per run, host-owned and journaled
+(`monte-carlo-configured` / `monte-carlo-estimated` / `monte-carlo-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records a seed (0..2147483647) and sample count (1..1000000); estimate draws that many uniform points in the unit square from a seeded 32-bit LCG (Math.imul arithmetic, identical on every replay) and reports the pi estimate 4*inside/samples plus the inside count, exact to 6 decimal places. Status reports the config or empty. Config carries seed=/samples= entries, estimate history carries pi=,inside=,samples=.
+Result: `{name, op, status, key, value, items, total, count, changed, config, estimates}`. Queryable with
+`agentts monte-carlo list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/seed, bad sample count, reconfigure, estimate before configure,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `MonteCarloRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-monte-carlo.ts`,
+section `monte-carlo`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
