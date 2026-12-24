@@ -1382,6 +1382,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-monte-carlo.ts"
     ],
+    "multiplicative-weights": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-multiplicative-weights.ts"
+    ],
     "mvcc": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-mvcc.ts"
@@ -5448,6 +5452,18 @@
       "unresolved path segments: queue.json"
     ],
     "monte-carlo": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "multiplicative-weights": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

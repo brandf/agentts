@@ -10534,6 +10534,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.287 multiplicative-weights trap (PM sequence 2026-12-24g slice 5)
+
+**What.** `multiplicativeWeights({name?, op, experts?, losses?, rate?, probe?})`
+durable named configure/query/status, exact multiplicative-weights expert allocation over configured experts+losses (weights journaled, normalized allocation exact, duplicate/bad experts/bad losses/bad rate refused named) so an agent shifts work toward experts/models that keep winning, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`multiplicative-weights-configured` / `multiplicative-weights-queried` / `multiplicative-weights-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure experts alpha|beta|gamma|delta, rate 0.5, 3 loss rounds journaling allocation alpha:0.373184|beta:0.237953|gamma:0.112401|delta:0.276462; query probe alpha returns allocation 0.373184 rank 1 exact (duplicate/bad experts, bad losses, bad rate, bad probe refused; query before configure refused). Status reports the allocation/rounds or empty. Config carries experts=/rate=/allocation=/rounds= entries, query history carries query=probe:allocation entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts multiplicative-weights list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `MultiplicativeWeightsRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-multiplicative-weights.ts`,
+section `multiplicative-weights`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
