@@ -9004,6 +9004,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.220 cross-validation trap (PM sequence 2026-12-23x slice 1)
+
+**What.** `crossValidation({name?, op, id?, value?, folds?})`
+durable named add-example/evaluate/status, exact deterministic k-fold mean squared error (scaled integer, fold = index mod k, train-mean predictor) so an agent estimates generalization honestly instead of trusting training fit, evaluate-over-empty / duplicate id / bad folds refused named per name
+per run, host-owned and journaled
+(`cross-validation-example-added` / `cross-validation-evaluated` / `cross-validation-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-example records id and a finite value (duplicate id refused); evaluate({folds}) splits examples by index mod folds, predicts each fold by the train-fold mean, and reports per-fold MSE plus the mean MSE as scaled integers round(1000*MSE): values 2, 4, 6, 8 with folds 2 give fold MSEs 8000, 8000 and meanMseMilli 8000 (evaluate over empty and bad folds refused). Status reports the examples or empty. Examples carry id:value entries, evaluation history carries meanMseMilli=/folds=/examples= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, examples, computations}`. Queryable with
+`agentts cross-validation list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `CrossValidationRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cross-validation.ts`,
+section `cross-validation`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

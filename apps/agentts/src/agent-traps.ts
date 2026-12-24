@@ -20953,3 +20953,126 @@ export function resolveRocAucTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- cross-validation
+/** One cross-validation trap (2026-12-23x slice 1)
+ * — see agentts.ts crossValidation(). Journal-derived per
+ * name per run (cross-validation-example-added, cross-validation-evaluated, cross-validation-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveCrossValidationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "CrossValidationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`cross-validation trap ${trapId} for run ${runId} carries a non-object spec — cross-validation is {name?, op, id?, value?, folds?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "id", "value", "folds"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `cross-validation trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a cross-validation trap (they would journal); nothing journaled`
+      : `cross-validation trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`cross-validation trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`cross-validation trap ${trapId} name "${name}" is secret-named — name the cross-validation, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-example", "evaluate", "status"].includes(op)) {
+    return refuse(`cross-validation "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"add-example\", \"evaluate\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`cross-validation "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "add-example") {
+    if (!validName(arg.id))
+      return refuse(`cross-validation "${name}" trap ${trapId} add-example needs a valid id; nothing journaled`);
+    if (!validNum(arg.value, 1000000))
+      return refuse(`cross-validation "${name}" trap ${trapId} value must be a finite number; nothing journaled`);
+    if ((w = wrongOp(present("folds"), "no folds"))) return w;
+  }
+  if (op === "evaluate") {
+    if ((w = wrongOp(present("id", "value"), "no id/value"))) return w;
+    if (!validInt(arg.folds, 2, 64))
+      return refuse(`cross-validation "${name}" trap ${trapId} bad folds — folds must be an integer 2..64; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("id", "value", "folds"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["cross-validation-example-added", "cross-validation-evaluated", "cross-validation-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "cross-validation", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`cross-validation "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.examples ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    examples: [...state], computations: [...history] });
+
+  if (op === "add-example") {
+    if (state.some((e) => e.startsWith(`${arg.id}:`)))
+      return refuse(`cross-validation "${name}" trap ${trapId} duplicate id "${arg.id}" — example ids are unique; nothing journaled`);
+    state.push(`${arg.id}:${fmt(arg.value)}`);
+    value = base("example-added", arg.id, state.length, [...state], 1);
+    event = "cross-validation-example-added";
+  } else if (op === "evaluate") {
+    if (!state.length)
+      return refuse(`cross-validation "${name}" trap ${trapId} evaluate over empty — add an example first; nothing journaled`);
+    if (arg.folds > state.length)
+      return refuse(`cross-validation "${name}" trap ${trapId} bad folds — folds ${arg.folds} exceeds ${state.length} examples; nothing journaled`);
+    const vals = state.map((e) => Number(e.split(":")[1]));
+    const foldMse: number[] = [];
+    for (let f = 0; f < arg.folds; f++) {
+      const test = vals.filter((_, i) => i % arg.folds === f);
+      const train = vals.filter((_, i) => i % arg.folds !== f);
+      const mean = train.reduce((a, b) => a + b, 0) / train.length;
+      foldMse.push(Math.round(1000 * test.reduce((a, x) => a + (x - mean) ** 2, 0) / test.length));
+    }
+    const meanMseMilli = Math.round(foldMse.reduce((a, b) => a + b, 0) / foldMse.length);
+    const items = [...foldMse.map((m, f) => `fold${f}=${m}`),
+      `meanMseMilli=${meanMseMilli}`, `folds=${arg.folds}`, `examples=${vals.length}`];
+    history.push(`meanMseMilli=${meanMseMilli},folds=${arg.folds},examples=${vals.length}`);
+    value = base("evaluated", `mean=${meanMseMilli}`, meanMseMilli, items, 1);
+    event = "cross-validation-evaluated";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "examples", state.length, [...state], 0);
+    event = "cross-validation-status";
+  }
+
+  writeTrapResult(host, "cross-validation", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
