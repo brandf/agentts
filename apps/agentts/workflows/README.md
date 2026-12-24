@@ -8094,6 +8094,27 @@ section `matrix-chain`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.177 bipartite-matching trap (PM sequence 2026-12-23q slice 7)
+
+**What.** `bipartiteMatching({name?, op, left?, right?})`
+durable named add-edge/match/status, maximum bipartite matching exact so workers assign to tasks one-to-one at maximum coverage, duplicate edge/match-over-empty refused named per name
+per run, host-owned and journaled
+(`bipartite-matching-edge-added` / `bipartite-matching-matched` / `bipartite-matching-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-edge records a left-right eligibility edge (at most 128); match runs Kuhn's augmenting-path algorithm in deterministic sorted order and reports a maximum matching exact — workers assigned to tasks one-to-one at maximum coverage instead of greedy first-fit stranding a worker. Status reports the edges or empty. Edges carry left>right, matchings carry left=right pairs per match.
+Result: `{name, op, status, key, value, items, total, count, changed, edges, matchings}`. Queryable with
+`agentts bipartite-matching list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/left/right, duplicate edge, match over empty graph,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `BipartiteMatchingRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-bipartite-matching.ts`,
+section `bipartite-matching`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

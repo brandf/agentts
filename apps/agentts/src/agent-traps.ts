@@ -15185,3 +15185,119 @@ export function resolveMatrixChainTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- bipartite-matching
+/** One bipartite-matching trap (2026-12-23q slice 7)
+ * — see agentts.ts bipartiteMatching(). Journal-derived per
+ * name per run (bipartite-matching-edge-added, bipartite-matching-matched, bipartite-matching-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveBipartiteMatchingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BipartiteMatchingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`bipartite-matching trap ${trapId} for run ${runId} carries a non-object spec — bipartite-matching is {name?, op, left?, right?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "left", "right"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `bipartite-matching trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a bipartite-matching trap (they would journal); nothing journaled`
+      : `bipartite-matching trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`bipartite-matching trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`bipartite-matching trap ${trapId} name "${name}" is secret-named — name the bipartite-matching, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-edge", "match", "status"].includes(op)) {
+    return refuse(`bipartite-matching "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-edge", "match", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`bipartite-matching "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-edge") {
+    if (!validName(arg.left) || !validName(arg.right))
+      return refuse(`bipartite-matching "${name}" trap ${trapId} left/right must be names; nothing journaled`);
+  }
+  if (op === "match") {
+    if ((w = wrongOp(present("left", "right"), "no fields"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("left", "right"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["bipartite-matching-edge-added", "bipartite-matching-matched", "bipartite-matching-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "bipartiteMatching", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`bipartite-matching "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.edges ?? []) as string[])];
+  let history: string[] = [...((last?.matchings ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: state.length, count: history.length, changed,
+    edges: [...state], matchings: [...history] });
+  if (op === "add-edge") {
+    const edge = `${arg.left}>${arg.right}`;
+    if (state.includes(edge))
+      return refuse(`bipartite-matching "${name}" trap ${trapId} duplicate edge "${edge}" — each edge is added once; nothing journaled`);
+    if (state.length >= 128)
+      return refuse(`bipartite-matching "${name}" trap ${trapId} edge cap 128 reached; nothing journaled`);
+    state.push(edge);
+    value = base("edge-added", edge, state.length, [edge], 1);
+    event = "bipartite-matching-edge-added";
+  } else if (op === "match") {
+    if (!state.length)
+      return refuse(`bipartite-matching "${name}" trap ${trapId} match over empty graph — add an edge first; nothing journaled`);
+    const adj = new Map<string, string[]>();
+    for (const e of state) {
+      const [l, r] = e.split(">");
+      adj.set(l, [...(adj.get(l) ?? []), r].sort());
+    }
+    const matchR = new Map<string, string>();
+    const augment = (l: string, seen: Set<string>): boolean => {
+      for (const r of adj.get(l) ?? []) {
+        if (seen.has(r)) continue;
+        seen.add(r);
+        if (!matchR.has(r) || augment(matchR.get(r)!, seen)) {
+          matchR.set(r, l); return true;
+        }
+      }
+      return false;
+    };
+    for (const l of [...adj.keys()].sort()) augment(l, new Set());
+    const pairs = [...matchR.entries()].map(([r, l]) => `${l}=${r}`).sort();
+    history.push(pairs.join(",") || "-");
+    value = base("matched", "matching", pairs.length, pairs, 1);
+    event = "bipartite-matching-matched";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "graph", state.length, [...state], 0);
+    event = "bipartite-matching-status";
+  }
+  writeTrapResult(host, "bipartiteMatching", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

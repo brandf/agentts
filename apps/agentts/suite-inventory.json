@@ -1645,6 +1645,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "bipartite-matching",
+   "file": "tests/test-bipartite-matching.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "bipartite-matching trap suite (PM sequence 2026-12-23q slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

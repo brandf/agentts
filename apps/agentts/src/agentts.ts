@@ -236,6 +236,7 @@ const TRAP_FRAME_NAMES = new Set([
   "lcs",
   "convexHull",
   "matrixChain",
+  "bipartiteMatching",
   "observe",
   "delegate",
   "checkpoint",
@@ -444,7 +445,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -7633,6 +7634,54 @@ export function matrixChain(
     );
   }
   return trapAndRefreshBoundLocals("matrixChain", withTrapSite(toJsonValue(spec, "matrixChain arg"), captureTrapSite())) as MatrixChainResult;
+}
+
+// ------------------------------------------------------- bipartite-matching
+/**
+ * Bipartite-matching trap (PM sequence 2026-12-23q
+ * slice 7): durable named add-edge/match/status, maximum bipartite matching exact so workers assign to tasks one-to-one at maximum coverage, duplicate edge/match-over-empty refused named,
+ * host-owned and journaled. `bipartiteMatching({name?, op, left?, right?})` with op
+ * "add-edge" | "match" | "status". Add-edge records a left-right eligibility edge (at most 128); match runs Kuhn's augmenting-path algorithm in deterministic sorted order and reports a maximum matching exact — workers assigned to tasks one-to-one at maximum coverage instead of greedy first-fit stranding a worker. Status reports the edges or empty. Edges carry left>right, matchings carry left=right pairs per match.
+ * Journaled
+ * (`bipartite-matching-edge-added` / `bipartite-matching-matched` / `bipartite-matching-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, edges, matchings}`. Queryable outside
+ * the run: `agentts bipartite-matching list <runId>
+ * [--name NAME] [--json]`. Bad op/left/right, duplicate edge, match over empty graph,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `BipartiteMatchingRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface BipartiteMatchingSpec {
+  name?: string;
+  op: "add-edge" | "match" | "status";
+  left?: string;
+  right?: string;
+}
+export interface BipartiteMatchingResult {
+  name: string;
+  op: "add-edge" | "match" | "status";
+  status: "edge-added" | "matched" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  edges: string[];
+  matchings: string[];
+}
+export function bipartiteMatching(
+  spec: BipartiteMatchingSpec,
+): BipartiteMatchingResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `bipartiteMatching spec ${JSON.stringify(spec)} is invalid — write bipartiteMatching({ op: "add-edge", left: "l1", right: "r1" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("bipartiteMatching", withTrapSite(toJsonValue(spec, "bipartiteMatching arg"), captureTrapSite())) as BipartiteMatchingResult;
 }
 
 // --------------------------------------------------------------------- job

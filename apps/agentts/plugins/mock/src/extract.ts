@@ -194,6 +194,7 @@ export const WRAPPER_NAMES = new Set([
   "lcs",
   "convexHull",
   "matrixChain",
+  "bipartiteMatching",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -314,6 +315,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   lcs: ["LcsSpec", "LcsResult"],
   convexHull: ["ConvexHullSpec", "ConvexHullResult"],
   matrixChain: ["MatrixChainSpec", "MatrixChainResult"],
+  bipartiteMatching: ["BipartiteMatchingSpec", "BipartiteMatchingResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
