@@ -8692,3 +8692,93 @@ export function resolveDriftDetectionTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- bloom-filter
+/** One bloom-filter trap (2026-12-23j slice 1)
+ * — see agentts.ts bloomFilter(). Journal-derived per
+ * name per run (bloom-filter-added, bloom-filter-checked, bloom-filter-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveBloomFilterTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BloomFilterRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`bloom-filter trap ${trapId} for run ${runId} carries a non-object spec — bloomFilter is {name?, op, item?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "item"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `bloom-filter trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a bloom-filter trap (they would journal); nothing journaled`
+      : `bloom-filter trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`bloom-filter trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`bloom-filter trap ${trapId} name "${name}" is secret-named — name the bloom-filter, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add", "check", "status"].includes(op)) {
+    return refuse(`bloom-filter "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add", "check", "status"]; nothing journaled`);
+  }
+
+  if (op === "status" && arg.item !== undefined) {
+    return refuse(`bloom-filter "${name}" trap ${trapId} status carries item — status takes none; nothing journaled`);
+  }
+  if ((op === "add" || op === "check") &&
+      (typeof arg.item !== "string" || arg.item.length < 1 || arg.item.length > 128)) {
+    return refuse(`bloom-filter "${name}" trap ${trapId} item must be a string of 1..128 chars; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const events = ["bloom-filter-added", "bloom-filter-checked", "bloom-filter-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "bloom-filter", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`bloom-filter "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  const positionsOf = (item: string): number[] =>
+    [0, 1, 2, 3].map((i) =>
+      parseInt(sha256Hex(`${item}:${i}`).slice(0, 8), 16) % 256);
+  const bits = new Set<number>();
+  let items = 0;
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "bloom-filter-added") {
+      items++;
+      for (const p of e.positions ?? []) bits.add(p);
+    }
+  }
+  let value: any;
+  let event: string;
+  if (op === "add") {
+    const positions = positionsOf(arg.item);
+    for (const p of positions) bits.add(p);
+    items++;
+    value = { name, op, status: "added", item: arg.item, items,
+      setBits: bits.size, bits: 256, hashes: 4, positions };
+    event = "bloom-filter-added";
+  } else if (op === "check") {
+    const positions = positionsOf(arg.item);
+    value = { name, op,
+      status: positions.every((p) => bits.has(p)) ? "maybe-present" : "absent",
+      item: arg.item, items, setBits: bits.size, bits: 256, hashes: 4,
+      positions };
+    event = "bloom-filter-checked";
+  } else {
+    value = { name, op, status: items === 0 ? "empty" : "status",
+      item: null, items, setBits: bits.size, bits: 256, hashes: 4,
+      positions: [] };
+    event = "bloom-filter-status";
+  }
+  writeTrapResult(host, "bloom-filter", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

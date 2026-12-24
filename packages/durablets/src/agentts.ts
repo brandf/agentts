@@ -181,6 +181,7 @@ const TRAP_FRAME_NAMES = new Set([
   "merkleProof",
   "blackboard",
   "driftDetection",
+  "bloomFilter",
   "observe",
   "delegate",
   "checkpoint",
@@ -389,7 +390,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -4817,6 +4818,56 @@ export function driftDetection(
     );
   }
   return trapAndRefreshBoundLocals("driftDetection", withTrapSite(toJsonValue(spec, "driftDetection arg"), captureTrapSite())) as DriftDetectionResult;
+}
+
+
+// ------------------------------------------------------- bloom-filter
+/**
+ * Bloom-filter trap (PM sequence 2026-12-23j
+ * slice 1): durable named membership checks,
+ * host-owned and journaled. `bloomFilter({
+ * name?, op, item? })` with op
+ * "add" | "check" | "status". Add sets the item's 4 hash bits in a 256-bit filter; check answers maybe-present only when every bit is set, otherwise definite-absent exact.
+ * Journaled
+ * (`bloom-filter-added` /
+`bloom-filter-checked` /
+`bloom-filter-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * item, items, setBits, bits, hashes, positions}`. Queryable outside
+ * the run: `agentts bloom-filter list <runId>
+ * [--name NAME] [--json]`. Bad op/item,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `BloomFilterRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface BloomFilterSpec {
+  name?: string;
+  op: "add" | "check" | "status";
+  item?: string;
+}
+export interface BloomFilterResult {
+  name: string;
+  op: "add" | "check" | "status";
+  status: "added" | "maybe-present" | "absent" | "status" | "empty";
+  item: string | null;
+  items: number;
+  setBits: number;
+  bits: number;
+  hashes: number;
+  positions: number[];
+}
+export function bloomFilter(
+  spec: BloomFilterSpec,
+): BloomFilterResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `bloomFilter spec ${JSON.stringify(spec)} is invalid — write bloomFilter({ op: "add", item: "alpha" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("bloomFilter", withTrapSite(toJsonValue(spec, "bloomFilter arg"), captureTrapSite())) as BloomFilterResult;
 }
 
 // --------------------------------------------------------------------- job

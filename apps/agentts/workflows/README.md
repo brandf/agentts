@@ -6837,6 +6837,32 @@ drift named, hostile + direct refusals, SIGKILL
 cross-shift exactly-once, mock leg; CLI
 cross-process).
 
+
+### 1.122 bloom-filter trap (PM sequence 2026-12-23j slice 1)
+
+**What.** `bloomFilter({ name?, op, item? })`
+durable named membership checks per name
+per run, host-owned and journaled
+(`bloom-filter-added` /
+`bloom-filter-checked` /
+`bloom-filter-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add sets the item's 4 hash bits in a 256-bit filter; check answers maybe-present only when every bit is set, otherwise definite-absent exact.
+Result: `{name, op,
+status, item, items, setBits, bits, hashes, positions}`. Queryable with
+`agentts bloom-filter list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad
+op/item, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named
+`BloomFilterRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-bloom-filter.ts`,
+section `bloom-filter`: add/check exact, absent named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

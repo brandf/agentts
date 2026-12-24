@@ -125,6 +125,7 @@ import {
   resolveMerkleProofTrap,
   resolveBlackboardTrap,
   resolveDriftDetectionTrap,
+  resolveBloomFilterTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -8758,6 +8759,30 @@ export class Host {
       }));
   }
 
+
+  /** Queryable bloom-filter (PM 2026-12-23j slice 1):
+   * journaled bloom-filter-added, bloom-filter-checked, bloom-filter-status records, optionally filtered by name. */
+  listBloomFilter(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`bloom-filter refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`bloom-filter refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["bloom-filter-added", "bloom-filter-checked", "bloom-filter-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        bloomFilterStatus: e.status ?? null,
+        item: e.item ?? null,
+        items: e.items ?? null,
+        setBits: e.setBits ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -12001,6 +12026,11 @@ export class Host {
         // Drift-detection trap (PM 2026-12-23i slice 7):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveDriftDetectionTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "bloomFilter": {
+        // Bloom-filter trap (PM 2026-12-23j slice 1):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveBloomFilterTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
