@@ -8157,6 +8157,27 @@ section `segment-tree`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.180 rabin-karp trap (PM sequence 2026-12-23r slice 3)
+
+**What.** `rabinKarp({name?, op, pattern?, text?})`
+durable named configure/scan/status, rolling-hash scan reports every pattern offset exact including overlaps with hash collisions verified not reported so every occurrence is found with a rolling window, reconfigure/scan-before-configure/bad-charset refused named per name
+per run, host-owned and journaled
+(`rabin-karp-configured` / `rabin-karp-scanned` / `rabin-karp-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure fixes the pattern once (1..64 chars, [A-Za-z0-9_-]); scan rolls a base-31 mod-101 hash over the text (1..256 chars) and reports every offset where the pattern occurs exact, including overlaps — hash-equal windows are verified character by character, so a collision is never reported as a match. Status reports the pattern or empty. Patterns carry the configured pattern, scans carry text=offsets per scan.
+Result: `{name, op, status, key, value, items, total, count, changed, patterns, scans}`. Queryable with
+`agentts rabin-karp list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/pattern/text, reconfigure, scan before configure, empty or bad-charset pattern/text,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `RabinKarpRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-rabin-karp.ts`,
+section `rabin-karp`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

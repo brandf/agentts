@@ -630,6 +630,7 @@ function usage(): never {
   agentts bipartite-matching list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (bipartite-matching trap, PM 2026-12-23q slice 7: list a run's journaled bipartite-matching records — workflows bipartiteMatching({name?, op, left?, right?}) durable named add-edge/match/status, maximum bipartite matching exact so workers assign to tasks one-to-one at maximum coverage, duplicate edge/match-over-empty refused named)
   agentts bellman-ford list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (bellman-ford trap, PM 2026-12-23r slice 1: list a run's journaled bellman-ford records — workflows bellmanFord({name?, op, from?, to?, weight?}) durable named add-edge/route/status, shortest directed path with negative edges exact so hops that pay back still route at least total cost, negative-cycle/self-edge/duplicate/unknown/unreachable refused named)
   agentts segment-tree list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (segment-tree trap, PM 2026-12-23r slice 2: list a run's journaled segment-tree records — workflows segmentTree({name?, op, size?, index?, value?, lo?, hi?}) durable named configure/update/range/status, bounded point updates and range sum/min/max exact so any window aggregate answers in log time instead of rescanning history, reconfigure/update-or-range-before-configure/out-of-bounds refused named)
+  agentts rabin-karp list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (rabin-karp trap, PM 2026-12-23r slice 3: list a run's journaled rabin-karp records — workflows rabinKarp({name?, op, pattern?, text?}) durable named configure/scan/status, rolling-hash scan reports every pattern offset exact including overlaps with hash collisions verified not reported so every occurrence is found with a rolling window, reconfigure/scan-before-configure/bad-charset refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -7229,6 +7230,54 @@ async function cmdSegmentTree(args: string[]): Promise<number> {
   }
 }
 
+/** Rabin-Karp list (PM 2026-12-23r slice 3):
+ * a run's journaled rabin-karp records. Flag
+ * discipline matches lineage. */
+async function cmdRabinKarp(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`rabin-karp refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listRabinKarp(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, rabinKarp: entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no rabin-karp for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`rabin-karp "${e.name}" ${e.op} ${e.rabinKarpStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -9710,6 +9759,8 @@ async function main(): Promise<number> {
         return await cmdBellmanFord(args);
       case "segment-tree":
         return await cmdSegmentTree(args);
+      case "rabin-karp":
+        return await cmdRabinKarp(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

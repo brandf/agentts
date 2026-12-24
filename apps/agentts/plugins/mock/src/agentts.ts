@@ -239,6 +239,7 @@ const TRAP_FRAME_NAMES = new Set([
   "bipartiteMatching",
   "bellmanFord",
   "segmentTree",
+  "rabinKarp",
   "observe",
   "delegate",
   "checkpoint",
@@ -447,7 +448,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -7784,6 +7785,54 @@ export function segmentTree(
     );
   }
   return trapAndRefreshBoundLocals("segmentTree", withTrapSite(toJsonValue(spec, "segmentTree arg"), captureTrapSite())) as SegmentTreeResult;
+}
+
+// ------------------------------------------------------- rabin-karp
+/**
+ * Rabin-Karp trap (PM sequence 2026-12-23r
+ * slice 3): durable named configure/scan/status, rolling-hash scan reports every pattern offset exact including overlaps with hash collisions verified not reported so every occurrence is found with a rolling window, reconfigure/scan-before-configure/bad-charset refused named,
+ * host-owned and journaled. `rabinKarp({name?, op, pattern?, text?})` with op
+ * "configure" | "scan" | "status". Configure fixes the pattern once (1..64 chars, [A-Za-z0-9_-]); scan rolls a base-31 mod-101 hash over the text (1..256 chars) and reports every offset where the pattern occurs exact, including overlaps — hash-equal windows are verified character by character, so a collision is never reported as a match. Status reports the pattern or empty. Patterns carry the configured pattern, scans carry text=offsets per scan.
+ * Journaled
+ * (`rabin-karp-configured` / `rabin-karp-scanned` / `rabin-karp-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, patterns, scans}`. Queryable outside
+ * the run: `agentts rabin-karp list <runId>
+ * [--name NAME] [--json]`. Bad op/pattern/text, reconfigure, scan before configure, empty or bad-charset pattern/text,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `RabinKarpRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface RabinKarpSpec {
+  name?: string;
+  op: "configure" | "scan" | "status";
+  pattern?: string;
+  text?: string;
+}
+export interface RabinKarpResult {
+  name: string;
+  op: "configure" | "scan" | "status";
+  status: "configured" | "scanned" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  patterns: string[];
+  scans: string[];
+}
+export function rabinKarp(
+  spec: RabinKarpSpec,
+): RabinKarpResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `rabinKarp spec ${JSON.stringify(spec)} is invalid — write rabinKarp({ op: "configure", pattern: "ana" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("rabinKarp", withTrapSite(toJsonValue(spec, "rabinKarp arg"), captureTrapSite())) as RabinKarpResult;
 }
 
 // --------------------------------------------------------------------- job

@@ -15579,3 +15579,120 @@ export function resolveSegmentTreeTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- rabin-karp
+/** One rabin-karp trap (2026-12-23r slice 3)
+ * — see agentts.ts rabinKarp(). Journal-derived per
+ * name per run (rabin-karp-configured, rabin-karp-scanned, rabin-karp-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveRabinKarpTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "RabinKarpRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`rabin-karp trap ${trapId} for run ${runId} carries a non-object spec — rabin-karp is {name?, op, pattern?, text?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "pattern", "text"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `rabin-karp trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a rabin-karp trap (they would journal); nothing journaled`
+      : `rabin-karp trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`rabin-karp trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`rabin-karp trap ${trapId} name "${name}" is secret-named — name the rabin-karp, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "scan", "status"].includes(op)) {
+    return refuse(`rabin-karp "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "scan", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`rabin-karp "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "configure") {
+    if (!validText(arg.pattern, 64))
+      return refuse(`rabin-karp "${name}" trap ${trapId} pattern must be 1..64 chars of [A-Za-z0-9_-]; nothing journaled`);
+    if ((w = wrongOp(present("text"), "pattern only"))) return w;
+  }
+  if (op === "scan") {
+    if (!validText(arg.text, 256))
+      return refuse(`rabin-karp "${name}" trap ${trapId} text must be 1..256 chars of [A-Za-z0-9_-]; nothing journaled`);
+    if ((w = wrongOp(present("pattern"), "text only"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("pattern", "text"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["rabin-karp-configured", "rabin-karp-scanned", "rabin-karp-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "rabinKarp", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`rabin-karp "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.patterns ?? []) as string[])];
+  let history: string[] = [...((last?.scans ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: state.length, count: history.length, changed,
+    patterns: [...state], scans: [...history] });
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`rabin-karp "${name}" trap ${trapId} already configured — configure fixes the pattern once; nothing journaled`);
+    state = [arg.pattern];
+    value = base("configured", "pattern", arg.pattern.length, [arg.pattern], 1);
+    event = "rabin-karp-configured";
+  } else if (op === "scan") {
+    if (!state.length)
+      return refuse(`rabin-karp "${name}" trap ${trapId} scan before configure — configure first; nothing journaled`);
+    const pat = state[0];
+    const base31 = 31, mod = 101;
+    const hashOf = (s: string) => [...s].reduce((h, c) => (h * base31 + c.charCodeAt(0)) % mod, 0);
+    const patHash = hashOf(pat);
+    let high = 1;
+    for (let i = 1; i < pat.length; i++) high = (high * base31) % mod;
+    const offsets: number[] = [];
+    if (arg.text.length >= pat.length) {
+      let win = hashOf(arg.text.slice(0, pat.length));
+      for (let i = 0; i + pat.length <= arg.text.length; i++) {
+        if (win === patHash && arg.text.slice(i, i + pat.length) === pat)
+          offsets.push(i);
+        if (i + pat.length < arg.text.length) {
+          win = (win - arg.text.charCodeAt(i) * high) % mod;
+          win = (win * base31 + arg.text.charCodeAt(i + pat.length)) % mod;
+          if (win < 0) win += mod;
+        }
+      }
+    }
+    history.push(`${arg.text}=${offsets.join(",") || "-"}`);
+    value = base("scanned", "pattern", offsets.length, offsets.map(String), 1);
+    event = "rabin-karp-scanned";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "pattern", state[0].length, [state[0]], 0);
+    event = "rabin-karp-status";
+  }
+  writeTrapResult(host, "rabinKarp", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
