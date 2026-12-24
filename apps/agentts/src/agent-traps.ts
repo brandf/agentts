@@ -10184,3 +10184,127 @@ export function resolveLogReplicationTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- crdt-counter
+/** One crdt-counter trap (2026-12-23k slice 7)
+ * — see agentts.ts crdtCounter(). Journal-derived per
+ * name per run (crdt-counter-incremented, crdt-counter-merged, crdt-counter-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveCrdtCounterTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "CrdtCounterRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`crdt-counter trap ${trapId} for run ${runId} carries a non-object spec — crdtCounter is {name?, op, replica?, amount?, counts?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "replica", "amount", "counts"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `crdt-counter trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a crdt-counter trap (they would journal); nothing journaled`
+      : `crdt-counter trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`crdt-counter trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`crdt-counter trap ${trapId} name "${name}" is secret-named — name the crdt-counter, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["increment", "merge", "status"].includes(op)) {
+    return refuse(`crdt-counter "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"increment\", \"merge\", \"status\"]; nothing journaled`);
+  }
+  const validReplica = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validCounts = (v: any) => v && typeof v === "object" &&
+    !Array.isArray(v) && Object.keys(v).length >= 1 &&
+    Object.keys(v).length <= 64 &&
+    Object.entries(v).every(([k, val]) => validReplica(k) &&
+      Number.isInteger(val) && (val as number) >= 0);
+  if (op === "increment") {
+    if (!validReplica(arg.replica)) {
+      return refuse(`crdt-counter "${name}" trap ${trapId} replica must be a valid non-secret replica name; nothing journaled`);
+    }
+    if (arg.amount !== undefined &&
+        (!Number.isInteger(arg.amount) || arg.amount < 1 || arg.amount > 1000000)) {
+      return refuse(`crdt-counter "${name}" trap ${trapId} amount must be an integer in 1..1000000; nothing journaled`);
+    }
+    if (arg.counts !== undefined) {
+      return refuse(`crdt-counter "${name}" trap ${trapId} increment carries counts — increment takes replica/amount only; nothing journaled`);
+    }
+  }
+  if (op === "merge") {
+    if (!validCounts(arg.counts)) {
+      return refuse(`crdt-counter "${name}" trap ${trapId} counts must map valid non-secret replica names to non-negative integers; nothing journaled`);
+    }
+    if (arg.replica !== undefined || arg.amount !== undefined) {
+      return refuse(`crdt-counter "${name}" trap ${trapId} merge carries replica/amount — merge takes counts only; nothing journaled`);
+    }
+  }
+  if (op === "status" && (arg.replica !== undefined ||
+      arg.amount !== undefined || arg.counts !== undefined)) {
+    return refuse(`crdt-counter "${name}" trap ${trapId} status carries replica/amount/counts — status takes none; nothing journaled`);
+  }
+
+  const journal = host.journal(runId);
+  const events = ["crdt-counter-incremented", "crdt-counter-merged", "crdt-counter-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "crdt-counter", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`crdt-counter "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const counts: Record<string, number> = {};
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "crdt-counter-incremented" ||
+        e.event === "crdt-counter-merged") {
+      for (const [k, v] of Object.entries(e.counts ?? {}) as [string, number][]) {
+        counts[k] = Math.max(counts[k] ?? 0, v);
+      }
+    }
+  }
+  const snapshot = (changed: number) => {
+    const sorted: Record<string, number> = {};
+    for (const k of Object.keys(counts).sort()) sorted[k] = counts[k];
+    return { counts: sorted,
+      total: Object.values(counts).reduce((a, v) => a + v, 0),
+      replicas: Object.keys(counts).length, changed };
+  };
+  let value: any;
+  let event: string;
+  if (op === "increment") {
+    const amount = arg.amount ?? 1;
+    counts[arg.replica] = (counts[arg.replica] ?? 0) + amount;
+    value = { name, op, status: "incremented", replica: arg.replica,
+      amount, ...snapshot(1) };
+    event = "crdt-counter-incremented";
+  } else if (op === "merge") {
+    for (const [k, v] of Object.entries(arg.counts) as [string, number][]) {
+      if (v < (counts[k] ?? 0)) {
+        return refuse(`crdt-counter "${name}" trap ${trapId} counts["${k}"] ${v} is a regression below the known count ${counts[k]} — replica counts never regress; nothing journaled`);
+      }
+    }
+    let changed = 0;
+    for (const [k, v] of Object.entries(arg.counts) as [string, number][]) {
+      if (v > (counts[k] ?? 0)) { counts[k] = v; changed++; }
+    }
+    value = { name, op, status: "merged", replica: null, amount: null,
+      ...snapshot(changed) };
+    event = "crdt-counter-merged";
+  } else {
+    value = { name, op,
+      status: Object.keys(counts).length === 0 ? "empty" : "status",
+      replica: null, amount: null, ...snapshot(0) };
+    event = "crdt-counter-status";
+  }
+
+  writeTrapResult(host, "crdt-counter", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

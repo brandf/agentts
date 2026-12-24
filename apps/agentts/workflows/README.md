@@ -7173,6 +7173,31 @@ section `log-replication`: replication exact, gap named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.135 crdt-counter trap (PM sequence 2026-12-23k slice 7)
+
+**What.** `crdtCounter({ name?, op, replica?, amount?, counts? })`
+durable named per-replica counter merge per name
+per run, host-owned and journaled
+(`crdt-counter-incremented` /
+`crdt-counter-merged` /
+`crdt-counter-status`;
+a SIGKILL replay returns the stored result exactly
+once). Increment adds amount (default 1) to one replica exact; merge takes the elementwise maximum of a counts map exact, and a counts entry below the known replica count is a regression refused named.
+Result: `{name, op,
+status, replica, amount, counts, total, replicas, changed}`. Queryable with
+`agentts crdt-counter list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/replica/amount/counts, merge regression,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `CrdtCounterRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-crdt-counter.ts`,
+section `crdt-counter`: merge exact, regression named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

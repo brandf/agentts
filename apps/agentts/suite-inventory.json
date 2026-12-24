@@ -1267,6 +1267,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "crdt-counter",
+   "file": "tests/test-crdt-counter.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "crdt-counter trap suite (PM sequence 2026-12-23k slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

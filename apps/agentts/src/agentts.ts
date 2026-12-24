@@ -194,6 +194,7 @@ const TRAP_FRAME_NAMES = new Set([
   "antiEntropy",
   "twoPhaseCommit",
   "logReplication",
+  "crdtCounter",
   "observe",
   "delegate",
   "checkpoint",
@@ -402,7 +403,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -5510,6 +5511,57 @@ export function logReplication(
     );
   }
   return trapAndRefreshBoundLocals("logReplication", withTrapSite(toJsonValue(spec, "logReplication arg"), captureTrapSite())) as LogReplicationResult;
+}
+
+// ------------------------------------------------------- crdt-counter
+/**
+ * CRDT-counter trap (PM sequence 2026-12-23k
+ * slice 7): durable named per-replica counter merge,
+ * host-owned and journaled. `crdtCounter({
+ * name?, op, replica?, amount?, counts? })` with op
+ * "increment" | "merge" | "status". Increment adds amount (default 1) to one replica exact; merge takes the elementwise maximum of a counts map exact, and a counts entry below the known replica count is a regression refused named.
+ * Journaled
+ * (`crdt-counter-incremented` /
+`crdt-counter-merged` /
+`crdt-counter-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * replica, amount, counts, total, replicas, changed}`. Queryable outside
+ * the run: `agentts crdt-counter list <runId>
+ * [--name NAME] [--json]`. Bad op/replica/amount/counts, merge regression,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `CrdtCounterRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface CrdtCounterSpec {
+  name?: string;
+  op: "increment" | "merge" | "status";
+  replica?: string;
+  amount?: number;
+  counts?: Record<string, number>;
+}
+export interface CrdtCounterResult {
+  name: string;
+  op: "increment" | "merge" | "status";
+  status: "incremented" | "merged" | "status" | "empty";
+  replica: string | null;
+  amount: number | null;
+  counts: Record<string, number>;
+  total: number;
+  replicas: number;
+  changed: number;
+}
+export function crdtCounter(
+  spec: CrdtCounterSpec,
+): CrdtCounterResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `crdtCounter spec ${JSON.stringify(spec)} is invalid — write crdtCounter({ op: "increment", replica: "ada", amount: 2 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("crdtCounter", withTrapSite(toJsonValue(spec, "crdtCounter arg"), captureTrapSite())) as CrdtCounterResult;
 }
 
 // --------------------------------------------------------------------- job
