@@ -203,6 +203,7 @@ const TRAP_FRAME_NAMES = new Set([
   "minHash",
   "tDigest",
   "ucbBandit",
+  "beamSearch",
   "observe",
   "delegate",
   "checkpoint",
@@ -411,7 +412,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -5962,6 +5963,55 @@ export function ucbBandit(
     );
   }
   return trapAndRefreshBoundLocals("ucbBandit", withTrapSite(toJsonValue(spec, "ucbBandit arg"), captureTrapSite())) as UcbBanditResult;
+}
+
+// ------------------------------------------------------- beam-search
+/**
+ * Beam-search trap (PM sequence 2026-12-23m
+ * slice 2): durable named beam expand/prune, width bounded exact, duplicate state keeps best score,
+ * host-owned and journaled. `beamSearch({
+ * name?, op, state?, score?, width? })` with op
+ * "expand" | "prune" | "status". Expand adds a candidate state with an integer score (a duplicate state keeps its best score, changed only when it improves); prune keeps exactly the top width states (score descending, state ascending on ties) and reports the dropped count as changed; status reports the top state as key and its score as value. Items encode the beam as state:score in rank order; total is the score sum, count is the beam size.
+ * Journaled
+ * (`beam-search-expanded` / `beam-search-pruned` / `beam-search-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * key, value, items, total, count, changed}`. Queryable outside
+ * the run: `agentts beam-search list <runId>
+ * [--name NAME] [--json]`. Bad op/state/score/width, prune of an empty beam,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `BeamSearchRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface BeamSearchSpec {
+  name?: string;
+  op: "expand" | "prune" | "status";
+  state?: string;
+  score?: number;
+  width?: number;
+}
+export interface BeamSearchResult {
+  name: string;
+  op: "expand" | "prune" | "status";
+  status: "expanded" | "pruned" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+}
+export function beamSearch(
+  spec: BeamSearchSpec,
+): BeamSearchResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `beamSearch spec ${JSON.stringify(spec)} is invalid — write beamSearch({ op: "expand", state: "alpha", score: 10 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("beamSearch", withTrapSite(toJsonValue(spec, "beamSearch arg"), captureTrapSite())) as BeamSearchResult;
 }
 
 // --------------------------------------------------------------------- job

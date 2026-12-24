@@ -7374,6 +7374,28 @@ section `ucb-bandit`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.144 beam-search trap (PM sequence 2026-12-23m slice 2)
+
+**What.** `beamSearch({ name?, op, state?, score?, width? })`
+durable named beam expand/prune, width bounded exact, duplicate state keeps best score per name
+per run, host-owned and journaled
+(`beam-search-expanded` / `beam-search-pruned` / `beam-search-status`;
+a SIGKILL replay returns the stored result exactly
+once). Expand adds a candidate state with an integer score (a duplicate state keeps its best score, changed only when it improves); prune keeps exactly the top width states (score descending, state ascending on ties) and reports the dropped count as changed; status reports the top state as key and its score as value. Items encode the beam as state:score in rank order; total is the score sum, count is the beam size.
+Result: `{name, op,
+status, key, value, items, total, count, changed}`. Queryable with
+`agentts beam-search list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/state/score/width, prune of an empty beam,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `BeamSearchRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-beam-search.ts`,
+section `beam-search`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

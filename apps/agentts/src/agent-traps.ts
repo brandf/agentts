@@ -11079,3 +11079,91 @@ export function resolveUcbBanditTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- beam-search
+/** One beam-search trap (2026-12-23m slice 2)
+ * — see agentts.ts beamSearch(). Journal-derived per
+ * name per run (beam-search-expanded, beam-search-pruned, beam-search-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveBeamSearchTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BeamSearchRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`beam-search trap ${trapId} for run ${runId} carries a non-object spec — beamSearch is {name?, op, state?, score?, width?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "state", "score", "width"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `beam-search trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a beam-search trap (they would journal); nothing journaled`
+      : `beam-search trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`beam-search trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`beam-search trap ${trapId} name "${name}" is secret-named — name the beam-search, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["expand", "prune", "status"].includes(op)) {
+    return refuse(`beam-search "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["expand", "prune", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+
+  if (op === "expand") {
+    if (!validName(arg.state)) return refuse(`beam-search "${name}" trap ${trapId} state must be a non-secret name; nothing journaled`);
+    if (!Number.isInteger(arg.score) || arg.score < -1000000 || arg.score > 1000000) return refuse(`beam-search "${name}" trap ${trapId} score must be an integer in -1000000..1000000; nothing journaled`);
+    if (arg.width !== undefined) return refuse(`beam-search "${name}" trap ${trapId} expand carries width — expand takes state/score only; nothing journaled`);
+  }
+  if (op === "prune") {
+    if (!Number.isInteger(arg.width) || arg.width < 1 || arg.width > 16) return refuse(`beam-search "${name}" trap ${trapId} width must be an integer in 1..16; nothing journaled`);
+    if (arg.state !== undefined || arg.score !== undefined) return refuse(`beam-search "${name}" trap ${trapId} prune carries state/score — prune takes width only; nothing journaled`);
+  }
+  if (op === "status" && (arg.state !== undefined || arg.score !== undefined || arg.width !== undefined)) return refuse(`beam-search "${name}" trap ${trapId} status carries state/score/width — status takes none; nothing journaled`);
+  const journal = host.journal(runId);
+  const events = ["beam-search-expanded", "beam-search-pruned", "beam-search-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "beam-search", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`beam-search "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+
+  let beam: { state: string; score: number }[] = ((last?.items ?? []) as string[]).map((it) => {
+    const [state, score] = it.split(":");
+    return { state, score: Number(score) };
+  });
+  const rank = () => beam.sort((a, b) => b.score - a.score || (a.state < b.state ? -1 : 1));
+  const items = () => beam.map((b) => `${b.state}:${b.score}`);
+  const total = () => beam.reduce((a, b) => a + b.score, 0);
+  let value: any; let event: string;
+  if (op === "expand") {
+    const existing = beam.find((b) => b.state === arg.state);
+    let changed = 0;
+    if (!existing) { beam.push({ state: arg.state, score: arg.score }); changed = 1; }
+    else if (arg.score > existing.score) { existing.score = arg.score; changed = 1; }
+    rank();
+    value = { name, op, status: "expanded", key: arg.state, value: arg.score, items: items(), total: total(), count: beam.length, changed };
+    event = "beam-search-expanded";
+  } else if (op === "prune") {
+    if (!beam.length) return refuse(`beam-search "${name}" trap ${trapId} prune of an empty beam — expand a state first; nothing journaled`);
+    const dropped = Math.max(0, beam.length - arg.width);
+    beam = beam.slice(0, arg.width);
+    value = { name, op, status: "pruned", key: beam[0].state, value: arg.width, items: items(), total: total(), count: beam.length, changed: dropped };
+    event = "beam-search-pruned";
+  } else {
+    value = { name, op, status: beam.length ? "status" : "empty", key: beam.length ? beam[0].state : null, value: beam.length ? beam[0].score : null, items: items(), total: total(), count: beam.length, changed: 0 };
+    event = "beam-search-status";
+  }
+  writeTrapResult(host, "beam-search", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

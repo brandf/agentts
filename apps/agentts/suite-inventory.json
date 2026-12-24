@@ -1348,6 +1348,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "beam-search",
+   "file": "tests/test-beam-search.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "beam-search trap suite (PM sequence 2026-12-23m slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
