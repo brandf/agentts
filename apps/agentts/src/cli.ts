@@ -684,6 +684,7 @@ function usage(): never {
   agentts eulerian-path list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (eulerian-path trap, PM 2026-12-23y slice 5: list a run's journaled eulerian-path records — workflows eulerianPath({name?, op, edges?}) durable named configure/compute/status, exact Eulerian trail (Hierholzer, deterministic edge order, disconnected/odd-degree refused named) so an agent routes one pass over every edge instead of backtracking blindly, reconfigure / compute-before-configure / no-trail refused named)
   agentts bridges list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (bridges trap, PM 2026-12-23y slice 6: list a run's journaled bridges records — workflows bridges({name?, op, edges?}) durable named configure/compute/status, exact bridge edges via DFS lowlink (sorted edge list) so an agent finds single points of failure in a dependency graph before cutting them, reconfigure / compute-before-configure / self-loop refused named)
   agentts chinese-remainder list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (chinese-remainder trap, PM 2026-12-23y slice 7: list a run's journaled chinese-remainder records — workflows chineseRemainder({name?, op, residues?, moduli?}) durable named configure/solve/status, exact CRT solution (smallest non-negative x + combined modulus, non-coprime moduli refused named) so an agent reconciles periodic schedules/congruences instead of brute force, reconfigure / solve-before-configure / bad modulus refused named)
+  agentts miller-rabin list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (miller-rabin trap, PM 2026-12-23z slice 1: list a run's journaled miller-rabin records — workflows millerRabin({name?, op, candidates?}) durable named configure/compute/status, exact deterministic primality verdicts for configured candidates (strong pseudoprimes 561/2047 caught composite, primes named) so an agent validates prime parameters instead of trusting probable-prime guesses, reconfigure / compute-before-configure / bad candidate refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -9875,6 +9876,54 @@ async function cmdChineseRemainder(args: string[]): Promise<number> {
   }
 }
 
+/** MillerRabin list (PM 2026-12-23z slice 1):
+ * a run's journaled miller-rabin records. Flag
+ * discipline matches lineage. */
+async function cmdMillerRabin(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`miller-rabin refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listMillerRabin(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "miller-rabin": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no miller-rabin for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`miller-rabin "${e.name}" ${e.op} ${e.millerRabinStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -12464,6 +12513,8 @@ async function main(): Promise<number> {
         return await cmdBridges(args);
       case "chinese-remainder":
         return await cmdChineseRemainder(args);
+      case "miller-rabin":
+        return await cmdMillerRabin(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

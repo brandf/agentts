@@ -22905,3 +22905,143 @@ export function resolveChineseRemainderTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- miller-rabin
+/** One miller-rabin trap (2026-12-23z slice 1)
+ * — see agentts.ts millerRabin(). Journal-derived per
+ * name per run (miller-rabin-configured, miller-rabin-computed, miller-rabin-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveMillerRabinTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "MillerRabinRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`miller-rabin trap ${trapId} for run ${runId} carries a non-object spec — miller-rabin is {name?, op, candidates?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "candidates"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `miller-rabin trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a miller-rabin trap (they would journal); nothing journaled`
+      : `miller-rabin trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`miller-rabin trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`miller-rabin trap ${trapId} name "${name}" is secret-named — name the miller-rabin, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "compute", "status"].includes(op)) {
+    return refuse(`miller-rabin "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"compute\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`miller-rabin "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if (!Array.isArray(arg.candidates) || arg.candidates.length < 1 ||
+        arg.candidates.length > 8 ||
+        !arg.candidates.every((c: any) => validInt(c, 0, 2000000000)))
+      return refuse(`miller-rabin "${name}" trap ${trapId} bad candidate — candidates are 1..8 integers in 0..2000000000; nothing journaled`);
+  }
+  if (op === "compute" || op === "status") {
+    if ((w = wrongOp(present("candidates"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["miller-rabin-configured", "miller-rabin-computed", "miller-rabin-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "miller-rabin", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`miller-rabin "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`miller-rabin "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const candidates = arg.candidates as number[];
+    state = [`candidates=${candidates.join("|")}`];
+    value = base("configured", `candidates=${candidates.length}`, candidates.length,
+      candidates.map(String), 1);
+    event = "miller-rabin-configured";
+  } else if (op === "compute") {
+    if (!state.length)
+      return refuse(`miller-rabin "${name}" trap ${trapId} compute before configure — configure candidates first; nothing journaled`);
+    const candidates = state[0].slice("candidates=".length).split("|").map(Number);
+    const modPow = (b: bigint, e: bigint, m: bigint): bigint => {
+      let r = 1n; let x = b % m;
+      while (e > 0n) { if (e & 1n) r = (r * x) % m; x = (x * x) % m; e >>= 1n; }
+      return r;
+    };
+    const isPrime = (n: number): boolean => {
+      if (n < 2) return false;
+      for (const p of [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37]) {
+        if (n === p) return true;
+        if (n % p === 0) return false;
+      }
+      const nn = BigInt(n);
+      let d = nn - 1n; let s = 0;
+      while ((d & 1n) === 0n) { d >>= 1n; s++; }
+      for (const a of [2n, 7n, 61n]) {
+        if (a % nn === 0n) continue;
+        let x = modPow(a, d, nn);
+        if (x === 1n || x === nn - 1n) continue;
+        let composite = true;
+        for (let r = 1; r < s; r++) {
+          x = (x * x) % nn;
+          if (x === nn - 1n) { composite = false; break; }
+        }
+        if (composite) return false;
+      }
+      return true;
+    };
+    const verdicts = candidates.map((c) => `${c}=${isPrime(c) ? "prime" : "composite"}`);
+    const primes = verdicts.filter((v) => v.endsWith("=prime")).length;
+    history.push(`primes=${primes},tested=${candidates.length}`);
+    value = base("computed", `primes=${primes}`, primes, verdicts, 1);
+    event = "miller-rabin-computed";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const candidates = state[0].slice("candidates=".length).split("|").map(Number);
+      value = base("status", "candidates", candidates.length,
+        candidates.map(String), 0);
+    }
+    event = "miller-rabin-status";
+  }
+
+  writeTrapResult(host, "miller-rabin", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

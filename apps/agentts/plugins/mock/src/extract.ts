@@ -251,6 +251,7 @@ export const WRAPPER_NAMES = new Set([
   "eulerianPath",
   "bridges",
   "chineseRemainder",
+  "millerRabin",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -428,6 +429,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   eulerianPath: ["EulerianPathSpec", "EulerianPathResult"],
   bridges: ["BridgesSpec", "BridgesResult"],
   chineseRemainder: ["ChineseRemainderSpec", "ChineseRemainderResult"],
+  millerRabin: ["MillerRabinSpec", "MillerRabinResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

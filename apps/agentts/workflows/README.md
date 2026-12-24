@@ -9326,6 +9326,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.234 miller-rabin trap (PM sequence 2026-12-23z slice 1)
+
+**What.** `millerRabin({name?, op, candidates?})`
+durable named configure/compute/status, exact deterministic primality verdicts for configured candidates (strong pseudoprimes 561/2047 caught composite, primes named) so an agent validates prime parameters instead of trusting probable-prime guesses, reconfigure / compute-before-configure / bad candidate refused named per name
+per run, host-owned and journaled
+(`miller-rabin-configured` / `miller-rabin-computed` / `miller-rabin-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records 1..8 candidates (integers 0..2000000000; bad candidate and reconfigure refused); compute runs deterministic Miller-Rabin (bases 2/7/61, exact below 2^32) over each candidate: 561 and 2047 are composite (Carmichael / strong pseudoprime caught), 97 and 7919 are prime, primes=2 (compute before configure refused). Status reports the candidates or empty. Config carries a candidates= entry, computation history carries primes=/tested= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts miller-rabin list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `MillerRabinRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-miller-rabin.ts`,
+section `miller-rabin`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
