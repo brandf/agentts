@@ -9595,6 +9595,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.246 space-saving trap (PM sequence 2026-12-24a slice 6)
+
+**What.** `spaceSaving({name?, op, events?, counters?, k?})`
+durable named configure/query/status, exact SpaceSaving heavy-hitters over a configured stream with bounded counters (top-k + error bounds journaled, true heavy hitters retained, bad k/stream refused named) so an agent finds dominant events in unbounded streams with bounded memory, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`space-saving-configured` / `space-saving-queried` / `space-saving-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure runs SpaceSaving with the configured bounded counter count over the stream (a b a c a b d a b e a c a b with 3 counters retains a:6:0|b:4:0|c:4:3 as item:count:error, evicting the minimum counter, ties to the lexicographically largest name); query returns the exact top-k with error bounds (query before configure refused). Status reports the retained counters or empty. Config carries events=/counters=/heavy= entries, query history carries query=k:items entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts space-saving list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `SpaceSavingRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-space-saving.ts`,
+section `space-saving`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

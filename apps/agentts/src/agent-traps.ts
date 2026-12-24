@@ -24531,3 +24531,140 @@ export function resolveAliasMethodTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- space-saving
+/** One space-saving trap (2026-12-24a slice 6)
+ * — see agentts.ts spaceSaving(). Journal-derived per
+ * name per run (space-saving-configured, space-saving-queried, space-saving-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveSpaceSavingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SpaceSavingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`space-saving trap ${trapId} for run ${runId} carries a non-object spec — space-saving is {name?, op, events?, counters?, k?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "events", "counters", "k"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `space-saving trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a space-saving trap (they would journal); nothing journaled`
+      : `space-saving trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`space-saving trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`space-saving trap ${trapId} name "${name}" is secret-named — name the space-saving, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`space-saving "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"query\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`space-saving "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("k"), "events/counters"))) return w;
+    if (!Array.isArray(arg.events) || arg.events.length < 1 || arg.events.length > 64 ||
+        !arg.events.every(validName))
+      return refuse(`space-saving "${name}" trap ${trapId} bad events — events are 1..64 event names; nothing journaled`);
+    if (!validInt(arg.counters, 1, 16))
+      return refuse(`space-saving "${name}" trap ${trapId} bad counters — counters is an integer in 1..16; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("events", "counters"), "k"))) return w;
+    if (!validInt(arg.k, 1, 16))
+      return refuse(`space-saving "${name}" trap ${trapId} bad k — k is an integer in 1..16; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("events", "counters", "k"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["space-saving-configured", "space-saving-queried", "space-saving-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "space-saving", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`space-saving "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const heavyOf = () => state[2].slice("heavy=".length).split("|");
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`space-saving "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const table = new Map<string, { count: number; error: number }>();
+    for (const item of arg.events as string[]) {
+      const hit = table.get(item);
+      if (hit) hit.count++;
+      else if (table.size < arg.counters) table.set(item, { count: 1, error: 0 });
+      else {
+        const min = Math.min(...[...table.values()].map((v) => v.count));
+        const victim = [...table.entries()]
+          .filter(([, v]) => v.count === min).map(([n]) => n).sort().pop() as string;
+        table.delete(victim);
+        table.set(item, { count: min + 1, error: min });
+      }
+    }
+    const heavy = [...table.entries()]
+      .sort((a, b) => b[1].count - a[1].count || (a[0] < b[0] ? -1 : 1))
+      .map(([n, v]) => `${n}:${v.count}:${v.error}`);
+    state = [`events=${(arg.events as string[]).join("|")}`,
+      `counters=${arg.counters}`, `heavy=${heavy.join("|")}`];
+    value = base("configured", `counters=${arg.counters}`,
+      (arg.events as string[]).length, heavy, 1);
+    event = "space-saving-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`space-saving "${name}" trap ${trapId} query before configure — configure events/counters first; nothing journaled`);
+    const heavy = heavyOf();
+    if (arg.k > heavy.length)
+      return refuse(`space-saving "${name}" trap ${trapId} bad k — k=${arg.k} exceeds the ${heavy.length} retained counters; nothing journaled`);
+    const top = heavy.slice(0, arg.k);
+    history.push(`query=${arg.k}:${top.join("|")}`);
+    value = base("queried", `k=${arg.k}`, arg.k, top, 1);
+    event = "space-saving-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const n = state[0].slice("events=".length).split("|").length;
+      value = base("status", state[1], n, heavyOf(), 0);
+    }
+    event = "space-saving-status";
+  }
+
+  writeTrapResult(host, "space-saving", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
