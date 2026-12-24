@@ -397,9 +397,13 @@ async function main(): Promise<number> {
   // check at the end of §C compares against this, not the copy
   // manifest — live has no manifest, so reading it here failed the
   // section in the merge's live tier-1 with ENOENT (fix round 2).
-  const checkedInBinHashAtStart = createHash("sha256")
-    .update(fs.readFileSync(CHECKED_IN_BIN))
-    .digest("hex");
+  // The binary is a gitignored build artifact: a fresh clone /
+  // isolated tier-1 copy has none (daily tier-1 2026-12-23c died
+  // here with ENOENT, 0 OK). Absent at start is a valid state —
+  // the §C check then proves the test did not create one either.
+  const checkedInBinHashAtStart = fs.existsSync(CHECKED_IN_BIN)
+    ? createHash("sha256").update(fs.readFileSync(CHECKED_IN_BIN)).digest("hex")
+    : null;
   // Stage the stale fixture into WORKDIR and execute it from there:
   // the repo fixture is never modified, and its mode in the tree
   // does not matter (the merge need not preserve the exec bit).
@@ -520,11 +524,16 @@ async function main(): Promise<number> {
 
     // The checked-in binary is a build artifact, never a claimed
     // file: its hash was snapshotted before any build at the top of
-    // main() and must be unchanged after this test.
-    const liveHash = createHash("sha256").update(fs.readFileSync(CHECKED_IN_BIN)).digest("hex");
+    // main() and must be unchanged after this test (absent stays
+    // absent in a fresh clone / isolated copy).
+    const liveHash = fs.existsSync(CHECKED_IN_BIN)
+      ? createHash("sha256").update(fs.readFileSync(CHECKED_IN_BIN)).digest("hex")
+      : null;
     check(
       liveHash === checkedInBinHashAtStart,
-      `BINARY OK: checked-in binary unchanged by this test (still ${liveHash.slice(0, 12)}…)`,
+      checkedInBinHashAtStart === null
+        ? `BINARY OK: no checked-in binary in this tree and this test created none`
+        : `BINARY OK: checked-in binary unchanged by this test (still ${liveHash!.slice(0, 12)}…)`,
     );
 
     // Host resultArg: the inline/file decision at the 65,536-byte

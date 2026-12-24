@@ -225,9 +225,16 @@ function registerTools(sd: string, namespace?: string): void {
   const sd = stateDirFor("kill"); registerTools(sd);
   check(submit(sd, "tool-f1", "kill").rc === 0, `F OK: kill run submitted`);
   const driver = cliAsync(["queue", "run", "--adapter", "direct", "--gates", "hold", "--state-dir", sd]);
+  // Kill point is the trap-dispatched record, not tool-call-done:
+  // tool-call-done is journaled inside the trap resolution, before
+  // the host records the dispatch result — killing in that window
+  // (wide under load; daily tier-1 2026-12-23c, counter=2) leaves
+  // no recorded answer, so replay legitimately re-runs the tool.
+  // trap-dispatched is the record replay delivers from.
   const saw = await waitFor(
-    () => journalEvents(sd, "tool-f1").some((e) => e.event === "tool-call-done") && counter(sd).length === 1,
-    60_000, "tool result journaled, slow exec running");
+    () => journalEvents(sd, "tool-f1").some(
+      (e) => e.event === "trap-dispatched" && e.type === "toolCall") && counter(sd).length === 1,
+    300_000, "tool result journaled, slow exec running");
   check(saw, `F OK: tool done + journaled before kill`);
   try { process.kill(-driver.pid, "SIGKILL"); } catch { /* already gone */ }
   await driver.done;

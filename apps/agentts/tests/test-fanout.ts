@@ -663,11 +663,14 @@ function runMode(
   const driver = cliAsync(
     ["queue", "run", "--adapter", "direct", "--gates", "hold", "--state-dir", sd], true);
   // Overlap + deterministic kill point: fast and last branch-ok
-  // RECORDED in their branch journals while slow is still
-  // sleeping (30s). Killing on counter visibility alone races
-  // the trap-result journal write — an effect whose record
-  // has not landed is at-least-once by contract, so the kill
-  // must land after the records, not after the appends.
+  // RECORDED in their branch journals while slow is held on its
+  // release file BEFORE its append effect. The old sleep-after-
+  // append shape raced both ways under load (daily tier-1
+  // 2026-12-23c): the 60s overlap wait expired before any branch
+  // appended, and an earlier kill landed after slow's append
+  // but before its journal record, duplicating child-slow on
+  // restart (at-least-once for an unrecorded effect). Held
+  // before the effect, slow cannot append until released.
   const branchOkRecorded = (branchId: string): boolean => {
     const dir = path.join(sd, "journals");
     if (!fs.existsSync(dir)) return false;
@@ -681,13 +684,16 @@ function runMode(
     });
   };
   const saw = await waitFor(
-    () => counter(sd).includes("child-slow") &&
+    () => !counter(sd).includes("child-slow") &&
       branchOkRecorded("fast") && branchOkRecorded("last"),
-    180_000, "fast+last recorded done while slow branch still sleeping");
-  check(saw, `G OK: branches overlap — fast+last done while slow still sleeping (counter=${counter(sd).join(",")})`);
+    300_000, "fast+last recorded done while slow branch held on release file");
+  check(saw, `G OK: branches overlap — fast+last done while slow still held (counter=${counter(sd).join(",")})`);
   try { process.kill(-driver.pid, "SIGKILL"); } catch { /* already gone */ }
   await driver.done;
   const before = counter(sd);
+  // Release the held branch: the restart replays slow into its
+  // append, which must land exactly once.
+  fs.writeFileSync(path.join(sd, "counter.txt-release"), "release\n");
   const drv2 = drive(sd);
   const r = result(sd, "fanout-g1");
   check(

@@ -64,6 +64,7 @@ import {
   parseFrameBody,
   parseOpcodeTable,
   parseSnapshotBytes,
+  remapCodeAtoms,
   readTargetPin,
 } from "../src/snapshot-convert";
 import { formatIdentityFor } from "../src/host";
@@ -353,6 +354,22 @@ async function main(): Promise<number> {
       oldFalse >= 0 && oldTrue >= 0 && newFalse === oldTrue && newTrue === oldFalse,
       `OPCODE OK: new engine swaps push_false/push_true (old false=${oldFalse} true=${oldTrue}, new false=${newFalse} true=${newTrue})`,
     );
+    // Integer-tagged atom operands (JS_ATOM_TAG_INT) are integer
+    // keys, not table indexes, and remap passes them through
+    // (daily tier-1 2026-12-23c: the grown TRAP_FRAME_NAMES
+    // array literal emits define_field with atom 0x80000020+
+    // in the bundle <eval>).
+    const push0Idx = newTable.findIndex((d) => d.name === "push_0");
+    const defineFieldIdx = newTable.findIndex((d) => d.name === "define_field");
+    const intAtomCode = Buffer.alloc(6);
+    intAtomCode[0] = defineFieldIdx;
+    intAtomCode.writeUInt32LE(0x80000020, 1);
+    intAtomCode[5] = push0Idx;
+    const remappedInt = remapCodeAtoms(intAtomCode, newTable, [], []);
+    check(
+      remappedInt.equals(intAtomCode),
+      `CONVERT OK: integer-tagged atom operand passes through remap unchanged`,
+    );
 
     // Target-engine computation: version + identity from the tree +
     // durablets.c, matching the host's own recipe independently here.
@@ -505,14 +522,25 @@ async function main(): Promise<number> {
       `D1 CONTROL OK: unconverted run resumes under the old engine with {"verdict":"RIGHT","total":7} (got ${JSON.stringify(control)})`,
     );
 
-    // Convert the copy via the CLI.
+    // Convert the copy via the CLI. Expected counts derive from
+    // the fresh snapshot itself: the bundle grows with agentts.ts
+    // (13 cells/3 frames when written, 16/4 by 2026-12-24), so a
+    // hardcoded count breaks on every bundle addition.
+    const freshSnap = parseSnapshotBytes(
+      fs.readFileSync(path.join(e2e, "state-old", "blobs", `${RUN_ID}.snap`)));
+    const expectedCells = [...freshSnap.bytecodeCells()].length;
+    const expectedFrames = [...freshSnap.frameCells()]
+      .filter(([, , body]) => {
+        const fr = parseFrameBody(body, freshSnap.atomsObj);
+        return !fr.isCompleted && fr.pc !== null;
+      }).length;
     const conv = convertCli(path.join(e2e, "state-convert"), RUN_ID);
     check(conv.rc === 0, `D1 CONVERT OK: CLI exits 0 (got ${conv.rc}: ${(conv.out + conv.err).slice(0, 200)})`);
     check(conv.out.includes("CONVERT OK"), `D1 CONVERT OK: CLI prints CONVERT OK`);
-    // Fresh-run counts track the live runtime bundle size (16/4 at
-    // the Dec 24, 2026 daily pass; fixture §C stays 13/3).
-    check(conv.out.includes("16 bytecode cells"), `D1 CONVERT OK: 16 bytecode cells converted`);
-    check(conv.out.includes("4 frames remapped"), `D1 CONVERT OK: 4 frames remapped`);
+    check(conv.out.includes(`${expectedCells} bytecode cells`),
+      `D1 CONVERT OK: ${expectedCells} bytecode cells converted (every cell in the fresh snapshot)`);
+    check(conv.out.includes(`${expectedFrames} frames remapped`),
+      `D1 CONVERT OK: ${expectedFrames} frames remapped (every live frame in the fresh snapshot)`);
 
     // Surgery: manifest, registry, queue, keyframe files.
     const ckpt = JSON.parse(

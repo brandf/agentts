@@ -157,14 +157,24 @@ async function waitFor(cond: () => boolean, timeoutMs: number, what: string): Pr
 // ---------------------------------------------------------------- A. one-shot cross-shift
 {
   const sd = stateDirFor("a-once");
-  const add = addSchedule(sd, "wake", ["--in", "8s"], ["--owner", "lead-x"]);
+  // Wide not-due window: a 1s deadline expires before the early
+  // check even spawns under load (daily tier-1 2026-12-23c: the
+  // check fired the timer instead of reporting not-due). The
+  // deadline is then rewound into the past in the persisted
+  // store (the §B downtime simulation), so the due leg needs
+  // no wall-clock wait either.
+  const add = addSchedule(sd, "wake", ["--in", "1h"], ["--owner", "lead-x"]);
   check(add.rc === 0 && add.out.includes("next firing") && queueEntries(sd).length === 0,
     `A OK: one-shot timer added, deadline persisted, nothing started (${add.rc} ${add.err.trim()})`);
   const early = cli(["schedule", "check", "--state-dir", sd]);
   check(early.rc === 0 && early.out.includes("not due") && queueEntries(sd).length === 0,
     `A OK: not-due check starts nothing (${early.out.trim()})`);
-  // Deadline passes with no process running (cross-shift).
-  await sleep(8400);
+  // Deadline passes with no process running (cross-shift):
+  // rewind the persisted nextFireAt into the past.
+  const storePath = path.join(sd, "schedules.json");
+  const store = JSON.parse(fs.readFileSync(storePath, "utf8"));
+  store.schedules[0].nextFireAt = new Date(Date.now() - 60_000).toISOString();
+  fs.writeFileSync(storePath, JSON.stringify(store, null, 2));
   const q = drive(sd);
   const entries = queueEntries(sd);
   check(q.rc === 0 && entries.length === 1 && entries[0].status === "done" &&

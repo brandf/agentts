@@ -953,6 +953,11 @@ export interface OpcodeDef {
 
 export function parseOpcodeTable(opcodeTablePath: string): OpcodeDef[] {
   const table: OpcodeDef[] = [];
+  // DEF lines only: the lowercase def entries are temporary
+  // phase-1 opcodes whose numbers OVERLAP the short opcodes
+  // (OP_TEMP_START = OP_nop + 1 in quickjs.c) and never appear
+  // in final bytecode, so counting them would shift every
+  // short opcode and desync the code walk.
   const re = /^\s*DEF\(\s*([A-Za-z0-9_]+)\s*,\s*(\d+)\s*,\s*\d+\s*,\s*\d+\s*,\s*([A-Za-z0-9_]+)\s*\)/;
   for (const line of fs.readFileSync(opcodeTablePath, "utf8").split("\n")) {
     const m = re.exec(line);
@@ -1008,8 +1013,16 @@ export function remapCodeAtoms(code: Buffer, opcodes: readonly OpcodeDef[], srcA
     if (fmt in ATOM_FMTS) {
       const off = pos + ATOM_FMTS[fmt];
       const a = code.readUInt32LE(off);
-      const target = targetCodeAtom(resolveCodeAtom(a, srcAtoms), dstAtoms);
-      out.writeUInt32LE(target, off);
+      // Integer-tagged atoms (JS_ATOM_TAG_INT, 1<<31) encode an
+      // integer property key directly — e.g. define_field for
+      // array-literal elements past the array_from prefix —
+      // not a table index. They are engine-independent and
+      // pass through unchanged (daily tier-1 2026-12-23c
+      // bra134: atom 0x80000020 read as a table index).
+      if ((a & 0x80000000) === 0) {
+        const target = targetCodeAtom(resolveCodeAtom(a, srcAtoms), dstAtoms);
+        out.writeUInt32LE(target, off);
+      }
     }
     pos += size;
   }

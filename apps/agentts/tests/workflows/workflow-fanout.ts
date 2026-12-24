@@ -22,10 +22,11 @@
 //                 before anything spawns (counter untouched),
 //                 direct-trap marker garbage refused by the host,
 //                 then a clean fanout proves recovery.
-//   kill        — three child branches; the middle child sleeps
-//                 after its append — the driver is SIGKILLed
-//                 mid-fanout and the restart must complete each
-//                 branch exactly once.
+//   kill        — three child branches; the middle child waits
+//                 for a release file before its append — the
+//                 driver is SIGKILLed mid-fanout, the test
+//                 creates the release file, and the restart must
+//                 complete each branch exactly once.
 //   namespace   — child branches storePut; the children inherit
 //                 the parent's namespace.
 //   mock        — exec branches + child-workflow form under the
@@ -241,7 +242,7 @@ export default function run(input: FanoutInput): FanoutResult {
     const outcomes = fanout<FanoutChildInput, FanoutChildResult>(
       [
         { id: "fast", counterFile: cf, n: 1 },
-        { id: "slow", counterFile: cf, n: 2, slowSeconds: 30 },
+        { id: "slow", counterFile: cf, n: 2, releaseFile: `${cf}-release` },
         { id: "last", counterFile: cf, n: 3 },
       ],
       "./workflow-fanout-child.ts",
