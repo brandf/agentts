@@ -8262,6 +8262,27 @@ section `assignment`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.185 floyd-warshall trap (PM sequence 2026-12-23s slice 1)
+
+**What.** `floydWarshall({name?, op, from?, to?, weight?})`
+durable named add-edge/all-pairs/status, all-pairs shortest paths + next-hop exact deterministic so an agent plans multi-hop routing from any start instead of re-running single-source searches, negative cycle / self-edge / duplicate / unknown refused named per name
+per run, host-owned and journaled
+(`floyd-warshall-edge-added` / `floyd-warshall-all-pairs` / `floyd-warshall-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-edge records one directed weighted edge (at most 64 edges, at most 16 nodes, weight integer -1000000..1000000); all-pairs runs Floyd-Warshall in deterministic sorted node order and reports every ordered pair as from>to=distance/next-hop (inf/- when unreachable), value the sum of finite distances, or with both from and to just that pair. Status reports the edges or empty. Edges carry from>to:weight, all-pairs history carries the pair items.
+Result: `{name, op, status, key, value, items, total, count, changed, edges, routes}`. Queryable with
+`agentts floyd-warshall list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/from/to/weight, self-edge, duplicate edge, all-pairs over empty graph, unknown node, unreachable pair, negative cycle,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `FloydWarshallRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-floyd-warshall.ts`,
+section `floyd-warshall`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

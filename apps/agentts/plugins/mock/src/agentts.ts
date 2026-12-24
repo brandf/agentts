@@ -244,6 +244,7 @@ const TRAP_FRAME_NAMES = new Set([
   "tarjanScc",
   "maxFlow",
   "assignment",
+  "floydWarshall",
   "observe",
   "delegate",
   "checkpoint",
@@ -452,7 +453,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -8033,6 +8034,55 @@ export function assignment(
     );
   }
   return trapAndRefreshBoundLocals("assignment", withTrapSite(toJsonValue(spec, "assignment arg"), captureTrapSite())) as AssignmentResult;
+}
+
+// ------------------------------------------------------- floyd-warshall
+/**
+ * FloydWarshall trap (PM sequence 2026-12-23s
+ * slice 1): durable named add-edge/all-pairs/status, all-pairs shortest paths + next-hop exact deterministic so an agent plans multi-hop routing from any start instead of re-running single-source searches, negative cycle / self-edge / duplicate / unknown refused named,
+ * host-owned and journaled. `floydWarshall({name?, op, from?, to?, weight?})` with op
+ * "add-edge" | "all-pairs" | "status". Add-edge records one directed weighted edge (at most 64 edges, at most 16 nodes, weight integer -1000000..1000000); all-pairs runs Floyd-Warshall in deterministic sorted node order and reports every ordered pair as from>to=distance/next-hop (inf/- when unreachable), value the sum of finite distances, or with both from and to just that pair. Status reports the edges or empty. Edges carry from>to:weight, all-pairs history carries the pair items.
+ * Journaled
+ * (`floyd-warshall-edge-added` / `floyd-warshall-all-pairs` / `floyd-warshall-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, edges, routes}`. Queryable outside
+ * the run: `agentts floyd-warshall list <runId>
+ * [--name NAME] [--json]`. Bad op/from/to/weight, self-edge, duplicate edge, all-pairs over empty graph, unknown node, unreachable pair, negative cycle,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `FloydWarshallRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface FloydWarshallSpec {
+  name?: string;
+  op: "add-edge" | "all-pairs" | "status";
+  from?: string;
+  to?: string;
+  weight?: number;
+}
+export interface FloydWarshallResult {
+  name: string;
+  op: "add-edge" | "all-pairs" | "status";
+  status: "edge-added" | "all-pairs" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  edges: string[];
+  routes: string[];
+}
+export function floydWarshall(
+  spec: FloydWarshallSpec,
+): FloydWarshallResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `floydWarshall spec ${JSON.stringify(spec)} is invalid — write floydWarshall({ op: "add-edge", from: "a", to: "b", weight: 3 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("floydWarshall", withTrapSite(toJsonValue(spec, "floydWarshall arg"), captureTrapSite())) as FloydWarshallResult;
 }
 
 // --------------------------------------------------------------------- job

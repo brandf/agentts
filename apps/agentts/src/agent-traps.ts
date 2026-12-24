@@ -16250,3 +16250,147 @@ export function resolveAssignmentTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- floyd-warshall
+/** One floyd-warshall trap (2026-12-23s slice 1)
+ * — see agentts.ts floydWarshall(). Journal-derived per
+ * name per run (floyd-warshall-edge-added, floyd-warshall-all-pairs, floyd-warshall-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveFloydWarshallTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "FloydWarshallRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`floyd-warshall trap ${trapId} for run ${runId} carries a non-object spec — floyd-warshall is {name?, op, from?, to?, weight?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "from", "to", "weight"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `floyd-warshall trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a floyd-warshall trap (they would journal); nothing journaled`
+      : `floyd-warshall trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`floyd-warshall trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`floyd-warshall trap ${trapId} name "${name}" is secret-named — name the floyd-warshall, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-edge", "all-pairs", "status"].includes(op)) {
+    return refuse(`floyd-warshall "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-edge", "all-pairs", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`floyd-warshall "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-edge") {
+    if (!validName(arg.from) || !validName(arg.to) || !validInt(arg.weight, -1000000, 1000000))
+      return refuse(`floyd-warshall "${name}" trap ${trapId} from/to must be names and weight an integer -1000000..1000000; nothing journaled`);
+    if (arg.from === arg.to)
+      return refuse(`floyd-warshall "${name}" trap ${trapId} self-edge "${arg.from}" — an edge needs two distinct nodes; nothing journaled`);
+  }
+  if (op === "all-pairs") {
+    if ((w = wrongOp(present("weight"), "optional from/to only"))) return w;
+    if ((arg.from === undefined) !== (arg.to === undefined) ||
+        (arg.from !== undefined && (!validName(arg.from) || !validName(arg.to))))
+      return refuse(`floyd-warshall "${name}" trap ${trapId} from/to must both be names or both absent; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("from", "to", "weight"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["floyd-warshall-edge-added", "floyd-warshall-all-pairs", "floyd-warshall-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "floyd-warshall", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`floyd-warshall "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.edges ?? []) as string[])];
+  let history: string[] = [...((last?.routes ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    edges: [...state], routes: [...history] });
+  if (op === "add-edge") {
+    const edge = `${arg.from}>${arg.to}:${arg.weight}`;
+    if (state.some((e) => e.startsWith(`${arg.from}>${arg.to}:`)))
+      return refuse(`floyd-warshall "${name}" trap ${trapId} duplicate edge "${arg.from}>${arg.to}" — each directed edge is added once; nothing journaled`);
+    const nodes = new Set<string>();
+    for (const e of state) { const m = e.match(/^(.+)>(.+):(-?\d+)$/)!; nodes.add(m[1]); nodes.add(m[2]); }
+    nodes.add(arg.from); nodes.add(arg.to);
+    if (nodes.size > 16)
+      return refuse(`floyd-warshall "${name}" trap ${trapId} node cap 16 reached; nothing journaled`);
+    if (state.length >= 64)
+      return refuse(`floyd-warshall "${name}" trap ${trapId} edge cap 64 reached; nothing journaled`);
+    state.push(edge);
+    value = base("edge-added", edge, state.length, [edge], 1);
+    event = "floyd-warshall-edge-added";
+  } else if (op === "all-pairs") {
+    if (!state.length)
+      return refuse(`floyd-warshall "${name}" trap ${trapId} all-pairs over empty graph — no known nodes, add an edge first; nothing journaled`);
+    const nodeSet = new Set<string>();
+    const parsed: [string, string, number][] = [];
+    for (const e of state) { const m = e.match(/^(.+)>(.+):(-?\d+)$/)!; parsed.push([m[1], m[2], Number(m[3])]); nodeSet.add(m[1]); nodeSet.add(m[2]); }
+    const nodes = [...nodeSet].sort();
+    if (arg.from !== undefined && (!nodeSet.has(arg.from) || !nodeSet.has(arg.to)))
+      return refuse(`floyd-warshall "${name}" trap ${trapId} unknown node "${!nodeSet.has(arg.from) ? arg.from : arg.to}" — known nodes are ${nodes.join(",")}; nothing journaled`);
+    const idx = new Map(nodes.map((nd, i) => [nd, i]));
+    const n = nodes.length;
+    const dist = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => i === j ? 0 : Infinity));
+    const nxt: (string | null)[][] = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => i === j ? nodes[i] : null));
+    for (const [f, t, wt] of parsed) { dist[idx.get(f)!][idx.get(t)!] = wt; nxt[idx.get(f)!][idx.get(t)!] = t; }
+    for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const via = dist[i][k] + dist[k][j];
+      if (via < dist[i][j]) { dist[i][j] = via; nxt[i][j] = nxt[i][k]; }
+    }
+    for (let i = 0; i < n; i++) if (dist[i][i] < 0)
+      return refuse(`floyd-warshall "${name}" trap ${trapId} negative cycle through "${nodes[i]}" — shortest paths are unbounded; nothing journaled`);
+    const item = (i: number, j: number) => `${nodes[i]}>${nodes[j]}=${dist[i][j] === Infinity ? "inf" : dist[i][j]}/${nxt[i][j] ?? "-"}`;
+    let items: string[]; let key: string; let totalDist = 0;
+    if (arg.from !== undefined) {
+      const i = idx.get(arg.from)!, j = idx.get(arg.to)!;
+      if (dist[i][j] === Infinity)
+        return refuse(`floyd-warshall "${name}" trap ${trapId} unreachable pair "${arg.from}>${arg.to}" — no directed path; nothing journaled`);
+      items = [item(i, j)]; key = `${arg.from}>${arg.to}`; totalDist = dist[i][j];
+    } else {
+      items = [];
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+        items.push(item(i, j));
+        if (dist[i][j] !== Infinity) totalDist += dist[i][j];
+      }
+      key = "all-pairs";
+    }
+    history.push(items.join(";"));
+    value = base("all-pairs", key, totalDist, items, 1);
+    event = "floyd-warshall-all-pairs";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "graph", state.length, [...state], 0);
+    event = "floyd-warshall-status";
+  }
+  writeTrapResult(host, "floyd-warshall", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

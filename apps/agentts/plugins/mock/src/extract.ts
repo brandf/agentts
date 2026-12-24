@@ -202,6 +202,7 @@ export const WRAPPER_NAMES = new Set([
   "tarjanScc",
   "maxFlow",
   "assignment",
+  "floydWarshall",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -330,6 +331,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   tarjanScc: ["TarjanSccSpec", "TarjanSccResult"],
   maxFlow: ["MaxFlowSpec", "MaxFlowResult"],
   assignment: ["AssignmentSpec", "AssignmentResult"],
+  floydWarshall: ["FloydWarshallSpec", "FloydWarshallResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
