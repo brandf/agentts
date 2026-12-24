@@ -2869,6 +2869,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "adam-optimizer",
+   "file": "tests/test-adam-optimizer.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "adam-optimizer trap suite (PM sequence 2026-12-24k slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

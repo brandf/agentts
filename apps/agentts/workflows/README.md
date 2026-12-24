@@ -11120,6 +11120,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.313 adam-optimizer trap (PM sequence 2026-12-24k slice 3)
+
+**What.** `adamOptimizer({name?, op, initial?, target?, learningRate?, iterations?, probe?})`
+durable named configure/query/status, exact Adam descent over configured initial+target+learningRate+iterations (parameters journaled, parameters exact, bad initial/target/learningRate/iterations refused named) so an agent tunes parameters deterministically with journaled loss, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`adam-optimizer-configured` / `adam-optimizer-queried` / `adam-optimizer-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure initial 0,0, target 1,-2, learningRate 0.1, iterations 50 journaling parameters parameter1:1.004818|parameter2:-2.075764 and loss 0.005763; query probe 1 returns parameter1 1.004818 exact (bad initial, bad target, bad learningRate, bad iterations, bad probe refused; query before configure refused). Status reports the parameters/loss or empty. Config carries initial=/target=/learningRate=/iterations=/result=/loss= entries, query history carries query=probeP:parameterI:value entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts adam-optimizer list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `AdamOptimizerRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-adam-optimizer.ts`,
+section `adam-optimizer`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

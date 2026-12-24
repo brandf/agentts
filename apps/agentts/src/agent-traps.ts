@@ -34795,3 +34795,156 @@ export function resolveGradientBoostingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- adam-optimizer
+/** One adam-optimizer trap (2026-12-24k slice 3)
+ * — see agentts.ts adamOptimizer(). Journal-derived per
+ * name per run (adam-optimizer-configured, adam-optimizer-queried, adam-optimizer-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveAdamOptimizerTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "AdamOptimizerRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`adam-optimizer trap ${trapId} for run ${runId} carries a non-object spec — adamOptimizer is {name?, op, initial?, target?, learningRate?, iterations?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "initial", "target", "learningRate", "iterations", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `adam-optimizer trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a adam-optimizer trap (they would journal); nothing journaled`
+      : `adam-optimizer trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`adam-optimizer trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`adam-optimizer trap ${trapId} name "${name}" is secret-named — name the adam-optimizer, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`adam-optimizer "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`adam-optimizer "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "initial/target/learningRate/iterations"))) return w;
+    if (!validNums(arg.initial, -1000, 1000, 1, 8))
+      return refuse(`adam-optimizer "${name}" trap ${trapId} bad initial — initial is 1..8 finite [-1000, 1000] numbers; nothing journaled`);
+    if (!validNums(arg.target, -1000, 1000, arg.initial.length, arg.initial.length))
+      return refuse(`adam-optimizer "${name}" trap ${trapId} bad target — target is ${arg.initial.length} finite [-1000, 1000] numbers matching initial; nothing journaled`);
+    if (!validNum(arg.learningRate, 0, 10) || arg.learningRate === 0)
+      return refuse(`adam-optimizer "${name}" trap ${trapId} bad learningRate — learningRate is a finite number in (0, 10]; nothing journaled`);
+    if (!validInt(arg.iterations, 1, 1000))
+      return refuse(`adam-optimizer "${name}" trap ${trapId} bad iterations — iterations is an integer 1..1000; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("initial", "target", "learningRate", "iterations"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`adam-optimizer "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("initial", "target", "learningRate", "iterations", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["adam-optimizer-configured", "adam-optimizer-queried", "adam-optimizer-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "adam-optimizer", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`adam-optimizer "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`adam-optimizer "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const initial = arg.initial as number[]; const target = arg.target as number[];
+    const learningRate = arg.learningRate as number; const iterations = arg.iterations as number;
+    const x = [...initial]; const m = x.map(() => 0); const v = x.map(() => 0);
+    for (let t = 1; t <= iterations; t++) {
+      for (let j = 0; j < x.length; j++) {
+        const g = 2 * (x[j] - target[j]);
+        m[j] = 0.9 * m[j] + 0.1 * g;
+        v[j] = 0.999 * v[j] + 0.001 * g * g;
+        const mh = m[j] / (1 - 0.9 ** t);
+        const vh = v[j] / (1 - 0.999 ** t);
+        x[j] -= learningRate * mh / (Math.sqrt(vh) + 1e-8);
+      }
+    }
+    const loss = x.reduce((a, z, j) => a + (z - target[j]) ** 2, 0);
+    const resultEncoded = x.map((z, i) => `parameter${i + 1}:${fmt(z)}`).join("|");
+    const extra = `loss=${fmt(loss)}`;
+    const configEntries = [`initial=${initial.join(",")}`, `target=${target.join(",")}`,
+      `learningRate=${learningRate}`, `iterations=${iterations}`];
+    const firstValue = Number(fmt(x[0])); const totalEntries = x.length;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "adam-optimizer-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`adam-optimizer "${name}" trap ${trapId} query before configure — configure initial/target/learningRate/iterations first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`adam-optimizer "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "adam-optimizer-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "adam-optimizer-status";
+  }
+
+  writeTrapResult(host, "adam-optimizer", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
