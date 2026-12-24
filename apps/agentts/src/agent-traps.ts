@@ -19149,3 +19149,150 @@ export function resolveRandomForestTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- support-vector
+/** One support-vector trap (2026-12-23v slice 2)
+ * — see agentts.ts supportVector(). Journal-derived per
+ * name per run (support-vector-example-added, support-vector-trained, support-vector-classified, support-vector-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveSupportVectorTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SupportVectorRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`support-vector trap ${trapId} for run ${runId} carries a non-object spec — support-vector is {name?, op, id?, label?, x?, y?, epochs?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "id", "label", "x", "y", "epochs"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `support-vector trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a support-vector trap (they would journal); nothing journaled`
+      : `support-vector trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`support-vector trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`support-vector trap ${trapId} name "${name}" is secret-named — name the support-vector, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-example", "train", "classify", "status"].includes(op)) {
+    return refuse(`support-vector "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"add-example\", \"train\", \"classify\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`support-vector "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-example") {
+    if (!validName(arg.id) || (arg.label !== 1 && arg.label !== -1) ||
+        !validNum(arg.x, 1000000) || !validNum(arg.y, 1000000))
+      return refuse(`support-vector "${name}" trap ${trapId} id must be a name, label 1 or -1, x/y finite numbers; nothing journaled`);
+    if ((w = wrongOp(present("epochs"), "id/label/x/y"))) return w;
+  }
+  if (op === "train") {
+    if (!validInt(arg.epochs, 1, 1000))
+      return refuse(`support-vector "${name}" trap ${trapId} epochs must be an integer 1..1000; nothing journaled`);
+    if ((w = wrongOp(present("id", "label", "x", "y"), "epochs"))) return w;
+  }
+  if (op === "classify") {
+    if (!validNum(arg.x, 1000000) || !validNum(arg.y, 1000000))
+      return refuse(`support-vector "${name}" trap ${trapId} x/y must be finite numbers; nothing journaled`);
+    if ((w = wrongOp(present("id", "label", "epochs"), "x/y"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("id", "label", "x", "y", "epochs"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["support-vector-example-added", "support-vector-trained", "support-vector-classified", "support-vector-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "support-vector", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`support-vector "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.examples ?? []) as string[])];
+  let history: string[] = [...((last?.models ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    examples: [...state], models: [...history] });
+  const parseExamples = () => state.map((s) => {
+    const [id, label, x, y] = s.split(":");
+    return { id, label: Number(label), x: Number(x), y: Number(y) };
+  });
+  if (op === "add-example") {
+    if (state.some((s) => s.split(":")[0] === arg.id))
+      return refuse(`support-vector "${name}" trap ${trapId} duplicate id "${arg.id}" — each example is added once; nothing journaled`);
+    if (state.length >= 64)
+      return refuse(`support-vector "${name}" trap ${trapId} example cap 64 reached; nothing journaled`);
+    const entry = `${arg.id}:${arg.label}:${fmt(arg.x)}:${fmt(arg.y)}`;
+    state.push(entry);
+    value = base("example-added", arg.id, state.length, [entry], 1);
+    event = "support-vector-example-added";
+  } else if (op === "train") {
+    const ex = parseExamples();
+    if (ex.length < 2 || !ex.some((e) => e.label === 1) || !ex.some((e) => e.label === -1))
+      return refuse(`support-vector "${name}" trap ${trapId} train needs examples of both labels — add positive and negative examples first; nothing journaled`);
+    let w0 = 0, w1 = 0, b = 0, t = 0;
+    for (let ep = 0; ep < arg.epochs; ep++) {
+      for (const e of ex) {
+        t++;
+        const eta = 1 / t;
+        const margin = e.label * (w0 * e.x + w1 * e.y + b);
+        w0 *= 1 - eta; w1 *= 1 - eta;
+        if (margin < 1) { w0 += eta * e.label * e.x; w1 += eta * e.label * e.y; b += eta * e.label; }
+      }
+    }
+    const margins = ex.map((e) => e.label * (w0 * e.x + w1 * e.y + b));
+    const norm = Math.hypot(w0, w1);
+    if (!norm || margins.some((m) => m <= 0))
+      return refuse(`support-vector "${name}" trap ${trapId} non-separable examples within ${arg.epochs} epochs — no margin separator found; nothing journaled`);
+    const geom = Math.min(...margins) / norm;
+    history.push(`w0=${fmt(w0)},w1=${fmt(w1)},b=${fmt(b)},margin=${fmt(geom)},epochs=${arg.epochs}`);
+    value = base("trained", `margin=${fmt(geom)}`, r6(geom),
+      [`w0=${fmt(w0)}`, `w1=${fmt(w1)}`, `b=${fmt(b)}`, `margin=${fmt(geom)}`, `epochs=${arg.epochs}`], 1);
+    event = "support-vector-trained";
+  } else if (op === "classify") {
+    const model = [...history].reverse().find((s2) => s2.startsWith("w0="));
+    if (!model)
+      return refuse(`support-vector "${name}" trap ${trapId} classify before train — train the support-vector first; nothing journaled`);
+    const m = new Map(model.split(",").map((s2) => {
+      const [k, v] = s2.split("="); return [k, Number(v)] as [string, number];
+    }));
+    const score = m.get("w0")! * arg.x + m.get("w1")! * arg.y + m.get("b")!;
+    const label = score >= 0 ? 1 : -1;
+    history.push(`label=${label},score=${fmt(score)}`);
+    value = base("classified", `label=${label}`, label,
+      [`label=${label}`, `score=${fmt(score)}`], 1);
+    event = "support-vector-classified";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "examples", state.length, [...state], 0);
+    event = "support-vector-status";
+  }
+  writeTrapResult(host, "support-vector", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

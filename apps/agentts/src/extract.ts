@@ -224,6 +224,7 @@ export const WRAPPER_NAMES = new Set([
   "simulatedAnnealing",
   "primMst",
   "randomForest",
+  "supportVector",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -374,6 +375,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   simulatedAnnealing: ["SimulatedAnnealingSpec", "SimulatedAnnealingResult"],
   primMst: ["PrimMstSpec", "PrimMstResult"],
   randomForest: ["RandomForestSpec", "RandomForestResult"],
+  supportVector: ["SupportVectorSpec", "SupportVectorResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

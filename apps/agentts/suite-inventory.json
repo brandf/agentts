@@ -1915,6 +1915,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "support-vector",
+   "file": "tests/test-support-vector.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "support-vector trap suite (PM sequence 2026-12-23v slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

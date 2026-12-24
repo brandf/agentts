@@ -8724,6 +8724,27 @@ section `random-forest`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.207 support-vector trap (PM sequence 2026-12-23v slice 2)
+
+**What.** `supportVector({name?, op, id?, label?, x?, y?, epochs?})`
+durable named add-example/train/classify/status, bounded deterministic margin classifier (fixed-order subgradient, exact scaled weights) so an agent separates cases with maximum-margin robustness, classify-before-train / duplicate id / non-separable refused named per name
+per run, host-owned and journaled
+(`support-vector-example-added` / `support-vector-trained` / `support-vector-classified` / `support-vector-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-example records one labelled point (label 1 or -1, at most 64 examples, duplicate ids refused); train takes epochs (1..1000) and runs fixed-order Pegasos subgradient descent on the hinge loss with lambda=1 (step t counts every example visit, eta=1/t, weights shrink by 1-eta each visit and move by eta*label*x on a margin below 1, bias unregularized), refusing named when the result does not separate the examples; the stored weights are exact to 6 decimal places and classify scores with those stored weights, reporting label and score. Train also reports the geometric margin (smallest label*score over the weight norm). Status reports the examples or empty. Examples carry id:label:x:y, model history carries w0=/w1=/b=/margin=/epochs= and label=/score= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, examples, models}`. Queryable with
+`agentts support-vector list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/id/label/x/y, duplicate id, bad epochs, train over one label, non-separable examples, classify before train,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `SupportVectorRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-support-vector.ts`,
+section `support-vector`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
