@@ -610,6 +610,7 @@ function usage(): never {
   agentts knapsack list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (knapsack trap, PM 2026-12-23o slice 1: list a run's journaled knapsack records — workflows knapsack({name?, op, item?, weight?, value?, capacity?}) durable named add-item/select/status, exact 0/1 knapsack max-value subset under a hard capacity, duplicate/non-positive/over-bound refused named)
   agentts stable-matching list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (stable-matching trap, PM 2026-12-23o slice 2: list a run's journaled stable-matching records — workflows stableMatching({name?, op, agent?, receiver?, prefs?}) durable named propose/rank/match/status, Gale-Shapley agent-to-task assignment exact with no blocking pair, incomplete/duplicate preference lists refused named)
   agentts aho-corasick list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (aho-corasick trap, PM 2026-12-23o slice 3: list a run's journaled aho-corasick records — workflows ahoCorasick({name?, op, pattern?, text?}) durable named add-pattern/scan/status, multi-pattern guardrail scan reports every match with offsets exact including overlaps, duplicate/empty pattern refused named)
+  agentts trie list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (trie trap, PM 2026-12-23o slice 4: list a run's journaled trie records — workflows trie({name?, op, term?, prefix?, limit?}) durable named insert/complete/status, prefix completion over tool/command vocabulary exact in lexicographic order with bounded limit, empty prefix/term refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -6249,6 +6250,54 @@ async function cmdAhoCorasick(args: string[]): Promise<number> {
   }
 }
 
+/** Trie list (PM 2026-12-23o slice 4):
+ * a run's journaled trie records. Flag
+ * discipline matches lineage. */
+async function cmdTrie(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`trie refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listTrie(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, trie: entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no trie for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`trie "${e.name}" ${e.op} ${e.trieStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -8690,6 +8739,8 @@ async function main(): Promise<number> {
         return await cmdStableMatching(args);
       case "aho-corasick":
         return await cmdAhoCorasick(args);
+      case "trie":
+        return await cmdTrie(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

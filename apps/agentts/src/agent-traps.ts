@@ -13061,3 +13061,133 @@ export function resolveAhoCorasickTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- trie
+/** One trie trap (2026-12-23o slice 4)
+ * — see agentts.ts trie(). Journal-derived per
+ * name per run (trie-inserted, trie-completed, trie-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveTrieTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "TrieRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`trie trap ${trapId} for run ${runId} carries a non-object spec — trie is {name?, op, term?, prefix?, limit?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "term", "prefix", "limit"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `trie trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a trie trap (they would journal); nothing journaled`
+      : `trie trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`trie trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`trie trap ${trapId} name "${name}" is secret-named — name the trie, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["insert", "complete", "status"].includes(op)) {
+    return refuse(`trie "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["insert", "complete", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`trie "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "insert") {
+    if (!validName(arg.term))
+      return refuse(`trie "${name}" trap ${trapId} term must be a non-empty non-secret name (empty term refused); nothing journaled`);
+    if ((w = wrongOp(present("prefix", "limit"), "term only"))) return w;
+  }
+  if (op === "complete") {
+    if (typeof arg.prefix !== "string" || arg.prefix.length < 1 || arg.prefix.length > 64 ||
+        !AGENT_NAME_RE.test(arg.prefix) || isSecretStateKey(arg.prefix))
+      return refuse(`trie "${name}" trap ${trapId} prefix must be a non-empty name prefix (empty prefix refused); nothing journaled`);
+    if (arg.limit !== undefined && !validInt(arg.limit, 1, 50))
+      return refuse(`trie "${name}" trap ${trapId} limit ${JSON.stringify(arg.limit)?.slice(0, 40)} is over-bound — limit must be an integer 1..50; nothing journaled`);
+    if ((w = wrongOp(present("term"), "prefix/limit only"))) return w;
+  }
+  if (op === "status") {
+    if (arg.term !== undefined && !validName(arg.term))
+      return refuse(`trie "${name}" trap ${trapId} term must be a non-empty non-secret name; nothing journaled`);
+    if ((w = wrongOp(present("prefix", "limit"), "term only"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["trie-inserted", "trie-completed", "trie-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "trie", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`trie "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  const terms: string[] = [...((last?.terms ?? []) as string[])];
+  if (op === "insert") {
+    if (terms.includes(arg.term))
+      return refuse(`trie "${name}" trap ${trapId} duplicate term "${arg.term}"; nothing journaled`);
+    if (terms.length >= 512)
+      return refuse(`trie "${name}" trap ${trapId} already holds 512 terms — term bound reached; nothing journaled`);
+    terms.push(arg.term);
+    terms.sort();
+    value = { name, op, status: "inserted", key: arg.term, value: arg.term.length,
+      items: [...terms], total: terms.length, count: terms.length, changed: 1,
+      terms: [...terms] };
+    event = "trie-inserted";
+  } else if (op === "complete") {
+    // Prefix trie walk: build nodes, descend the prefix, collect subtree.
+    interface Node { next: Map<string, Node>; term: string | null }
+    const root: Node = { next: new Map(), term: null };
+    for (const term of terms) {
+      let cur = root;
+      for (const ch of term) {
+        if (!cur.next.has(ch)) cur.next.set(ch, { next: new Map(), term: null });
+        cur = cur.next.get(ch)!;
+      }
+      cur.term = term;
+    }
+    let cur: Node | null = root;
+    for (const ch of arg.prefix as string) {
+      cur = cur?.next.get(ch) ?? null;
+      if (!cur) break;
+    }
+    const matches: string[] = [];
+    const walk = (node: Node) => {
+      if (node.term) matches.push(node.term);
+      for (const ch of [...node.next.keys()].sort()) walk(node.next.get(ch)!);
+    };
+    if (cur) walk(cur);
+    matches.sort();
+    const limit = arg.limit === undefined ? 10 : arg.limit;
+    const items = matches.slice(0, limit);
+    value = { name, op, status: "completed", key: arg.prefix, value: items.length,
+      items, total: matches.length, count: terms.length, changed: 0,
+      terms: [...terms] };
+    event = "trie-completed";
+  } else {
+    if (arg.term !== undefined && !terms.includes(arg.term))
+      return refuse(`trie "${name}" trap ${trapId} status of unknown term "${arg.term}"; nothing journaled`);
+    value = { name, op, status: terms.length ? "status" : "empty",
+      key: arg.term ?? null,
+      value: arg.term !== undefined ? arg.term.length : terms.length,
+      items: [...terms], total: terms.length, count: terms.length, changed: 0,
+      terms: [...terms] };
+    event = "trie-status";
+  }
+  writeTrapResult(host, "trie", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

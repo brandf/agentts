@@ -1492,6 +1492,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "trie",
+   "file": "tests/test-trie.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "trie trap suite (PM sequence 2026-12-23o slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

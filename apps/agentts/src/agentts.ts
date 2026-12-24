@@ -219,6 +219,7 @@ const TRAP_FRAME_NAMES = new Set([
   "knapsack",
   "stableMatching",
   "ahoCorasick",
+  "trie",
   "observe",
   "delegate",
   "checkpoint",
@@ -427,7 +428,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -6775,6 +6776,55 @@ export function ahoCorasick(
     );
   }
   return trapAndRefreshBoundLocals("ahoCorasick", withTrapSite(toJsonValue(spec, "ahoCorasick arg"), captureTrapSite())) as AhoCorasickResult;
+}
+
+
+// ------------------------------------------------------- trie
+/**
+ * Trie trap (PM sequence 2026-12-23o
+ * slice 4): durable named insert/complete/status, prefix completion over tool/command vocabulary exact in lexicographic order with bounded limit, empty prefix/term refused named,
+ * host-owned and journaled. `trie({name?, op, term?, prefix?, limit?})` with op
+ * "insert" | "complete" | "status". Insert registers a term in the vocabulary (at most 512 terms); complete walks the prefix trie and returns every term carrying the prefix in lexicographic order, bounded by limit (1..50, default 10), with value the number returned and total the full match count before bounding. Status lists the vocabulary and, given a term, reports its length; an unknown term refuses named. Terms carries the whole vocabulary sorted.
+ * Journaled
+ * (`trie-inserted` / `trie-completed` / `trie-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, terms}`. Queryable outside
+ * the run: `agentts trie list <runId>
+ * [--name NAME] [--json]`. Bad op/term/prefix/limit, duplicate or empty term, empty prefix, over-bound limit, unknown term,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `TrieRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface TrieSpec {
+  name?: string;
+  op: "insert" | "complete" | "status";
+  term?: string;
+  prefix?: string;
+  limit?: number;
+}
+export interface TrieResult {
+  name: string;
+  op: "insert" | "complete" | "status";
+  status: "inserted" | "completed" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  terms: string[];
+}
+export function trie(
+  spec: TrieSpec,
+): TrieResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `trie spec ${JSON.stringify(spec)} is invalid — write trie({ op: "insert", term: "deploy" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("trie", withTrapSite(toJsonValue(spec, "trie arg"), captureTrapSite())) as TrieResult;
 }
 
 // --------------------------------------------------------------------- job

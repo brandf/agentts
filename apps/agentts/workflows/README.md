@@ -7726,6 +7726,28 @@ section `aho-corasick`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.160 trie trap (PM sequence 2026-12-23o slice 4)
+
+**What.** `trie({name?, op, term?, prefix?, limit?})`
+durable named insert/complete/status, prefix completion over tool/command vocabulary exact in lexicographic order with bounded limit, empty prefix/term refused named per name
+per run, host-owned and journaled
+(`trie-inserted` / `trie-completed` / `trie-status`;
+a SIGKILL replay returns the stored result exactly
+once). Insert registers a term in the vocabulary (at most 512 terms); complete walks the prefix trie and returns every term carrying the prefix in lexicographic order, bounded by limit (1..50, default 10), with value the number returned and total the full match count before bounding. Status lists the vocabulary and, given a term, reports its length; an unknown term refuses named. Terms carries the whole vocabulary sorted.
+Result: `{name, op, status, key, value, items, total, count, changed, terms}`. Queryable with
+`agentts trie list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/term/prefix/limit, duplicate or empty term, empty prefix, over-bound limit, unknown term,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `TrieRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-trie.ts`,
+section `trie`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
