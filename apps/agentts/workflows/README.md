@@ -11098,6 +11098,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.312 gradient-boosting trap (PM sequence 2026-12-24k slice 2)
+
+**What.** `gradientBoosting({name?, op, samples?, targets?, rounds?, learningRate?, probe?})`
+durable named configure/query/status, exact residual stump boosting over configured samples+targets+rounds+learningRate (predictions journaled, predictions exact, bad samples/targets/rounds/learningRate refused named) so an agent fits error corrections reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`gradient-boosting-configured` / `gradient-boosting-queried` / `gradient-boosting-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure samples 0/1/2/3, targets 0,1,1,2, rounds 3, learningRate 0.5 journaling predictions prediction1:0.291667|prediction2:0.958333|prediction3:0.958333|prediction4:1.791667 and residualSse 0.131944; query probe 1 returns prediction1 0.291667 exact (bad samples, bad targets, bad rounds, bad learningRate, bad probe refused; query before configure refused). Status reports the predictions/residualSse or empty. Config carries samples=/targets=/rounds=/learningRate=/result=/residualSse= entries, query history carries query=probeP:predictionI:value entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts gradient-boosting list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `GradientBoostingRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-gradient-boosting.ts`,
+section `gradient-boosting`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

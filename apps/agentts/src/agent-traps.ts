@@ -34628,3 +34628,170 @@ export function resolveQrDecompositionTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- gradient-boosting
+/** One gradient-boosting trap (2026-12-24k slice 2)
+ * — see agentts.ts gradientBoosting(). Journal-derived per
+ * name per run (gradient-boosting-configured, gradient-boosting-queried, gradient-boosting-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveGradientBoostingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "GradientBoostingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`gradient-boosting trap ${trapId} for run ${runId} carries a non-object spec — gradientBoosting is {name?, op, samples?, targets?, rounds?, learningRate?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "samples", "targets", "rounds", "learningRate", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `gradient-boosting trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a gradient-boosting trap (they would journal); nothing journaled`
+      : `gradient-boosting trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`gradient-boosting trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`gradient-boosting trap ${trapId} name "${name}" is secret-named — name the gradient-boosting, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`gradient-boosting "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`gradient-boosting "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "samples/targets/rounds/learningRate"))) return w;
+    if (!Array.isArray(arg.samples) || arg.samples.length < 2 || arg.samples.length > 32 ||
+        !arg.samples.every((r: any) => validNums(r, -1000, 1000, 1, 8)) ||
+        !arg.samples.every((r: number[]) => r.length === arg.samples[0].length))
+      return refuse(`gradient-boosting "${name}" trap ${trapId} bad samples — samples are 2..32 consistent-dimension rows of finite [-1000, 1000] numbers; nothing journaled`);
+    if (!validNums(arg.targets, -1000, 1000, arg.samples.length, arg.samples.length))
+      return refuse(`gradient-boosting "${name}" trap ${trapId} bad targets — targets is ${arg.samples.length} finite [-1000, 1000] numbers matching the samples; nothing journaled`);
+    if (!validInt(arg.rounds, 1, 50))
+      return refuse(`gradient-boosting "${name}" trap ${trapId} bad rounds — rounds is an integer 1..50; nothing journaled`);
+    if (!validNum(arg.learningRate, 0, 1) || arg.learningRate === 0)
+      return refuse(`gradient-boosting "${name}" trap ${trapId} bad learningRate — learningRate is a finite number in (0, 1]; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("samples", "targets", "rounds", "learningRate"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`gradient-boosting "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("samples", "targets", "rounds", "learningRate", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["gradient-boosting-configured", "gradient-boosting-queried", "gradient-boosting-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "gradient-boosting", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`gradient-boosting "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`gradient-boosting "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const samples = arg.samples as number[][]; const targets = arg.targets as number[];
+    const rounds = arg.rounds as number; const learningRate = arg.learningRate as number;
+    const n = samples.length; const dim = samples[0].length;
+    const mean = targets.reduce((a, x) => a + x, 0) / n;
+    const pred = targets.map(() => mean);
+    for (let round = 0; round < rounds; round++) {
+      const resid = targets.map((t, i) => t - pred[i]);
+      let best: { sse: number; f: number; th: number; lm: number; rm: number } | null = null;
+      for (let f = 0; f < dim; f++) {
+        const vals = [...new Set(samples.map((s) => s[f]))].sort((a, b) => a - b);
+        for (let k = 0; k + 1 < vals.length; k++) {
+          const th = (vals[k] + vals[k + 1]) / 2;
+          const left = resid.filter((_, i) => samples[i][f] <= th);
+          const right = resid.filter((_, i) => samples[i][f] > th);
+          const lm = left.reduce((a, x) => a + x, 0) / left.length;
+          const rm = right.reduce((a, x) => a + x, 0) / right.length;
+          const sse = resid.reduce((a, x, i) => a + (x - (samples[i][f] <= th ? lm : rm)) ** 2, 0);
+          if (!best || sse < best.sse - 1e-12) best = { sse, f, th, lm, rm };
+        }
+      }
+      if (!best)
+        return refuse(`gradient-boosting "${name}" trap ${trapId} bad samples — no feature split exists (all samples identical); nothing journaled`);
+      for (let i = 0; i < n; i++)
+        pred[i] += learningRate * (samples[i][best.f] <= best.th ? best.lm : best.rm);
+    }
+    const sse = targets.reduce((a, t, i) => a + (t - pred[i]) ** 2, 0);
+    const resultEncoded = pred.map((x, i) => `prediction${i + 1}:${fmt(x)}`).join("|");
+    const extra = `residualSse=${fmt(sse)}`;
+    const configEntries = [`samples=${encodeMatrix(samples)}`, `targets=${targets.join(",")}`,
+      `rounds=${rounds}`, `learningRate=${learningRate}`];
+    const firstValue = Number(fmt(pred[0])); const totalEntries = n;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "gradient-boosting-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`gradient-boosting "${name}" trap ${trapId} query before configure — configure samples/targets/rounds/learningRate first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`gradient-boosting "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "gradient-boosting-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "gradient-boosting-status";
+  }
+
+  writeTrapResult(host, "gradient-boosting", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
