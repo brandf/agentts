@@ -33991,3 +33991,175 @@ export function resolveKaratsubaMultiplicationTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- strassen-multiplication
+/** One strassen-multiplication trap (2026-12-24j slice 5)
+ * — see agentts.ts strassenMultiplication(). Journal-derived per
+ * name per run (strassen-multiplication-configured, strassen-multiplication-queried, strassen-multiplication-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveStrassenMultiplicationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "StrassenMultiplicationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`strassen-multiplication trap ${trapId} for run ${runId} carries a non-object spec — strassenMultiplication is {name?, op, left?, right?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "left", "right", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `strassen-multiplication trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a strassen-multiplication trap (they would journal); nothing journaled`
+      : `strassen-multiplication trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`strassen-multiplication trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`strassen-multiplication trap ${trapId} name "${name}" is secret-named — name the strassen-multiplication, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`strassen-multiplication "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`strassen-multiplication "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "left/right"))) return w;
+    if (!validMatrix(arg.left, -1000, 1000, 2, 8))
+      return refuse(`strassen-multiplication "${name}" trap ${trapId} bad left — left is a square 2..8 finite [-1000, 1000] matrix; nothing journaled`);
+    if (!validMatrix(arg.right, -1000, 1000, 2, 8))
+      return refuse(`strassen-multiplication "${name}" trap ${trapId} bad right — right is a square 2..8 finite [-1000, 1000] matrix; nothing journaled`);
+    if (arg.left.length !== arg.right.length)
+      return refuse(`strassen-multiplication "${name}" trap ${trapId} dimension mismatch — left is ${arg.left.length}x${arg.left.length}, right is ${arg.right.length}x${arg.right.length}; nothing journaled`);
+    if (![2, 4, 8].includes(arg.left.length))
+      return refuse(`strassen-multiplication "${name}" trap ${trapId} non-power-of-two dimension — dimension ${arg.left.length} is not 2, 4 or 8; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("left", "right"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`strassen-multiplication "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("left", "right", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["strassen-multiplication-configured", "strassen-multiplication-queried", "strassen-multiplication-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "strassen-multiplication", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`strassen-multiplication "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`strassen-multiplication "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const left = arg.left as number[][];
+    const right = arg.right as number[][];
+    const dim = left.length;
+    type Mat = number[][];
+    const add = (a: Mat, b: Mat, sign = 1): Mat =>
+      a.map((row, i) => row.map((x, j) => x + sign * b[i][j]));
+    const split = (m: Mat): [Mat, Mat, Mat, Mat] => {
+      const h = m.length / 2;
+      const part = (r: number, c: number) =>
+        m.slice(r, r + h).map((row) => row.slice(c, c + h));
+      return [part(0, 0), part(0, h), part(h, 0), part(h, h)];
+    };
+    let topProducts: number[] = [];
+    const multiply = (a: Mat, b: Mat, top: boolean): Mat => {
+      if (a.length === 1) return [[a[0][0] * b[0][0]]];
+      const [a11, a12, a21, a22] = split(a);
+      const [b11, b12, b21, b22] = split(b);
+      const m1 = multiply(add(a11, a22), add(b11, b22), false);
+      const m2 = multiply(add(a21, a22), b11, false);
+      const m3 = multiply(a11, add(b12, b22, -1), false);
+      const m4 = multiply(a22, add(b21, b11, -1), false);
+      const m5 = multiply(add(a11, a12), b22, false);
+      const m6 = multiply(add(a21, a11, -1), add(b11, b12), false);
+      const m7 = multiply(add(a12, a22, -1), add(b21, b22), false);
+      if (top) topProducts = [m1, m2, m3, m4, m5, m6, m7]
+        .map((m) => m.reduce((s, row) => s + row.reduce((t, x) => t + x, 0), 0));
+      const c11 = add(add(m1, m4), add(m7, m5, -1));
+      const c12 = add(m3, m5);
+      const c21 = add(m2, m4);
+      const c22 = add(add(m1, m3), add(m6, m2, -1));
+      const h = a.length / 2;
+      return Array.from({ length: a.length }, (_, i) =>
+        i < h ? [...c11[i], ...c12[i]] : [...c21[i - h], ...c22[i - h]]);
+    };
+    const product = multiply(left, right, true);
+    const resultEncoded = product.map((row, i) => `row${i + 1}:${row.map(fmt).join(",")}`).join("|");
+    const productsEncoded = topProducts.map(fmt).join("|");
+    state = [`left=${encodeMatrix(left)}`, `right=${encodeMatrix(right)}`,
+      `result=${resultEncoded}`, `products=${productsEncoded}`];
+    value = base("configured", `result=${resultEncoded}`, Number(fmt(product[0][0])),
+      [`result=${resultEncoded}`, `products=${productsEncoded}`], 1, dim);
+    event = "strassen-multiplication-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`strassen-multiplication "${name}" trap ${trapId} query before configure — configure left/right first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`strassen-multiplication "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "strassen-multiplication-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "strassen-multiplication-status";
+  }
+
+  writeTrapResult(host, "strassen-multiplication", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

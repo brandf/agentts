@@ -11010,6 +11010,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.308 strassen-multiplication trap (PM sequence 2026-12-24j slice 5)
+
+**What.** `strassenMultiplication({name?, op, left?, right?, probe?})`
+durable named configure/query/status, exact Strassen matrix product over configured left+right power-of-two matrices (product/seven products journaled, product exact, bad/mismatched/non-power-of-two matrices refused named) so an agent multiplies score matrices reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`strassen-multiplication-configured` / `strassen-multiplication-queried` / `strassen-multiplication-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure left 1,2/3,4, right 5,6/7,8 journaling product row1:19.000000,22.000000|row2:43.000000,50.000000 and products 65.000000|35.000000|-2.000000|8.000000|24.000000|22.000000|-30.000000; query probe 1 returns row1 19.000000,22.000000 exact (bad left, bad right, dimension mismatch, non-power-of-two, bad probe refused; query before configure refused). Status reports the product/products or empty. Config carries left=/right=/result=/products= entries, query history carries query=probeP:rowI:values entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts strassen-multiplication list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `StrassenMultiplicationRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-strassen-multiplication.ts`,
+section `strassen-multiplication`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

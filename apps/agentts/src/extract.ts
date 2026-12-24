@@ -325,6 +325,7 @@ export const WRAPPER_NAMES = new Set([
   "conjugateGradient",
   "choleskyDecomposition",
   "karatsubaMultiplication",
+  "strassenMultiplication",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -576,6 +577,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   conjugateGradient: ["ConjugateGradientSpec", "ConjugateGradientResult"],
   choleskyDecomposition: ["CholeskyDecompositionSpec", "CholeskyDecompositionResult"],
   karatsubaMultiplication: ["KaratsubaMultiplicationSpec", "KaratsubaMultiplicationResult"],
+  strassenMultiplication: ["StrassenMultiplicationSpec", "StrassenMultiplicationResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
