@@ -27844,3 +27844,132 @@ export function resolveQuotientFilterTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- rope
+/** One rope trap (2026-12-24d slice 6)
+ * — see agentts.ts rope(). Journal-derived per
+ * name per run (rope-configured, rope-queried, rope-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveRopeTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "RopeRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`rope trap ${trapId} for run ${runId} carries a non-object spec — rope is {name?, op, chunks?, start?, end?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "chunks", "start", "end"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `rope trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a rope trap (they would journal); nothing journaled`
+      : `rope trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`rope trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`rope trap ${trapId} name "${name}" is secret-named — name the rope, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`rope "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`rope "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("start", "end"), "chunks"))) return w;
+    const okChunk = (v: any) => typeof v === "string" && v.length >= 1 &&
+      v.length <= 32 && /^[A-Za-z0-9 _-]+$/.test(v) && !isSecretStateKey(v.trim());
+    if (!Array.isArray(arg.chunks) || arg.chunks.length < 2 ||
+        arg.chunks.length > 16 || !arg.chunks.every(okChunk))
+      return refuse(`rope "${name}" trap ${trapId} bad chunk — chunks are 2..16 text chunks of 1..32 chars; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("chunks"), "start/end"))) return w;
+    if (!validInt(arg.start, 0, 100000) || !validInt(arg.end, 0, 100000) ||
+        arg.start >= arg.end)
+      return refuse(`rope "${name}" trap ${trapId} bad range — range is start<end, both non-negative integers; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("chunks", "start", "end"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["rope-configured", "rope-queried", "rope-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "rope", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`rope "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const ropeWeight = (chunks: string[]): number => {
+    if (chunks.length === 1) return chunks[0].length;
+    const m = Math.floor(chunks.length / 2);
+    return chunks.slice(0, m).join("").length;
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`rope "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const chunks = arg.chunks as string[];
+    const lengths = chunks.map((c) => c.length).join("|");
+    const total = chunks.join("").length;
+    const weight = ropeWeight(chunks);
+    state = [`chunks=${chunks.join("|")}`, `lengths=${lengths}`,
+      `length=${total}`, `weight=${weight}`];
+    value = base("configured", `length=${total}`, total,
+      [`lengths=${lengths}`, `weight=${weight}`], 1, total);
+    event = "rope-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`rope "${name}" trap ${trapId} query before configure — configure chunks first; nothing journaled`);
+    const chunks = state[0].slice("chunks=".length).split("|");
+    const text = chunks.join("");
+    if (arg.end > text.length)
+      return refuse(`rope "${name}" trap ${trapId} bad range — end ${arg.end} is past length ${text.length}; nothing journaled`);
+    const substring = text.slice(arg.start, arg.end);
+    let pos = 0, touched = 0;
+    for (const c of chunks) {
+      if (pos < arg.end && pos + c.length > arg.start) touched++;
+      pos += c.length;
+    }
+    history.push(`query=${arg.start}:${arg.end}:${substring}`);
+    value = base("queried", `range=${arg.start}:${arg.end}`, substring.length,
+      [`substring=${substring}`, `touched=${touched}`], 1, text.length);
+    event = "rope-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const total = Number(state[2].slice("length=".length));
+      value = base("status", state[2], total, [state[1], state[3]], 0, total);
+    }
+    event = "rope-status";
+  }
+
+  writeTrapResult(host, "rope", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

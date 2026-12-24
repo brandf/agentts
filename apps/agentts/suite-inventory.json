@@ -2455,6 +2455,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "rope",
+   "file": "tests/test-rope.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "rope trap suite (PM sequence 2026-12-24d slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -10078,6 +10078,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.267 rope trap (PM sequence 2026-12-24d slice 6)
+
+**What.** `rope({name?, op, chunks?, start?, end?})`
+durable named configure/query/status, exact balanced rope over configured chunks (lengths/root weight journaled, range substring + leaves touched exact, bad chunk/bad range refused named) so an agent edits long documents by chunk without copying the whole text, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`rope-configured` / `rope-queried` / `rope-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure chunks the /quick /brown /fox /jumps (trailing spaces kept) journaling lengths 4|6|6|4|5, total length 25, root weight 10 (balanced rope, weight = left-subtree length); query range 4:15 gives substring quick brown touching 2 leaves exact (bad chunk, bad range, range out of bounds refused; query before configure refused). Status reports the lengths/weight or empty. Config carries chunks=/lengths=/length=/weight= entries, query history carries query=start:end:substring entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts rope list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `RopeRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-rope.ts`,
+section `rope`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
