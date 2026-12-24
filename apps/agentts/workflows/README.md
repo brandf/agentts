@@ -9027,6 +9027,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.221 confusion-matrix trap (PM sequence 2026-12-23x slice 2)
+
+**What.** `confusionMatrix({name?, op, id?, actual?, predicted?})`
+durable named add-example/compute/status, exact TP/FP/TN/FN + precision/recall/F1 (scaled integers) so an agent sees which error class dominates instead of one accuracy number, compute-over-empty / duplicate id / bad label refused named per name
+per run, host-owned and journaled
+(`confusion-matrix-example-added` / `confusion-matrix-computed` / `confusion-matrix-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-example records id, actual label (0/1) and predicted label (0/1; duplicate id refused); compute reports exact TP/FP/TN/FN counts plus precision/recall/F1/accuracy as scaled integers round(1000*x), zero denominators scoring 0: TP=3, FP=1, TN=2, FN=1 gives precisionMilli=recallMilli=f1Milli=750 and accuracyMilli=714 (compute over empty refused). Status reports the examples or empty. Examples carry id:actual:predicted entries, computation history carries tp=/fp=/tn=/fn=/f1Milli= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, examples, computations}`. Queryable with
+`agentts confusion-matrix list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `ConfusionMatrixRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-confusion-matrix.ts`,
+section `confusion-matrix`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

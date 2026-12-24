@@ -21076,3 +21076,125 @@ export function resolveCrossValidationTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- confusion-matrix
+/** One confusion-matrix trap (2026-12-23x slice 2)
+ * — see agentts.ts confusionMatrix(). Journal-derived per
+ * name per run (confusion-matrix-example-added, confusion-matrix-computed, confusion-matrix-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveConfusionMatrixTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ConfusionMatrixRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`confusion-matrix trap ${trapId} for run ${runId} carries a non-object spec — confusion-matrix is {name?, op, id?, actual?, predicted?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "id", "actual", "predicted"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `confusion-matrix trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a confusion-matrix trap (they would journal); nothing journaled`
+      : `confusion-matrix trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`confusion-matrix trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`confusion-matrix trap ${trapId} name "${name}" is secret-named — name the confusion-matrix, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-example", "compute", "status"].includes(op)) {
+    return refuse(`confusion-matrix "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"add-example\", \"compute\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`confusion-matrix "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "add-example") {
+    if (!validName(arg.id))
+      return refuse(`confusion-matrix "${name}" trap ${trapId} add-example needs a valid id; nothing journaled`);
+    if (!validInt(arg.actual, 0, 1))
+      return refuse(`confusion-matrix "${name}" trap ${trapId} actual must be 0 or 1; nothing journaled`);
+    if (!validInt(arg.predicted, 0, 1))
+      return refuse(`confusion-matrix "${name}" trap ${trapId} predicted must be 0 or 1; nothing journaled`);
+  }
+  if (op === "compute" || op === "status") {
+    if ((w = wrongOp(present("id", "actual", "predicted"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["confusion-matrix-example-added", "confusion-matrix-computed", "confusion-matrix-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "confusion-matrix", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`confusion-matrix "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.examples ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    examples: [...state], computations: [...history] });
+
+  if (op === "add-example") {
+    if (state.some((e) => e.startsWith(`${arg.id}:`)))
+      return refuse(`confusion-matrix "${name}" trap ${trapId} duplicate id "${arg.id}" — example ids are unique; nothing journaled`);
+    state.push(`${arg.id}:${arg.actual}:${arg.predicted}`);
+    value = base("example-added", arg.id, state.length, [...state], 1);
+    event = "confusion-matrix-example-added";
+  } else if (op === "compute") {
+    if (!state.length)
+      return refuse(`confusion-matrix "${name}" trap ${trapId} compute over empty — add an example first; nothing journaled`);
+    let tp = 0, fp = 0, tn = 0, fn = 0;
+    for (const e of state) {
+      const p = e.split(":");
+      if (p[1] === "1" && p[2] === "1") tp++;
+      else if (p[1] === "0" && p[2] === "1") fp++;
+      else if (p[1] === "0" && p[2] === "0") tn++;
+      else fn++;
+    }
+    const milli = (a: number, b: number) => b ? Math.round(1000 * a / b) : 0;
+    const precisionMilli = milli(tp, tp + fp);
+    const recallMilli = milli(tp, tp + fn);
+    const f1Milli = milli(2 * tp, 2 * tp + fp + fn);
+    const accuracyMilli = milli(tp + tn, state.length);
+    history.push(`tp=${tp},fp=${fp},tn=${tn},fn=${fn},f1Milli=${f1Milli}`);
+    value = base("computed", `f1=${f1Milli}`, f1Milli,
+      [`tp=${tp}`, `fp=${fp}`, `tn=${tn}`, `fn=${fn}`,
+       `precisionMilli=${precisionMilli}`, `recallMilli=${recallMilli}`,
+       `f1Milli=${f1Milli}`, `accuracyMilli=${accuracyMilli}`], 1);
+    event = "confusion-matrix-computed";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "examples", state.length, [...state], 0);
+    event = "confusion-matrix-status";
+  }
+
+  writeTrapResult(host, "confusion-matrix", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
