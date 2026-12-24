@@ -368,6 +368,7 @@ const TRAP_FRAME_NAMES = new Set([
   "choleskyDecomposition",
   "karatsubaMultiplication",
   "strassenMultiplication",
+  "gaussSeidel",
   "observe",
   "delegate",
   "checkpoint",
@@ -576,7 +577,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron" | "logisticRegression" | "principalComponent" | "dynamicTimeWarping" | "monteCarlo" | "simulatedAnnealing" | "primMst" | "randomForest" | "supportVector" | "adaboost" | "hiddenMarkov" | "qLearning" | "thompsonSampling" | "fourierTransform" | "geneticAlgorithm" | "alphaBetaSearch" | "autocorrelation" | "ridgeRegression" | "setCover" | "articulationPoints" | "rocAuc" | "crossValidation" | "confusionMatrix" | "boyerMooreMajority" | "maxSubarray" | "manacherPalindrome" | "rangeMinimumQuery" | "linearProgramming" | "binaryHeap" | "skipList" | "treap" | "binaryLiftingLca" | "eulerianPath" | "bridges" | "chineseRemainder" | "millerRabin" | "extendedEuclid" | "modularInverse" | "sieve" | "zAlgorithm" | "avlTree" | "cuckooHashing" | "shamirSecretSharing" | "hammingCode" | "crc32" | "burrowsWheeler" | "aliasMethod" | "spaceSaving" | "rendezvousHashing" | "reedSolomon" | "arithmeticCoding" | "bTree" | "redBlackTree" | "pairingHeap" | "suffixAutomaton" | "waveletTree" | "fibonacciHeap" | "splayTree" | "kdTree" | "bytePairEncoding" | "fmIndex" | "geohash" | "lamportClock" | "intervalTree" | "radixTree" | "cartesianTree" | "binomialHeap" | "quotientFilter" | "rope" | "deltaEncoding" | "runLengthEncoding" | "lzwCompression" | "bPlusTree" | "ternarySearchTree" | "robinHoodHashing" | "linearProbing" | "persistentArray" | "countingBloomFilter" | "hilbertCurve" | "quadTree" | "pieceTable" | "eliasFanoEncoding" | "frontCoding" | "jumpConsistentHash" | "simhash" | "bm25" | "misraGries" | "countSketch" | "multiplicativeWeights" | "successiveHalving" | "gumbelTopk" | "epsilonGreedy" | "nucleusSampling" | "attention" | "particleFilter" | "pidController" | "xorFilter" | "smithWaterman" | "tfIdf" | "cosineSimilarity" | "gaussianElimination" | "needlemanWunsch" | "hierarchicalClustering" | "apriori" | "isolationForest" | "powerIteration" | "conjugateGradient" | "choleskyDecomposition" | "karatsubaMultiplication" | "strassenMultiplication";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron" | "logisticRegression" | "principalComponent" | "dynamicTimeWarping" | "monteCarlo" | "simulatedAnnealing" | "primMst" | "randomForest" | "supportVector" | "adaboost" | "hiddenMarkov" | "qLearning" | "thompsonSampling" | "fourierTransform" | "geneticAlgorithm" | "alphaBetaSearch" | "autocorrelation" | "ridgeRegression" | "setCover" | "articulationPoints" | "rocAuc" | "crossValidation" | "confusionMatrix" | "boyerMooreMajority" | "maxSubarray" | "manacherPalindrome" | "rangeMinimumQuery" | "linearProgramming" | "binaryHeap" | "skipList" | "treap" | "binaryLiftingLca" | "eulerianPath" | "bridges" | "chineseRemainder" | "millerRabin" | "extendedEuclid" | "modularInverse" | "sieve" | "zAlgorithm" | "avlTree" | "cuckooHashing" | "shamirSecretSharing" | "hammingCode" | "crc32" | "burrowsWheeler" | "aliasMethod" | "spaceSaving" | "rendezvousHashing" | "reedSolomon" | "arithmeticCoding" | "bTree" | "redBlackTree" | "pairingHeap" | "suffixAutomaton" | "waveletTree" | "fibonacciHeap" | "splayTree" | "kdTree" | "bytePairEncoding" | "fmIndex" | "geohash" | "lamportClock" | "intervalTree" | "radixTree" | "cartesianTree" | "binomialHeap" | "quotientFilter" | "rope" | "deltaEncoding" | "runLengthEncoding" | "lzwCompression" | "bPlusTree" | "ternarySearchTree" | "robinHoodHashing" | "linearProbing" | "persistentArray" | "countingBloomFilter" | "hilbertCurve" | "quadTree" | "pieceTable" | "eliasFanoEncoding" | "frontCoding" | "jumpConsistentHash" | "simhash" | "bm25" | "misraGries" | "countSketch" | "multiplicativeWeights" | "successiveHalving" | "gumbelTopk" | "epsilonGreedy" | "nucleusSampling" | "attention" | "particleFilter" | "pidController" | "xorFilter" | "smithWaterman" | "tfIdf" | "cosineSimilarity" | "gaussianElimination" | "needlemanWunsch" | "hierarchicalClustering" | "apriori" | "isolationForest" | "powerIteration" | "conjugateGradient" | "choleskyDecomposition" | "karatsubaMultiplication" | "strassenMultiplication" | "gaussSeidel";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -14291,6 +14292,57 @@ export function strassenMultiplication(
     );
   }
   return trapAndRefreshBoundLocals("strassenMultiplication", withTrapSite(toJsonValue(spec, "strassenMultiplication arg"), captureTrapSite())) as StrassenMultiplicationResult;
+}
+
+
+// ------------------------------------------------------- gauss-seidel
+/**
+ * GaussSeidel trap (PM sequence 2026-12-24j slice 6):
+ * durable named configure/query/status, exact fixed-sweep Gauss-Seidel solve over configured matrix+rhs+iterations (solution/residual journaled, solution exact, bad matrix/zero diagonal/bad rhs/bad iterations refused named) so an agent refines estimates deterministically, reconfigure / query-before-configure refused named,
+ * host-owned and journaled. `gaussSeidel({name?, op, matrix?, rhs?, iterations?, probe?})` with op
+ * "configure" | "query" | "status". Configure matrix 5,2/1,4, rhs 7,6, iterations 25 journaling solution component1:0.888889|component2:1.277778 and residual 0.000000; query probe 1 returns component1 0.888889 exact (bad matrix, zero diagonal, bad rhs, bad iterations, bad probe refused; query before configure refused). Status reports the solution/residual or empty. Config carries matrix=/rhs=/iterations=/result=/residual= entries, query history carries query=probeP:componentI:value entries.
+ * Journaled
+ * (`gauss-seidel-configured` / `gauss-seidel-queried` / `gauss-seidel-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable outside
+ * the run: `agentts gauss-seidel list <runId>
+ * [--name NAME] [--json]`. Bad op/fields, the named
+ * refusals above, fields on the wrong op, secret-named
+ * name/field, unknown fields, and direct-trap garbage
+ * refuse named `GaussSeidelRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface GaussSeidelSpec {
+  name?: string;
+  op: "configure" | "query" | "status";
+  matrix?: number[][];
+  rhs?: number[];
+  iterations?: number;
+  probe?: number;
+}
+export interface GaussSeidelResult {
+  name: string;
+  op: "configure" | "query" | "status";
+  status: "configured" | "queried" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  config: string[];
+  computations: string[];
+}
+export function gaussSeidel(
+  spec: GaussSeidelSpec,
+): GaussSeidelResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `gaussSeidel spec ${JSON.stringify(spec)} is invalid — write gaussSeidel({ op: "configure", matrix: [[5, 2], [1, 4]], rhs: [7, 6], iterations: 25 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("gaussSeidel", withTrapSite(toJsonValue(spec, "gaussSeidel arg"), captureTrapSite())) as GaussSeidelResult;
 }
 
 // --------------------------------------------------------------------- job

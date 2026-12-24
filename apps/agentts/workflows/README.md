@@ -11032,6 +11032,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.309 gauss-seidel trap (PM sequence 2026-12-24j slice 6)
+
+**What.** `gaussSeidel({name?, op, matrix?, rhs?, iterations?, probe?})`
+durable named configure/query/status, exact fixed-sweep Gauss-Seidel solve over configured matrix+rhs+iterations (solution/residual journaled, solution exact, bad matrix/zero diagonal/bad rhs/bad iterations refused named) so an agent refines estimates deterministically, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`gauss-seidel-configured` / `gauss-seidel-queried` / `gauss-seidel-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure matrix 5,2/1,4, rhs 7,6, iterations 25 journaling solution component1:0.888889|component2:1.277778 and residual 0.000000; query probe 1 returns component1 0.888889 exact (bad matrix, zero diagonal, bad rhs, bad iterations, bad probe refused; query before configure refused). Status reports the solution/residual or empty. Config carries matrix=/rhs=/iterations=/result=/residual= entries, query history carries query=probeP:componentI:value entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts gauss-seidel list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `GaussSeidelRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-gauss-seidel.ts`,
+section `gauss-seidel`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
