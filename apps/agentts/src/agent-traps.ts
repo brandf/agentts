@@ -19296,3 +19296,169 @@ export function resolveSupportVectorTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- adaboost
+/** One adaboost trap (2026-12-23v slice 3)
+ * — see agentts.ts adaboost(). Journal-derived per
+ * name per run (adaboost-example-added, adaboost-trained, adaboost-classified, adaboost-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveAdaboostTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "AdaboostRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`adaboost trap ${trapId} for run ${runId} carries a non-object spec — adaboost is {name?, op, id?, label?, x?, y?, rounds?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "id", "label", "x", "y", "rounds"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `adaboost trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a adaboost trap (they would journal); nothing journaled`
+      : `adaboost trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`adaboost trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`adaboost trap ${trapId} name "${name}" is secret-named — name the adaboost, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-example", "train", "classify", "status"].includes(op)) {
+    return refuse(`adaboost "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"add-example\", \"train\", \"classify\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`adaboost "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-example") {
+    if (!validName(arg.id) || (arg.label !== 1 && arg.label !== -1) ||
+        !validNum(arg.x, 1000000) || !validNum(arg.y, 1000000))
+      return refuse(`adaboost "${name}" trap ${trapId} id must be a name, label 1 or -1, x/y finite numbers; nothing journaled`);
+    if ((w = wrongOp(present("rounds"), "id/label/x/y"))) return w;
+  }
+  if (op === "train") {
+    if (!validInt(arg.rounds, 1, 50))
+      return refuse(`adaboost "${name}" trap ${trapId} rounds must be an integer 1..50; nothing journaled`);
+    if ((w = wrongOp(present("id", "label", "x", "y"), "rounds"))) return w;
+  }
+  if (op === "classify") {
+    if (!validNum(arg.x, 1000000) || !validNum(arg.y, 1000000))
+      return refuse(`adaboost "${name}" trap ${trapId} x/y must be finite numbers; nothing journaled`);
+    if ((w = wrongOp(present("id", "label", "rounds"), "x/y"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("id", "label", "x", "y", "rounds"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["adaboost-example-added", "adaboost-trained", "adaboost-classified", "adaboost-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "adaboost", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`adaboost "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.examples ?? []) as string[])];
+  let history: string[] = [...((last?.models ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    examples: [...state], models: [...history] });
+  const parseExamples = () => state.map((s) => {
+    const [id, label, x, y] = s.split(":");
+    return { id, label: Number(label), x: Number(x), y: Number(y) };
+  });
+  if (op === "add-example") {
+    if (state.some((s) => s.split(":")[0] === arg.id))
+      return refuse(`adaboost "${name}" trap ${trapId} duplicate id "${arg.id}" — each example is added once; nothing journaled`);
+    if (state.length >= 64)
+      return refuse(`adaboost "${name}" trap ${trapId} example cap 64 reached; nothing journaled`);
+    const entry = `${arg.id}:${arg.label}:${fmt(arg.x)}:${fmt(arg.y)}`;
+    state.push(entry);
+    value = base("example-added", arg.id, state.length, [entry], 1);
+    event = "adaboost-example-added";
+  } else if (op === "train") {
+    const ex = parseExamples();
+    if (ex.length < 2 || !ex.some((e) => e.label === 1) || !ex.some((e) => e.label === -1))
+      return refuse(`adaboost "${name}" trap ${trapId} train needs examples of both labels — add positive and negative examples first; nothing journaled`);
+    let weights = ex.map(() => 1 / ex.length);
+    const stumps: string[] = [];
+    for (let round = 0; round < arg.rounds; round++) {
+      let best: { err: number; feat: string; thr: number; left: number } | null = null;
+      for (const feat of ["x", "y"] as const) {
+        const vals = [...new Set(ex.map((e) => e[feat]))].sort((a, b) => a - b);
+        for (let i = 0; i + 1 < vals.length; i++) {
+          const thr = (vals[i] + vals[i + 1]) / 2;
+          for (const left of [1, -1]) {
+            let err = 0;
+            ex.forEach((e, j) => {
+              const pred = e[feat] <= thr ? left : -left;
+              if (pred !== e.label) err += weights[j];
+            });
+            if (!best || err < best.err - 1e-12) best = { err, feat, thr, left };
+          }
+        }
+      }
+      if (!best || best.err <= 1e-12)
+        return refuse(`adaboost "${name}" trap ${trapId} perfect stump in round ${round + 1} — weighted error 0 makes alpha infinite; nothing journaled`);
+      if (best.err >= 0.5 - 1e-12)
+        return refuse(`adaboost "${name}" trap ${trapId} random stump in round ${round + 1} — best weighted error ${fmt(best.err)} is not below 1/2; nothing journaled`);
+      const alpha = r6(0.5 * Math.log((1 - best.err) / best.err));
+      const b2 = best;
+      stumps.push(`${b2.feat}<=${fmt(b2.thr)}:${b2.left}/${-b2.left}@${fmt(alpha)}`);
+      weights = ex.map((e, j) => {
+        const pred = e[b2.feat as "x" | "y"] <= b2.thr ? b2.left : -b2.left;
+        return weights[j] * Math.exp(-alpha * e.label * pred);
+      });
+      const sum = weights.reduce((a, v) => a + v, 0);
+      weights = weights.map((v) => v / sum);
+    }
+    history.push(`rounds=${arg.rounds},stumps=${stumps.join("|")}`);
+    value = base("trained", `rounds=${arg.rounds}`, arg.rounds, stumps, 1);
+    event = "adaboost-trained";
+  } else if (op === "classify") {
+    const model = [...history].reverse().find((s2) => s2.startsWith("rounds="));
+    if (!model)
+      return refuse(`adaboost "${name}" trap ${trapId} classify before train — train the adaboost first; nothing journaled`);
+    const stumpStr = model.split(",stumps=")[1];
+    let score = 0;
+    for (const st of stumpStr.split("|")) {
+      const m = /^([xy])<=([^:]+):(-?1)\/(-?1)@(.+)$/.exec(st)!;
+      const v = m[1] === "x" ? arg.x : arg.y;
+      score += Number(m[5]) * (v <= Number(m[2]) ? Number(m[3]) : Number(m[4]));
+    }
+    const label = score >= 0 ? 1 : -1;
+    history.push(`label=${label},score=${fmt(score)}`);
+    value = base("classified", `label=${label}`, label,
+      [`label=${label}`, `score=${fmt(score)}`], 1);
+    event = "adaboost-classified";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "examples", state.length, [...state], 0);
+    event = "adaboost-status";
+  }
+  writeTrapResult(host, "adaboost", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

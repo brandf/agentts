@@ -1924,6 +1924,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "adaboost",
+   "file": "tests/test-adaboost.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "adaboost trap suite (PM sequence 2026-12-23v slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

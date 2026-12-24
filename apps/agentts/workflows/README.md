@@ -8745,6 +8745,27 @@ section `support-vector`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.208 adaboost trap (PM sequence 2026-12-23v slice 3)
+
+**What.** `adaboost({name?, op, id?, label?, x?, y?, rounds?})`
+durable named add-example/train/classify/status, deterministic weighted-stump boosting with exact alphas/weights so an agent turns weak heuristics into a strong classifier, classify-before-train / duplicate id / perfect-or-random stump refused named per name
+per run, host-owned and journaled
+(`adaboost-example-added` / `adaboost-trained` / `adaboost-classified` / `adaboost-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-example records one labelled point (label 1 or -1, at most 64 examples, duplicate ids refused); train takes rounds (1..50) and each round picks the decision stump (x or y feature, threshold at a midpoint of sorted example values, either label on the left; ties to x before y, then smallest threshold, then left label 1) with smallest weighted error under the current example weights, refusing named when that error is 0 (perfect stump, alpha would be infinite) or at least 1/2 (random stump, alpha would not be positive); alpha is 0.5*ln((1-err)/err) exact to 6 decimal places, example weights multiply by exp(-alpha*label*prediction) and renormalize. Classify reports the label and the alpha-weighted score sum. Status reports the examples or empty. Examples carry id:label:x:y, model history carries rounds=/stumps= (stump feature<=threshold:left/right@alpha) and label=/score= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, examples, models}`. Queryable with
+`agentts adaboost list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/id/label/x/y, duplicate id, bad rounds, train over one label, perfect stump, random stump, classify before train,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `AdaboostRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-adaboost.ts`,
+section `adaboost`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
