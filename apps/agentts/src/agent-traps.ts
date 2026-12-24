@@ -17348,3 +17348,124 @@ export function resolveTravelingSalesmanTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- k-nearest-neighbors
+/** One k-nearest-neighbors trap (2026-12-23t slice 2)
+ * — see agentts.ts kNearestNeighbors(). Journal-derived per
+ * name per run (k-nearest-neighbors-example-added, k-nearest-neighbors-classified, k-nearest-neighbors-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveKNearestNeighborsTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "KNearestNeighborsRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`k-nearest-neighbors trap ${trapId} for run ${runId} carries a non-object spec — k-nearest-neighbors is {name?, op, id?, label?, x?, y?, k?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "id", "label", "x", "y", "k"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `k-nearest-neighbors trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a k-nearest-neighbors trap (they would journal); nothing journaled`
+      : `k-nearest-neighbors trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`k-nearest-neighbors trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`k-nearest-neighbors trap ${trapId} name "${name}" is secret-named — name the k-nearest-neighbors, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-example", "classify", "status"].includes(op)) {
+    return refuse(`k-nearest-neighbors "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-example", "classify", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`k-nearest-neighbors "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-example") {
+    if ((w = wrongOp(present("k"), "id/label/x/y"))) return w;
+    if (!validName(arg.id) || !validName(arg.label) || !validNum(arg.x, 1000000) || !validNum(arg.y, 1000000))
+      return refuse(`k-nearest-neighbors "${name}" trap ${trapId} id/label must be names and x/y finite numbers with abs at most 1000000; nothing journaled`);
+  }
+  if (op === "classify") {
+    if ((w = wrongOp(present("id", "label"), "x/y/k"))) return w;
+    if (!validNum(arg.x, 1000000) || !validNum(arg.y, 1000000) || !validInt(arg.k, 1, 128))
+      return refuse(`k-nearest-neighbors "${name}" trap ${trapId} x/y must be finite numbers and k an integer 1..128; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("id", "label", "x", "y", "k"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["k-nearest-neighbors-example-added", "k-nearest-neighbors-classified", "k-nearest-neighbors-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "k-nearest-neighbors", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`k-nearest-neighbors "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.examples ?? []) as string[])];
+  let history: string[] = [...((last?.classifications ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    examples: [...state], classifications: [...history] });
+  if (op === "add-example") {
+    const ex = `${arg.id}=${arg.label}:${fmt(arg.x)},${fmt(arg.y)}`;
+    if (state.some((p) => p.startsWith(`${arg.id}=`)))
+      return refuse(`k-nearest-neighbors "${name}" trap ${trapId} duplicate id "${arg.id}" — each example id is added once; nothing journaled`);
+    if (state.length >= 128)
+      return refuse(`k-nearest-neighbors "${name}" trap ${trapId} example cap 128 reached; nothing journaled`);
+    state.push(ex);
+    value = base("example-added", ex, state.length, [ex], 1);
+    event = "k-nearest-neighbors-example-added";
+  } else if (op === "classify") {
+    if (!state.length)
+      return refuse(`k-nearest-neighbors "${name}" trap ${trapId} classify over no examples — add labelled examples first; nothing journaled`);
+    if (arg.k > state.length)
+      return refuse(`k-nearest-neighbors "${name}" trap ${trapId} k=${arg.k} exceeds examples=${state.length} — k must not exceed the example count; nothing journaled`);
+    const pts = state.map((p) => {
+      const [id, rest] = p.split("=");
+      const [label, coords] = rest.split(":");
+      const [x, y] = coords.split(",").map(Number);
+      return { id, label, d: Math.hypot(x - arg.x, y - arg.y) };
+    }).sort((a, b) => a.d - b.d || (a.id < b.id ? -1 : 1));
+    const near = pts.slice(0, arg.k);
+    const votes = new Map<string, number>();
+    for (const p of near) votes.set(p.label, (votes.get(p.label) ?? 0) + 1);
+    const ranked = [...votes.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+    const [label, won] = ranked[0];
+    const items = [`label=${label}`,
+      `votes=${ranked.map(([l, v]) => `${l}:${v}`).join(";")}`,
+      `neighbors=${near.map((p) => p.id).join(";")}`];
+    history.push(`${fmt(arg.x)},${fmt(arg.y)}->${label}`);
+    value = base("classified", label, won, items, 1);
+    event = "k-nearest-neighbors-classified";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "examples", state.length, [...state], 0);
+    event = "k-nearest-neighbors-status";
+  }
+  writeTrapResult(host, "k-nearest-neighbors", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

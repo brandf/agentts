@@ -643,6 +643,7 @@ function usage(): never {
   agentts longest-increasing-subsequence list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (longest-increasing-subsequence trap, PM 2026-12-23s slice 6: list a run's journaled longest-increasing-subsequence records — workflows longestIncreasingSubsequence({name?, op, values?}) durable named configure/lis/status, LIS length + one exact deterministic subsequence (patience/tails with reconstruction) so an agent finds the longest improving run in a metric sequence, reconfigure / before-configure / empty refused named)
   agentts closest-pair list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (closest-pair trap, PM 2026-12-23s slice 7: list a run's journaled closest-pair records — workflows closestPair({name?, op, id?, x?, y?}) durable named add-point/closest/status, closest pair exact deterministic bounded points so an agent finds nearest duplicates/collisions in embedding/coordinate sets, duplicate point / closest-over-<2 refused named)
   agentts traveling-salesman list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (traveling-salesman trap, PM 2026-12-23t slice 1: list a run's journaled traveling-salesman records — workflows travelingSalesman({name?, op, cities?, distances?}) durable named configure/tour/status, exact optimal tour (bounded permutation search, lexicographic tie-break) so an agent routes visits at provably least total distance instead of greedy nearest-neighbour, reconfigure / tour-before-configure / asymmetric distances / duplicate city refused named)
+  agentts k-nearest-neighbors list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (k-nearest-neighbors trap, PM 2026-12-23t slice 2: list a run's journaled k-nearest-neighbors records — workflows kNearestNeighbors({name?, op, id?, label?, x?, y?, k?}) durable named add-example/classify/status, exact k-NN vote with deterministic neighbour order so an agent classifies a case from labelled precedents instead of guessing, duplicate id / classify-over-empty / k-exceeds-examples refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -7866,6 +7867,54 @@ async function cmdTravelingSalesman(args: string[]): Promise<number> {
   }
 }
 
+/** KNearestNeighbors list (PM 2026-12-23t slice 2):
+ * a run's journaled k-nearest-neighbors records. Flag
+ * discipline matches lineage. */
+async function cmdKNearestNeighbors(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`k-nearest-neighbors refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listKNearestNeighbors(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "k-nearest-neighbors": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no k-nearest-neighbors for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`k-nearest-neighbors "${e.name}" ${e.op} ${e.kNearestNeighborsStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -10373,6 +10422,8 @@ async function main(): Promise<number> {
         return await cmdClosestPair(args);
       case "traveling-salesman":
         return await cmdTravelingSalesman(args);
+      case "k-nearest-neighbors":
+        return await cmdKNearestNeighbors(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

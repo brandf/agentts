@@ -8430,6 +8430,27 @@ section `traveling-salesman`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.193 k-nearest-neighbors trap (PM sequence 2026-12-23t slice 2)
+
+**What.** `kNearestNeighbors({name?, op, id?, label?, x?, y?, k?})`
+durable named add-example/classify/status, exact k-NN vote with deterministic neighbour order so an agent classifies a case from labelled precedents instead of guessing, duplicate id / classify-over-empty / k-exceeds-examples refused named per name
+per run, host-owned and journaled
+(`k-nearest-neighbors-example-added` / `k-nearest-neighbors-classified` / `k-nearest-neighbors-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-example records one labelled point (at most 128 examples, x/y finite abs at most 1000000, duplicate ids refused); classify takes x/y/k, orders examples by distance then id, and reports items label=/votes=/neighbors= for the exact majority vote (ties by sorted label), value the winning votes. Status reports the examples or empty. Examples carry id=label:x,y, classification history carries x,y->label.
+Result: `{name, op, status, key, value, items, total, count, changed, examples, classifications}`. Queryable with
+`agentts k-nearest-neighbors list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/id/label/x/y/k, duplicate id, classify over no examples, k exceeds examples,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `KNearestNeighborsRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-k-nearest-neighbors.ts`,
+section `k-nearest-neighbors`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
