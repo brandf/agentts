@@ -23166,3 +23166,126 @@ export function resolveExtendedEuclidTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- modular-inverse
+/** One modular-inverse trap (2026-12-23z slice 3)
+ * — see agentts.ts modularInverse(). Journal-derived per
+ * name per run (modular-inverse-configured, modular-inverse-solved, modular-inverse-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveModularInverseTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ModularInverseRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`modular-inverse trap ${trapId} for run ${runId} carries a non-object spec — modular-inverse is {name?, op, a?, modulus?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "a", "modulus"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `modular-inverse trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a modular-inverse trap (they would journal); nothing journaled`
+      : `modular-inverse trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`modular-inverse trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`modular-inverse trap ${trapId} name "${name}" is secret-named — name the modular-inverse, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "solve", "status"].includes(op)) {
+    return refuse(`modular-inverse "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"solve\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`modular-inverse "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if (!validInt(arg.modulus, 2, 1000000))
+      return refuse(`modular-inverse "${name}" trap ${trapId} bad modulus — modulus is an integer >= 2; nothing journaled`);
+    if (!validInt(arg.a, 1, 1000000))
+      return refuse(`modular-inverse "${name}" trap ${trapId} bad a — a is an integer in 1..1000000; nothing journaled`);
+  }
+  if (op === "solve" || op === "status") {
+    if ((w = wrongOp(present("a", "modulus"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["modular-inverse-configured", "modular-inverse-solved", "modular-inverse-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "modular-inverse", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`modular-inverse "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`modular-inverse "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    state = [`a=${arg.a}`, `modulus=${arg.modulus}`];
+    value = base("configured", `a=${arg.a},modulus=${arg.modulus}`, arg.a,
+      [`a=${arg.a}`, `modulus=${arg.modulus}`], 1);
+    event = "modular-inverse-configured";
+  } else if (op === "solve") {
+    if (!state.length)
+      return refuse(`modular-inverse "${name}" trap ${trapId} solve before configure — configure a and modulus first; nothing journaled`);
+    const a = Number(state[0].slice("a=".length));
+    const modulus = Number(state[1].slice("modulus=".length));
+    let [oldR, rem] = [a, modulus];
+    let [oldS, s] = [1, 0];
+    while (rem !== 0) {
+      const q = Math.floor(oldR / rem);
+      [oldR, rem] = [rem, oldR - q * rem];
+      [oldS, s] = [s, oldS - q * s];
+    }
+    if (oldR !== 1)
+      return refuse(`modular-inverse "${name}" trap ${trapId} non-coprime — a ${a} and modulus ${modulus} share gcd ${oldR}, no inverse exists; nothing journaled`);
+    const inv = ((oldS % modulus) + modulus) % modulus;
+    history.push(`inv=${inv},a=${a},modulus=${modulus}`);
+    value = base("solved", `inv=${inv}`, inv,
+      [`inv=${inv}`, `${a}*${inv} mod ${modulus} = 1`], 1);
+    event = "modular-inverse-solved";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const a = Number(state[0].slice("a=".length));
+      const modulus = Number(state[1].slice("modulus=".length));
+      value = base("status", `a=${a},modulus=${modulus}`, a,
+        [`a=${a}`, `modulus=${modulus}`], 0);
+    }
+    event = "modular-inverse-status";
+  }
+
+  writeTrapResult(host, "modular-inverse", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

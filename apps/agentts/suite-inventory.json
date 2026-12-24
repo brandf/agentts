@@ -2176,6 +2176,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "modular-inverse",
+   "file": "tests/test-modular-inverse.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "modular-inverse trap suite (PM sequence 2026-12-23z slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

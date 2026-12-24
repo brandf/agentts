@@ -9370,6 +9370,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.236 modular-inverse trap (PM sequence 2026-12-23z slice 3)
+
+**What.** `modularInverse({name?, op, a?, modulus?})`
+durable named configure/solve/status, exact inverse of a mod m when coprime (a*inv mod m = 1 journaled), non-coprime refused named, reconfigure / solve-before-configure refused named per name
+per run, host-owned and journaled
+(`modular-inverse-configured` / `modular-inverse-solved` / `modular-inverse-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records a and modulus (bad modulus and reconfigure refused); solve checks gcd(a, modulus) = 1 (non-coprime refused named) and returns the exact inverse by extended Euclid: a=17, modulus=3120 gives inv=2753, and 17*2753 mod 3120 = 1 journaled (solve before configure refused). Status reports the inputs or empty. Config carries a= and modulus= entries, solution history carries inv=/a=/modulus= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts modular-inverse list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `ModularInverseRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-modular-inverse.ts`,
+section `modular-inverse`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
