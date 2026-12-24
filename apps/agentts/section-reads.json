@@ -620,6 +620,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-bulkhead.ts"
     ],
+    "burrows-wheeler": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-burrows-wheeler.ts"
+    ],
     "cache": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-cache.ts"
@@ -3493,6 +3497,18 @@
       "unresolved path segments: queue.json"
     ],
     "bulkhead": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "burrows-wheeler": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

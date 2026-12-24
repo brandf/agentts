@@ -24254,3 +24254,137 @@ export function resolveCrc32Trap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- burrows-wheeler
+/** One burrows-wheeler trap (2026-12-24a slice 4)
+ * — see agentts.ts burrowsWheeler(). Journal-derived per
+ * name per run (burrows-wheeler-configured, burrows-wheeler-inverted, burrows-wheeler-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveBurrowsWheelerTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BurrowsWheelerRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`burrows-wheeler trap ${trapId} for run ${runId} carries a non-object spec — burrows-wheeler is {name?, op, text?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "text"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `burrows-wheeler trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a burrows-wheeler trap (they would journal); nothing journaled`
+      : `burrows-wheeler trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`burrows-wheeler trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`burrows-wheeler trap ${trapId} name "${name}" is secret-named — name the burrows-wheeler, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "invert", "status"].includes(op)) {
+    return refuse(`burrows-wheeler "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"invert\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`burrows-wheeler "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if (!validText(arg.text, 32))
+      return refuse(`burrows-wheeler "${name}" trap ${trapId} bad text — text is 1..32 chars of [A-Za-z0-9_-], never empty or oversize; nothing journaled`);
+  }
+  if (op === "invert" || op === "status") {
+    if ((w = wrongOp(present("text"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["burrows-wheeler-configured", "burrows-wheeler-inverted", "burrows-wheeler-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "burrows-wheeler", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`burrows-wheeler "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`burrows-wheeler "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const text = arg.text as string;
+    const rotations = [...text].map((_, i) => text.slice(i) + text.slice(0, i));
+    const sorted = [...rotations].sort();
+    const transform = sorted.map((r) => r[r.length - 1]).join("");
+    const index = sorted.indexOf(text);
+    state = [`text=${text}`, `transform=${transform}`, `index=${index}`];
+    value = base("configured", `index=${index}`, index,
+      [`transform=${transform}`, `index=${index}`], 1);
+    event = "burrows-wheeler-configured";
+  } else if (op === "invert") {
+    if (!state.length)
+      return refuse(`burrows-wheeler "${name}" trap ${trapId} invert before configure — configure text first; nothing journaled`);
+    const transform = state[1].slice("transform=".length);
+    const index = Number(state[2].slice("index=".length));
+    const first = [...transform].sort();
+    const counts = new Map<string, number>();
+    const lf = [...transform].map((ch) => {
+      const occ = counts.get(ch) ?? 0;
+      counts.set(ch, occ + 1);
+      let seen = -1;
+      for (let i = 0; i < first.length; i++)
+        if (first[i] === ch && ++seen === occ) return i;
+      return -1;
+    });
+    let row = index;
+    const chars: string[] = [];
+    for (let i = 0; i < transform.length; i++) {
+      chars.push(transform[row]);
+      row = lf[row];
+    }
+    const recovered = chars.reverse().join("");
+    if (recovered !== state[0].slice("text=".length))
+      return refuse(`burrows-wheeler "${name}" trap ${trapId} inverse mismatch — reconstructed ${recovered} does not match the configured text; nothing journaled`);
+    history.push(`invert=${recovered}`);
+    value = base("inverted", `index=${index}`, recovered.length,
+      [`text=${recovered}`, `transform=${transform}`], 1);
+    event = "burrows-wheeler-inverted";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const index = Number(state[2].slice("index=".length));
+      value = base("status", `index=${index}`, index,
+        [state[1], state[2]], 0);
+    }
+    event = "burrows-wheeler-status";
+  }
+
+  writeTrapResult(host, "burrows-wheeler", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

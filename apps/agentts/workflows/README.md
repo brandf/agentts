@@ -9549,6 +9549,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.244 burrows-wheeler trap (PM sequence 2026-12-24a slice 4)
+
+**What.** `burrowsWheeler({name?, op, text?})`
+durable named configure/invert/status, exact BWT + inverse round-trip for configured text (transform + primary index journaled, inverse reconstructs original exactly, empty/oversize text refused named) so an agent compresses/indexes logs reversibly, reconfigure / invert-before-configure refused named per name
+per run, host-owned and journaled
+(`burrows-wheeler-configured` / `burrows-wheeler-inverted` / `burrows-wheeler-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure computes the Burrows-Wheeler transform of text (1..32 chars; banana gives transform nnbaaa, primary index 3); invert reconstructs the original from the journaled transform + primary index exactly via LF-mapping and refuses if the reconstruction disagrees (invert before configure refused). Status reports the transform or empty. Config carries text=/transform=/index= entries, invert history carries invert=text entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts burrows-wheeler list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `BurrowsWheelerRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-burrows-wheeler.ts`,
+section `burrows-wheeler`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
