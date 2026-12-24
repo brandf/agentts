@@ -9917,6 +9917,29 @@ mock leg; CLI cross-process).
 
 
 
+### 1.260 geohash trap (PM sequence 2026-12-24c slice 6)
+
+**What.** `geohash({name?, op, lat?, lon?, precision?, direction?})`
+durable named configure/query/status, exact geohash cell for configured lat/lon/precision (hash/bounds/center journaled, neighbor cell exact, out-of-range lat/lon/precision/bad direction refused named) so an agent buckets locations into shared prefix cells, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`geohash-configured` / `geohash-queried` / `geohash-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure encodes lat=42.605 lon=-5.603 at precision 5 journaling hash=ezs42, bounds 42.583008|42.626953|-5.625|-5.581055, center 42.60498|-5.603027; query direction=north shifts by one cell height giving neighbor ezs48 center 42.648926|-5.603027 exact (out-of-range lat/lon/precision, bad direction refused; query before configure refused). Status reports the hash/center or empty. Config carries point=/hash=/bounds=/center= entries, query history carries query=direction:hash entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts geohash list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `GeohashRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-geohash.ts`,
+section `geohash`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

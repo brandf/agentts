@@ -26839,3 +26839,158 @@ export function resolveFmIndexTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- geohash
+/** One geohash trap (2026-12-24c slice 6)
+ * — see agentts.ts geohash(). Journal-derived per
+ * name per run (geohash-configured, geohash-queried, geohash-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveGeohashTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "GeohashRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`geohash trap ${trapId} for run ${runId} carries a non-object spec — geohash is {name?, op, lat?, lon?, precision?, direction?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "lat", "lon", "precision", "direction"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `geohash trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a geohash trap (they would journal); nothing journaled`
+      : `geohash trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`geohash trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`geohash trap ${trapId} name "${name}" is secret-named — name the geohash, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`geohash "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`geohash "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("direction"), "lat/lon/precision"))) return w;
+    if (!validNum(arg.lat, 90) || !validNum(arg.lon, 180))
+      return refuse(`geohash "${name}" trap ${trapId} bad point — lat in [-90,90] and lon in [-180,180]; nothing journaled`);
+    if (!validInt(arg.precision, 1, 12))
+      return refuse(`geohash "${name}" trap ${trapId} bad precision — precision is an integer 1..12; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("lat", "lon", "precision"), "direction"))) return w;
+    if (!["north", "south", "east", "west", "northeast", "northwest", "southeast", "southwest"].includes(arg.direction))
+      return refuse(`geohash "${name}" trap ${trapId} bad direction — direction is north/south/east/west/northeast/northwest/southeast/southwest; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("lat", "lon", "precision", "direction"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["geohash-configured", "geohash-queried", "geohash-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "geohash", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`geohash "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const B32 = "0123456789bcdefghjkmnpqrstuvwxyz";
+  const encodeGh = (lat: number, lon: number, precision: number) => {
+    let latLo = -90, latHi = 90, lonLo = -180, lonHi = 180;
+    let hash = "", bits = 0, cur = 0, even = true;
+    while (hash.length < precision) {
+      if (even) {
+        const mid = (lonLo + lonHi) / 2;
+        if (lon >= mid) { cur = (cur << 1) | 1; lonLo = mid; }
+        else { cur <<= 1; lonHi = mid; }
+      } else {
+        const mid = (latLo + latHi) / 2;
+        if (lat >= mid) { cur = (cur << 1) | 1; latLo = mid; }
+        else { cur <<= 1; latHi = mid; }
+      }
+      even = !even; bits++;
+      if (bits === 5) { hash += B32[cur]; bits = 0; cur = 0; }
+    }
+    return { hash, latLo, latHi, lonLo, lonHi };
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`geohash "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const g = encodeGh(arg.lat, arg.lon, arg.precision);
+    const center = `${fmt((g.latLo + g.latHi) / 2)}|${fmt((g.lonLo + g.lonHi) / 2)}`;
+    state = [`point=${arg.lat}|${arg.lon}`, `hash=${g.hash}`,
+      `bounds=${fmt(g.latLo)}|${fmt(g.latHi)}|${fmt(g.lonLo)}|${fmt(g.lonHi)}`,
+      `center=${center}`];
+    value = base("configured", `hash=${g.hash}`, arg.precision,
+      [`hash=${g.hash}`, `center=${center}`], 1);
+    event = "geohash-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`geohash "${name}" trap ${trapId} query before configure — configure lat/lon/precision first; nothing journaled`);
+    const [lat, lon] = state[0].slice("point=".length).split("|").map(Number);
+    const precision = state[1].slice("hash=".length).length;
+    const g = encodeGh(lat, lon, precision);
+    const height = g.latHi - g.latLo, width = g.lonHi - g.lonLo;
+    const dLat = arg.direction.includes("north") ? height
+      : arg.direction.includes("south") ? -height : 0;
+    const dLon = arg.direction.includes("east") ? width
+      : arg.direction.includes("west") ? -width : 0;
+    let nLat = (g.latLo + g.latHi) / 2 + dLat;
+    let nLon = (g.lonLo + g.lonHi) / 2 + dLon;
+    if (nLat > 90 || nLat < -90)
+      return refuse(`geohash "${name}" trap ${trapId} bad direction — ${arg.direction} neighbor is past the pole; nothing journaled`);
+    if (nLon > 180) nLon -= 360;
+    if (nLon < -180) nLon += 360;
+    const ng = encodeGh(nLat, nLon, precision);
+    const center = `${fmt((ng.latLo + ng.latHi) / 2)}|${fmt((ng.lonLo + ng.lonHi) / 2)}`;
+    history.push(`query=${arg.direction}:${ng.hash}`);
+    value = base("queried", `direction=${arg.direction}`, precision,
+      [`neighbor=${ng.hash}`, `center=${center}`], 1);
+    event = "geohash-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const hash = state[1].slice("hash=".length);
+      value = base("status", `hash=${hash}`, hash.length,
+        [state[1], state[3]], 0);
+    }
+    event = "geohash-status";
+  }
+
+  writeTrapResult(host, "geohash", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
