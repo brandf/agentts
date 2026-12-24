@@ -34948,3 +34948,150 @@ export function resolveAdamOptimizerTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- mutual-information
+/** One mutual-information trap (2026-12-24k slice 4)
+ * — see agentts.ts mutualInformation(). Journal-derived per
+ * name per run (mutual-information-configured, mutual-information-queried, mutual-information-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveMutualInformationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "MutualInformationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`mutual-information trap ${trapId} for run ${runId} carries a non-object spec — mutualInformation is {name?, op, joint?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "joint", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `mutual-information trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a mutual-information trap (they would journal); nothing journaled`
+      : `mutual-information trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`mutual-information trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`mutual-information trap ${trapId} name "${name}" is secret-named — name the mutual-information, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`mutual-information "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`mutual-information "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "joint"))) return w;
+    if (!Array.isArray(arg.joint) || arg.joint.length < 2 || arg.joint.length > 8 ||
+        !arg.joint.every((r: any) => validNums(r, 0, 1, 2, 8)) ||
+        !arg.joint.every((r: number[]) => r.length === arg.joint[0].length) ||
+        Math.abs(arg.joint.flat().reduce((a: number, x: number) => a + x, 0) - 1) > 1e-9 ||
+        arg.joint.some((r: number[]) => r.reduce((a, x) => a + x, 0) <= 0) ||
+        arg.joint[0].some((_: number, j: number) => arg.joint.reduce((a: number, r: number[]) => a + r[j], 0) <= 0))
+      return refuse(`mutual-information "${name}" trap ${trapId} bad joint — joint is a 2..8 x 2..8 consistent-dimension distribution of [0, 1] entries summing to 1 with positive marginals; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("joint"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`mutual-information "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("joint", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["mutual-information-configured", "mutual-information-queried", "mutual-information-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "mutual-information", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`mutual-information "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`mutual-information "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const joint = arg.joint as number[][];
+    const px = joint.map((r) => r.reduce((a, x) => a + x, 0));
+    const py = joint[0].map((_, j) => joint.reduce((a, r) => a + r[j], 0));
+    const entropy = (ps: number[]) => -ps.reduce((a, p) => a + (p > 0 ? p * Math.log2(p) : 0), 0);
+    let mi = 0;
+    for (let i = 0; i < joint.length; i++)
+      for (let j = 0; j < joint[0].length; j++)
+        if (joint[i][j] > 0) mi += joint[i][j] * Math.log2(joint[i][j] / (px[i] * py[j]));
+    const hx = entropy(px); const hy = entropy(py);
+    const conditional = entropy(joint.flat()) - hx;
+    const resultEncoded = `mutualInformation:${fmt(mi)}|entropyX:${fmt(hx)}|entropyY:${fmt(hy)}`;
+    const extra = `conditionalEntropy=${fmt(conditional)}`;
+    const configEntries = [`joint=${encodeMatrix(joint)}`];
+    const firstValue = Number(fmt(mi)); const totalEntries = 3;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "mutual-information-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`mutual-information "${name}" trap ${trapId} query before configure — configure joint first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`mutual-information "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "mutual-information-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "mutual-information-status";
+  }
+
+  writeTrapResult(host, "mutual-information", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

@@ -11142,6 +11142,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.314 mutual-information trap (PM sequence 2026-12-24k slice 4)
+
+**What.** `mutualInformation({name?, op, joint?, probe?})`
+durable named configure/query/status, exact mutual information over configured joint distribution (entropies journaled, mutual information exact, bad joint refused named) so an agent measures signal dependence reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`mutual-information-configured` / `mutual-information-queried` / `mutual-information-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure joint 0.4,0.1/0.1,0.4 journaling mutualInformation:0.278072|entropyX:1.000000|entropyY:1.000000 and conditionalEntropy 0.721928; query probe 1 returns mutualInformation 0.278072 exact (bad joint, bad probe refused; query before configure refused). Status reports the measures/conditionalEntropy or empty. Config carries joint=/result=/conditionalEntropy= entries, query history carries query=probeP:measure:value entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts mutual-information list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `MutualInformationRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-mutual-information.ts`,
+section `mutual-information`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
