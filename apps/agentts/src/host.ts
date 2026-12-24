@@ -302,6 +302,7 @@ import {
   resolveSmithWatermanTrap,
   resolveTfIdfTrap,
   resolveCosineSimilarityTrap,
+  resolveGaussianEliminationTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -13224,6 +13225,31 @@ export class Host {
       }));
   }
 
+
+  /** Queryable gaussian-elimination (PM 2026-12-24i slice 3):
+   * journaled gaussian-elimination-configured, gaussian-elimination-queried, gaussian-elimination-status records, optionally filtered by name. */
+  listGaussianElimination(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`gaussian-elimination refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`gaussian-elimination refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["gaussian-elimination-configured", "gaussian-elimination-queried", "gaussian-elimination-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        gaussianEliminationStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -17352,6 +17378,11 @@ export class Host {
         // CosineSimilarity trap (PM 2026-12-24i slice 2):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveCosineSimilarityTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "gaussianElimination": {
+        // GaussianElimination trap (PM 2026-12-24i slice 3):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveGaussianEliminationTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

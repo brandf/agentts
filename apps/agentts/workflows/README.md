@@ -10807,6 +10807,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.299 gaussian-elimination trap (PM sequence 2026-12-24i slice 3)
+
+**What.** `gaussianElimination({name?, op, matrix?, rhs?, probe?})`
+durable named configure/query/status, exact linear-system solve over configured matrix+rhs (pivots/solution journaled, singular/bad matrix/bad rhs refused named) so an agent solves allocation/constraint equations reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`gaussian-elimination-configured` / `gaussian-elimination-queried` / `gaussian-elimination-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure matrix 2,1,-1;-3,-1,2;-2,1,2, rhs 8|-11|-3 journaling pivots 2|3|3 and solution 2.000000|3.000000|-1.000000; query probe 2 returns x2 3.000000 exact (singular matrix, bad matrix, bad rhs, bad probe refused; query before configure refused). Status reports the solution/pivots or empty. Config carries matrix=/rhs=/pivots=/solution= entries, query history carries query=probeP:xI:value entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts gaussian-elimination list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `GaussianEliminationRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-gaussian-elimination.ts`,
+section `gaussian-elimination`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

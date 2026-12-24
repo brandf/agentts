@@ -2743,6 +2743,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "gaussian-elimination",
+   "file": "tests/test-gaussian-elimination.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "gaussian-elimination trap suite (PM sequence 2026-12-24i slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
