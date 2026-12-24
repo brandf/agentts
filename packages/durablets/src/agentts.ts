@@ -242,6 +242,7 @@ const TRAP_FRAME_NAMES = new Set([
   "rabinKarp",
   "suffixArray",
   "tarjanScc",
+  "maxFlow",
   "observe",
   "delegate",
   "checkpoint",
@@ -450,7 +451,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -7931,6 +7932,57 @@ export function tarjanScc(
     );
   }
   return trapAndRefreshBoundLocals("tarjanScc", withTrapSite(toJsonValue(spec, "tarjanScc arg"), captureTrapSite())) as TarjanSccResult;
+}
+
+// ------------------------------------------------------- max-flow
+/**
+ * Max-flow trap (PM sequence 2026-12-23r
+ * slice 6): durable named add-edge/flow/status, maximum source-sink flow exact deterministic (Edmonds-Karp) with min-cut capacity equal to flow so a pipeline saturates at its true bottleneck, self-edge/duplicate/unknown/same-source-sink refused named,
+ * host-owned and journaled. `maxFlow({name?, op, from?, to?, capacity?, source?, sink?})` with op
+ * "add-edge" | "flow" | "status". Add-edge records a directed capacitated edge (at most 128, capacity 1..1000000); flow runs Edmonds-Karp augmenting paths in deterministic sorted order and reports the exact maximum source-sink flow plus the residual-reachable min-cut whose capacity equals the flow — a pipeline or network saturates at its true bottleneck instead of a guessed throttle. Status reports the edges or empty. Edges carry from>to:capacity, flows carry source>sink:flow:cut, flow items carry flow=/cut=/reachable=.
+ * Journaled
+ * (`max-flow-edge-added` / `max-flow-flowed` / `max-flow-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, edges, flows}`. Queryable outside
+ * the run: `agentts max-flow list <runId>
+ * [--name NAME] [--json]`. Bad op/from/to/capacity/source/sink, self-edge, duplicate edge, unknown source/sink, same source and sink,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `MaxFlowRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface MaxFlowSpec {
+  name?: string;
+  op: "add-edge" | "flow" | "status";
+  from?: string;
+  to?: string;
+  capacity?: number;
+  source?: string;
+  sink?: string;
+}
+export interface MaxFlowResult {
+  name: string;
+  op: "add-edge" | "flow" | "status";
+  status: "edge-added" | "flowed" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  edges: string[];
+  flows: string[];
+}
+export function maxFlow(
+  spec: MaxFlowSpec,
+): MaxFlowResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `maxFlow spec ${JSON.stringify(spec)} is invalid — write maxFlow({ op: "add-edge", from: "s", to: "a", capacity: 10 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("maxFlow", withTrapSite(toJsonValue(spec, "maxFlow arg"), captureTrapSite())) as MaxFlowResult;
 }
 
 // --------------------------------------------------------------------- job

@@ -15966,3 +15966,155 @@ export function resolveTarjanSccTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- max-flow
+/** One max-flow trap (2026-12-23r slice 6)
+ * — see agentts.ts maxFlow(). Journal-derived per
+ * name per run (max-flow-edge-added, max-flow-flowed, max-flow-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveMaxFlowTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "MaxFlowRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`max-flow trap ${trapId} for run ${runId} carries a non-object spec — max-flow is {name?, op, from?, to?, capacity?, source?, sink?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "from", "to", "capacity", "source", "sink"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `max-flow trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a max-flow trap (they would journal); nothing journaled`
+      : `max-flow trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`max-flow trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`max-flow trap ${trapId} name "${name}" is secret-named — name the max-flow, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-edge", "flow", "status"].includes(op)) {
+    return refuse(`max-flow "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-edge", "flow", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`max-flow "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-edge") {
+    if (!validName(arg.from) || !validName(arg.to) || !validInt(arg.capacity, 1, 1000000))
+      return refuse(`max-flow "${name}" trap ${trapId} from/to must be names and capacity an integer 1..1000000; nothing journaled`);
+    if ((w = wrongOp(present("source", "sink"), "from/to/capacity only"))) return w;
+  }
+  if (op === "flow") {
+    if (!validName(arg.source) || !validName(arg.sink))
+      return refuse(`max-flow "${name}" trap ${trapId} source/sink must be names; nothing journaled`);
+    if ((w = wrongOp(present("from", "to", "capacity"), "source/sink only"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("from", "to", "capacity", "source", "sink"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["max-flow-edge-added", "max-flow-flowed", "max-flow-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "maxFlow", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`max-flow "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.edges ?? []) as string[])];
+  let history: string[] = [...((last?.flows ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: state.length, count: history.length, changed,
+    edges: [...state], flows: [...history] });
+  if (op === "add-edge") {
+    if (arg.from === arg.to)
+      return refuse(`max-flow "${name}" trap ${trapId} self-edge "${arg.from}>${arg.to}" — an edge joins two distinct nodes; nothing journaled`);
+    const edge = `${arg.from}>${arg.to}:${arg.capacity}`;
+    if (state.some((e) => e.startsWith(`${arg.from}>${arg.to}:`)))
+      return refuse(`max-flow "${name}" trap ${trapId} duplicate edge "${arg.from}>${arg.to}" — each directed edge is added once; nothing journaled`);
+    if (state.length >= 128)
+      return refuse(`max-flow "${name}" trap ${trapId} edge cap 128 reached; nothing journaled`);
+    state.push(edge);
+    value = base("edge-added", edge, state.length, [edge], 1);
+    event = "max-flow-edge-added";
+  } else if (op === "flow") {
+    const parsed = state.map((e) => {
+      const m = e.match(/^(.+)>(.+):(\d+)$/)!;
+      return { from: m[1], to: m[2], capacity: Number(m[3]) };
+    });
+    const nodes = new Set(parsed.flatMap((e) => [e.from, e.to]));
+    if (!nodes.has(arg.source) || !nodes.has(arg.sink))
+      return refuse(`max-flow "${name}" trap ${trapId} unknown ${!nodes.has(arg.source) ? "source" : "sink"} "${!nodes.has(arg.source) ? arg.source : arg.sink}" — source/sink must appear in an edge; nothing journaled`);
+    if (arg.source === arg.sink)
+      return refuse(`max-flow "${name}" trap ${trapId} same source and sink "${arg.source}" — name two distinct endpoints; nothing journaled`);
+    const residual = new Map<string, Map<string, number>>();
+    const link = (f: string, t: string, c: number) => {
+      if (!residual.has(f)) residual.set(f, new Map());
+      residual.get(f)!.set(t, (residual.get(f)!.get(t) ?? 0) + c);
+    };
+    for (const e of parsed) { link(e.from, e.to, e.capacity); link(e.to, e.from, 0); }
+    let flow = 0;
+    for (;;) {
+      const parent = new Map<string, string>([[arg.source, ""]]);
+      const queue = [arg.source];
+      while (queue.length && !parent.has(arg.sink)) {
+        const u = queue.shift()!;
+        for (const v of [...(residual.get(u)?.keys() ?? [])].sort()) {
+          if (!parent.has(v) && (residual.get(u)?.get(v) ?? 0) > 0) {
+            parent.set(v, u); queue.push(v);
+          }
+        }
+      }
+      if (!parent.has(arg.sink)) break;
+      let aug = Infinity;
+      for (let v = arg.sink; v !== arg.source; v = parent.get(v)!)
+        aug = Math.min(aug, residual.get(parent.get(v)!)!.get(v)!);
+      for (let v = arg.sink; v !== arg.source; v = parent.get(v)!) {
+        const u = parent.get(v)!;
+        residual.get(u)!.set(v, residual.get(u)!.get(v)! - aug);
+        residual.get(v)!.set(u, (residual.get(v)!.get(u) ?? 0) + aug);
+      }
+      flow += aug;
+    }
+    const reachable = new Set<string>([arg.source]);
+    const queue = [arg.source];
+    while (queue.length) {
+      const u = queue.shift()!;
+      for (const v of [...(residual.get(u)?.keys() ?? [])].sort())
+        if (!reachable.has(v) && (residual.get(u)?.get(v) ?? 0) > 0) {
+          reachable.add(v); queue.push(v);
+        }
+    }
+    const cut = parsed
+      .filter((e) => reachable.has(e.from) && !reachable.has(e.to))
+      .reduce((a, e) => a + e.capacity, 0);
+    history.push(`${arg.source}>${arg.sink}:${flow}:${cut}`);
+    value = base("flowed", `${arg.source}>${arg.sink}`, flow,
+      [`flow=${flow}`, `cut=${cut}`, `reachable=${[...reachable].sort().join(",")}`], 1);
+    event = "max-flow-flowed";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "graph", state.length, [...state], 0);
+    event = "max-flow-status";
+  }
+  writeTrapResult(host, "maxFlow", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

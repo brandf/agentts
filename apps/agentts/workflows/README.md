@@ -8220,6 +8220,27 @@ section `tarjan-scc`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.183 max-flow trap (PM sequence 2026-12-23r slice 6)
+
+**What.** `maxFlow({name?, op, from?, to?, capacity?, source?, sink?})`
+durable named add-edge/flow/status, maximum source-sink flow exact deterministic (Edmonds-Karp) with min-cut capacity equal to flow so a pipeline saturates at its true bottleneck, self-edge/duplicate/unknown/same-source-sink refused named per name
+per run, host-owned and journaled
+(`max-flow-edge-added` / `max-flow-flowed` / `max-flow-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-edge records a directed capacitated edge (at most 128, capacity 1..1000000); flow runs Edmonds-Karp augmenting paths in deterministic sorted order and reports the exact maximum source-sink flow plus the residual-reachable min-cut whose capacity equals the flow — a pipeline or network saturates at its true bottleneck instead of a guessed throttle. Status reports the edges or empty. Edges carry from>to:capacity, flows carry source>sink:flow:cut, flow items carry flow=/cut=/reachable=.
+Result: `{name, op, status, key, value, items, total, count, changed, edges, flows}`. Queryable with
+`agentts max-flow list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/from/to/capacity/source/sink, self-edge, duplicate edge, unknown source/sink, same source and sink,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `MaxFlowRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-max-flow.ts`,
+section `max-flow`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

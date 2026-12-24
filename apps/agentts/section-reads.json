@@ -1079,6 +1079,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-matrix-chain.ts"
     ],
+    "max-flow": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-max-flow.ts"
+    ],
     "memory-recall": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-memory-recall.ts"
@@ -4114,6 +4118,18 @@
       "unresolved const path: p = counter.txt"
     ],
     "matrix-chain": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "max-flow": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
