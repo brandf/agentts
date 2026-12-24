@@ -17607,3 +17607,110 @@ export function resolveDbscanTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- exponential-smoothing
+/** One exponential-smoothing trap (2026-12-23t slice 4)
+ * — see agentts.ts exponentialSmoothing(). Journal-derived per
+ * name per run (exponential-smoothing-observed, exponential-smoothing-forecast, exponential-smoothing-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveExponentialSmoothingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ExponentialSmoothingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`exponential-smoothing trap ${trapId} for run ${runId} carries a non-object spec — exponential-smoothing is {name?, op, value?, alpha?, horizon?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "value", "alpha", "horizon"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `exponential-smoothing trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a exponential-smoothing trap (they would journal); nothing journaled`
+      : `exponential-smoothing trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`exponential-smoothing trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`exponential-smoothing trap ${trapId} name "${name}" is secret-named — name the exponential-smoothing, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["observe", "forecast", "status"].includes(op)) {
+    return refuse(`exponential-smoothing "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["observe", "forecast", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`exponential-smoothing "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "observe") {
+    if ((w = wrongOp(present("alpha", "horizon"), "value"))) return w;
+    if (!validNum(arg.value, 1000000))
+      return refuse(`exponential-smoothing "${name}" trap ${trapId} value must be a finite number with abs at most 1000000; nothing journaled`);
+  }
+  if (op === "forecast") {
+    if ((w = wrongOp(present("value"), "alpha/horizon"))) return w;
+    if (!validNum(arg.alpha, 1) || arg.alpha <= 0 || !validInt(arg.horizon, 1, 64))
+      return refuse(`exponential-smoothing "${name}" trap ${trapId} alpha must be in (0,1] and horizon an integer 1..64; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("value", "alpha", "horizon"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["exponential-smoothing-observed", "exponential-smoothing-forecast", "exponential-smoothing-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "exponential-smoothing", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`exponential-smoothing "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.observations ?? []) as string[])];
+  let history: string[] = [...((last?.forecasts ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    observations: [...state], forecasts: [...history] });
+  if (op === "observe") {
+    if (state.length >= 1024)
+      return refuse(`exponential-smoothing "${name}" trap ${trapId} observation cap 1024 reached; nothing journaled`);
+    state.push(fmt(arg.value));
+    value = base("observed", fmt(arg.value), state.length, [fmt(arg.value)], 1);
+    event = "exponential-smoothing-observed";
+  } else if (op === "forecast") {
+    if (!state.length)
+      return refuse(`exponential-smoothing "${name}" trap ${trapId} forecast over no observations — observe values first; nothing journaled`);
+    let level = Number(state[0]);
+    for (let i = 1; i < state.length; i++)
+      level = arg.alpha * Number(state[i]) + (1 - arg.alpha) * level;
+    const flat = Array.from({ length: arg.horizon }, () => fmt(level)).join(";");
+    history.push(`alpha${fmt(arg.alpha)}:h${arg.horizon}:${fmt(level)}`);
+    value = base("forecast", "forecast", r6(level),
+      [`level=${fmt(level)}`, `forecast=${flat}`], 1);
+    event = "exponential-smoothing-forecast";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "observations", state.length, [...state], 0);
+    event = "exponential-smoothing-status";
+  }
+  writeTrapResult(host, "exponential-smoothing", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

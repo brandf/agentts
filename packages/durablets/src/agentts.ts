@@ -254,6 +254,7 @@ const TRAP_FRAME_NAMES = new Set([
   "travelingSalesman",
   "kNearestNeighbors",
   "dbscan",
+  "exponentialSmoothing",
   "observe",
   "delegate",
   "checkpoint",
@@ -462,7 +463,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -8534,6 +8535,55 @@ export function dbscan(
     );
   }
   return trapAndRefreshBoundLocals("dbscan", withTrapSite(toJsonValue(spec, "dbscan arg"), captureTrapSite())) as DbscanResult;
+}
+
+// ------------------------------------------------------- exponential-smoothing
+/**
+ * ExponentialSmoothing trap (PM sequence 2026-12-23t
+ * slice 4): durable named observe/forecast/status, single exponential smoothing level+flat forecast exact deterministic so an agent forecasts a metric next values with recency weighting instead of a flat average, forecast-over-empty / bad alpha/horizon refused named,
+ * host-owned and journaled. `exponentialSmoothing({name?, op, value?, alpha?, horizon?})` with op
+ * "observe" | "forecast" | "status". Observe appends one finite value (at most 1024 observations, abs at most 1000000); forecast takes alpha in (0,1] and horizon 1..64, folds observations into the exact smoothed level (first observation seeds it), and reports items level=/forecast= as the flat horizon forecast, value the level. Status reports the observations or empty. Observations carry the raw values, forecast history carries alpha:horizon:level.
+ * Journaled
+ * (`exponential-smoothing-observed` / `exponential-smoothing-forecast` / `exponential-smoothing-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, observations, forecasts}`. Queryable outside
+ * the run: `agentts exponential-smoothing list <runId>
+ * [--name NAME] [--json]`. Bad op/value/alpha/horizon, forecast over no observations,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `ExponentialSmoothingRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface ExponentialSmoothingSpec {
+  name?: string;
+  op: "observe" | "forecast" | "status";
+  value?: number;
+  alpha?: number;
+  horizon?: number;
+}
+export interface ExponentialSmoothingResult {
+  name: string;
+  op: "observe" | "forecast" | "status";
+  status: "observed" | "forecast" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  observations: string[];
+  forecasts: string[];
+}
+export function exponentialSmoothing(
+  spec: ExponentialSmoothingSpec,
+): ExponentialSmoothingResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `exponentialSmoothing spec ${JSON.stringify(spec)} is invalid — write exponentialSmoothing({ op: "observe", value: 10 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("exponentialSmoothing", withTrapSite(toJsonValue(spec, "exponentialSmoothing arg"), captureTrapSite())) as ExponentialSmoothingResult;
 }
 
 // --------------------------------------------------------------------- job

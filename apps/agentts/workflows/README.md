@@ -8472,6 +8472,27 @@ section `dbscan`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.195 exponential-smoothing trap (PM sequence 2026-12-23t slice 4)
+
+**What.** `exponentialSmoothing({name?, op, value?, alpha?, horizon?})`
+durable named observe/forecast/status, single exponential smoothing level+flat forecast exact deterministic so an agent forecasts a metric next values with recency weighting instead of a flat average, forecast-over-empty / bad alpha/horizon refused named per name
+per run, host-owned and journaled
+(`exponential-smoothing-observed` / `exponential-smoothing-forecast` / `exponential-smoothing-status`;
+a SIGKILL replay returns the stored result exactly
+once). Observe appends one finite value (at most 1024 observations, abs at most 1000000); forecast takes alpha in (0,1] and horizon 1..64, folds observations into the exact smoothed level (first observation seeds it), and reports items level=/forecast= as the flat horizon forecast, value the level. Status reports the observations or empty. Observations carry the raw values, forecast history carries alpha:horizon:level.
+Result: `{name, op, status, key, value, items, total, count, changed, observations, forecasts}`. Queryable with
+`agentts exponential-smoothing list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/value/alpha/horizon, forecast over no observations,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `ExponentialSmoothingRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-exponential-smoothing.ts`,
+section `exponential-smoothing`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -212,6 +212,7 @@ export const WRAPPER_NAMES = new Set([
   "travelingSalesman",
   "kNearestNeighbors",
   "dbscan",
+  "exponentialSmoothing",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -350,6 +351,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   travelingSalesman: ["TravelingSalesmanSpec", "TravelingSalesmanResult"],
   kNearestNeighbors: ["KNearestNeighborsSpec", "KNearestNeighborsResult"],
   dbscan: ["DbscanSpec", "DbscanResult"],
+  exponentialSmoothing: ["ExponentialSmoothingSpec", "ExponentialSmoothingResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
