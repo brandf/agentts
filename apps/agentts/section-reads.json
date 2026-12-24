@@ -1014,6 +1014,10 @@
       "apps/agentts/suite-inventory.json",
       "apps/agentts/tests/test-message-queue.ts"
     ],
+    "minhash": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-minhash.ts"
+    ],
     "mock": [
       "apps/agentts/plugins/mock/tests/run-mock-suite.ts",
       "apps/agentts/tests/workflows/workflow-clock.ts"
@@ -3761,6 +3765,18 @@
       "unresolved read arg: path.join(REPO_ROOT, f)",
       "unresolved read arg: path.join(REPO_ROOT, key)",
       "unresolved read arg: this.tickStatePath()"
+    ],
+    "minhash": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "mock": [
       "dynamic read arg: a",

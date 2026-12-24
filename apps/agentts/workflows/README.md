@@ -7308,6 +7308,28 @@ section `shard-map`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.141 minhash trap (PM sequence 2026-12-23l slice 6)
+
+**What.** `minHash({ name?, item?, signature? })`
+durable named signature merge, similarity estimate bounded named per name
+per run, host-owned and journaled
+(`minhash-added` / `minhash-merged` / `minhash-estimated` / `minhash-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add folds one element into an 8-position MinHash signature (position i is the minimum FNV-1a-mix hash of i:element over the set, 0..999 exact); merge takes the elementwise minimum of another 8-position signature exact; estimate compares against a signature and returns value = matching positions x125 (the Jaccard estimate in permille, standard error at most 354 permille at k=8 — the bound is named, the count is exact). Items are the signature positions; total is elements added, count is matching positions on estimate and 8 otherwise.
+Result: `{name, op,
+status, key, value, items, total, count, changed}`. Queryable with
+`agentts minhash list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/item/signature, duplicate element, a signature that is not 8 positions in 0..999, estimating an empty sketch,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `MinHashRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-minhash.ts`,
+section `minhash`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

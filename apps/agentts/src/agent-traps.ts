@@ -10774,3 +10774,100 @@ export function resolveShardMapTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- minhash
+/** One minhash trap (2026-12-23l slice 6)
+ * — see agentts.ts minHash(). Journal-derived per
+ * name per run (minhash-added, minhash-merged, minhash-estimated, minhash-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveMinHashTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "MinHashRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`minhash trap ${trapId} for run ${runId} carries a non-object spec — minHash is {name?, item?, signature?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "item", "signature"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `minhash trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a minhash trap (they would journal); nothing journaled`
+      : `minhash trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`minhash trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`minhash trap ${trapId} name "${name}" is secret-named — name the minhash, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add", "merge", "estimate", "status"].includes(op)) {
+    return refuse(`minhash "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add", "merge", "estimate", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+
+  const validSignature = (v: any) => Array.isArray(v) && v.length === 8 &&
+    v.every((x: any) => Number.isInteger(x) && x >= 0 && x <= 999);
+  if (op === "add") {
+    if (!validName(arg.item)) return refuse(`minhash "${name}" trap ${trapId} item must be a valid non-secret item name; nothing journaled`);
+    if (arg.signature !== undefined) return refuse(`minhash "${name}" trap ${trapId} add carries signature — add takes item only; nothing journaled`);
+  }
+  if (op === "merge" || op === "estimate") {
+    if (!validSignature(arg.signature)) return refuse(`minhash "${name}" trap ${trapId} signature must be exactly 8 integer positions in 0..999; nothing journaled`);
+    if (arg.item !== undefined) return refuse(`minhash "${name}" trap ${trapId} ${op} carries item — ${op} takes signature only; nothing journaled`);
+  }
+  if (op === "status" && (arg.item !== undefined || arg.signature !== undefined)) return refuse(`minhash "${name}" trap ${trapId} status carries item/signature — status takes none; nothing journaled`);
+  const journal = host.journal(runId);
+  const events = ["minhash-added", "minhash-merged", "minhash-estimated", "minhash-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "minhash", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`minhash "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let signature: number[] = last ? (last.items as string[]).map(Number) : [];
+  let elements = last?.total ?? 0;
+  const seen = new Set<string>();
+  for (const e of journal) if (e.event === "minhash-added" && e.name === name && e.key) seen.add(e.key);
+  const pos = (s: string): number => {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    h ^= h >>> 16; h = Math.imul(h, 2246822519); h ^= h >>> 13;
+    return (h >>> 0) % 1000;
+  };
+  const items = () => signature.map(String);
+  let value: any; let event: string;
+  if (op === "add") {
+    if (seen.has(arg.item)) return refuse(`minhash "${name}" trap ${trapId} item "${arg.item}" is already in the sketch — elements add exactly once; nothing journaled`);
+    const own = Array.from({ length: 8 }, (_, i) => pos(`${i}:${arg.item}`));
+    signature = signature.length ? signature.map((v, i) => Math.min(v, own[i])) : own;
+    elements += 1;
+    value = { name, op, status: "added", key: arg.item, value: signature[0], items: items(), total: elements, count: 8, changed: 1 };
+    event = "minhash-added";
+  } else if (op === "merge") {
+    if (!signature.length) return refuse(`minhash "${name}" trap ${trapId} merge into an empty sketch — add an element first; nothing journaled`);
+    let changed = 0;
+    signature = signature.map((v, i) => { const m = Math.min(v, arg.signature[i]); if (m !== v) changed++; return m; });
+    value = { name, op, status: "merged", key: null, value: signature[0], items: items(), total: elements, count: 8, changed };
+    event = "minhash-merged";
+  } else if (op === "estimate") {
+    if (!signature.length) return refuse(`minhash "${name}" trap ${trapId} estimate against an empty sketch — add an element first; nothing journaled`);
+    const matches = signature.filter((v, i) => v === arg.signature[i]).length;
+    value = { name, op, status: "estimated", key: null, value: matches * 125, items: items(), total: elements, count: matches, changed: 0 };
+    event = "minhash-estimated";
+  } else {
+    value = { name, op, status: signature.length ? "status" : "empty", key: null, value: signature.length ? signature[0] : null, items: items(), total: elements, count: signature.length ? 8 : 0, changed: 0 };
+    event = "minhash-status";
+  }
+  writeTrapResult(host, "minhash", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

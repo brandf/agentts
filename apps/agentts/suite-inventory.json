@@ -1321,6 +1321,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "minhash",
+   "file": "tests/test-minhash.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "minhash trap suite (PM sequence 2026-12-23l slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
