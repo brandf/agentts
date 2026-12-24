@@ -222,6 +222,7 @@ const TRAP_FRAME_NAMES = new Set([
   "trie",
   "viterbi",
   "pageRank",
+  "singleflight",
   "observe",
   "delegate",
   "checkpoint",
@@ -430,7 +431,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -6929,6 +6930,56 @@ export function pageRank(
     );
   }
   return trapAndRefreshBoundLocals("pageRank", withTrapSite(toJsonValue(spec, "pageRank arg"), captureTrapSite())) as PageRankResult;
+}
+
+
+// ------------------------------------------------------- singleflight
+/**
+ * Singleflight trap (PM sequence 2026-12-23o
+ * slice 7): durable named begin/complete/status, concurrent identical calls coalesce to one leader with waiters named exact, duplicate leader/complete-without-begin refused named,
+ * host-owned and journaled. `singleflight({name?, op, call?, caller?, result?})` with op
+ * "begin" | "complete" | "status". Begin on a call with no flight in progress makes the caller the leader; begin on the same call from another caller joins as a named waiter instead of duplicating the work — items names the waiters sorted, value is the waiter count. Complete by the leader records the result, releases every waiter named, and frees the call so a later begin leads a fresh flight; status reports the flight or the last completed result for a call. Flights carries every in-progress call as call=leader:waiter1,waiter2 sorted, completed carries call=result:leader sorted.
+ * Journaled
+ * (`singleflight-begun` / `singleflight-waiter-joined` / `singleflight-completed` / `singleflight-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, flights, completed}`. Queryable outside
+ * the run: `agentts singleflight list <runId>
+ * [--name NAME] [--json]`. Bad op/call/caller/result, duplicate leader or waiter, complete without begin, complete by a non-leader, unknown call,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `SingleflightRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface SingleflightSpec {
+  name?: string;
+  op: "begin" | "complete" | "status";
+  call?: string;
+  caller?: string;
+  result?: string;
+}
+export interface SingleflightResult {
+  name: string;
+  op: "begin" | "complete" | "status";
+  status: "leader" | "waiter" | "completed" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  flights: string[];
+  completed: string[];
+}
+export function singleflight(
+  spec: SingleflightSpec,
+): SingleflightResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `singleflight spec ${JSON.stringify(spec)} is invalid — write singleflight({ op: "begin", call: "fetch", caller: "ann" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("singleflight", withTrapSite(toJsonValue(spec, "singleflight arg"), captureTrapSite())) as SingleflightResult;
 }
 
 // --------------------------------------------------------------------- job

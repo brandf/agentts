@@ -13448,3 +13448,140 @@ export function resolvePageRankTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- singleflight
+/** One singleflight trap (2026-12-23o slice 7)
+ * — see agentts.ts singleflight(). Journal-derived per
+ * name per run (singleflight-begun, singleflight-waiter-joined, singleflight-completed, singleflight-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveSingleflightTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SingleflightRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`singleflight trap ${trapId} for run ${runId} carries a non-object spec — singleflight is {name?, op, call?, caller?, result?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "call", "caller", "result"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `singleflight trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a singleflight trap (they would journal); nothing journaled`
+      : `singleflight trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`singleflight trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`singleflight trap ${trapId} name "${name}" is secret-named — name the singleflight, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["begin", "complete", "status"].includes(op)) {
+    return refuse(`singleflight "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["begin", "complete", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`singleflight "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "begin") {
+    if (!validName(arg.call) || !validName(arg.caller))
+      return refuse(`singleflight "${name}" trap ${trapId} call/caller must be non-secret names; nothing journaled`);
+    if ((w = wrongOp(present("result"), "call/caller only"))) return w;
+  }
+  if (op === "complete") {
+    if (!validName(arg.call) || !validName(arg.caller) || !validName(arg.result))
+      return refuse(`singleflight "${name}" trap ${trapId} call/caller/result must be non-secret names; nothing journaled`);
+  }
+  if (op === "status") {
+    if (arg.call !== undefined && !validName(arg.call))
+      return refuse(`singleflight "${name}" trap ${trapId} call must be a non-secret name; nothing journaled`);
+    if ((w = wrongOp(present("caller", "result"), "call only"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["singleflight-begun", "singleflight-waiter-joined", "singleflight-completed", "singleflight-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "singleflight", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`singleflight "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let flights: string[] = [...((last?.flights ?? []) as string[])];
+  let completed: string[] = [...((last?.completed ?? []) as string[])];
+  const parseFlight = (f: string) => {
+    const eq = f.indexOf("="); const rest = f.slice(eq + 1);
+    const colon = rest.indexOf(":");
+    return { call: f.slice(0, eq), leader: colon < 0 ? rest : rest.slice(0, colon),
+      waiters: colon < 0 || rest.slice(colon + 1) === "" ? [] : rest.slice(colon + 1).split(",") };
+  };
+  const render = (call: string, leader: string, waiters: string[]) =>
+    `${call}=${leader}:${[...waiters].sort().join(",")}`;
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: flights.length, count: completed.length, changed,
+    flights: [...flights], completed: [...completed] });
+  if (op === "begin") {
+    const existing = flights.map(parseFlight).find((f) => f.call === arg.call);
+    if (!existing) {
+      if (flights.length >= 64)
+        return refuse(`singleflight "${name}" trap ${trapId} already holds 64 flights — flight bound reached; nothing journaled`);
+      flights.push(render(arg.call, arg.caller, []));
+      flights.sort();
+      value = base("leader", arg.call, 0, [], 1);
+      event = "singleflight-begun";
+    } else {
+      if (existing.leader === arg.caller)
+        return refuse(`singleflight "${name}" trap ${trapId} duplicate leader "${arg.caller}" for call "${arg.call}" — the flight is already led; nothing journaled`);
+      if (existing.waiters.includes(arg.caller))
+        return refuse(`singleflight "${name}" trap ${trapId} duplicate waiter "${arg.caller}" for call "${arg.call}"; nothing journaled`);
+      existing.waiters.push(arg.caller);
+      flights = flights.map((f) => parseFlight(f).call === arg.call
+        ? render(arg.call, existing.leader, existing.waiters) : f).sort();
+      value = base("waiter", arg.call, existing.waiters.length,
+        [...existing.waiters].sort(), 1);
+      event = "singleflight-waiter-joined";
+    }
+  } else if (op === "complete") {
+    const existing = flights.map(parseFlight).find((f) => f.call === arg.call);
+    if (!existing)
+      return refuse(`singleflight "${name}" trap ${trapId} complete without begin for call "${arg.call}" — no flight in progress; nothing journaled`);
+    if (existing.leader !== arg.caller)
+      return refuse(`singleflight "${name}" trap ${trapId} complete of call "${arg.call}" by non-leader "${arg.caller}" — leader is "${existing.leader}"; nothing journaled`);
+    flights = flights.filter((f) => parseFlight(f).call !== arg.call);
+    completed = completed.filter((c) => !c.startsWith(`${arg.call}=`));
+    completed.push(`${arg.call}=${arg.result}:${arg.caller}`);
+    completed.sort();
+    value = base("completed", arg.call, existing.waiters.length,
+      [...existing.waiters].sort(), existing.waiters.length + 1);
+    event = "singleflight-completed";
+  } else {
+    if (arg.call !== undefined) {
+      const existing = flights.map(parseFlight).find((f) => f.call === arg.call);
+      const done = completed.find((c) => c.startsWith(`${arg.call}=`));
+      if (!existing && !done)
+        return refuse(`singleflight "${name}" trap ${trapId} status of unknown call "${arg.call}"; nothing journaled`);
+      value = existing
+        ? base("status", arg.call, existing.waiters.length, [...existing.waiters].sort(), 0)
+        : base("completed", arg.call, 0, [done!.split("=")[1].split(":")[0]], 0);
+    } else {
+      value = base(flights.length || completed.length ? "status" : "empty",
+        null, flights.length, flights.map((f) => parseFlight(f).call).sort(), 0);
+    }
+    event = "singleflight-status";
+  }
+  writeTrapResult(host, "singleflight", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

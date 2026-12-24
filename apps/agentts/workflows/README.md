@@ -7792,6 +7792,28 @@ section `pagerank`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.163 singleflight trap (PM sequence 2026-12-23o slice 7)
+
+**What.** `singleflight({name?, op, call?, caller?, result?})`
+durable named begin/complete/status, concurrent identical calls coalesce to one leader with waiters named exact, duplicate leader/complete-without-begin refused named per name
+per run, host-owned and journaled
+(`singleflight-begun` / `singleflight-waiter-joined` / `singleflight-completed` / `singleflight-status`;
+a SIGKILL replay returns the stored result exactly
+once). Begin on a call with no flight in progress makes the caller the leader; begin on the same call from another caller joins as a named waiter instead of duplicating the work — items names the waiters sorted, value is the waiter count. Complete by the leader records the result, releases every waiter named, and frees the call so a later begin leads a fresh flight; status reports the flight or the last completed result for a call. Flights carries every in-progress call as call=leader:waiter1,waiter2 sorted, completed carries call=result:leader sorted.
+Result: `{name, op, status, key, value, items, total, count, changed, flights, completed}`. Queryable with
+`agentts singleflight list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/call/caller/result, duplicate leader or waiter, complete without begin, complete by a non-leader, unknown call,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `SingleflightRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-singleflight.ts`,
+section `singleflight`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
