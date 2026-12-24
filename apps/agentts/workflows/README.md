@@ -9303,6 +9303,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.233 chinese-remainder trap (PM sequence 2026-12-23y slice 7)
+
+**What.** `chineseRemainder({name?, op, residues?, moduli?})`
+durable named configure/solve/status, exact CRT solution (smallest non-negative x + combined modulus, non-coprime moduli refused named) so an agent reconciles periodic schedules/congruences instead of brute force, reconfigure / solve-before-configure / bad modulus refused named per name
+per run, host-owned and journaled
+(`chinese-remainder-configured` / `chinese-remainder-solved` / `chinese-remainder-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records 1..6 congruences as equal-length residues/moduli arrays, residues normalized into [0, modulus) (bad modulus and length mismatch refused, reconfigure refused); solve checks pairwise coprime moduli (non-coprime refused named) and combines them by the Chinese remainder theorem into the smallest non-negative x with the combined modulus: x = 2 (mod 3), 3 (mod 5), 2 (mod 7) gives x=23 modulus=105 (solve before configure refused). Status reports the congruences or empty. Config carries residues= and moduli= entries, solution history carries x=/modulus= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts chinese-remainder list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `ChineseRemainderRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-chinese-remainder.ts`,
+section `chinese-remainder`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

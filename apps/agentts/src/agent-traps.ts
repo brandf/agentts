@@ -22754,3 +22754,154 @@ export function resolveBridgesTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- chinese-remainder
+/** One chinese-remainder trap (2026-12-23y slice 7)
+ * — see agentts.ts chineseRemainder(). Journal-derived per
+ * name per run (chinese-remainder-configured, chinese-remainder-solved, chinese-remainder-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveChineseRemainderTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ChineseRemainderRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`chinese-remainder trap ${trapId} for run ${runId} carries a non-object spec — chinese-remainder is {name?, op, residues?, moduli?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "residues", "moduli"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `chinese-remainder trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a chinese-remainder trap (they would journal); nothing journaled`
+      : `chinese-remainder trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`chinese-remainder trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`chinese-remainder trap ${trapId} name "${name}" is secret-named — name the chinese-remainder, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "solve", "status"].includes(op)) {
+    return refuse(`chinese-remainder "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"solve\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`chinese-remainder "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if (!Array.isArray(arg.residues) || !Array.isArray(arg.moduli) ||
+        arg.residues.length < 1 || arg.residues.length > 6 ||
+        arg.residues.length !== arg.moduli.length ||
+        !arg.residues.every((r: any) => validInt(r, -1000000, 1000000)))
+      return refuse(`chinese-remainder "${name}" trap ${trapId} bad residues — residues and moduli are equal-length arrays of 1..6 integers; nothing journaled`);
+    if (!arg.moduli.every((m: any) => validInt(m, 2, 1000000)))
+      return refuse(`chinese-remainder "${name}" trap ${trapId} bad modulus — moduli are integers >= 2; nothing journaled`);
+  }
+  if (op === "solve" || op === "status") {
+    if ((w = wrongOp(present("residues", "moduli"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["chinese-remainder-configured", "chinese-remainder-solved", "chinese-remainder-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "chinese-remainder", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`chinese-remainder "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const congruenceItems = (residues: number[], moduli: number[]) =>
+    residues.map((r, i) => `${r} mod ${moduli[i]}`);
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`chinese-remainder "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const moduli = arg.moduli as number[];
+    const residues = (arg.residues as number[])
+      .map((r, i) => ((r % moduli[i]) + moduli[i]) % moduli[i]);
+    state = [`residues=${residues.join("|")}`, `moduli=${moduli.join("|")}`];
+    value = base("configured", `congruences=${moduli.length}`, moduli.length,
+      congruenceItems(residues, moduli), 1);
+    event = "chinese-remainder-configured";
+  } else if (op === "solve") {
+    if (!state.length)
+      return refuse(`chinese-remainder "${name}" trap ${trapId} solve before configure — configure residues and moduli first; nothing journaled`);
+    const residues = state[0].slice("residues=".length).split("|").map(Number);
+    const moduli = state[1].slice("moduli=".length).split("|").map(Number);
+    const gcd = (a: number, b: number): number => b === 0 ? a : gcd(b, a % b);
+    for (let i = 0; i < moduli.length; i++)
+      for (let j = i + 1; j < moduli.length; j++) {
+        const g = gcd(moduli[i], moduli[j]);
+        if (g !== 1)
+          return refuse(`chinese-remainder "${name}" trap ${trapId} non-coprime moduli — moduli ${moduli[i]} and ${moduli[j]} share gcd ${g}; nothing journaled`);
+      }
+    let x = 0n;
+    let combined = 1n;
+    for (let i = 0; i < moduli.length; i++) {
+      const m = BigInt(moduli[i]);
+      const r = BigInt(residues[i]);
+      // inverse of combined modulo m (coprime, extended Euclid)
+      let [oldR, rem] = [combined % m, m];
+      let [oldS, s] = [1n, 0n];
+      while (rem !== 0n) {
+        const q = oldR / rem;
+        [oldR, rem] = [rem, oldR - q * rem];
+        [oldS, s] = [s, oldS - q * s];
+      }
+      const inv = ((oldS % m) + m) % m;
+      const t = (((r - x) % m) + m) % m * inv % m;
+      x += combined * t;
+      combined *= m;
+      x = ((x % combined) + combined) % combined;
+    }
+    if (combined > BigInt(Number.MAX_SAFE_INTEGER))
+      return refuse(`chinese-remainder "${name}" trap ${trapId} modulus product too large — combined modulus exceeds the exact integer range; nothing journaled`);
+    const xNum = Number(x);
+    const combinedNum = Number(combined);
+    history.push(`x=${xNum},modulus=${combinedNum}`);
+    value = base("solved", `x=${xNum}`, xNum,
+      [`x=${xNum}`, `modulus=${combinedNum}`], 1);
+    event = "chinese-remainder-solved";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const residues = state[0].slice("residues=".length).split("|").map(Number);
+      const moduli = state[1].slice("moduli=".length).split("|").map(Number);
+      value = base("status", "congruences", moduli.length,
+        congruenceItems(residues, moduli), 0);
+    }
+    event = "chinese-remainder-status";
+  }
+
+  writeTrapResult(host, "chinese-remainder", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
