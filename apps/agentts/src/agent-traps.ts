@@ -29353,3 +29353,152 @@ export function resolveHilbertCurveTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- quad-tree
+/** One quad-tree trap (2026-12-24f slice 3)
+ * — see agentts.ts quadTree(). Journal-derived per
+ * name per run (quad-tree-configured, quad-tree-queried, quad-tree-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveQuadTreeTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "QuadTreeRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`quad-tree trap ${trapId} for run ${runId} carries a non-object spec — quadTree is {name?, op, points?, capacity?, x?, y?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "points", "capacity", "x", "y"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `quad-tree trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a quad-tree trap (they would journal); nothing journaled`
+      : `quad-tree trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`quad-tree trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`quad-tree trap ${trapId} name "${name}" is secret-named — name the quad-tree, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`quad-tree "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`quad-tree "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  const validPoint = (v: any) => typeof v === "string" && /^\d+:\d+$/.test(v) &&
+    v.split(":").every((n: string) => Number(n) < 16);
+  if (op === "configure") {
+    if ((w = wrongOp(present("x", "y"), "points/capacity"))) return w;
+    if (!Array.isArray(arg.points) || arg.points.length < 1 || arg.points.length > 32 ||
+        !arg.points.every(validPoint) || new Set(arg.points).size !== arg.points.length)
+      return refuse(`quad-tree "${name}" trap ${trapId} bad points — points are 1..32 distinct "x:y" strings inside the 16x16 grid; nothing journaled`);
+    if (!validInt(arg.capacity, 1, 8))
+      return refuse(`quad-tree "${name}" trap ${trapId} bad capacity — capacity is an integer 1..8; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("points", "capacity"), "x/y"))) return w;
+    if (!validInt(arg.x, 0, 100000) || !validInt(arg.y, 0, 100000))
+      return refuse(`quad-tree "${name}" trap ${trapId} bad point — x/y are non-negative integers; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("points", "capacity", "x", "y"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["quad-tree-configured", "quad-tree-queried", "quad-tree-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "quad-tree", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`quad-tree "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  type Pt = [number, number];
+  const buildLeaves = (points: Pt[], capacity: number) => {
+    const leaves: { bounds: [number, number, number, number]; pts: Pt[] }[] = [];
+    const build = (pts: Pt[], x0: number, y0: number, x1: number, y1: number, depth: number) => {
+      if (pts.length <= capacity || depth >= 3 || x1 - x0 <= 1) {
+        leaves.push({ bounds: [x0, y0, x1, y1], pts });
+        return;
+      }
+      const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+      build(pts.filter((p) => p[0] < mx && p[1] < my), x0, y0, mx, my, depth + 1);
+      build(pts.filter((p) => p[0] >= mx && p[1] < my), mx, y0, x1, my, depth + 1);
+      build(pts.filter((p) => p[0] < mx && p[1] >= my), x0, my, mx, y1, depth + 1);
+      build(pts.filter((p) => p[0] >= mx && p[1] >= my), mx, my, x1, y1, depth + 1);
+    };
+    build(points, 0, 0, 16, 16, 0);
+    return leaves;
+  };
+  const leafStr = (l: { bounds: number[]; pts: Pt[] }) =>
+    `${l.bounds.join(",")}:${l.pts.length}:${l.pts.length ? l.pts.map((p) => p.join(":")).join("|") : "-"}`;
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`quad-tree "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const points = (arg.points as string[]).map((p) => p.split(":").map(Number) as Pt);
+    const leaves = buildLeaves(points, arg.capacity);
+    const leavesStr = leaves.map(leafStr).join("/");
+    state = [`points=${(arg.points as string[]).join("|")}`, `capacity=${arg.capacity}`,
+      `leaves=${leavesStr}`];
+    value = base("configured", `leaves=${leaves.length}`, leaves.length,
+      [`leaves=${leavesStr}`, `points=${points.length}`], 1, leaves.length);
+    event = "quad-tree-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`quad-tree "${name}" trap ${trapId} query before configure — configure points/capacity first; nothing journaled`);
+    if (arg.x >= 16 || arg.y >= 16)
+      return refuse(`quad-tree "${name}" trap ${trapId} bad point — point ${arg.x},${arg.y} is past the 16x16 grid; nothing journaled`);
+    const leafEntries = state[2].slice("leaves=".length).split("/");
+    const parsed = leafEntries.map((e) => {
+      const c1 = e.indexOf(":");
+      const c2 = e.indexOf(":", c1 + 1);
+      const b = e.slice(0, c1).split(",").map(Number);
+      return { b, count: Number(e.slice(c1 + 1, c2)), pts: e.slice(c2 + 1) };
+    });
+    const leaf = parsed.find((l) => arg.x >= l.b[0] && arg.x < l.b[2] &&
+      arg.y >= l.b[1] && arg.y < l.b[3])!;
+    const depth = Math.log2(16 / (leaf.b[2] - leaf.b[0]));
+    history.push(`query=${arg.x},${arg.y}:${leaf.b.join(",")}:${leaf.count}`);
+    value = base("queried", `leaf=${leaf.b.join(",")}`, leaf.count,
+      [`leaf=${leaf.b.join(",")}`, `points=${leaf.pts}`, `depth=${depth}`],
+      1, leafEntries.length);
+    event = "quad-tree-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const nLeaves = state[2].slice("leaves=".length).split("/").length;
+      const nPoints = state[0].slice("points=".length).split("|").length;
+      value = base("status", `leaves=${nLeaves}`, nLeaves,
+        [state[2], `points=${nPoints}`], 0, nLeaves);
+    }
+    event = "quad-tree-status";
+  }
+
+  writeTrapResult(host, "quad-tree", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

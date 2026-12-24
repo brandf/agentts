@@ -10331,6 +10331,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.278 quad-tree trap (PM sequence 2026-12-24f slice 3)
+
+**What.** `quadTree({name?, op, points?, capacity?, x?, y?})`
+durable named configure/query/status, exact quad-tree leaves over configured points (leaves journaled, point leaf/count exact, duplicate/bad points/bad capacity/bad point refused named) so an agent finds which spatial cell holds nearby sites/tools, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`quad-tree-configured` / `quad-tree-queried` / `quad-tree-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure points 1:1|2:3|3:2|9:1|10:4|12:12|13:9|4:12 capacity 2 over a 16x16 grid journaling 10 leaves; query point 2,2 returns leaf 2,2,4,4 with count 2 exact (duplicate/bad points, bad capacity, bad point refused; query before configure refused). Status reports the leaves/points or empty. Config carries points=/capacity=/leaves= entries, query history carries query=x,y:leaf:count entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts quad-tree list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `QuadTreeRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-quad-tree.ts`,
+section `quad-tree`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
