@@ -9756,6 +9756,29 @@ mock leg; CLI cross-process).
 
 
 
+### 1.253 suffix-automaton trap (PM sequence 2026-12-24b slice 6)
+
+**What.** `suffixAutomaton({name?, op, text?, pattern?})`
+durable named configure/query/status, exact SAM built from configured text (state/transition counts journaled, substring + occurrence queries exact, empty text/pattern refused named) so an agent answers substring questions over logs in linear time, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`suffix-automaton-configured` / `suffix-automaton-queried` / `suffix-automaton-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure builds the suffix automaton of banana: states=10, transitions=11 (0-a>5|0-b>1|0-n>7|1-a>2|2-n>3|3-a>4|4-n>6|5-n>7|6-a>8|7-a>9|9-n>6), substrings=15 distinct; query pattern=ana walks transitions and reports occ=2 endpos occurrences exact (empty text/pattern refused; query before configure refused). Status reports the transitions or empty. Config carries text=/states=/transitions=/substrings= entries, query history carries query=pattern:occ entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts suffix-automaton list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `SuffixAutomatonRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-suffix-automaton.ts`,
+section `suffix-automaton`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

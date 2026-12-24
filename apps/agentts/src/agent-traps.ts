@@ -25685,3 +25685,167 @@ export function resolvePairingHeapTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- suffix-automaton
+/** One suffix-automaton trap (2026-12-24b slice 6)
+ * — see agentts.ts suffixAutomaton(). Journal-derived per
+ * name per run (suffix-automaton-configured, suffix-automaton-queried, suffix-automaton-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveSuffixAutomatonTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SuffixAutomatonRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`suffix-automaton trap ${trapId} for run ${runId} carries a non-object spec — suffix-automaton is {name?, op, text?, pattern?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "text", "pattern"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `suffix-automaton trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a suffix-automaton trap (they would journal); nothing journaled`
+      : `suffix-automaton trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`suffix-automaton trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`suffix-automaton trap ${trapId} name "${name}" is secret-named — name the suffix-automaton, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`suffix-automaton "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"query\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`suffix-automaton "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("pattern"), "text"))) return w;
+    if (!validText(arg.text, 32) || !/^[a-z]+$/.test(arg.text))
+      return refuse(`suffix-automaton "${name}" trap ${trapId} bad text — text is 1..32 lowercase letters, empty refused; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("text"), "pattern"))) return w;
+    if (!validText(arg.pattern, 32) || !/^[a-z]+$/.test(arg.pattern))
+      return refuse(`suffix-automaton "${name}" trap ${trapId} bad pattern — pattern is 1..32 lowercase letters, empty refused; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("text", "pattern"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["suffix-automaton-configured", "suffix-automaton-queried", "suffix-automaton-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "suffix-automaton", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`suffix-automaton "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  type SAMState = { len: number; link: number; next: Map<string, number>; occ: number };
+  const buildSam = (text: string): SAMState[] => {
+    const sts: SAMState[] = [{ len: 0, link: -1, next: new Map(), occ: 0 }];
+    let last = 0;
+    for (const ch of text) {
+      const cur = sts.length;
+      sts.push({ len: sts[last].len + 1, link: 0, next: new Map(), occ: 1 });
+      let p = last;
+      while (p !== -1 && !sts[p].next.has(ch)) {
+        sts[p].next.set(ch, cur); p = sts[p].link;
+      }
+      if (p === -1) {
+        sts[cur].link = 0;
+      } else {
+        const q = sts[p].next.get(ch)!;
+        if (sts[p].len + 1 === sts[q].len) {
+          sts[cur].link = q;
+        } else {
+          const clone = sts.length;
+          sts.push({ len: sts[p].len + 1, link: sts[q].link,
+            next: new Map(sts[q].next), occ: 0 });
+          while (p !== -1 && sts[p].next.get(ch) === q) {
+            sts[p].next.set(ch, clone); p = sts[p].link;
+          }
+          sts[q].link = clone; sts[cur].link = clone;
+        }
+      }
+      last = cur;
+    }
+    const order = sts.map((_, i) => i).sort((a, b) => sts[b].len - sts[a].len);
+    for (const v of order) {
+      if (sts[v].link >= 0) sts[sts[v].link].occ += sts[v].occ;
+    }
+    return sts;
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`suffix-automaton "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const sts = buildSam(arg.text as string);
+    const transitions: string[] = [];
+    sts.forEach((s, i) => {
+      for (const [c, j] of s.next) transitions.push(`${i}-${c}>${j}`);
+    });
+    transitions.sort();
+    const substrings = sts.slice(1).reduce((a, s) => a + s.len - sts[s.link].len, 0);
+    state = [`text=${arg.text}`, `states=${sts.length}`,
+      `transitions=${transitions.join("|")}`, `substrings=${substrings}`];
+    value = base("configured", `states=${sts.length}`, transitions.length,
+      transitions, 1);
+    event = "suffix-automaton-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`suffix-automaton "${name}" trap ${trapId} query before configure — configure text first; nothing journaled`);
+    const sts = buildSam(state[0].slice("text=".length));
+    let v = 0; let found = true;
+    for (const ch of arg.pattern as string) {
+      const nxt = sts[v].next.get(ch);
+      if (nxt === undefined) { found = false; break; }
+      v = nxt;
+    }
+    const occ = found ? sts[v].occ : 0;
+    history.push(`query=${arg.pattern}:${occ}`);
+    value = base("queried", `pattern=${arg.pattern}`, occ,
+      [arg.pattern as string, `occ=${occ}`], 1);
+    event = "suffix-automaton-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const transitions = state[2].slice("transitions=".length).split("|");
+      value = base("status", state[1], transitions.length, transitions, 0);
+    }
+    event = "suffix-automaton-status";
+  }
+
+  writeTrapResult(host, "suffix-automaton", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

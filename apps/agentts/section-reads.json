@@ -1635,6 +1635,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-suffix-array.ts"
     ],
+    "suffix-automaton": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-suffix-automaton.ts"
+    ],
     "support-vector": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-support-vector.ts"
@@ -6044,6 +6048,18 @@
       "unresolved path segments: queue.json"
     ],
     "suffix-array": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "suffix-automaton": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
