@@ -274,6 +274,7 @@ export const WRAPPER_NAMES = new Set([
   "waveletTree",
   "fibonacciHeap",
   "splayTree",
+  "kdTree",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -474,6 +475,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   waveletTree: ["WaveletTreeSpec", "WaveletTreeResult"],
   fibonacciHeap: ["FibonacciHeapSpec", "FibonacciHeapResult"],
   splayTree: ["SplayTreeSpec", "SplayTreeResult"],
+  kdTree: ["KdTreeSpec", "KdTreeResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

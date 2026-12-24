@@ -9848,6 +9848,29 @@ mock leg; CLI cross-process).
 
 
 
+### 1.257 kd-tree trap (PM sequence 2026-12-24c slice 3)
+
+**What.** `kdTree({name?, op, points?, x?, y?})`
+durable named configure/query/status, exact kd-tree over configured points (root/preorder journaled, nearest-neighbor + visited count exact, duplicate/bad point refused named) so an agent finds the nearest site/tool/resource in space fast, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`kd-tree-configured` / `kd-tree-queried` / `kd-tree-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure builds the kd-tree of points a:2,3 b:5,4 c:9,6 d:4,7 e:8,1 f:7,2 g:1,5 (median split, alternating axes) journaling root=b@5,4 preorder b@5,4|g@1,5|a@2,3|d@4,7|f@7,2|e@8,1|c@9,6; query x=6 y=5 branch-and-bound finds nearest b@5,4 at dist2=2 visiting 6 nodes (duplicate label/point, bad point refused; query before configure refused). Status reports the preorder or empty. Config carries points=/root=/preorder= entries, query history carries query=x,y:label@x,y:dist2:visited=N entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts kd-tree list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `KdTreeRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-kd-tree.ts`,
+section `kd-tree`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

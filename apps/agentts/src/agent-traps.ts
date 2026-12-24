@@ -26375,3 +26375,168 @@ export function resolveSplayTreeTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- kd-tree
+/** One kd-tree trap (2026-12-24c slice 3)
+ * — see agentts.ts kdTree(). Journal-derived per
+ * name per run (kd-tree-configured, kd-tree-queried, kd-tree-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveKdTreeTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "KdTreeRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`kd-tree trap ${trapId} for run ${runId} carries a non-object spec — kd-tree is {name?, op, points?, x?, y?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "points", "x", "y"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `kd-tree trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a kd-tree trap (they would journal); nothing journaled`
+      : `kd-tree trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`kd-tree trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`kd-tree trap ${trapId} name "${name}" is secret-named — name the kd-tree, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`kd-tree "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`kd-tree "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  const parsePoints = (v: any): { label: string; x: number; y: number }[] | null => {
+    if (!Array.isArray(v) || v.length < 1 || v.length > 32) return null;
+    const labels = new Set<string>(); const coords = new Set<string>();
+    const out: { label: string; x: number; y: number }[] = [];
+    for (const e of v) {
+      if (typeof e !== "string") return null;
+      const m = /^([A-Za-z0-9_-]+):(-?\d+),(-?\d+)$/.exec(e);
+      if (!m || !validName(m[1]) || labels.has(m[1])) return null;
+      const x = Number(m[2]), y = Number(m[3]);
+      if (!validInt(x, -1000000, 1000000) || !validInt(y, -1000000, 1000000)) return null;
+      const ck = `${x},${y}`;
+      if (coords.has(ck)) return null;
+      labels.add(m[1]); coords.add(ck); out.push({ label: m[1], x, y });
+    }
+    return out;
+  };
+  if (op === "configure") {
+    if ((w = wrongOp(present("x", "y"), "points"))) return w;
+    if (!parsePoints(arg.points))
+      return refuse(`kd-tree "${name}" trap ${trapId} bad points — points are 1..32 distinct label:x,y with distinct labels and duplicate coordinates refused; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("points"), "x/y"))) return w;
+    if (!validInt(arg.x, -1000000, 1000000) || !validInt(arg.y, -1000000, 1000000))
+      return refuse(`kd-tree "${name}" trap ${trapId} bad query — x/y are integers; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("points", "x", "y"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["kd-tree-configured", "kd-tree-queried", "kd-tree-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "kd-tree", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`kd-tree "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  type Pt = { label: string; x: number; y: number };
+  interface KNode { pt: Pt; axis: number; l: KNode | null; r: KNode | null }
+  const buildKd = (pts: Pt[], depth: number): KNode | null => {
+    if (!pts.length) return null;
+    const axis = depth % 2;
+    const sorted = [...pts].sort((a, b) =>
+      (axis === 0 ? a.x - b.x : a.y - b.y) || (a.label < b.label ? -1 : 1));
+    const m = Math.floor(sorted.length / 2);
+    return { pt: sorted[m], axis,
+      l: buildKd(sorted.slice(0, m), depth + 1),
+      r: buildKd(sorted.slice(m + 1), depth + 1) };
+  };
+  const kdPreorder = (n: KNode | null): string[] =>
+    n ? [`${n.pt.label}@${n.pt.x},${n.pt.y}`, ...kdPreorder(n.l), ...kdPreorder(n.r)] : [];
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`kd-tree "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const pts = parsePoints(arg.points)!;
+    const root = buildKd(pts, 0)!;
+    const pre = kdPreorder(root);
+    state = [`points=${pts.map((p) => `${p.label}:${p.x},${p.y}`).join("|")}`,
+      `root=${root.pt.label}@${root.pt.x},${root.pt.y}`,
+      `preorder=${pre.join("|")}`];
+    value = base("configured", `root=${root.pt.label}@${root.pt.x},${root.pt.y}`,
+      pts.length, pre, 1);
+    event = "kd-tree-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`kd-tree "${name}" trap ${trapId} query before configure — configure points first; nothing journaled`);
+    const pts = parsePoints(state[0].slice("points=".length).split("|"))!;
+    const root = buildKd(pts, 0);
+    let best: Pt | null = null; let bestD = Infinity; let visited = 0;
+    const nn = (n: KNode | null) => {
+      if (!n) return;
+      visited++;
+      const d = (n.pt.x - arg.x) ** 2 + (n.pt.y - arg.y) ** 2;
+      if (d < bestD || (d === bestD && best && n.pt.label < best.label)) {
+        best = n.pt; bestD = d;
+      }
+      const diff = n.axis === 0 ? arg.x - n.pt.x : arg.y - n.pt.y;
+      nn(diff < 0 ? n.l : n.r);
+      if (diff * diff <= bestD) nn(diff < 0 ? n.r : n.l);
+    };
+    nn(root);
+    const b = best!;
+    history.push(`query=${arg.x},${arg.y}:${b.label}@${b.x},${b.y}:${bestD}:visited=${visited}`);
+    value = base("queried", `nearest=${b.label}@${b.x},${b.y}`, bestD,
+      [`nearest=${b.label}@${b.x},${b.y}`, `dist2=${bestD}`, `visited=${visited}`], 1);
+    event = "kd-tree-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const n = state[0].slice("points=".length).split("|").length;
+      value = base("status", `root=${state[1].slice("root=".length)}`, n,
+        state[2].slice("preorder=".length).split("|"), 0);
+    }
+    event = "kd-tree-status";
+  }
+
+  writeTrapResult(host, "kd-tree", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
