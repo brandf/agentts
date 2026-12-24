@@ -22597,3 +22597,160 @@ export function resolveEulerianPathTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- bridges
+/** One bridges trap (2026-12-23y slice 6)
+ * — see agentts.ts bridges(). Journal-derived per
+ * name per run (bridges-configured, bridges-computed, bridges-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveBridgesTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BridgesRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`bridges trap ${trapId} for run ${runId} carries a non-object spec — bridges is {name?, op, edges?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "edges"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `bridges trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a bridges trap (they would journal); nothing journaled`
+      : `bridges trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`bridges trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`bridges trap ${trapId} name "${name}" is secret-named — name the bridges, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "compute", "status"].includes(op)) {
+    return refuse(`bridges "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"compute\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`bridges "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if (!Array.isArray(arg.edges) || arg.edges.length < 1 ||
+        arg.edges.length > 64 ||
+        !arg.edges.every((e: any) => typeof e === "string" &&
+          /^[^\-\s]+-[^\-\s]+$/.test(e) &&
+          validName(e.split("-")[0]) && validName(e.split("-")[1])))
+      return refuse(`bridges "${name}" trap ${trapId} bad edge — edges are 1..64 "a-b" strings; nothing journaled`);
+    const selfLoop = (arg.edges as string[])
+      .find((e) => e.split("-")[0] === e.split("-")[1]);
+    if (selfLoop)
+      return refuse(`bridges "${name}" trap ${trapId} self-loop refused — edge "${selfLoop}" connects a node to itself; nothing journaled`);
+    const normalized = (arg.edges as string[]).map((e) => {
+      const [a, b] = e.split("-");
+      return a < b ? e : `${b}-${a}`;
+    });
+    if (new Set(normalized).size !== normalized.length)
+      return refuse(`bridges "${name}" trap ${trapId} duplicate edge — edges must be unique; nothing journaled`);
+  }
+  if (op === "compute" || op === "status") {
+    if ((w = wrongOp(present("edges"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["bridges-configured", "bridges-computed", "bridges-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "bridges", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`bridges "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const normalize = (edges: string[]): string[] => edges.map((e) => {
+    const [a, b] = e.split("-");
+    return a < b ? e : `${b}-${a}`;
+  });
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`bridges "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const edges = normalize(arg.edges as string[]);
+    state = [`edges=${edges.join("|")}`];
+    value = base("configured", `edges=${edges.length}`, edges.length, [...edges], 1);
+    event = "bridges-configured";
+  } else if (op === "compute") {
+    if (!state.length)
+      return refuse(`bridges "${name}" trap ${trapId} compute before configure — configure edges first; nothing journaled`);
+    const edges = state[0].slice("edges=".length).split("|");
+    const adj = new Map<string, { to: string; id: number }[]>();
+    edges.forEach((e, id) => {
+      const [a, b] = e.split("-");
+      if (!adj.has(a)) adj.set(a, []);
+      if (!adj.has(b)) adj.set(b, []);
+      adj.get(a)!.push({ to: b, id });
+      adj.get(b)!.push({ to: a, id });
+    });
+    for (const list of adj.values())
+      list.sort((p, q) => p.to < q.to ? -1 : p.to > q.to ? 1 : p.id - q.id);
+    const disc = new Map<string, number>();
+    const low = new Map<string, number>();
+    const found: string[] = [];
+    let timer = 0;
+    const dfs = (u: string, parentEdge: number): void => {
+      disc.set(u, timer);
+      low.set(u, timer);
+      timer++;
+      for (const { to: v, id } of adj.get(u)!) {
+        if (id === parentEdge) continue;
+        if (disc.has(v)) {
+          low.set(u, Math.min(low.get(u)!, disc.get(v)!));
+        } else {
+          dfs(v, id);
+          low.set(u, Math.min(low.get(u)!, low.get(v)!));
+          if (low.get(v)! > disc.get(u)!) found.push(edges[id]);
+        }
+      }
+    };
+    for (const node of [...adj.keys()].sort())
+      if (!disc.has(node)) dfs(node, -1);
+    found.sort();
+    history.push(`bridges=${found.length ? found.join("|") : "none"}`);
+    value = base("computed", `bridges=${found.length}`, found.length, found, 1);
+    event = "bridges-computed";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const edges = state[0].slice("edges=".length).split("|");
+      value = base("status", "edges", edges.length, edges, 0);
+    }
+    event = "bridges-status";
+  }
+
+  writeTrapResult(host, "bridges", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

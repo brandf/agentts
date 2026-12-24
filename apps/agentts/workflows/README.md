@@ -9280,6 +9280,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.232 bridges trap (PM sequence 2026-12-23y slice 6)
+
+**What.** `bridges({name?, op, edges?})`
+durable named configure/compute/status, exact bridge edges via DFS lowlink (sorted edge list) so an agent finds single points of failure in a dependency graph before cutting them, reconfigure / compute-before-configure / self-loop refused named per name
+per run, host-owned and journaled
+(`bridges-configured` / `bridges-computed` / `bridges-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records 1..64 undirected edges as "a-b" strings, normalized and unique (self-loop, duplicate edge and bad edge refused, reconfigure refused); compute runs DFS lowlink over sorted adjacency and reports the sorted bridge edges whose removal disconnects the graph: edges a-b,b-c,c-a,c-d,d-e give bridges c-d,d-e (compute before configure refused). Status reports the edges or empty. Config carries an edges= entry, bridge history carries a bridges= entry.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts bridges list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `BridgesRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-bridges.ts`,
+section `bridges`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
