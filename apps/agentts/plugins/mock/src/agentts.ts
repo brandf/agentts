@@ -214,6 +214,7 @@ const TRAP_FRAME_NAMES = new Set([
   "policyDecision",
   "edfScheduler",
   "weightedFairQueue",
+  "aStarPlanner",
   "observe",
   "delegate",
   "checkpoint",
@@ -422,7 +423,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -6520,6 +6521,56 @@ export function weightedFairQueue(
     );
   }
   return trapAndRefreshBoundLocals("weightedFairQueue", withTrapSite(toJsonValue(spec, "weightedFairQueue arg"), captureTrapSite())) as WeightedFairQueueResult;
+}
+
+// ------------------------------------------------------- a-star-planner
+/**
+ * A-star planner trap (PM sequence 2026-12-23n
+ * slice 6): durable named plan/status over bounded graph edges plus admissible heuristic values, optimal path/cost exact, unreachable/inadmissible refused named,
+ * host-owned and journaled. `aStarPlanner({
+ * name?, op, edges?, heuristic?, start?, goal? })` with op
+ * "plan" | "status". Plan runs A-star over the bounded directed graph (edges from>to:cost), expanding the open node with smallest f=g+h, ties by h then node name, so the returned path and cost are optimal and exact. Heuristic values (node=value, missing is zero) must be consistent — h(u) <= cost + h(v) on every edge and h(goal) = 0 — else inadmissible refuses named; unreachable goal, unknown start/goal, duplicate and self edges refuse named. Items are the path nodes in order; total is path nodes, count is expanded nodes, value is path cost. Status replays the last plan.
+ * Journaled
+ * (`a-star-planner-planned` / `a-star-planner-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * key, value, items, total, count, changed}`. Queryable outside
+ * the run: `agentts a-star-planner list <runId>
+ * [--name NAME] [--json]`. Bad op/edges/heuristic/start/goal, duplicate or self edge, unknown node, inadmissible heuristic, unreachable goal,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `AStarPlannerRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface AStarPlannerSpec {
+  name?: string;
+  op: "plan" | "status";
+  edges?: string[];
+  heuristic?: string[];
+  start?: string;
+  goal?: string;
+}
+export interface AStarPlannerResult {
+  name: string;
+  op: "plan" | "status";
+  status: "planned" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+}
+export function aStarPlanner(
+  spec: AStarPlannerSpec,
+): AStarPlannerResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `aStarPlanner spec ${JSON.stringify(spec)} is invalid — write aStarPlanner({ op: "plan", edges: ["s>a:1", "a>g:2"], heuristic: ["s=3", "a=2", "g=0"], start: "s", goal: "g" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("aStarPlanner", withTrapSite(toJsonValue(spec, "aStarPlanner arg"), captureTrapSite())) as AStarPlannerResult;
 }
 
 // --------------------------------------------------------------------- job

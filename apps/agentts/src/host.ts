@@ -158,6 +158,7 @@ import {
   resolvePolicyDecisionTrap,
   resolveEdfSchedulerTrap,
   resolveWeightedFairQueueTrap,
+  resolveAStarPlannerTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -9587,6 +9588,30 @@ export class Host {
       }));
   }
 
+  /** Queryable a-star-planner (PM 2026-12-23n slice 6):
+   * journaled a-star-planner-planned, a-star-planner-status records, optionally filtered by name. */
+  listAStarPlanner(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`a-star-planner refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`a-star-planner refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["a-star-planner-planned", "a-star-planner-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        aStarPlannerStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -12995,6 +13020,11 @@ export class Host {
         // Weighted-fair-queue trap (PM 2026-12-23n slice 5):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveWeightedFairQueueTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "aStarPlanner": {
+        // A-star planner trap (PM 2026-12-23n slice 6):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveAStarPlannerTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

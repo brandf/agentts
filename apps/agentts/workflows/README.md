@@ -7616,6 +7616,28 @@ section `weighted-fair-queue`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.155 a-star-planner trap (PM sequence 2026-12-23n slice 6)
+
+**What.** `aStarPlanner({ name?, op, edges?, heuristic?, start?, goal? })`
+durable named plan/status over bounded graph edges plus admissible heuristic values, optimal path/cost exact, unreachable/inadmissible refused named per name
+per run, host-owned and journaled
+(`a-star-planner-planned` / `a-star-planner-status`;
+a SIGKILL replay returns the stored result exactly
+once). Plan runs A-star over the bounded directed graph (edges from>to:cost), expanding the open node with smallest f=g+h, ties by h then node name, so the returned path and cost are optimal and exact. Heuristic values (node=value, missing is zero) must be consistent — h(u) <= cost + h(v) on every edge and h(goal) = 0 — else inadmissible refuses named; unreachable goal, unknown start/goal, duplicate and self edges refuse named. Items are the path nodes in order; total is path nodes, count is expanded nodes, value is path cost. Status replays the last plan.
+Result: `{name, op,
+status, key, value, items, total, count, changed}`. Queryable with
+`agentts a-star-planner list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/edges/heuristic/start/goal, duplicate or self edge, unknown node, inadmissible heuristic, unreachable goal,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `AStarPlannerRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-a-star-planner.ts`,
+section `a-star-planner`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -12352,3 +12352,152 @@ export function resolveWeightedFairQueueTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- a-star-planner
+/** One a-star-planner trap (2026-12-23n slice 6)
+ * — see agentts.ts aStarPlanner(). Journal-derived per
+ * name per run (a-star-planner-planned, a-star-planner-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveAStarPlannerTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "AStarPlannerRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`a-star-planner trap ${trapId} for run ${runId} carries a non-object spec — aStarPlanner is {name?, op, edges?, heuristic?, start?, goal?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "edges", "heuristic", "start", "goal"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `a-star-planner trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a a-star-planner trap (they would journal); nothing journaled`
+      : `a-star-planner trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`a-star-planner trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`a-star-planner trap ${trapId} name "${name}" is secret-named — name the a-star-planner, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["plan", "status"].includes(op)) {
+    return refuse(`a-star-planner "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["plan", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`a-star-planner "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validEdges = (v: any) => Array.isArray(v) && v.length >= 1 && v.length <= 64 &&
+    v.every((e: any) => {
+      if (typeof e !== "string") return false;
+      const m = /^([A-Za-z][A-Za-z0-9_-]*)>([A-Za-z][A-Za-z0-9_-]*):([1-9]\d*)$/.exec(e);
+      return !!m && Number(m[3]) <= 1000 && !isSecretStateKey(m[1]) && !isSecretStateKey(m[2]);
+    });
+  const validHeuristic = (v: any) => Array.isArray(v) && v.length <= 64 &&
+    v.every((e: any) => {
+      if (typeof e !== "string") return false;
+      const m = /^([A-Za-z][A-Za-z0-9_-]*)=(0|[1-9]\d*)$/.exec(e);
+      return !!m && Number(m[2]) <= 1000000 && !isSecretStateKey(m[1]);
+    }) && new Set(v.map((e: string) => e.split("=")[0])).size === v.length;
+  if (op === "plan") {
+    if (!validEdges(arg.edges) ||
+      (arg.heuristic !== undefined && !validHeuristic(arg.heuristic)) ||
+      !validName(arg.start) || !validName(arg.goal))
+      return refuse(`a-star-planner "${name}" trap ${trapId} edges/heuristic/start/goal must be 1..64 from>to:cost edges, node=value heuristic, non-secret start/goal; nothing journaled`);
+  }
+  if (op === "status" && (w = wrongOp(present("edges", "heuristic", "start", "goal"), "none"))) return w;
+  const journal = host.journal(runId);
+  const events = ["a-star-planner-planned", "a-star-planner-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "a-star-planner", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`a-star-planner "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  if (op === "status") {
+    value = last
+      ? { name, op, status: "status", key: last.key ?? null, value: last.value ?? null,
+          items: last.items ?? [], total: last.total ?? 0, count: last.count ?? 0, changed: 0 }
+      : { name, op, status: "empty", key: null, value: null, items: [], total: 0, count: 0, changed: 0 };
+    event = "a-star-planner-status";
+  } else {
+    interface Edge { from: string; to: string; cost: number }
+    const edges: Edge[] = (arg.edges as string[]).map((e) => {
+      const m = /^([^>]+)>([^:]+):(\d+)$/.exec(e)!;
+      return { from: m[1], to: m[2], cost: Number(m[3]) };
+    });
+    const seenEdge = new Set<string>();
+    for (const e of edges) {
+      if (e.from === e.to)
+        return refuse(`a-star-planner "${name}" trap ${trapId} self edge "${e.from}>${e.to}" — a node does not edge to itself; nothing journaled`);
+      const k = `${e.from}>${e.to}`;
+      if (seenEdge.has(k))
+        return refuse(`a-star-planner "${name}" trap ${trapId} duplicate edge "${k}" — one cost per directed edge; nothing journaled`);
+      seenEdge.add(k);
+    }
+    const nodes = new Set(edges.flatMap((e) => [e.from, e.to]));
+    if (!nodes.has(arg.start))
+      return refuse(`a-star-planner "${name}" trap ${trapId} unknown start "${arg.start}" — not a graph node; nothing journaled`);
+    if (!nodes.has(arg.goal))
+      return refuse(`a-star-planner "${name}" trap ${trapId} unknown goal "${arg.goal}" — not a graph node; nothing journaled`);
+    if (arg.start === arg.goal)
+      return refuse(`a-star-planner "${name}" trap ${trapId} start equals goal "${arg.start}" — nothing to plan; nothing journaled`);
+    const h = new Map<string, number>((arg.heuristic as string[] | undefined ?? []).map((e) => {
+      const [node, v] = e.split("="); return [node, Number(v)] as [string, number];
+    }));
+    const hv = (node: string) => h.get(node) ?? 0;
+    if (hv(arg.goal) !== 0)
+      return refuse(`a-star-planner "${name}" trap ${trapId} inadmissible heuristic — h(goal "${arg.goal}") is ${hv(arg.goal)}, must be 0; nothing journaled`);
+    for (const e of edges)
+      if (hv(e.from) > e.cost + hv(e.to))
+        return refuse(`a-star-planner "${name}" trap ${trapId} inadmissible heuristic — h("${e.from}")=${hv(e.from)} exceeds cost ${e.cost} + h("${e.to}")=${hv(e.to)} on edge ${e.from}>${e.to}; nothing journaled`);
+    const adj = new Map<string, Edge[]>();
+    for (const e of edges) adj.set(e.from, [...(adj.get(e.from) ?? []), e]);
+    const gScore = new Map<string, number>([[arg.start, 0]]);
+    const came = new Map<string, string>();
+    const open = new Set<string>([arg.start]);
+    const closed = new Set<string>();
+    let expanded = 0;
+    while (open.size) {
+      const cur = [...open].sort((a, b) =>
+        (gScore.get(a)! + hv(a)) - (gScore.get(b)! + hv(b)) ||
+        hv(a) - hv(b) || (a < b ? -1 : 1))[0];
+      open.delete(cur);
+      if (closed.has(cur)) continue;
+      closed.add(cur);
+      expanded++;
+      if (cur === arg.goal) break;
+      for (const e of adj.get(cur) ?? []) {
+        const g = gScore.get(cur)! + e.cost;
+        if (g < (gScore.get(e.to) ?? Infinity)) {
+          gScore.set(e.to, g);
+          came.set(e.to, cur);
+          open.add(e.to);
+        }
+      }
+    }
+    if (!closed.has(arg.goal))
+      return refuse(`a-star-planner "${name}" trap ${trapId} goal "${arg.goal}" is unreachable from start "${arg.start}"; nothing journaled`);
+    const path = [arg.goal as string];
+    while (path[0] !== arg.start) path.unshift(came.get(path[0])!);
+    value = { name, op, status: "planned", key: arg.goal, value: gScore.get(arg.goal),
+      items: path, total: path.length, count: expanded, changed: 1 };
+    event = "a-star-planner-planned";
+  }
+  writeTrapResult(host, "a-star-planner", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

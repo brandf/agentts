@@ -290,6 +290,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-policy-decision.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-edf-scheduler.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-weighted-fair-queue.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-a-star-planner.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

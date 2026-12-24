@@ -1447,6 +1447,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "a-star-planner",
+   "file": "tests/test-a-star-planner.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "a-star-planner trap suite (PM sequence 2026-12-23n slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
