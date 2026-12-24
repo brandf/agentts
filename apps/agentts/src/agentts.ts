@@ -198,6 +198,7 @@ const TRAP_FRAME_NAMES = new Set([
   "bulkhead",
   "tokenBucket",
   "consistentHash",
+  "quorumRead",
   "observe",
   "delegate",
   "checkpoint",
@@ -406,7 +407,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -5712,6 +5713,57 @@ export function consistentHash(
     );
   }
   return trapAndRefreshBoundLocals("consistentHash", withTrapSite(toJsonValue(spec, "consistentHash arg"), captureTrapSite())) as ConsistentHashResult;
+}
+
+// ------------------------------------------------------- quorum-read
+/**
+ * Quorum-read trap (PM sequence 2026-12-23l
+ * slice 4): durable named replica versions, quorum wins, stale quorum refused named,
+ * host-owned and journaled. `quorumRead({
+ * name?, replica?, version?, data?, quorum?, minVersion? })` with op
+ * "write" | "read" | "status". Write records one replica's version and data (a replica's version never regresses); read with quorum R returns the R-th highest replica version — the version at least R replicas have reached — with that version's data as key, and a read whose quorum version is below minVersion refuses stale named. Items encode replicas as replica=version:data sorted; total is replicas, count is the quorum on read and replicas otherwise, value is the version.
+ * Journaled
+ * (`quorum-read-written` / `quorum-read-read` / `quorum-read-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * key, value, items, total, count, changed}`. Queryable outside
+ * the run: `agentts quorum-read list <runId>
+ * [--name NAME] [--json]`. Bad op/replica/version/data/quorum/minVersion, version regression, quorum larger than the replica count, stale quorum,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `QuorumReadRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface QuorumReadSpec {
+  name?: string;
+  op: "write" | "read" | "status";
+  replica?: string;
+  version?: number;
+  data?: string;
+  quorum?: number;
+  minVersion?: number;
+}
+export interface QuorumReadResult {
+  name: string;
+  op: "write" | "read" | "status";
+  status: "written" | "read" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+}
+export function quorumRead(
+  spec: QuorumReadSpec,
+): QuorumReadResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `quorumRead spec ${JSON.stringify(spec)} is invalid — write quorumRead({ op: "write", replica: "ada", version: 3, data: "red" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("quorumRead", withTrapSite(toJsonValue(spec, "quorumRead arg"), captureTrapSite())) as QuorumReadResult;
 }
 
 // --------------------------------------------------------------------- job

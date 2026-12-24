@@ -7264,6 +7264,28 @@ section `consistent-hash`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.139 quorum-read trap (PM sequence 2026-12-23l slice 4)
+
+**What.** `quorumRead({ name?, replica?, version?, data?, quorum?, minVersion? })`
+durable named replica versions, quorum wins, stale quorum refused named per name
+per run, host-owned and journaled
+(`quorum-read-written` / `quorum-read-read` / `quorum-read-status`;
+a SIGKILL replay returns the stored result exactly
+once). Write records one replica's version and data (a replica's version never regresses); read with quorum R returns the R-th highest replica version — the version at least R replicas have reached — with that version's data as key, and a read whose quorum version is below minVersion refuses stale named. Items encode replicas as replica=version:data sorted; total is replicas, count is the quorum on read and replicas otherwise, value is the version.
+Result: `{name, op,
+status, key, value, items, total, count, changed}`. Queryable with
+`agentts quorum-read list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/replica/version/data/quorum/minVersion, version regression, quorum larger than the replica count, stale quorum,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `QuorumReadRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-quorum-read.ts`,
+section `quorum-read`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -10594,3 +10594,91 @@ export function resolveConsistentHashTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- quorum-read
+/** One quorum-read trap (2026-12-23l slice 4)
+ * — see agentts.ts quorumRead(). Journal-derived per
+ * name per run (quorum-read-written, quorum-read-read, quorum-read-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveQuorumReadTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "QuorumReadRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`quorum-read trap ${trapId} for run ${runId} carries a non-object spec — quorumRead is {name?, replica?, version?, data?, quorum?, minVersion?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "replica", "version", "data", "quorum", "minVersion"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `quorum-read trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a quorum-read trap (they would journal); nothing journaled`
+      : `quorum-read trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`quorum-read trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`quorum-read trap ${trapId} name "${name}" is secret-named — name the quorum-read, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["write", "read", "status"].includes(op)) {
+    return refuse(`quorum-read "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["write", "read", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+
+  if (op === "write") {
+    if (!validName(arg.replica)) return refuse(`quorum-read "${name}" trap ${trapId} replica must be a valid non-secret replica name; nothing journaled`);
+    if (!Number.isInteger(arg.version) || arg.version < 1 || arg.version > 1000000) return refuse(`quorum-read "${name}" trap ${trapId} version must be an integer in 1..1000000; nothing journaled`);
+    if (!validName(arg.data)) return refuse(`quorum-read "${name}" trap ${trapId} data must be a valid non-secret data name; nothing journaled`);
+    if (arg.quorum !== undefined || arg.minVersion !== undefined) return refuse(`quorum-read "${name}" trap ${trapId} write carries quorum/minVersion — write takes replica/version/data only; nothing journaled`);
+  }
+  if (op === "read") {
+    if (!Number.isInteger(arg.quorum) || arg.quorum < 1 || arg.quorum > 64) return refuse(`quorum-read "${name}" trap ${trapId} quorum must be an integer in 1..64; nothing journaled`);
+    if (arg.minVersion !== undefined && (!Number.isInteger(arg.minVersion) || arg.minVersion < 1 || arg.minVersion > 1000000)) return refuse(`quorum-read "${name}" trap ${trapId} minVersion must be an integer in 1..1000000; nothing journaled`);
+    if (arg.replica !== undefined || arg.version !== undefined || arg.data !== undefined) return refuse(`quorum-read "${name}" trap ${trapId} read carries replica/version/data — read takes quorum/minVersion only; nothing journaled`);
+  }
+  if (op === "status" && (arg.replica !== undefined || arg.version !== undefined || arg.data !== undefined || arg.quorum !== undefined || arg.minVersion !== undefined)) return refuse(`quorum-read "${name}" trap ${trapId} status carries replica/version/data/quorum/minVersion — status takes none; nothing journaled`);
+  const journal = host.journal(runId);
+  const events = ["quorum-read-written", "quorum-read-read", "quorum-read-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "quorum-read", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`quorum-read "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  const replicas = new Map<string, { version: number; data: string }>();
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  for (const it of (last?.items ?? []) as string[]) {
+    const m = /^(.+)=(\d+):(.+)$/.exec(it);
+    if (m) replicas.set(m[1], { version: Number(m[2]), data: m[3] });
+  }
+  const items = () => [...replicas.keys()].sort().map((r) => `${r}=${replicas.get(r)!.version}:${replicas.get(r)!.data}`);
+  let value: any; let event: string;
+  if (op === "write") {
+    const cur = replicas.get(arg.replica);
+    if (cur && arg.version <= cur.version) return refuse(`quorum-read "${name}" trap ${trapId} replica "${arg.replica}" version ${arg.version} does not advance the known version ${cur.version} — replica versions never regress; nothing journaled`);
+    replicas.set(arg.replica, { version: arg.version, data: arg.data });
+    value = { name, op, status: "written", key: arg.data, value: arg.version, items: items(), total: replicas.size, count: replicas.size, changed: 1 };
+    event = "quorum-read-written";
+  } else if (op === "read") {
+    if (arg.quorum > replicas.size) return refuse(`quorum-read "${name}" trap ${trapId} quorum ${arg.quorum} exceeds the ${replicas.size} known replicas — no quorum can form; nothing journaled`);
+    const sorted = [...replicas.values()].sort((a, b) => b.version - a.version);
+    const winner = sorted[arg.quorum - 1];
+    if (arg.minVersion !== undefined && winner.version < arg.minVersion) return refuse(`quorum-read "${name}" trap ${trapId} quorum ${arg.quorum} reaches only version ${winner.version}, below minVersion ${arg.minVersion} — stale quorum refused; nothing journaled`);
+    value = { name, op, status: "read", key: winner.data, value: winner.version, items: items(), total: replicas.size, count: arg.quorum, changed: 0 };
+    event = "quorum-read-read";
+  } else {
+    value = { name, op, status: replicas.size === 0 ? "empty" : "status", key: null, value: null, items: items(), total: replicas.size, count: replicas.size, changed: 0 };
+    event = "quorum-read-status";
+  }
+  writeTrapResult(host, "quorum-read", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

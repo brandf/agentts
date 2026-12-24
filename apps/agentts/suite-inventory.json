@@ -1303,6 +1303,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "quorum-read",
+   "file": "tests/test-quorum-read.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "quorum-read trap suite (PM sequence 2026-12-23l slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
