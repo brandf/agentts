@@ -10101,6 +10101,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.268 delta-encoding trap (PM sequence 2026-12-24d slice 7)
+
+**What.** `deltaEncoding({name?, op, values?, index?})`
+durable named configure/query/status, exact delta + zigzag-varint encoding of configured values (deltas/bytes journaled, prefix reconstruction exact, bad values/bad index refused named) so an agent stores metric series compactly and rebuilds any prefix, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`delta-encoding-configured` / `delta-encoding-queried` / `delta-encoding-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure values 100|102|105|103|110|108|115 journaling deltas 100|2|3|-2|7|-2|7 and zigzag-varint bytes c801|04|06|03|0e|03|0e (8 bytes total); query index 4 reconstructs 110 from the delta prefix exact (bad values, bad index refused; query before configure refused). Status reports the deltas/bytes or empty. Config carries values=/deltas=/bytes= entries, query history carries query=index:reconstructed entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts delta-encoding list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `DeltaEncodingRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-delta-encoding.ts`,
+section `delta-encoding`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

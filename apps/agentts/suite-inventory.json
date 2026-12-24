@@ -2464,6 +2464,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "delta-encoding",
+   "file": "tests/test-delta-encoding.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "delta-encoding trap suite (PM sequence 2026-12-24d slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

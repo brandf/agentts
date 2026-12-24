@@ -27973,3 +27973,133 @@ export function resolveRopeTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- delta-encoding
+/** One delta-encoding trap (2026-12-24d slice 7)
+ * — see agentts.ts deltaEncoding(). Journal-derived per
+ * name per run (delta-encoding-configured, delta-encoding-queried, delta-encoding-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveDeltaEncodingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "DeltaEncodingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`delta-encoding trap ${trapId} for run ${runId} carries a non-object spec — deltaEncoding is {name?, op, values?, index?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "values", "index"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `delta-encoding trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a delta-encoding trap (they would journal); nothing journaled`
+      : `delta-encoding trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`delta-encoding trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`delta-encoding trap ${trapId} name "${name}" is secret-named — name the delta-encoding, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`delta-encoding "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`delta-encoding "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("index"), "values"))) return w;
+    if (!Array.isArray(arg.values) || arg.values.length < 2 || arg.values.length > 32 ||
+        !arg.values.every((v: any) => validInt(v, -100000, 100000)))
+      return refuse(`delta-encoding "${name}" trap ${trapId} bad values — values are 2..32 integers; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("values"), "index"))) return w;
+    if (!validInt(arg.index, 0, 100000))
+      return refuse(`delta-encoding "${name}" trap ${trapId} bad index — index is a non-negative integer; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("values", "index"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["delta-encoding-configured", "delta-encoding-queried", "delta-encoding-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "delta-encoding", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`delta-encoding "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const varintHex = (n: number): string => {
+    let zz = n >= 0 ? 2 * n : -2 * n - 1;
+    const bytes: number[] = [];
+    for (;;) {
+      const b = zz % 128;
+      zz = Math.floor(zz / 128);
+      if (zz) bytes.push(b + 128);
+      else { bytes.push(b); break; }
+    }
+    return bytes.map((b) => b.toString(16).padStart(2, "0")).join("");
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`delta-encoding "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const values = arg.values as number[];
+    const deltas = values.map((v, i) => i === 0 ? v : v - values[i - 1]);
+    const bytes = deltas.map(varintHex);
+    const totalBytes = bytes.reduce((s, b) => s + b.length / 2, 0);
+    state = [`values=${values.join("|")}`, `deltas=${deltas.join("|")}`,
+      `bytes=${bytes.join("|")}`];
+    value = base("configured", `bytes=${totalBytes}`, totalBytes,
+      [`deltas=${deltas.join("|")}`, `bytes=${bytes.join("|")}`], 1, values.length);
+    event = "delta-encoding-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`delta-encoding "${name}" trap ${trapId} query before configure — configure values first; nothing journaled`);
+    const deltas = state[1].slice("deltas=".length).split("|").map(Number);
+    if (arg.index >= deltas.length)
+      return refuse(`delta-encoding "${name}" trap ${trapId} bad index — index ${arg.index} is past ${deltas.length} values; nothing journaled`);
+    const prefix = deltas.slice(0, arg.index + 1);
+    const reconstructed = prefix.reduce((s, d) => s + d, 0);
+    history.push(`query=${arg.index}:${reconstructed}`);
+    value = base("queried", `index=${arg.index}`, reconstructed,
+      [`reconstructed=${reconstructed}`, `prefix=${prefix.join("|")}`], 1, deltas.length);
+    event = "delta-encoding-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const n = state[0].slice("values=".length).split("|").length;
+      const totalBytes = state[2].slice("bytes=".length).split("|")
+        .reduce((s, b) => s + b.length / 2, 0);
+      value = base("status", `bytes=${totalBytes}`, totalBytes,
+        [state[1], state[2]], 0, n);
+    }
+    event = "delta-encoding-status";
+  }
+
+  writeTrapResult(host, "delta-encoding", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
