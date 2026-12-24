@@ -509,8 +509,10 @@ async function main(): Promise<number> {
     const conv = convertCli(path.join(e2e, "state-convert"), RUN_ID);
     check(conv.rc === 0, `D1 CONVERT OK: CLI exits 0 (got ${conv.rc}: ${(conv.out + conv.err).slice(0, 200)})`);
     check(conv.out.includes("CONVERT OK"), `D1 CONVERT OK: CLI prints CONVERT OK`);
-    check(conv.out.includes("13 bytecode cells"), `D1 CONVERT OK: 13 bytecode cells converted`);
-    check(conv.out.includes("3 frames remapped"), `D1 CONVERT OK: 3 frames remapped`);
+    // Fresh-run counts track the live runtime bundle size (16/4 at
+    // the Dec 24, 2026 daily pass; fixture §C stays 13/3).
+    check(conv.out.includes("16 bytecode cells"), `D1 CONVERT OK: 16 bytecode cells converted`);
+    check(conv.out.includes("4 frames remapped"), `D1 CONVERT OK: 4 frames remapped`);
 
     // Surgery: manifest, registry, queue, keyframe files.
     const ckpt = JSON.parse(

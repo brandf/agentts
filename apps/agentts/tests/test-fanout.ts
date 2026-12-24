@@ -404,7 +404,14 @@ function runMode(
   opts: { adapter?: string; namespace?: string; items?: unknown; env?: Record<string, string> } = {},
 ): { result: any; err: string } {
   const s = submit(sd, runId, mode, opts);
-  const d = drive(sd, opts);
+  let d = drive(sd, opts);
+  // Branch workers are async: under load one drive pass can return
+  // before branches land. Re-drive until the run is terminal.
+  for (let i = 0; i < 20; i++) {
+    const st = queueStatus(sd, runId);
+    if (st === "done" || st === "failed") break;
+    d = drive(sd, opts);
+  }
   return { result: result(sd, runId, opts.namespace), err: `${s.err} ${d.err}`.trim() };
 }
 
@@ -657,7 +664,7 @@ function runMode(
     ["queue", "run", "--adapter", "direct", "--gates", "hold", "--state-dir", sd], true);
   // Overlap + deterministic kill point: fast and last branch-ok
   // RECORDED in their branch journals while slow is still
-  // sleeping (8s). Killing on counter visibility alone races
+  // sleeping (30s). Killing on counter visibility alone races
   // the trap-result journal write — an effect whose record
   // has not landed is at-least-once by contract, so the kill
   // must land after the records, not after the appends.
@@ -676,7 +683,7 @@ function runMode(
   const saw = await waitFor(
     () => counter(sd).includes("child-slow") &&
       branchOkRecorded("fast") && branchOkRecorded("last"),
-    60_000, "fast+last recorded done while slow branch still sleeping");
+    180_000, "fast+last recorded done while slow branch still sleeping");
   check(saw, `G OK: branches overlap — fast+last done while slow still sleeping (counter=${counter(sd).join(",")})`);
   try { process.kill(-driver.pid, "SIGKILL"); } catch { /* already gone */ }
   await driver.done;

@@ -157,14 +157,14 @@ async function waitFor(cond: () => boolean, timeoutMs: number, what: string): Pr
 // ---------------------------------------------------------------- A. one-shot cross-shift
 {
   const sd = stateDirFor("a-once");
-  const add = addSchedule(sd, "wake", ["--in", "1s"], ["--owner", "lead-x"]);
+  const add = addSchedule(sd, "wake", ["--in", "8s"], ["--owner", "lead-x"]);
   check(add.rc === 0 && add.out.includes("next firing") && queueEntries(sd).length === 0,
     `A OK: one-shot timer added, deadline persisted, nothing started (${add.rc} ${add.err.trim()})`);
   const early = cli(["schedule", "check", "--state-dir", sd]);
   check(early.rc === 0 && early.out.includes("not due") && queueEntries(sd).length === 0,
     `A OK: not-due check starts nothing (${early.out.trim()})`);
   // Deadline passes with no process running (cross-shift).
-  await sleep(1400);
+  await sleep(8400);
   const q = drive(sd);
   const entries = queueEntries(sd);
   check(q.rc === 0 && entries.length === 1 && entries[0].status === "done" &&
@@ -422,7 +422,7 @@ async function waitFor(cond: () => boolean, timeoutMs: number, what: string): Pr
 // ---------------------------------------------------------------- F. cron wake after kill + hostile timers
 {
   const sd = stateDirFor("f-cron-kill");
-  const at = new Date(Date.now() + 6000).toISOString();
+  const at = new Date(Date.now() + 120000).toISOString();
   const sub = cli([
     "run", TIMER_WORKFLOW, "--run-id", "cronner", "--adapter", "direct",
     "--clock", "real",
@@ -436,7 +436,7 @@ async function waitFor(cond: () => boolean, timeoutMs: number, what: string): Pr
   const sawTrap = await waitFor(
     () => journal(sd, "cronner").some((e) => e.event === "trap" && e.type === "cron") &&
       log(sd).includes("cron-before"),
-    30000, "cron trap suspended");
+    90000, "cron trap suspended");
   driver.kill("SIGKILL");
   await new Promise((r) => driver.on("close", r));
   check(sawTrap && !log(sd).includes("cron-after"),

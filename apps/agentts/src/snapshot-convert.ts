@@ -968,8 +968,11 @@ function decodeAtomEntry(entry: AtomEntry): string | null {
   return AtomTable.decode(wide, raw);
 }
 
+const JS_ATOM_TAG_INT = 0x80000000; // quickjs.c: tagged-int atom (array index)
+
 export function resolveCodeAtom(a: number, atomList: readonly AtomEntry[]): string | null {
   if (a === 0) return null;
+  if (a >= JS_ATOM_TAG_INT) return String(a - JS_ATOM_TAG_INT);
   if (a < FIRST_ATOM) return PREDEFINED_ATOMS[a];
   const idx = a - FIRST_ATOM;
   if (idx >= atomList.length) {
@@ -980,6 +983,10 @@ export function resolveCodeAtom(a: number, atomList: readonly AtomEntry[]): stri
 
 export function targetCodeAtom(name: string | null, atomList: AtomEntry[]): number {
   if (name === null) return 0;
+  if (/^(0|[1-9][0-9]*)$/.test(name)) {
+    const iv = Number(name);
+    if (iv < JS_ATOM_TAG_INT) return JS_ATOM_TAG_INT + iv;
+  }
   for (let i = 0; i < PREDEFINED_ATOMS.length; i++) {
     if (PREDEFINED_ATOMS[i] === name) return i;
   }

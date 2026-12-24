@@ -241,7 +241,7 @@ export default function run(input: FanoutInput): FanoutResult {
     const outcomes = fanout<FanoutChildInput, FanoutChildResult>(
       [
         { id: "fast", counterFile: cf, n: 1 },
-        { id: "slow", counterFile: cf, n: 2, slowSeconds: 8 },
+        { id: "slow", counterFile: cf, n: 2, slowSeconds: 30 },
         { id: "last", counterFile: cf, n: 3 },
       ],
       "./workflow-fanout-child.ts",
