@@ -13585,3 +13585,126 @@ export function resolveSingleflightTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- edit-distance
+/** One edit-distance trap (2026-12-23p slice 1)
+ * — see agentts.ts editDistance(). Journal-derived per
+ * name per run (edit-distance-term-added, edit-distance-nearest, edit-distance-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveEditDistanceTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "EditDistanceRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`edit-distance trap ${trapId} for run ${runId} carries a non-object spec — edit-distance is {name?, op, term?, query?, limit?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "term", "query", "limit"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `edit-distance trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a edit-distance trap (they would journal); nothing journaled`
+      : `edit-distance trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`edit-distance trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`edit-distance trap ${trapId} name "${name}" is secret-named — name the edit-distance, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-term", "nearest", "status"].includes(op)) {
+    return refuse(`edit-distance "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-term", "nearest", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`edit-distance "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-term") {
+    if (!validName(arg.term))
+      return refuse(`edit-distance "${name}" trap ${trapId} term must be a non-secret name; nothing journaled`);
+    if ((w = wrongOp(present("query", "limit"), "term only"))) return w;
+  }
+  if (op === "nearest") {
+    if (!validName(arg.query))
+      return refuse(`edit-distance "${name}" trap ${trapId} query must be a non-secret name; nothing journaled`);
+    if (arg.limit !== undefined && !validInt(arg.limit, 1, 16))
+      return refuse(`edit-distance "${name}" trap ${trapId} limit must be an integer 1..16; nothing journaled`);
+    if ((w = wrongOp(present("term"), "query/limit only"))) return w;
+  }
+  if (op === "status") {
+    if (arg.term !== undefined && !validName(arg.term))
+      return refuse(`edit-distance "${name}" trap ${trapId} term must be a non-secret name; nothing journaled`);
+    if ((w = wrongOp(present("query", "limit"), "term only"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["edit-distance-term-added", "edit-distance-nearest", "edit-distance-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "editDistance", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`edit-distance "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let terms: string[] = [...((last?.terms ?? []) as string[])];
+  let matches: string[] = [...((last?.matches ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: terms.length, count: matches.length, changed,
+    terms: [...terms], matches: [...matches] });
+  const distance = (a: string, b: string): number => {
+    let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      let prev = row[0]; row[0] = i;
+      for (let j = 1; j <= b.length; j++) {
+        const cur = row[j];
+        row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+        prev = cur;
+      }
+    }
+    return row[b.length];
+  };
+  if (op === "add-term") {
+    if (terms.includes(arg.term))
+      return refuse(`edit-distance "${name}" trap ${trapId} duplicate term "${arg.term}" — the vocabulary already holds it; nothing journaled`);
+    if (terms.length >= 64)
+      return refuse(`edit-distance "${name}" trap ${trapId} already holds 64 terms — vocabulary bound reached; nothing journaled`);
+    terms.push(arg.term);
+    terms.sort();
+    value = base("added", arg.term, terms.length, [arg.term], 1);
+    event = "edit-distance-term-added";
+  } else if (op === "nearest") {
+    if (!terms.length)
+      return refuse(`edit-distance "${name}" trap ${trapId} nearest with no terms — add-term first; nothing journaled`);
+    const limit = arg.limit ?? 3;
+    const ranked = terms.map((t) => ({ term: t, dist: distance(arg.query, t) }))
+      .sort((x, y) => x.dist - y.dist || (x.term < y.term ? -1 : 1));
+    matches = ranked.slice(0, limit).map((r) => `${r.term}:${r.dist}`);
+    value = base("nearest", arg.query, ranked[0].dist, [...matches], matches.length);
+    event = "edit-distance-nearest";
+  } else {
+    if (arg.term !== undefined) {
+      if (!terms.includes(arg.term))
+        return refuse(`edit-distance "${name}" trap ${trapId} status of unknown term "${arg.term}"; nothing journaled`);
+      value = base("status", arg.term, terms.length, [arg.term], 0);
+    } else {
+      value = base(terms.length ? "status" : "empty", null, terms.length, [...terms], 0);
+    }
+    event = "edit-distance-status";
+  }
+  writeTrapResult(host, "editDistance", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

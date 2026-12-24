@@ -223,6 +223,7 @@ const TRAP_FRAME_NAMES = new Set([
   "viterbi",
   "pageRank",
   "singleflight",
+  "editDistance",
   "observe",
   "delegate",
   "checkpoint",
@@ -431,7 +432,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -6980,6 +6981,55 @@ export function singleflight(
     );
   }
   return trapAndRefreshBoundLocals("singleflight", withTrapSite(toJsonValue(spec, "singleflight arg"), captureTrapSite())) as SingleflightResult;
+}
+
+// ------------------------------------------------------- edit-distance
+/**
+ * Edit-distance trap (PM sequence 2026-12-23p
+ * slice 1): durable named add-term/nearest/status, Levenshtein nearest vocabulary terms exact so a mistyped tool/command name is corrected not guessed, duplicate term/nearest-empty refused named,
+ * host-owned and journaled. `editDistance({name?, op, term?, query?, limit?})` with op
+ * "add-term" | "nearest" | "status". Add-term registers a vocabulary term (bounded 64, sorted); nearest ranks every term by Levenshtein distance to the query, ties broken by term, and returns the best limit (1..16, default 3) as term:distance in items with value the best distance — the correction an agent should apply to a mistyped name, exact and reproducible. Status reports one term or the whole vocabulary. Terms carries the vocabulary sorted, matches carries the last nearest ranking.
+ * Journaled
+ * (`edit-distance-term-added` / `edit-distance-nearest` / `edit-distance-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, terms, matches}`. Queryable outside
+ * the run: `agentts edit-distance list <runId>
+ * [--name NAME] [--json]`. Bad op/term/query/limit, duplicate term, nearest over an empty vocabulary, unknown term,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `EditDistanceRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface EditDistanceSpec {
+  name?: string;
+  op: "add-term" | "nearest" | "status";
+  term?: string;
+  query?: string;
+  limit?: number;
+}
+export interface EditDistanceResult {
+  name: string;
+  op: "add-term" | "nearest" | "status";
+  status: "added" | "nearest" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  terms: string[];
+  matches: string[];
+}
+export function editDistance(
+  spec: EditDistanceSpec,
+): EditDistanceResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `editDistance spec ${JSON.stringify(spec)} is invalid — write editDistance({ op: "add-term", term: "deploy" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("editDistance", withTrapSite(toJsonValue(spec, "editDistance arg"), captureTrapSite())) as EditDistanceResult;
 }
 
 // --------------------------------------------------------------------- job

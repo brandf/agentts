@@ -7814,6 +7814,28 @@ section `singleflight`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.164 edit-distance trap (PM sequence 2026-12-23p slice 1)
+
+**What.** `editDistance({name?, op, term?, query?, limit?})`
+durable named add-term/nearest/status, Levenshtein nearest vocabulary terms exact so a mistyped tool/command name is corrected not guessed, duplicate term/nearest-empty refused named per name
+per run, host-owned and journaled
+(`edit-distance-term-added` / `edit-distance-nearest` / `edit-distance-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-term registers a vocabulary term (bounded 64, sorted); nearest ranks every term by Levenshtein distance to the query, ties broken by term, and returns the best limit (1..16, default 3) as term:distance in items with value the best distance — the correction an agent should apply to a mistyped name, exact and reproducible. Status reports one term or the whole vocabulary. Terms carries the vocabulary sorted, matches carries the last nearest ranking.
+Result: `{name, op, status, key, value, items, total, count, changed, terms, matches}`. Queryable with
+`agentts edit-distance list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/term/query/limit, duplicate term, nearest over an empty vocabulary, unknown term,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `EditDistanceRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-edit-distance.ts`,
+section `edit-distance`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
