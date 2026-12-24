@@ -28915,3 +28915,146 @@ export function resolveLinearProbingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- persistent-array
+/** One persistent-array trap (2026-12-24e slice 7)
+ * — see agentts.ts persistentArray(). Journal-derived per
+ * name per run (persistent-array-configured, persistent-array-queried, persistent-array-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolvePersistentArrayTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "PersistentArrayRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`persistent-array trap ${trapId} for run ${runId} carries a non-object spec — persistentArray is {name?, op, values?, updates?, version?, index?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "values", "updates", "version", "index"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `persistent-array trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a persistent-array trap (they would journal); nothing journaled`
+      : `persistent-array trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`persistent-array trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`persistent-array trap ${trapId} name "${name}" is secret-named — name the persistent-array, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`persistent-array "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`persistent-array "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("version", "index"), "values/updates"))) return w;
+    if (!Array.isArray(arg.values) || arg.values.length < 2 || arg.values.length > 32 ||
+        !arg.values.every((v: any) => validInt(v, -100000, 100000)))
+      return refuse(`persistent-array "${name}" trap ${trapId} bad values — values are 2..32 integers; nothing journaled`);
+    const validUpdate = (u: any) => typeof u === "string" &&
+      /^\d+:-?\d+$/.test(u) &&
+      Number(u.split(":")[0]) < arg.values.length &&
+      validInt(Number(u.split(":")[1]), -100000, 100000);
+    if (!Array.isArray(arg.updates) || arg.updates.length < 1 || arg.updates.length > 16 ||
+        !arg.updates.every(validUpdate))
+      return refuse(`persistent-array "${name}" trap ${trapId} bad updates — updates are 1..16 "index:value" strings inside values; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("values", "updates"), "version/index"))) return w;
+    if (!validInt(arg.version, 0, 100000))
+      return refuse(`persistent-array "${name}" trap ${trapId} bad version — version is a non-negative integer; nothing journaled`);
+    if (!validInt(arg.index, 0, 100000))
+      return refuse(`persistent-array "${name}" trap ${trapId} bad index — index is a non-negative integer; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("values", "updates", "version", "index"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["persistent-array-configured", "persistent-array-queried", "persistent-array-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "persistent-array", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`persistent-array "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const copiesOf = (nValues: number, nUpdates: number) =>
+    nUpdates * (Math.ceil(Math.log2(nValues)) + 1);
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`persistent-array "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const values = arg.values as number[];
+    const updates = arg.updates as string[];
+    const versions: number[][] = [[...values]];
+    for (const u of updates) {
+      const [idx, val] = u.split(":").map(Number);
+      const next = [...versions[versions.length - 1]];
+      next[idx] = val;
+      versions.push(next);
+    }
+    const versionsStr = versions.map((v) => v.join("|")).join("/");
+    const copies = copiesOf(values.length, updates.length);
+    state = [`values=${values.join("|")}`, `updates=${updates.join("|")}`,
+      `versions=${versionsStr}`];
+    value = base("configured", `versions=${versions.length}`, copies,
+      [`versions=${versionsStr}`, `copies=${copies}`], 1, versions.length);
+    event = "persistent-array-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`persistent-array "${name}" trap ${trapId} query before configure — configure values/updates first; nothing journaled`);
+    const versions = state[2].slice("versions=".length).split("/")
+      .map((v) => v.split("|").map(Number));
+    if (arg.version >= versions.length)
+      return refuse(`persistent-array "${name}" trap ${trapId} bad version — version ${arg.version} is past ${versions.length} versions; nothing journaled`);
+    const snapshot = versions[arg.version];
+    if (arg.index >= snapshot.length)
+      return refuse(`persistent-array "${name}" trap ${trapId} bad index — index ${arg.index} is past ${snapshot.length} values; nothing journaled`);
+    const found = snapshot[arg.index];
+    history.push(`query=${arg.version}:${arg.index}:${found}`);
+    value = base("queried", `version=${arg.version}`, found,
+      [`value=${found}`, `snapshot=${snapshot.join("|")}`,
+       `index=${arg.index}`], 1, versions.length);
+    event = "persistent-array-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const nValues = state[0].slice("values=".length).split("|").length;
+      const nUpdates = state[1].slice("updates=".length).split("|").length;
+      const nVersions = state[2].slice("versions=".length).split("/").length;
+      const copies = copiesOf(nValues, nUpdates);
+      value = base("status", `versions=${nVersions}`, copies,
+        [state[2], `copies=${copies}`], 0, nVersions);
+    }
+    event = "persistent-array-status";
+  }
+
+  writeTrapResult(host, "persistent-array", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

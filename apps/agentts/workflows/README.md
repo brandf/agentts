@@ -10262,6 +10262,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.275 persistent-array trap (PM sequence 2026-12-24e slice 7)
+
+**What.** `persistentArray({name?, op, values?, updates?, version?, index?})`
+durable named configure/query/status, exact persistent array versions over configured values+updates (snapshots/copies journaled, version/index value exact, bad values/bad updates/bad version/bad index refused named) so an agent reads any historical version without copying the whole array, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`persistent-array-configured` / `persistent-array-queried` / `persistent-array-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure values 5|9|2|7|11|3|8|6 updates 2:20|5:30|2:21 journaling 4 version snapshots and copies 12 (4 path nodes copied per update at depth 3); query version 2 index 5 returns 30 exact (bad values, bad updates, bad version, bad index refused; query before configure refused). Status reports the versions/copies or empty. Config carries values=/updates=/versions= entries, query history carries query=version:index:value entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts persistent-array list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `PersistentArrayRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-persistent-array.ts`,
+section `persistent-array`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

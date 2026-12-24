@@ -292,6 +292,7 @@ export const WRAPPER_NAMES = new Set([
   "ternarySearchTree",
   "robinHoodHashing",
   "linearProbing",
+  "persistentArray",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -510,6 +511,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   ternarySearchTree: ["TernarySearchTreeSpec", "TernarySearchTreeResult"],
   robinHoodHashing: ["RobinHoodHashingSpec", "RobinHoodHashingResult"],
   linearProbing: ["LinearProbingSpec", "LinearProbingResult"],
+  persistentArray: ["PersistentArraySpec", "PersistentArrayResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
