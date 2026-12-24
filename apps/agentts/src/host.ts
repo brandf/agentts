@@ -272,6 +272,7 @@ import {
   resolveQuotientFilterTrap,
   resolveRopeTrap,
   resolveDeltaEncodingTrap,
+  resolveRunLengthEncodingTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -12444,6 +12445,31 @@ export class Host {
       }));
   }
 
+
+  /** Queryable run-length-encoding (PM 2026-12-24e slice 1):
+   * journaled run-length-encoding-configured, run-length-encoding-queried, run-length-encoding-status records, optionally filtered by name. */
+  listRunLengthEncoding(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`run-length-encoding refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`run-length-encoding refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["run-length-encoding-configured", "run-length-encoding-queried", "run-length-encoding-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        runLengthEncodingStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -16422,6 +16448,11 @@ export class Host {
         // Delta-encoding trap (PM 2026-12-24d slice 7):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveDeltaEncodingTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "runLengthEncoding": {
+        // Run-length-encoding trap (PM 2026-12-24e slice 1):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveRunLengthEncodingTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

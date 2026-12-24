@@ -1589,6 +1589,10 @@
       "apps/agentts/tests/test-rubric-review.ts",
       "apps/agentts/workflows/rubrics/meta-rubric.md"
     ],
+    "run-length-encoding": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-run-length-encoding.ts"
+    ],
     "saga": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-saga.ts"
@@ -5959,6 +5963,18 @@
       "unresolved path segments: queue.json"
     ],
     "routing": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "run-length-encoding": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

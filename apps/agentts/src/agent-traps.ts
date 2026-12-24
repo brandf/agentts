@@ -28103,3 +28103,126 @@ export function resolveDeltaEncodingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- run-length-encoding
+/** One run-length-encoding trap (2026-12-24e slice 1)
+ * — see agentts.ts runLengthEncoding(). Journal-derived per
+ * name per run (run-length-encoding-configured, run-length-encoding-queried, run-length-encoding-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveRunLengthEncodingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "RunLengthEncodingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`run-length-encoding trap ${trapId} for run ${runId} carries a non-object spec — runLengthEncoding is {name?, op, text?, index?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "text", "index"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `run-length-encoding trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a run-length-encoding trap (they would journal); nothing journaled`
+      : `run-length-encoding trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`run-length-encoding trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`run-length-encoding trap ${trapId} name "${name}" is secret-named — name the run-length-encoding, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`run-length-encoding "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`run-length-encoding "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("index"), "text"))) return w;
+    if (typeof arg.text !== "string" || !/^[a-z]{2,64}$/.test(arg.text))
+      return refuse(`run-length-encoding "${name}" trap ${trapId} bad text — text is 2..64 lowercase letters; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("text"), "index"))) return w;
+    if (!validInt(arg.index, 0, 100000))
+      return refuse(`run-length-encoding "${name}" trap ${trapId} bad index — index is a non-negative integer; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("text", "index"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["run-length-encoding-configured", "run-length-encoding-queried", "run-length-encoding-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "run-length-encoding", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`run-length-encoding "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const parseRuns = (s: string) => s.slice("runs=".length).split("|")
+    .map((r) => ({ ch: r[0], count: Number(r.slice(1)) }));
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`run-length-encoding "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const text = arg.text as string;
+    const runs: { ch: string; count: number }[] = [];
+    for (const ch of text) {
+      if (runs.length && runs[runs.length - 1].ch === ch) runs[runs.length - 1].count++;
+      else runs.push({ ch, count: 1 });
+    }
+    const runsStr = runs.map((r) => `${r.ch}${r.count}`).join("|");
+    const encoded = runs.map((r) => `${r.ch}${r.count}`).join("");
+    state = [`text=${text}`, `runs=${runsStr}`, `encoded=${encoded}`];
+    value = base("configured", `encoded=${encoded}`, encoded.length,
+      [`runs=${runsStr}`, `encoded=${encoded}`], 1, text.length);
+    event = "run-length-encoding-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`run-length-encoding "${name}" trap ${trapId} query before configure — configure text first; nothing journaled`);
+    const runs = parseRuns(state[1]);
+    if (arg.index >= runs.length)
+      return refuse(`run-length-encoding "${name}" trap ${trapId} bad index — index ${arg.index} is past ${runs.length} runs; nothing journaled`);
+    const start = runs.slice(0, arg.index).reduce((s, r) => s + r.count, 0);
+    const run = runs[arg.index];
+    history.push(`query=${arg.index}:${run.ch}:${run.count}`);
+    value = base("queried", `index=${arg.index}`, run.count,
+      [`run=${run.ch}:${run.count}`, `span=${start}-${start + run.count}`], 1,
+      state[0].length - "text=".length);
+    event = "run-length-encoding-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const encoded = state[2].slice("encoded=".length);
+      value = base("status", `encoded=${encoded}`, encoded.length,
+        [state[1], state[2]], 0, state[0].length - "text=".length);
+    }
+    event = "run-length-encoding-status";
+  }
+
+  writeTrapResult(host, "run-length-encoding", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

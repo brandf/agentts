@@ -10124,6 +10124,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.269 run-length-encoding trap (PM sequence 2026-12-24e slice 1)
+
+**What.** `runLengthEncoding({name?, op, text?, index?})`
+durable named configure/query/status, exact run-length encoding of configured text (runs/encoded journaled, run span exact, bad text/bad index refused named) so an agent compresses repetitive logs and locates any run, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`run-length-encoding-configured` / `run-length-encoding-queried` / `run-length-encoding-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure text aaabbbbcddddd journaling runs a3|b4|c1|d5 and encoded a3b4c1d5 (8 chars); query index 1 returns run b:4 spanning 3-7 exact (bad text, bad index refused; query before configure refused). Status reports the runs/encoded or empty. Config carries text=/runs=/encoded= entries, query history carries query=index:char:count entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts run-length-encoding list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `RunLengthEncodingRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-run-length-encoding.ts`,
+section `run-length-encoding`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
