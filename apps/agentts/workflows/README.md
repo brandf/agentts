@@ -7506,6 +7506,28 @@ section `or-set`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.150 capability-attenuation trap (PM sequence 2026-12-23n slice 1)
+
+**What.** `capabilityAttenuation({ name?, op, cap?, parent?, rights?, expiry?, depth?, right?, now? })`
+durable named grant/attenuate/check/revoke, child rights a strict subset with expiry/depth bounds, widening or expired use refused named per name
+per run, host-owned and journaled
+(`capability-attenuation-granted` / `capability-attenuation-attenuated` / `capability-attenuation-checked` / `capability-attenuation-revoked` / `capability-attenuation-status`;
+a SIGKILL replay returns the stored result exactly
+once). Grant mints a root capability with rights, an expiry tick, and a remaining delegation depth; attenuate mints a child whose rights must be a subset of the parent's, whose expiry must not exceed the parent's, and whose depth must be strictly smaller — any widening refuses named. Check proves a live capability carries a right at a tick not past expiry (expired use refuses named); revoke tombstones a capability and every live descendant. Items encode [!]cap|parent|expiry|depth|rights sorted; total is live capabilities, count is live rights.
+Result: `{name, op,
+status, key, value, items, total, count, changed}`. Queryable with
+`agentts capability-attenuation list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/cap/parent/rights/expiry/depth/right/now, duplicate or unknown capability, widening attenuation, missing right, expired check,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `CapabilityAttenuationRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-capability-attenuation.ts`,
+section `capability-attenuation`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

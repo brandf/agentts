@@ -285,6 +285,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-watermark.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-mvcc.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-or-set.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-capability-attenuation.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

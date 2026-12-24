@@ -11719,3 +11719,145 @@ export function resolveOrSetTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- capability-attenuation
+/** One capability-attenuation trap (2026-12-23n slice 1)
+ * — see agentts.ts capabilityAttenuation(). Journal-derived per
+ * name per run (capability-attenuation-granted, capability-attenuation-attenuated, capability-attenuation-checked, capability-attenuation-revoked, capability-attenuation-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveCapabilityAttenuationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "CapabilityAttenuationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`capability-attenuation trap ${trapId} for run ${runId} carries a non-object spec — capabilityAttenuation is {name?, op, cap?, parent?, rights?, expiry?, depth?, right?, now?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "cap", "parent", "rights", "expiry", "depth", "right", "now"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `capability-attenuation trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a capability-attenuation trap (they would journal); nothing journaled`
+      : `capability-attenuation trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`capability-attenuation trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`capability-attenuation trap ${trapId} name "${name}" is secret-named — name the capability-attenuation, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["grant", "attenuate", "check", "revoke", "status"].includes(op)) {
+    return refuse(`capability-attenuation "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["grant", "attenuate", "check", "revoke", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`capability-attenuation "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "grant" || op === "attenuate") {
+    if (!validName(arg.cap) || !validNames(arg.rights, 1, 16) ||
+      !validInt(arg.expiry, 1, 1000000000) || !validInt(arg.depth, 0, 16))
+      return refuse(`capability-attenuation "${name}" trap ${trapId} cap/rights/expiry/depth must be a non-secret cap, 1..16 distinct non-secret rights, expiry 1..1000000000, depth 0..16; nothing journaled`);
+    if (op === "attenuate" && !validName(arg.parent))
+      return refuse(`capability-attenuation "${name}" trap ${trapId} parent must be a non-secret name; nothing journaled`);
+    if ((w = wrongOp(present(...(op === "grant" ? ["parent"] : []), "right", "now"),
+      op === "grant" ? "cap/rights/expiry/depth only" : "cap/parent/rights/expiry/depth only"))) return w;
+  }
+  if (op === "check") {
+    if (!validName(arg.cap) || !validName(arg.right) || !validInt(arg.now, 0, 1000000000))
+      return refuse(`capability-attenuation "${name}" trap ${trapId} cap/right/now must be non-secret names and a tick 0..1000000000; nothing journaled`);
+    if ((w = wrongOp(present("parent", "rights", "expiry", "depth"), "cap/right/now only"))) return w;
+  }
+  if (op === "revoke") {
+    if (!validName(arg.cap))
+      return refuse(`capability-attenuation "${name}" trap ${trapId} cap must be a non-secret name; nothing journaled`);
+    if ((w = wrongOp(present("parent", "rights", "expiry", "depth", "right", "now"), "cap only"))) return w;
+  }
+  if (op === "status" && (w = wrongOp(present("cap", "parent", "rights", "expiry", "depth", "right", "now"), "none"))) return w;
+  const journal = host.journal(runId);
+  const events = ["capability-attenuation-granted", "capability-attenuation-attenuated", "capability-attenuation-checked", "capability-attenuation-revoked", "capability-attenuation-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "capability-attenuation", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`capability-attenuation "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  interface Cap { revoked: boolean; parent: string; expiry: number; depth: number; rights: string[] }
+  const caps = new Map<string, Cap>();
+  for (const it of (last?.items ?? []) as string[]) {
+    const revoked = it.startsWith("!");
+    const [cap, parent, expiry, depth, rights] = (revoked ? it.slice(1) : it).split("|");
+    caps.set(cap, { revoked, parent, expiry: Number(expiry), depth: Number(depth), rights: rights.split("+") });
+  }
+  const items = () => [...caps.entries()]
+    .map(([cap, c]) => `${c.revoked ? "!" : ""}${cap}|${c.parent}|${c.expiry}|${c.depth}|${[...c.rights].sort().join("+")}`).sort();
+  const live = () => [...caps.values()].filter((c) => !c.revoked);
+  const totals = () => ({ total: live().length, count: live().reduce((a, c) => a + c.rights.length, 0) });
+  if (op === "grant" || op === "attenuate") {
+    if (caps.has(arg.cap))
+      return refuse(`capability-attenuation "${name}" trap ${trapId} cap "${arg.cap}" already exists — capability names are minted once; nothing journaled`);
+    if (op === "attenuate") {
+      const parent = caps.get(arg.parent);
+      if (!parent || parent.revoked)
+        return refuse(`capability-attenuation "${name}" trap ${trapId} parent "${arg.parent}" is unknown or revoked — attenuate from a live capability; nothing journaled`);
+      const widened = (arg.rights as string[]).filter((r) => !parent.rights.includes(r));
+      if (widened.length)
+        return refuse(`capability-attenuation "${name}" trap ${trapId} attenuate widens rights [${widened.join(",")}] beyond parent "${arg.parent}" — child rights must be a subset; nothing journaled`);
+      if (arg.expiry > parent.expiry)
+        return refuse(`capability-attenuation "${name}" trap ${trapId} attenuate widens expiry ${arg.expiry} past parent "${arg.parent}" expiry ${parent.expiry}; nothing journaled`);
+      if (arg.depth >= parent.depth)
+        return refuse(`capability-attenuation "${name}" trap ${trapId} attenuate depth ${arg.depth} is not below parent "${arg.parent}" depth ${parent.depth} — delegation depth must shrink; nothing journaled`);
+    }
+    caps.set(arg.cap, { revoked: false, parent: op === "grant" ? "-" : arg.parent,
+      expiry: arg.expiry, depth: arg.depth, rights: [...arg.rights] });
+    value = { name, op, status: op === "grant" ? "granted" : "attenuated", key: arg.cap,
+      value: arg.depth, items: items(), ...totals(), changed: 1 };
+    event = op === "grant" ? "capability-attenuation-granted" : "capability-attenuation-attenuated";
+  } else if (op === "check") {
+    const cap = caps.get(arg.cap);
+    if (!cap || cap.revoked)
+      return refuse(`capability-attenuation "${name}" trap ${trapId} check of unknown or revoked cap "${arg.cap}"; nothing journaled`);
+    if (!cap.rights.includes(arg.right))
+      return refuse(`capability-attenuation "${name}" trap ${trapId} cap "${arg.cap}" does not carry right "${arg.right}"; nothing journaled`);
+    if (arg.now > cap.expiry)
+      return refuse(`capability-attenuation "${name}" trap ${trapId} cap "${arg.cap}" expired at ${cap.expiry}, checked at ${arg.now} — expired use refused; nothing journaled`);
+    value = { name, op, status: "checked", key: arg.cap, value: cap.expiry - arg.now,
+      items: items(), ...totals(), changed: 0 };
+    event = "capability-attenuation-checked";
+  } else if (op === "revoke") {
+    const cap = caps.get(arg.cap);
+    if (!cap || cap.revoked)
+      return refuse(`capability-attenuation "${name}" trap ${trapId} revoke of unknown or revoked cap "${arg.cap}"; nothing journaled`);
+    let changed = 0;
+    const queue = [arg.cap as string];
+    while (queue.length) {
+      const cur = queue.shift()!;
+      const c = caps.get(cur)!;
+      if (!c.revoked) { c.revoked = true; changed++; }
+      for (const [k, v] of caps) if (v.parent === cur && !v.revoked) queue.push(k);
+    }
+    value = { name, op, status: "revoked", key: arg.cap, value: changed,
+      items: items(), ...totals(), changed };
+    event = "capability-attenuation-revoked";
+  } else {
+    value = { name, op, status: caps.size ? "status" : "empty", key: null,
+      value: totals().total, items: items(), ...totals(), changed: 0 };
+    event = "capability-attenuation-status";
+  }
+  writeTrapResult(host, "capability-attenuation", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

@@ -209,6 +209,7 @@ const TRAP_FRAME_NAMES = new Set([
   "watermark",
   "mvcc",
   "orSet",
+  "capabilityAttenuation",
   "observe",
   "delegate",
   "checkpoint",
@@ -417,7 +418,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -6259,6 +6260,59 @@ export function orSet(
     );
   }
   return trapAndRefreshBoundLocals("orSet", withTrapSite(toJsonValue(spec, "orSet arg"), captureTrapSite())) as OrSetResult;
+}
+
+// ------------------------------------------------------- capability-attenuation
+/**
+ * Capability-attenuation trap (PM sequence 2026-12-23n
+ * slice 1): durable named grant/attenuate/check/revoke, child rights a strict subset with expiry/depth bounds, widening or expired use refused named,
+ * host-owned and journaled. `capabilityAttenuation({
+ * name?, op, cap?, parent?, rights?, expiry?, depth?, right?, now? })` with op
+ * "grant" | "attenuate" | "check" | "revoke" | "status". Grant mints a root capability with rights, an expiry tick, and a remaining delegation depth; attenuate mints a child whose rights must be a subset of the parent's, whose expiry must not exceed the parent's, and whose depth must be strictly smaller — any widening refuses named. Check proves a live capability carries a right at a tick not past expiry (expired use refuses named); revoke tombstones a capability and every live descendant. Items encode [!]cap|parent|expiry|depth|rights sorted; total is live capabilities, count is live rights.
+ * Journaled
+ * (`capability-attenuation-granted` / `capability-attenuation-attenuated` / `capability-attenuation-checked` / `capability-attenuation-revoked` / `capability-attenuation-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * key, value, items, total, count, changed}`. Queryable outside
+ * the run: `agentts capability-attenuation list <runId>
+ * [--name NAME] [--json]`. Bad op/cap/parent/rights/expiry/depth/right/now, duplicate or unknown capability, widening attenuation, missing right, expired check,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `CapabilityAttenuationRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface CapabilityAttenuationSpec {
+  name?: string;
+  op: "grant" | "attenuate" | "check" | "revoke" | "status";
+  cap?: string;
+  parent?: string;
+  rights?: string[];
+  expiry?: number;
+  depth?: number;
+  right?: string;
+  now?: number;
+}
+export interface CapabilityAttenuationResult {
+  name: string;
+  op: "grant" | "attenuate" | "check" | "revoke" | "status";
+  status: "granted" | "attenuated" | "checked" | "revoked" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+}
+export function capabilityAttenuation(
+  spec: CapabilityAttenuationSpec,
+): CapabilityAttenuationResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `capabilityAttenuation spec ${JSON.stringify(spec)} is invalid — write capabilityAttenuation({ op: "grant", cap: "root", rights: ["read"], expiry: 100, depth: 2 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("capabilityAttenuation", withTrapSite(toJsonValue(spec, "capabilityAttenuation arg"), captureTrapSite())) as CapabilityAttenuationResult;
 }
 
 // --------------------------------------------------------------------- job
