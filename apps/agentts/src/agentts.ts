@@ -204,6 +204,7 @@ const TRAP_FRAME_NAMES = new Set([
   "tDigest",
   "ucbBandit",
   "beamSearch",
+  "unionFind",
   "observe",
   "delegate",
   "checkpoint",
@@ -412,7 +413,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -6012,6 +6013,54 @@ export function beamSearch(
     );
   }
   return trapAndRefreshBoundLocals("beamSearch", withTrapSite(toJsonValue(spec, "beamSearch arg"), captureTrapSite())) as BeamSearchResult;
+}
+
+// ------------------------------------------------------- union-find
+/**
+ * Union-find trap (PM sequence 2026-12-23m
+ * slice 3): durable named disjoint sets union/find, union by rank and path compression exact, unknown element refused named,
+ * host-owned and journaled. `unionFind({
+ * name?, op, element?, other? })` with op
+ * "add" | "union" | "find" | "status". Add registers an element as its own set (duplicate refused); union merges the two elements' sets by rank (tie: the first element's root wins and its rank grows) and returns the root as key and the merged component size as value, changed 0 when already one set; find returns the root as key and the path length walked as value, compressing the path (changed counts repointed nodes). Items encode element:parent:rank sorted by element; total is elements, count is components.
+ * Journaled
+ * (`union-find-added` / `union-find-united` / `union-find-found` / `union-find-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * key, value, items, total, count, changed}`. Queryable outside
+ * the run: `agentts union-find list <runId>
+ * [--name NAME] [--json]`. Bad op/element/other, union of an element with itself, union/find of an unknown element,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `UnionFindRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface UnionFindSpec {
+  name?: string;
+  op: "add" | "union" | "find" | "status";
+  element?: string;
+  other?: string;
+}
+export interface UnionFindResult {
+  name: string;
+  op: "add" | "union" | "find" | "status";
+  status: "added" | "united" | "found" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+}
+export function unionFind(
+  spec: UnionFindSpec,
+): UnionFindResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `unionFind spec ${JSON.stringify(spec)} is invalid — write unionFind({ op: "add", element: "alpha" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("unionFind", withTrapSite(toJsonValue(spec, "unionFind arg"), captureTrapSite())) as UnionFindResult;
 }
 
 // --------------------------------------------------------------------- job

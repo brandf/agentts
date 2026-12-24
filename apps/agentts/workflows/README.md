@@ -7396,6 +7396,28 @@ section `beam-search`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.145 union-find trap (PM sequence 2026-12-23m slice 3)
+
+**What.** `unionFind({ name?, op, element?, other? })`
+durable named disjoint sets union/find, union by rank and path compression exact, unknown element refused named per name
+per run, host-owned and journaled
+(`union-find-added` / `union-find-united` / `union-find-found` / `union-find-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add registers an element as its own set (duplicate refused); union merges the two elements' sets by rank (tie: the first element's root wins and its rank grows) and returns the root as key and the merged component size as value, changed 0 when already one set; find returns the root as key and the path length walked as value, compressing the path (changed counts repointed nodes). Items encode element:parent:rank sorted by element; total is elements, count is components.
+Result: `{name, op,
+status, key, value, items, total, count, changed}`. Queryable with
+`agentts union-find list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/element/other, union of an element with itself, union/find of an unknown element,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `UnionFindRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-union-find.ts`,
+section `union-find`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

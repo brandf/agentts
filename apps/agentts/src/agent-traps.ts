@@ -11167,3 +11167,113 @@ export function resolveBeamSearchTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- union-find
+/** One union-find trap (2026-12-23m slice 3)
+ * — see agentts.ts unionFind(). Journal-derived per
+ * name per run (union-find-added, union-find-united, union-find-found, union-find-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveUnionFindTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "UnionFindRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`union-find trap ${trapId} for run ${runId} carries a non-object spec — unionFind is {name?, op, element?, other?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "element", "other"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `union-find trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a union-find trap (they would journal); nothing journaled`
+      : `union-find trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`union-find trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`union-find trap ${trapId} name "${name}" is secret-named — name the union-find, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add", "union", "find", "status"].includes(op)) {
+    return refuse(`union-find "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add", "union", "find", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+
+  if (op === "add") {
+    if (!validName(arg.element)) return refuse(`union-find "${name}" trap ${trapId} element must be a non-secret name; nothing journaled`);
+    if (arg.other !== undefined) return refuse(`union-find "${name}" trap ${trapId} add carries other — add takes element only; nothing journaled`);
+  }
+  if (op === "union") {
+    if (!validName(arg.element) || !validName(arg.other)) return refuse(`union-find "${name}" trap ${trapId} element/other must be non-secret names; nothing journaled`);
+    if (arg.element === arg.other) return refuse(`union-find "${name}" trap ${trapId} union of "${arg.element}" with itself — union takes two distinct elements; nothing journaled`);
+  }
+  if (op === "find") {
+    if (!validName(arg.element)) return refuse(`union-find "${name}" trap ${trapId} element must be a non-secret name; nothing journaled`);
+    if (arg.other !== undefined) return refuse(`union-find "${name}" trap ${trapId} find carries other — find takes element only; nothing journaled`);
+  }
+  if (op === "status" && (arg.element !== undefined || arg.other !== undefined)) return refuse(`union-find "${name}" trap ${trapId} status carries element/other — status takes none; nothing journaled`);
+  const journal = host.journal(runId);
+  const events = ["union-find-added", "union-find-united", "union-find-found", "union-find-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "union-find", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`union-find "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+
+  const nodes = new Map<string, { parent: string; rank: number }>();
+  for (const it of (last?.items ?? []) as string[]) {
+    const [element, parent, rank] = it.split(":");
+    nodes.set(element, { parent, rank: Number(rank) });
+  }
+  const rootOf = (element: string): { root: string; path: string[] } => {
+    const path: string[] = [];
+    let cur = element;
+    while (nodes.get(cur)!.parent !== cur) { path.push(cur); cur = nodes.get(cur)!.parent; }
+    return { root: cur, path };
+  };
+  const items = () => [...nodes.keys()].sort().map((e) => `${e}:${nodes.get(e)!.parent}:${nodes.get(e)!.rank}`);
+  const components = () => new Set([...nodes.keys()].map((e) => rootOf(e).root)).size;
+  let value: any; let event: string;
+  if (op === "add") {
+    if (nodes.has(arg.element)) return refuse(`union-find "${name}" trap ${trapId} element "${arg.element}" already exists — add each element once; nothing journaled`);
+    nodes.set(arg.element, { parent: arg.element, rank: 0 });
+    value = { name, op, status: "added", key: arg.element, value: null, items: items(), total: nodes.size, count: components(), changed: 1 };
+    event = "union-find-added";
+  } else if (op === "union") {
+    for (const e of [arg.element, arg.other]) {
+      if (!nodes.has(e)) return refuse(`union-find "${name}" trap ${trapId} union of unknown element "${e}" — add it first; nothing journaled`);
+    }
+    const ra = rootOf(arg.element).root; const rb = rootOf(arg.other).root;
+    let root = ra; let changed = 0;
+    if (ra !== rb) {
+      const na = nodes.get(ra)!; const nb = nodes.get(rb)!;
+      if (na.rank < nb.rank) { na.parent = rb; root = rb; }
+      else { nb.parent = ra; if (na.rank === nb.rank) na.rank++; root = ra; }
+      changed = 1;
+    }
+    const size = [...nodes.keys()].filter((e) => rootOf(e).root === root).length;
+    value = { name, op, status: "united", key: root, value: size, items: items(), total: nodes.size, count: components(), changed };
+    event = "union-find-united";
+  } else if (op === "find") {
+    if (!nodes.has(arg.element)) return refuse(`union-find "${name}" trap ${trapId} find of unknown element "${arg.element}" — add it first; nothing journaled`);
+    const { root, path } = rootOf(arg.element);
+    let changed = 0;
+    for (const e of path) if (nodes.get(e)!.parent !== root) { nodes.get(e)!.parent = root; changed++; }
+    value = { name, op, status: "found", key: root, value: path.length, items: items(), total: nodes.size, count: components(), changed };
+    event = "union-find-found";
+  } else {
+    value = { name, op, status: nodes.size ? "status" : "empty", key: null, value: components(), items: items(), total: nodes.size, count: components(), changed: 0 };
+    event = "union-find-status";
+  }
+  writeTrapResult(host, "union-find", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
