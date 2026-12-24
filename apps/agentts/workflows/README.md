@@ -8916,6 +8916,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.216 ridge-regression trap (PM sequence 2026-12-23w slice 4)
+
+**What.** `ridgeRegression({name?, op, id?, x?, y?, lambda?})`
+durable named add-example/train/predict/status, closed-form L2-regularized linear fit (exact scaled slope/intercept) so an agent gets a stable predictor from few noisy points instead of an overfit line, predict-before-train / duplicate id / singular-or-bad-lambda refused named per name
+per run, host-owned and journaled
+(`ridge-regression-example-added` / `ridge-regression-trained` / `ridge-regression-predicted` / `ridge-regression-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-example records id/x/y points (duplicate id and add-after-train refused); train solves the ridge normal equations [n,Sx;Sx,Sxx+lambda][intercept;slope]=[Sy;Sxy] in closed form (lambda 0..1000000, at least two examples, singular refused, retrain refused) reporting slope/intercept as scaled integers — points (0,1),(1,3),(2,5), lambda 1 gives slopeMilli 1333, interceptMilli 1667; predict reports round(1000*(intercept+slope*x)) (x=3 gives 5667; predict before train refused). Status reports the examples or empty. Examples carry id:x:y entries, model history carries lambda=/slope=/intercept= and x=/predictionMilli= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, examples, models}`. Queryable with
+`agentts ridge-regression list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `RidgeRegressionRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-ridge-regression.ts`,
+section `ridge-regression`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

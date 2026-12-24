@@ -1996,6 +1996,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "ridge-regression",
+   "file": "tests/test-ridge-regression.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "ridge-regression trap suite (PM sequence 2026-12-23w slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

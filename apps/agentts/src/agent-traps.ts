@@ -20427,3 +20427,141 @@ export function resolveAutocorrelationTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- ridge-regression
+/** One ridge-regression trap (2026-12-23w slice 4)
+ * — see agentts.ts ridgeRegression(). Journal-derived per
+ * name per run (ridge-regression-example-added, ridge-regression-trained, ridge-regression-predicted, ridge-regression-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveRidgeRegressionTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "RidgeRegressionRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`ridge-regression trap ${trapId} for run ${runId} carries a non-object spec — ridge-regression is {name?, op, id?, x?, y?, lambda?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "id", "x", "y", "lambda"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `ridge-regression trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a ridge-regression trap (they would journal); nothing journaled`
+      : `ridge-regression trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`ridge-regression trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`ridge-regression trap ${trapId} name "${name}" is secret-named — name the ridge-regression, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-example", "train", "predict", "status"].includes(op)) {
+    return refuse(`ridge-regression "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"add-example\", \"train\", \"predict\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`ridge-regression "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "add-example") {
+    if ((w = wrongOp(present("lambda"), "id/x/y"))) return w;
+    if (!validName(arg.id) || !validNum(arg.x, 1000000) || !validNum(arg.y, 1000000))
+      return refuse(`ridge-regression "${name}" trap ${trapId} add-example needs a valid id and finite x/y; nothing journaled`);
+  }
+  if (op === "train") {
+    if ((w = wrongOp(present("id", "x", "y"), "lambda"))) return w;
+    if (!validNum(arg.lambda, 1000000) || arg.lambda < 0)
+      return refuse(`ridge-regression "${name}" trap ${trapId} lambda must be a finite number 0..1000000; nothing journaled`);
+  }
+  if (op === "predict") {
+    if ((w = wrongOp(present("id", "y", "lambda"), "x"))) return w;
+    if (!validNum(arg.x, 1000000))
+      return refuse(`ridge-regression "${name}" trap ${trapId} predict needs a finite x; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("id", "x", "y", "lambda"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["ridge-regression-example-added", "ridge-regression-trained", "ridge-regression-predicted", "ridge-regression-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "ridge-regression", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`ridge-regression "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.examples ?? []) as string[])];
+  let history: string[] = [...((last?.models ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    examples: [...state], models: [...history] });
+  if (op === "add-example") {
+    if (state.some((e) => e.startsWith(`${arg.id}:`)))
+      return refuse(`ridge-regression "${name}" trap ${trapId} duplicate id "${arg.id}" — example ids are unique; nothing journaled`);
+    if (history.some((h) => h.startsWith("lambda=")))
+      return refuse(`ridge-regression "${name}" trap ${trapId} add-example after train refused — the model is frozen; nothing journaled`);
+    state.push(`${arg.id}:${fmt(arg.x)}:${fmt(arg.y)}`);
+    value = base("example-added", arg.id, state.length, [...state], 1);
+    event = "ridge-regression-example-added";
+  } else if (op === "train") {
+    if (history.some((h) => h.startsWith("lambda=")))
+      return refuse(`ridge-regression "${name}" trap ${trapId} retrain refused — "${name}" is already trained; nothing journaled`);
+    if (state.length < 2)
+      return refuse(`ridge-regression "${name}" trap ${trapId} train over fewer than two examples — add at least two examples first; nothing journaled`);
+    const pts = state.map((e) => { const p = e.split(":"); return { x: Number(p[1]), y: Number(p[2]) }; });
+    const n = pts.length;
+    const sx = pts.reduce((a, p) => a + p.x, 0);
+    const sy = pts.reduce((a, p) => a + p.y, 0);
+    const sxx = pts.reduce((a, p) => a + p.x * p.x, 0) + arg.lambda;
+    const sxy = pts.reduce((a, p) => a + p.x * p.y, 0);
+    const det = n * sxx - sx * sx;
+    if (det === 0)
+      return refuse(`ridge-regression "${name}" trap ${trapId} singular design — examples do not determine a line; nothing journaled`);
+    const intercept = (sy * sxx - sx * sxy) / det;
+    const slope = (n * sxy - sx * sy) / det;
+    history.push(`lambda=${fmt(arg.lambda)},slope=${fmt(slope)},intercept=${fmt(intercept)}`);
+    value = base("trained", `lambda=${fmt(arg.lambda)}`, Math.round(1000 * slope),
+      [`slopeMilli=${Math.round(1000 * slope)}`, `interceptMilli=${Math.round(1000 * intercept)}`], 1);
+    event = "ridge-regression-trained";
+  } else if (op === "predict") {
+    const trained = history.find((h) => h.startsWith("lambda="));
+    if (!trained)
+      return refuse(`ridge-regression "${name}" trap ${trapId} predict before train — train first; nothing journaled`);
+    const m = trained.match(/^lambda=[^,]+,slope=([^,]+),intercept=(.+)$/)!;
+    const predictionMilli = Math.round(1000 * (Number(m[2]) + Number(m[1]) * arg.x));
+    history.push(`x=${fmt(arg.x)},predictionMilli=${predictionMilli}`);
+    value = base("predicted", `x=${fmt(arg.x)}`, predictionMilli, [`predictionMilli=${predictionMilli}`], 1);
+    event = "ridge-regression-predicted";
+
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "examples", state.length, [...state], 0);
+    event = "ridge-regression-status";
+  }
+
+  writeTrapResult(host, "ridge-regression", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
