@@ -697,6 +697,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-chinese-remainder.ts"
     ],
+    "cholesky-decomposition": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-cholesky-decomposition.ts"
+    ],
     "circuit-breaker": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-circuit-breaker.ts"
@@ -3968,6 +3972,18 @@
       "unresolved const path: qPath = queue.json"
     ],
     "chinese-remainder": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "cholesky-decomposition": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

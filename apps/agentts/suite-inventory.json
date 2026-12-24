@@ -2806,6 +2806,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "cholesky-decomposition",
+   "file": "tests/test-cholesky-decomposition.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "cholesky-decomposition trap suite (PM sequence 2026-12-24j slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
