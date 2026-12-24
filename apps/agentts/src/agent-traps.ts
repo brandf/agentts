@@ -8578,3 +8578,117 @@ export function resolveBlackboardTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- drift-detection
+/** One drift-detection trap (2026-12-23i slice 7)
+ * — see agentts.ts driftDetection(). Journal-derived per
+ * name per run (drift-detection-baseline, drift-detection-checked, drift-detection-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveDriftDetectionTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "DriftDetectionRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`drift-detection trap ${trapId} for run ${runId} carries a non-object spec — driftDetection is {name?, op, samples?, threshold?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "samples", "threshold"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `drift-detection trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a drift-detection trap (they would journal); nothing journaled`
+      : `drift-detection trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`drift-detection trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`drift-detection trap ${trapId} name "${name}" is secret-named — name the drift-detection, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["baseline", "check", "status"].includes(op)) {
+    return refuse(`drift-detection "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["baseline", "check", "status"]; nothing journaled`);
+  }
+
+  const validSamples = (v: any) => Array.isArray(v) && v.length >= 1 &&
+    v.length <= 1024 && v.every((x: any) =>
+      typeof x === "number" && Number.isFinite(x));
+  if (op === "status" && (arg.samples !== undefined ||
+      arg.threshold !== undefined)) {
+    return refuse(`drift-detection "${name}" trap ${trapId} status carries samples/threshold — status takes none; nothing journaled`);
+  }
+  if (op === "baseline" || op === "check") {
+    if (!validSamples(arg.samples)) {
+      return refuse(`drift-detection "${name}" trap ${trapId} samples must be 1..1024 finite numbers; nothing journaled`);
+    }
+  }
+  if (op === "baseline" && arg.threshold !== undefined) {
+    return refuse(`drift-detection "${name}" trap ${trapId} baseline carries threshold — baseline takes samples only; nothing journaled`);
+  }
+  if (op === "check" && arg.threshold !== undefined &&
+      (typeof arg.threshold !== "number" ||
+       !Number.isFinite(arg.threshold) || arg.threshold <= 0)) {
+    return refuse(`drift-detection "${name}" trap ${trapId} carries threshold ${JSON.stringify(arg.threshold)?.slice(0, 40)} — threshold must be a positive number; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const events = ["drift-detection-baseline", "drift-detection-checked", "drift-detection-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "drift-detection", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`drift-detection "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  const stats = (xs: number[]) => {
+    const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
+    const variance = xs.reduce((a, b) => a + (b - mean) ** 2, 0) / xs.length;
+    return { mean, stddev: Math.sqrt(variance) };
+  };
+  let base: { mean: number; stddev: number } | null = null;
+  let checks = 0;
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "drift-detection-baseline") {
+      base = { mean: e.baselineMean, stddev: e.baselineStddev };
+    } else if (e.event === "drift-detection-checked") checks++;
+  }
+  let value: any;
+  let event: string;
+  if (op === "baseline") {
+    const s = stats(arg.samples);
+    if (base !== null && (base.mean !== s.mean || base.stddev !== s.stddev)) {
+      return refuse(`drift-detection "${name}" trap ${trapId} re-baseline drifts from the journaled baseline mean ${base.mean} — nothing journaled`);
+    }
+    value = { name, op, status: "baseline", baselineMean: s.mean,
+      baselineStddev: s.stddev, mean: s.mean, shift: null,
+      threshold: null, samples: arg.samples.length, checks };
+    event = "drift-detection-baseline";
+  } else if (op === "check") {
+    if (base === null) {
+      return refuse(`drift-detection "${name}" trap ${trapId} check before baseline — baseline first; nothing journaled`);
+    }
+    const s = stats(arg.samples);
+    const threshold = arg.threshold === undefined ? 2 : arg.threshold;
+    const shift = Math.abs(s.mean - base.mean) /
+      Math.max(base.stddev, 1e-9);
+    checks++;
+    value = { name, op, status: shift > threshold ? "drifted" : "stable",
+      baselineMean: base.mean, baselineStddev: base.stddev,
+      mean: s.mean, shift, threshold, samples: arg.samples.length,
+      checks };
+    event = "drift-detection-checked";
+  } else {
+    value = { name, op, status: base === null ? "unbaselined" : "status",
+      baselineMean: base?.mean ?? null,
+      baselineStddev: base?.stddev ?? null, mean: null, shift: null,
+      threshold: null, samples: 0, checks };
+    event = "drift-detection-status";
+  }
+  writeTrapResult(host, "drift-detection", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

@@ -1141,6 +1141,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "drift-detection",
+   "file": "tests/test-drift-detection.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "drift-detection trap suite (PM sequence 2026-12-23i slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

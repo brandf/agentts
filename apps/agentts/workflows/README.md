@@ -6806,6 +6806,37 @@ double-claim named, hostile + direct refusals,
 SIGKILL cross-shift exactly-once, mock leg; CLI
 cross-process).
 
+
+### 1.121 drift-detection trap (PM sequence 2026-12-23i slice 7)
+
+**What.** `driftDetection({ name?, op, samples?,
+threshold? })` checks distribution drift per name
+per run, host-owned and journaled
+(`drift-detection-baseline` /
+`drift-detection-checked` / `drift-detection-status`;
+a SIGKILL replay returns the stored result exactly
+once). Baseline fixes sample mean/stddev (a
+different re-baseline refuses named as drift),
+check compares new samples' mean shift in baseline
+stddevs against `threshold` (default 2) and
+journals stable or drifted exact; checking before
+a baseline refuses named. Result: `{name, op,
+status, baselineMean, baselineStddev, mean, shift,
+threshold, samples, checks}`. Queryable with
+`agentts drift-detection list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad
+op/samples/threshold, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named
+`DriftDetectionRefusal`. Host-owned: the mock
+adapter drifts identically.
+
+**State.** Tested (`tests/test-drift-detection.ts`,
+section `drift-detection`: baseline/check exact,
+drift named, hostile + direct refusals, SIGKILL
+cross-shift exactly-once, mock leg; CLI
+cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
