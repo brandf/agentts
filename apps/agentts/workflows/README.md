@@ -10055,6 +10055,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.266 quotient-filter trap (PM sequence 2026-12-24d slice 5)
+
+**What.** `quotientFilter({name?, op, items?, probe?})`
+durable named configure/query/status, exact quotient filter over configured items (quotient:remainder slots journaled, probe present/absent exact, duplicate/bad item/probe refused named) so an agent tests set membership in bounded slots before expensive lookups, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`quotient-filter-configured` / `quotient-filter-queried` / `quotient-filter-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure items alpha,beta,gamma,delta,epsilon,zeta in 16 slots journaling quotient:remainder slots 0:10|1:13|2:1|10:11|11:15|12:7 (FNV-1a fingerprint mod 256, quotient = high nibble, remainder = low nibble); query probe beta is present at slot 12:7 exact (duplicate item, bad item, bad probe refused; query before configure refused). Status reports the slots or empty. Config carries items=/slots=/capacity= entries, query history carries query=probe:result:quotient:remainder entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts quotient-filter list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `QuotientFilterRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-quotient-filter.ts`,
+section `quotient-filter`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -27722,3 +27722,125 @@ export function resolveBinomialHeapTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- quotient-filter
+/** One quotient-filter trap (2026-12-24d slice 5)
+ * — see agentts.ts quotientFilter(). Journal-derived per
+ * name per run (quotient-filter-configured, quotient-filter-queried, quotient-filter-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveQuotientFilterTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "QuotientFilterRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`quotient-filter trap ${trapId} for run ${runId} carries a non-object spec — quotientFilter is {name?, op, items?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "items", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `quotient-filter trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a quotient-filter trap (they would journal); nothing journaled`
+      : `quotient-filter trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`quotient-filter trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`quotient-filter trap ${trapId} name "${name}" is secret-named — name the quotient-filter, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`quotient-filter "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`quotient-filter "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "items"))) return w;
+    if (!validNames(arg.items, 1, 16))
+      return refuse(`quotient-filter "${name}" trap ${trapId} bad item — items are 1..16 unique item names for 16 slots; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("items"), "probe"))) return w;
+    if (!validName(arg.probe))
+      return refuse(`quotient-filter "${name}" trap ${trapId} bad probe — probe is an item name; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("items", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["quotient-filter-configured", "quotient-filter-queried", "quotient-filter-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "quotient-filter", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`quotient-filter "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const fingerprint = (s: string): { q: number; r: number } => {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    const fp = (h >>> 0) % 256;
+    return { q: fp >> 4, r: fp & 15 };
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`quotient-filter "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const items = arg.items as string[];
+    const slots = items.map((it) => fingerprint(it))
+      .sort((a, b) => a.q - b.q || a.r - b.r)
+      .map((f) => `${f.q}:${f.r}`).join("|");
+    state = [`items=${items.join("|")}`, `slots=${slots}`, "capacity=16"];
+    value = base("configured", `slots=${items.length}`, items.length,
+      [`slots=${slots}`], 1, items.length);
+    event = "quotient-filter-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`quotient-filter "${name}" trap ${trapId} query before configure — configure items first; nothing journaled`);
+    const items = state[0].slice("items=".length).split("|");
+    const slots = new Set(state[1].slice("slots=".length).split("|"));
+    const f = fingerprint(arg.probe);
+    const presentSlot = slots.has(`${f.q}:${f.r}`);
+    history.push(`query=${arg.probe}:${presentSlot ? "present" : "absent"}:${f.q}:${f.r}`);
+    value = base("queried", `probe=${arg.probe}`, f.q,
+      [`result=${presentSlot ? "present" : "absent"}`, `slot=${f.q}:${f.r}`], 1, items.length);
+    event = "quotient-filter-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const n = state[0].slice("items=".length).split("|").length;
+      value = base("status", `slots=${n}`, n, [state[1], state[2]], 0, n);
+    }
+    event = "quotient-filter-status";
+  }
+
+  writeTrapResult(host, "quotient-filter", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

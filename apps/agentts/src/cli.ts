@@ -716,6 +716,7 @@ function usage(): never {
   agentts radix-tree list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (radix-tree trap, PM 2026-12-24d slice 2: list a run's journaled radix-tree records — workflows radixTree({name?, op, keys?, prefix?}) durable named configure/query/status, exact compressed radix tree over configured keys (edges journaled, prefix matches exact, duplicate/bad key/unknown prefix refused named) so an agent routes by key prefix with compressed edges, reconfigure / query-before-configure refused named)
   agentts cartesian-tree list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (cartesian-tree trap, PM 2026-12-24d slice 3: list a run's journaled cartesian-tree records — workflows cartesianTree({name?, op, values?, target?}) durable named configure/query/status, exact min-heap cartesian tree over configured values (root/preorder/inorder journaled, target path/depth exact, duplicate/bad values/unknown target refused named) so an agent gets RMQ structure from a series in one pass, reconfigure / query-before-configure refused named)
   agentts binomial-heap list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (binomial-heap trap, PM 2026-12-24d slice 4: list a run's journaled binomial-heap records — workflows binomialHeap({name?, op, entries?, takes?}) durable named configure/query/status, exact binomial heap over configured entries (sorted/roots/orders journaled, extract-min sequence + remaining forest exact, duplicate/bad entry/takes-too-many refused named) so an agent merges priority queues by linking equal-order trees, reconfigure / query-before-configure refused named)
+  agentts quotient-filter list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (quotient-filter trap, PM 2026-12-24d slice 5: list a run's journaled quotient-filter records — workflows quotientFilter({name?, op, items?, probe?}) durable named configure/query/status, exact quotient filter over configured items (quotient:remainder slots journaled, probe present/absent exact, duplicate/bad item/probe refused named) so an agent tests set membership in bounded slots before expensive lookups, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -11447,6 +11448,55 @@ async function cmdBinomialHeap(args: string[]): Promise<number> {
   }
 }
 
+
+/** Quotient-filter list (PM 2026-12-24d slice 5):
+ * a run's journaled quotient-filter records. Flag
+ * discipline matches lineage. */
+async function cmdQuotientFilter(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`quotient-filter refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listQuotientFilter(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "quotient-filter": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no quotient-filter for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`quotient-filter "${e.name}" ${e.op} ${e.quotientFilterStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -14100,6 +14150,8 @@ async function main(): Promise<number> {
         return await cmdCartesianTree(args);
       case "binomial-heap":
         return await cmdBinomialHeap(args);
+      case "quotient-filter":
+        return await cmdQuotientFilter(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
