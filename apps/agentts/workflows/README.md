@@ -6777,6 +6777,35 @@ tamper named, hostile + direct refusals, SIGKILL
 cross-shift exactly-once, mock leg; CLI
 cross-process).
 
+
+### 1.120 blackboard trap (PM sequence 2026-12-23i slice 6)
+
+**What.** `blackboard({ name?, op, id?, topic?,
+payload?, by?, result? })` is a multi-agent shared
+board per name per run, host-owned and journaled
+(`blackboard-posted` / `blackboard-claimed` /
+`blackboard-resolved` / `blackboard-status`; a
+SIGKILL replay returns the stored result exactly
+once). Post adds an entry (duplicate id refuses
+named), claim takes an open entry for `by` exactly
+once (unknown or already-claimed refuses named),
+resolve closes a claimed entry by its claimant
+only. Result: `{name, op, status, id, topic,
+claimedBy, open, claimed, resolved}`. Queryable
+with `agentts blackboard list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad
+op/id/topic/by, fields on the wrong op,
+secret-named name/payload/field, unknown fields,
+and direct-trap garbage refuse named
+`BlackboardRefusal`. Host-owned: the mock adapter
+boards identically.
+
+**State.** Tested (`tests/test-blackboard.ts`,
+section `blackboard`: post/claim/resolve exact,
+double-claim named, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI
+cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

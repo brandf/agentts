@@ -179,6 +179,7 @@ const TRAP_FRAME_NAMES = new Set([
   "vectorClock",
   "leaderElection",
   "merkleProof",
+  "blackboard",
   "observe",
   "delegate",
   "checkpoint",
@@ -387,7 +388,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -4698,6 +4699,65 @@ export function merkleProof(
     );
   }
   return trapAndRefreshBoundLocals("merkleProof", withTrapSite(toJsonValue(spec, "merkleProof arg"), captureTrapSite())) as MerkleProofResult;
+}
+
+
+// ------------------------------------------------------- blackboard
+/**
+ * Blackboard trap (PM sequence 2026-12-23i
+ * slice 6): multi-agent shared board,
+ * host-owned and journaled. `blackboard({ name?,
+ * op, id?, topic?, payload?, by?, result? })` with
+ * op "post" | "claim" | "resolve" | "status": post
+ * adds an entry (duplicate id refuses named),
+ * claim takes an open entry for `by` exactly once
+ * (unknown or already-claimed refuses named),
+ * resolve closes a claimed entry by its claimant
+ * only. Journaled (`blackboard-posted` /
+ * `blackboard-claimed` / `blackboard-resolved` /
+ * `blackboard-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, id,
+ * topic, claimedBy, open, claimed, resolved}` with
+ * entry id lists. Queryable outside the run:
+ * `agentts blackboard list <runId> [--name NAME]
+ * [--json]`. Bad op/id/topic/by, fields on the
+ * wrong op, secret-named name/payload/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `BlackboardRefusal`, nothing journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface BlackboardSpec {
+  name?: string;
+  op: "post" | "claim" | "resolve" | "status";
+  id?: string;
+  topic?: string;
+  payload?: JsonObject;
+  by?: string;
+  result?: JsonObject;
+}
+export interface BlackboardResult {
+  name: string;
+  op: "post" | "claim" | "resolve" | "status";
+  status: "posted" | "claimed" | "resolved" | "status" | "empty";
+  id: string | null;
+  topic: string | null;
+  claimedBy: string | null;
+  open: string[];
+  claimed: string[];
+  resolved: string[];
+  payload: JsonObject | null;
+  result: JsonObject | null;
+}
+export function blackboard(
+  spec: BlackboardSpec,
+): BlackboardResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `blackboard spec ${JSON.stringify(spec)} is invalid — write blackboard({ op: "post", id: "t1", topic: "plan" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("blackboard", withTrapSite(toJsonValue(spec, "blackboard arg"), captureTrapSite())) as BlackboardResult;
 }
 
 // --------------------------------------------------------------------- job

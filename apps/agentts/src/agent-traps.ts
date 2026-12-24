@@ -8431,3 +8431,150 @@ export function resolveMerkleProofTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- blackboard
+/** One blackboard trap (2026-12-23i slice 6)
+ * — see agentts.ts blackboard(). Journal-derived per
+ * name per run (blackboard-posted, blackboard-claimed, blackboard-resolved, blackboard-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveBlackboardTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BlackboardRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`blackboard trap ${trapId} for run ${runId} carries a non-object spec — blackboard is {name?, op, id?, topic?, payload?, by?, result?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "id", "topic", "payload", "by", "result"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `blackboard trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a blackboard trap (they would journal); nothing journaled`
+      : `blackboard trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`blackboard trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`blackboard trap ${trapId} name "${name}" is secret-named — name the blackboard, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["post", "claim", "resolve", "status"].includes(op)) {
+    return refuse(`blackboard "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["post", "claim", "resolve", "status"]; nothing journaled`);
+  }
+
+  const validId = (v: any) => typeof v === "string" && v.length <= 64 &&
+    AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  if (op === "status" && (arg.id !== undefined || arg.topic !== undefined ||
+      arg.payload !== undefined || arg.by !== undefined ||
+      arg.result !== undefined)) {
+    return refuse(`blackboard "${name}" trap ${trapId} status carries id/topic/payload/by/result — status takes none; nothing journaled`);
+  }
+  if (op === "post") {
+    if (!validId(arg.id) || !validId(arg.topic)) {
+      return refuse(`blackboard "${name}" trap ${trapId} post id/topic must be valid non-secret names; nothing journaled`);
+    }
+    if (arg.by !== undefined || arg.result !== undefined) {
+      return refuse(`blackboard "${name}" trap ${trapId} post carries by/result — post takes id+topic+payload; nothing journaled`);
+    }
+    if (arg.payload !== undefined &&
+        (!arg.payload || typeof arg.payload !== "object" ||
+         Array.isArray(arg.payload) || secretKeyPath(arg.payload))) {
+      return refuse(`blackboard "${name}" trap ${trapId} payload must be a JSON object without secret-named keys; nothing journaled`);
+    }
+  }
+  if (op === "claim" || op === "resolve") {
+    if (!validId(arg.id) || !validId(arg.by)) {
+      return refuse(`blackboard "${name}" trap ${trapId} ${op} id/by must be valid non-secret names; nothing journaled`);
+    }
+    if (arg.topic !== undefined || arg.payload !== undefined) {
+      return refuse(`blackboard "${name}" trap ${trapId} ${op} carries topic/payload — ${op} takes id+by${op === "resolve" ? "+result" : ""}; nothing journaled`);
+    }
+    if (op === "claim" && arg.result !== undefined) {
+      return refuse(`blackboard "${name}" trap ${trapId} claim carries result — claim takes id+by; nothing journaled`);
+    }
+    if (op === "resolve" && arg.result !== undefined &&
+        (!arg.result || typeof arg.result !== "object" ||
+         Array.isArray(arg.result) || secretKeyPath(arg.result))) {
+      return refuse(`blackboard "${name}" trap ${trapId} result must be a JSON object without secret-named keys; nothing journaled`);
+    }
+  }
+  const journal = host.journal(runId);
+  const events = ["blackboard-posted", "blackboard-claimed", "blackboard-resolved", "blackboard-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "blackboard", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`blackboard "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  const entries = new Map<string, any>();
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "blackboard-posted") {
+      entries.set(e.id, { id: e.id, topic: e.topic, state: "open",
+        claimedBy: null });
+    } else if (e.event === "blackboard-claimed") {
+      const en = entries.get(e.id);
+      if (en) { en.state = "claimed"; en.claimedBy = e.claimedBy; }
+    } else if (e.event === "blackboard-resolved") {
+      const en = entries.get(e.id);
+      if (en) en.state = "resolved";
+    }
+  }
+  const lists = () => ({
+    open: [...entries.values()].filter((e) => e.state === "open").map((e) => e.id),
+    claimed: [...entries.values()].filter((e) => e.state === "claimed").map((e) => e.id),
+    resolved: [...entries.values()].filter((e) => e.state === "resolved").map((e) => e.id),
+  });
+  let value: any;
+  let event: string;
+  if (op === "post") {
+    if (entries.has(arg.id)) {
+      return refuse(`blackboard "${name}" trap ${trapId} post duplicate id "${arg.id}" — nothing journaled`);
+    }
+    entries.set(arg.id, { id: arg.id, topic: arg.topic, state: "open",
+      claimedBy: null });
+    value = { name, op, status: "posted", id: arg.id, topic: arg.topic,
+      claimedBy: null, ...lists(), payload: arg.payload ?? null, result: null };
+    event = "blackboard-posted";
+  } else if (op === "claim") {
+    const en = entries.get(arg.id);
+    if (!en) {
+      return refuse(`blackboard "${name}" trap ${trapId} claim unknown id "${arg.id}" — nothing journaled`);
+    }
+    if (en.state !== "open") {
+      return refuse(`blackboard "${name}" trap ${trapId} claim "${arg.id}" is a double-claim — already ${en.state} by ${en.claimedBy}; nothing journaled`);
+    }
+    en.state = "claimed"; en.claimedBy = arg.by;
+    value = { name, op, status: "claimed", id: arg.id, topic: en.topic,
+      claimedBy: arg.by, ...lists(), payload: null, result: null };
+    event = "blackboard-claimed";
+  } else if (op === "resolve") {
+    const en = entries.get(arg.id);
+    if (!en) {
+      return refuse(`blackboard "${name}" trap ${trapId} resolve unknown id "${arg.id}" — nothing journaled`);
+    }
+    if (en.state === "resolved") {
+      return refuse(`blackboard "${name}" trap ${trapId} resolve "${arg.id}" already resolved — nothing journaled`);
+    }
+    if (en.state !== "claimed" || en.claimedBy !== arg.by) {
+      return refuse(`blackboard "${name}" trap ${trapId} resolve "${arg.id}" by non-claimant "${arg.by}" — claimed by ${en.claimedBy ?? "none"}; nothing journaled`);
+    }
+    en.state = "resolved";
+    value = { name, op, status: "resolved", id: arg.id, topic: en.topic,
+      claimedBy: en.claimedBy, ...lists(), payload: null, result: arg.result ?? null };
+    event = "blackboard-resolved";
+  } else {
+    value = { name, op, status: entries.size ? "status" : "empty",
+      id: null, topic: null, claimedBy: null, ...lists(), payload: null, result: null };
+    event = "blackboard-status";
+  }
+  writeTrapResult(host, "blackboard", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

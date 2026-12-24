@@ -137,6 +137,7 @@ export const WRAPPER_NAMES = new Set([
   "vectorClock",
   "leaderElection",
   "merkleProof",
+  "blackboard",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -200,6 +201,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   vectorClock: ["VectorClockSpec", "VectorClockResult"],
   leaderElection: ["LeaderElectionSpec", "LeaderElectionResult"],
   merkleProof: ["MerkleProofSpec", "MerkleProofResult"],
+  blackboard: ["BlackboardSpec", "BlackboardResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
