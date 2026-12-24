@@ -21811,3 +21811,150 @@ export function resolveLinearProgrammingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- binary-heap
+/** One binary-heap trap (2026-12-23y slice 1)
+ * — see agentts.ts binaryHeap(). Journal-derived per
+ * name per run (binary-heap-configured, binary-heap-extracted, binary-heap-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveBinaryHeapTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BinaryHeapRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`binary-heap trap ${trapId} for run ${runId} carries a non-object spec — binary-heap is {name?, op, values?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "values"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `binary-heap trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a binary-heap trap (they would journal); nothing journaled`
+      : `binary-heap trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`binary-heap trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`binary-heap trap ${trapId} name "${name}" is secret-named — name the binary-heap, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "extract", "status"].includes(op)) {
+    return refuse(`binary-heap "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"extract\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`binary-heap "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if (!Array.isArray(arg.values) || arg.values.length < 1 ||
+        arg.values.length > 64 ||
+        !arg.values.every((v: any) => validInt(v, -1000000, 1000000)))
+      return refuse(`binary-heap "${name}" trap ${trapId} bad values — values are 1..64 integers; nothing journaled`);
+  }
+  if (op === "extract" || op === "status") {
+    if ((w = wrongOp(present("values"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["binary-heap-configured", "binary-heap-extracted", "binary-heap-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "binary-heap", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`binary-heap "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  type Entry = [number, number];
+  const less = (a: Entry, b: Entry) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+  const fmtEntries = (h: Entry[]) => h.map(([v, i]) => `${v}@${i}`);
+  const parseHeap = (): Entry[] => {
+    const body = state[0].slice("heap=".length);
+    return body === "" ? [] : body.split("|").map((s) => {
+      const [v, i] = s.split("@"); return [Number(v), Number(i)] as Entry;
+    });
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`binary-heap "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const heap: Entry[] = [];
+    (arg.values as number[]).forEach((v, i) => {
+      heap.push([v, i]);
+      let j = heap.length - 1;
+      while (j > 0) {
+        const p = (j - 1) >> 1;
+        if (!less(heap[j], heap[p])) break;
+        [heap[j], heap[p]] = [heap[p], heap[j]];
+        j = p;
+      }
+    });
+    state = [`heap=${fmtEntries(heap).join("|")}`];
+    value = base("configured", `min=${fmtEntries(heap)[0]}`, heap.length, fmtEntries(heap), 1);
+    event = "binary-heap-configured";
+  } else if (op === "extract") {
+    if (!state.length)
+      return refuse(`binary-heap "${name}" trap ${trapId} extract before configure — configure values first; nothing journaled`);
+    const heap = parseHeap();
+    if (!heap.length)
+      return refuse(`binary-heap "${name}" trap ${trapId} empty heap — every value has been extracted; nothing journaled`);
+    const top = heap[0];
+    const lastEntry = heap.pop()!;
+    if (heap.length) {
+      heap[0] = lastEntry;
+      let j = 0;
+      for (;;) {
+        const l = 2 * j + 1, r = l + 1;
+        let m = j;
+        if (l < heap.length && less(heap[l], heap[m])) m = l;
+        if (r < heap.length && less(heap[r], heap[m])) m = r;
+        if (m === j) break;
+        [heap[j], heap[m]] = [heap[m], heap[j]];
+        j = m;
+      }
+    }
+    state = [`heap=${fmtEntries(heap).join("|")}`];
+    history.push(`extracted=${top[0]}@${top[1]},remaining=${heap.length}`);
+    value = base("extracted", `${top[0]}@${top[1]}`, top[0],
+      [`value=${top[0]}`, `index=${top[1]}`, `remaining=${heap.length}`], 1);
+    event = "binary-heap-extracted";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const heap = parseHeap();
+      value = base("status", "heap", heap.length, fmtEntries(heap), 0);
+    }
+    event = "binary-heap-status";
+  }
+
+  writeTrapResult(host, "binary-heap", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

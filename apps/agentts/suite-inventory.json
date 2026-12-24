@@ -2095,6 +2095,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "binary-heap",
+   "file": "tests/test-binary-heap.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "binary-heap trap suite (PM sequence 2026-12-23y slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

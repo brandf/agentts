@@ -244,6 +244,7 @@ export const WRAPPER_NAMES = new Set([
   "manacherPalindrome",
   "rangeMinimumQuery",
   "linearProgramming",
+  "binaryHeap",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -414,6 +415,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   manacherPalindrome: ["ManacherPalindromeSpec", "ManacherPalindromeResult"],
   rangeMinimumQuery: ["RangeMinimumQuerySpec", "RangeMinimumQueryResult"],
   linearProgramming: ["LinearProgrammingSpec", "LinearProgrammingResult"],
+  binaryHeap: ["BinaryHeapSpec", "BinaryHeapResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

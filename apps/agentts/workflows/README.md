@@ -9165,6 +9165,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.227 binary-heap trap (PM sequence 2026-12-23y slice 1)
+
+**What.** `binaryHeap({name?, op, values?})`
+durable named configure/extract/status, exact min-heap extraction order (value + earliest-index tie-break, heap invariant journaled) so an agent drains a priority frontier deterministically instead of re-sorting, reconfigure / extract-before-configure / empty heap refused named per name
+per run, host-owned and journaled
+(`binary-heap-configured` / `binary-heap-extracted` / `binary-heap-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records 1..64 integer values and builds a min-heap by sift-up insertion, comparing (value, original index) so ties extract earliest first (bad values refused, reconfigure refused); extract removes the minimum and sifts the last entry down: values [7,3,9,3,1,8] heap to 1@4,3@1,8@5,7@0,3@3,9@2 and extract gives value=1 index=4 remaining=5 (extract before configure and empty heap refused). Status reports the heap entries or empty. Config carries a heap= entry of value@index entries in heap order, extraction history carries extracted=/remaining= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts binary-heap list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `BinaryHeapRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-binary-heap.ts`,
+section `binary-heap`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
