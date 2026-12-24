@@ -28478,3 +28478,149 @@ export function resolveBPlusTreeTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- ternary-search-tree
+/** One ternary-search-tree trap (2026-12-24e slice 4)
+ * — see agentts.ts ternarySearchTree(). Journal-derived per
+ * name per run (ternary-search-tree-configured, ternary-search-tree-queried, ternary-search-tree-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveTernarySearchTreeTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "TernarySearchTreeRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`ternary-search-tree trap ${trapId} for run ${runId} carries a non-object spec — ternarySearchTree is {name?, op, words?, word?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "words", "word"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `ternary-search-tree trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a ternary-search-tree trap (they would journal); nothing journaled`
+      : `ternary-search-tree trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`ternary-search-tree trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`ternary-search-tree trap ${trapId} name "${name}" is secret-named — name the ternary-search-tree, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`ternary-search-tree "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`ternary-search-tree "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  const validWord = (v: any) => typeof v === "string" && /^[a-z]{1,16}$/.test(v);
+  if (op === "configure") {
+    if ((w = wrongOp(present("word"), "words"))) return w;
+    if (!Array.isArray(arg.words) || arg.words.length < 2 || arg.words.length > 16 ||
+        !arg.words.every(validWord) || new Set(arg.words).size !== arg.words.length)
+      return refuse(`ternary-search-tree "${name}" trap ${trapId} bad words — words are 2..16 unique lowercase words; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("words"), "word"))) return w;
+    if (!validWord(arg.word))
+      return refuse(`ternary-search-tree "${name}" trap ${trapId} bad word — word is a lowercase word; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("words", "word"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["ternary-search-tree-configured", "ternary-search-tree-queried", "ternary-search-tree-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "ternary-search-tree", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`ternary-search-tree "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  type TstNode = { ch: string; end: boolean;
+    lo: TstNode | null; eq: TstNode | null; hi: TstNode | null };
+  const buildTst = (words: string[]) => {
+    const order: TstNode[] = [];
+    const insert = (node: TstNode | null, word: string, i: number): TstNode => {
+      if (!node) {
+        node = { ch: word[i], end: false, lo: null, eq: null, hi: null };
+        order.push(node);
+      }
+      if (word[i] < node.ch) node.lo = insert(node.lo, word, i);
+      else if (word[i] > node.ch) node.hi = insert(node.hi, word, i);
+      else if (i === word.length - 1) node.end = true;
+      else node.eq = insert(node.eq, word, i + 1);
+      return node;
+    };
+    let root: TstNode | null = null;
+    for (const word of words) root = insert(root, word, 0);
+    return { root, order };
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`ternary-search-tree "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const words = arg.words as string[];
+    const { order } = buildTst(words);
+    const nodesStr = order.map((n) => n.ch + (n.end ? "*" : "")).join("|");
+    state = [`words=${words.join("|")}`, `nodes=${nodesStr}`];
+    value = base("configured", `nodes=${order.length}`, order.length,
+      [`nodes=${nodesStr}`, `words=${words.join("|")}`], 1, words.length);
+    event = "ternary-search-tree-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`ternary-search-tree "${name}" trap ${trapId} query before configure — configure words first; nothing journaled`);
+    const words = state[0].slice("words=".length).split("|");
+    const { root } = buildTst(words);
+    const word = arg.word as string;
+    const path: string[] = [];
+    let found = false;
+    let node: TstNode | null = root;
+    let i = 0;
+    while (node) {
+      path.push(node.ch);
+      if (word[i] < node.ch) node = node.lo;
+      else if (word[i] > node.ch) node = node.hi;
+      else if (i === word.length - 1) { found = node.end; node = null; }
+      else { node = node.eq; i++; }
+    }
+    history.push(`query=${word}:${found ? 1 : 0}:${path.length}`);
+    value = base("queried", `word=${word}`, found ? 1 : 0,
+      [`found=${found ? 1 : 0}`, `path=${path.join(">")}`,
+       `steps=${path.length}`], 1, words.length);
+    event = "ternary-search-tree-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const n = state[1].slice("nodes=".length).split("|").length;
+      value = base("status", `nodes=${n}`, n, [state[1], state[0]], 0,
+        state[0].slice("words=".length).split("|").length);
+    }
+    event = "ternary-search-tree-status";
+  }
+
+  writeTrapResult(host, "ternary-search-tree", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

@@ -10193,6 +10193,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.272 ternary-search-tree trap (PM sequence 2026-12-24e slice 4)
+
+**What.** `ternarySearchTree({name?, op, words?, word?})`
+durable named configure/query/status, exact ternary search tree over configured words (nodes journaled, word path/steps exact, duplicate/bad word refused named) so an agent searches a word set with shared prefixes in few comparisons, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`ternary-search-tree-configured` / `ternary-search-tree-queried` / `ternary-search-tree-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure words cat|car|card|dog|do journaling nodes c|a|t*|r*|d*|d|o*|g* (8 nodes, * = word end, insertion order); query word card walks path c>a>t>r>d in 5 steps found exact (duplicate/bad words, bad word refused; query before configure refused). Status reports the nodes/words or empty. Config carries words=/nodes= entries, query history carries query=word:found:steps entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts ternary-search-tree list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `TernarySearchTreeRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-ternary-search-tree.ts`,
+section `ternary-search-tree`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
