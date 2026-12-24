@@ -10853,6 +10853,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.301 hierarchical-clustering trap (PM sequence 2026-12-24i slice 5)
+
+**What.** `hierarchicalClustering({name?, op, points?, linkage?, clusterCount?, probe?})`
+durable named configure/query/status, exact agglomerative clustering over configured points+linkage+cluster count (merges journaled, clusters exact, duplicate/bad points/bad linkage/count refused named) so an agent groups similar tasks/errors reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`hierarchical-clustering-configured` / `hierarchical-clustering-queried` / `hierarchical-clustering-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure points 0,0;1,0;10,10;11,10;5,5, linkage complete, clusterCount 2 journaling merges 1+2@1.000000|3+4@1.000000|1,2+5@7.071068 and clusters 1,2,5|3,4; query probe 1 returns cluster 1 size 3 exact (duplicate points, bad points, bad linkage, bad clusterCount, bad probe refused; query before configure refused). Status reports the clusters/merges or empty. Config carries points=/linkage=/clusterCount=/merges=/clusters= entries, query history carries query=probeP:sizeS entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts hierarchical-clustering list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `HierarchicalClusteringRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-hierarchical-clustering.ts`,
+section `hierarchical-clustering`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

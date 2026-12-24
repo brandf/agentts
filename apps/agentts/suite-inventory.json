@@ -2761,6 +2761,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "hierarchical-clustering",
+   "file": "tests/test-hierarchical-clustering.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "hierarchical-clustering trap suite (PM sequence 2026-12-24i slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

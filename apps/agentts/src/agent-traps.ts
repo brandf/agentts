@@ -32828,3 +32828,185 @@ export function resolveNeedlemanWunschTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- hierarchical-clustering
+/** One hierarchical-clustering trap (2026-12-24i slice 5)
+ * — see agentts.ts hierarchicalClustering(). Journal-derived per
+ * name per run (hierarchical-clustering-configured, hierarchical-clustering-queried, hierarchical-clustering-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveHierarchicalClusteringTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "HierarchicalClusteringRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`hierarchical-clustering trap ${trapId} for run ${runId} carries a non-object spec — hierarchicalClustering is {name?, op, points?, linkage?, clusterCount?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "points", "linkage", "clusterCount", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `hierarchical-clustering trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a hierarchical-clustering trap (they would journal); nothing journaled`
+      : `hierarchical-clustering trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`hierarchical-clustering trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`hierarchical-clustering trap ${trapId} name "${name}" is secret-named — name the hierarchical-clustering, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`hierarchical-clustering "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`hierarchical-clustering "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "points/linkage/clusterCount"))) return w;
+    if (!Array.isArray(arg.points) || arg.points.length < 2 || arg.points.length > 16 ||
+        !arg.points.every((r: any) => validNums(r, -1000, 1000, 1, 8)) ||
+        !arg.points.every((r: number[]) => r.length === arg.points[0].length))
+      return refuse(`hierarchical-clustering "${name}" trap ${trapId} bad points — points are 2..16 consistent-dimension rows of finite [-1000, 1000] numbers; nothing journaled`);
+    if (new Set(arg.points.map((r: number[]) => r.join(","))).size !== arg.points.length)
+      return refuse(`hierarchical-clustering "${name}" trap ${trapId} duplicate points — points must be distinct; nothing journaled`);
+    if (!["single", "complete", "average"].includes(arg.linkage))
+      return refuse(`hierarchical-clustering "${name}" trap ${trapId} bad linkage — linkage is "single", "complete", or "average"; nothing journaled`);
+    if (!validInt(arg.clusterCount, 1, 16) ||
+        (arg.clusterCount as number) > arg.points.length)
+      return refuse(`hierarchical-clustering "${name}" trap ${trapId} bad clusterCount — clusterCount is an integer 1..points; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("points", "linkage", "clusterCount"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 16))
+      return refuse(`hierarchical-clustering "${name}" trap ${trapId} bad probe — probe is an integer cluster index 1..16; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("points", "linkage", "clusterCount", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["hierarchical-clustering-configured", "hierarchical-clustering-queried", "hierarchical-clustering-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "hierarchical-clustering", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`hierarchical-clustering "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const splitmix64 = (x0: bigint) => {
+    let x = (x0 + 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 30n)) * 0xBF58476D1CE4E5B9n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 27n)) * 0x94D049BB133111EBn) & ((1n << 64n) - 1n);
+    return x ^ (x >> 31n);
+  };
+  const rand01 = (seed: number, i: number) => {
+    const h = splitmix64((BigInt(seed) + BigInt(i) * 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n));
+    return (Number(h >> 11n) + 1) / 9007199254740992;
+  };
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`hierarchical-clustering "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const points = arg.points as number[][];
+    const linkage = arg.linkage as string;
+    const target = arg.clusterCount as number;
+    const dist = (p: number[], q: number[]) =>
+      Math.sqrt(p.reduce((a, x, i) => a + (x - q[i]) * (x - q[i]), 0));
+    const clusterDist = (a: number[], b: number[]) => {
+      const ds: number[] = [];
+      for (const i of a) for (const j of b) ds.push(dist(points[i], points[j]));
+      if (linkage === "single") return Math.min(...ds);
+      if (linkage === "complete") return Math.max(...ds);
+      return ds.reduce((x, y) => x + y, 0) / ds.length;
+    };
+    let clusters: number[][] = points.map((_, i) => [i]);
+    const merges: string[] = [];
+    while (clusters.length > target) {
+      let bx = 0, by = 1, bd = Infinity;
+      for (let x = 0; x < clusters.length; x++) {
+        for (let y = x + 1; y < clusters.length; y++) {
+          const d = clusterDist(clusters[x], clusters[y]);
+          if (d < bd - 1e-12 ||
+              (Math.abs(d - bd) <= 1e-12 &&
+               (Math.min(...clusters[x]) < Math.min(...clusters[bx]) ||
+                (Math.min(...clusters[x]) === Math.min(...clusters[bx]) &&
+                 Math.min(...clusters[y]) < Math.min(...clusters[by]))))) {
+            bx = x; by = y; bd = d;
+          }
+        }
+      }
+      const left = [...clusters[bx]].sort((a, b) => a - b);
+      const right = [...clusters[by]].sort((a, b) => a - b);
+      merges.push(`${left.map((i) => i + 1).join(",")}+${right.map((i) => i + 1).join(",")}@${fmt(bd)}`);
+      clusters[bx] = [...clusters[bx], ...clusters[by]];
+      clusters.splice(by, 1);
+    }
+    const finalClusters = clusters
+      .map((c) => [...c].sort((a, b) => a - b))
+      .sort((a, b) => a[0] - b[0]);
+    const mergesEncoded = merges.join("|");
+    const clustersEncoded = finalClusters
+      .map((c) => c.map((i) => i + 1).join(",")).join("|");
+    state = [`points=${points.map((r) => r.join(",")).join(";")}`,
+      `linkage=${linkage}`, `clusterCount=${target}`,
+      `merges=${mergesEncoded}`, `clusters=${clustersEncoded}`];
+    value = base("configured", `clusters=${clustersEncoded}`, finalClusters.length,
+      [`clusters=${clustersEncoded}`, `merges=${mergesEncoded}`], 1, points.length);
+    event = "hierarchical-clustering-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`hierarchical-clustering "${name}" trap ${trapId} query before configure — configure points/linkage/clusterCount first; nothing journaled`);
+    const clusters = state[4].slice("clusters=".length).split("|");
+    if ((arg.probe as number) > clusters.length)
+      return refuse(`hierarchical-clustering "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${clusters.length} configured clusters; nothing journaled`);
+    const cluster = clusters[(arg.probe as number) - 1];
+    const size = cluster.split(",").length;
+    const nPoints = state[0].slice("points=".length).split(";").length;
+    history.push(`query=probe${arg.probe}:size${size}`);
+    value = base("queried", `probe=${arg.probe}`, size,
+      [`probe=${arg.probe}`, `cluster=${cluster}`, `size=${size}`], 1, nPoints);
+    event = "hierarchical-clustering-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const clusters = state[4].slice("clusters=".length);
+      const nPoints = state[0].slice("points=".length).split(";").length;
+      value = base("status", `clusters=${clusters}`, clusters.split("|").length,
+        [state[4], state[3]], 0, nPoints);
+    }
+    event = "hierarchical-clustering-status";
+  }
+
+  writeTrapResult(host, "hierarchical-clustering", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
