@@ -245,6 +245,7 @@ const TRAP_FRAME_NAMES = new Set([
   "maxFlow",
   "assignment",
   "floydWarshall",
+  "welford",
   "observe",
   "delegate",
   "checkpoint",
@@ -453,7 +454,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -8083,6 +8084,53 @@ export function floydWarshall(
     );
   }
   return trapAndRefreshBoundLocals("floydWarshall", withTrapSite(toJsonValue(spec, "floydWarshall arg"), captureTrapSite())) as FloydWarshallResult;
+}
+
+// ------------------------------------------------------- welford
+/**
+ * Welford trap (PM sequence 2026-12-23s
+ * slice 2): durable named observe/stats/status, online count/mean/variance exact deterministic so an agent tracks metric drift in O(1) memory instead of storing every sample, non-finite / stats-over-empty refused named,
+ * host-owned and journaled. `welford({name?, op, value?})` with op
+ * "observe" | "stats" | "status". Observe folds one finite value (abs at most 1000000000, at most 1000000 observations) into a single O(1) Welford aggregate (count, mean, M2, min, max) — no sample list is kept; stats reports count/mean/population variance/sample variance/stddev/min/max exact to 6 decimal places, value the mean. Status reports the aggregate or empty. The aggregate carries n=,mean=,m2=,min=,max=, stats history carries the summary items.
+ * Journaled
+ * (`welford-observed` / `welford-stats` / `welford-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, aggregate, summaries}`. Queryable outside
+ * the run: `agentts welford list <runId>
+ * [--name NAME] [--json]`. Bad op/value (non-finite or out of range), stats over empty,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `WelfordRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface WelfordSpec {
+  name?: string;
+  op: "observe" | "stats" | "status";
+  value?: number;
+}
+export interface WelfordResult {
+  name: string;
+  op: "observe" | "stats" | "status";
+  status: "observed" | "stats" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  aggregate: string[];
+  summaries: string[];
+}
+export function welford(
+  spec: WelfordSpec,
+): WelfordResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `welford spec ${JSON.stringify(spec)} is invalid — write welford({ op: "observe", value: 2 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("welford", withTrapSite(toJsonValue(spec, "welford arg"), captureTrapSite())) as WelfordResult;
 }
 
 // --------------------------------------------------------------------- job

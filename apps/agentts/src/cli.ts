@@ -636,6 +636,7 @@ function usage(): never {
   agentts max-flow list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (max-flow trap, PM 2026-12-23r slice 6: list a run's journaled max-flow records — workflows maxFlow({name?, op, from?, to?, capacity?, source?, sink?}) durable named add-edge/flow/status, maximum source-sink flow exact deterministic (Edmonds-Karp) with min-cut capacity equal to flow so a pipeline saturates at its true bottleneck, self-edge/duplicate/unknown/same-source-sink refused named)
   agentts assignment list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (assignment trap, PM 2026-12-23r slice 7: list a run's journaled assignment records — workflows assignment({name?, op, worker?, task?, cost?}) durable named add-cost/assign/status, minimum-cost perfect assignment exact deterministic (bounded exact DP over subsets) so workers assign to tasks at least total cost instead of greedy, duplicate-cell/assign-over-empty/incomplete-matrix refused named)
   agentts floyd-warshall list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (floyd-warshall trap, PM 2026-12-23s slice 1: list a run's journaled floyd-warshall records — workflows floydWarshall({name?, op, from?, to?, weight?}) durable named add-edge/all-pairs/status, all-pairs shortest paths + next-hop exact deterministic so an agent plans multi-hop routing from any start instead of re-running single-source searches, negative cycle / self-edge / duplicate / unknown refused named)
+  agentts welford list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (welford trap, PM 2026-12-23s slice 2: list a run's journaled welford records — workflows welford({name?, op, value?}) durable named observe/stats/status, online count/mean/variance exact deterministic so an agent tracks metric drift in O(1) memory instead of storing every sample, non-finite / stats-over-empty refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -7523,6 +7524,54 @@ async function cmdFloydWarshall(args: string[]): Promise<number> {
   }
 }
 
+/** Welford list (PM 2026-12-23s slice 2):
+ * a run's journaled welford records. Flag
+ * discipline matches lineage. */
+async function cmdWelford(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`welford refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listWelford(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "welford": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no welford for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`welford "${e.name}" ${e.op} ${e.welfordStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -10016,6 +10065,8 @@ async function main(): Promise<number> {
         return await cmdAssignment(args);
       case "floyd-warshall":
         return await cmdFloydWarshall(args);
+      case "welford":
+        return await cmdWelford(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

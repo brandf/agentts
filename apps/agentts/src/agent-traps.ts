@@ -16394,3 +16394,123 @@ export function resolveFloydWarshallTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- welford
+/** One welford trap (2026-12-23s slice 2)
+ * — see agentts.ts welford(). Journal-derived per
+ * name per run (welford-observed, welford-stats, welford-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveWelfordTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "WelfordRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`welford trap ${trapId} for run ${runId} carries a non-object spec — welford is {name?, op, value?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "value"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `welford trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a welford trap (they would journal); nothing journaled`
+      : `welford trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`welford trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`welford trap ${trapId} name "${name}" is secret-named — name the welford, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["observe", "stats", "status"].includes(op)) {
+    return refuse(`welford "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["observe", "stats", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`welford "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "observe") {
+    if (!validNum(arg.value, 1000000000))
+      return refuse(`welford "${name}" trap ${trapId} value must be a finite number with abs at most 1000000000 — non-finite values never enter the aggregate; nothing journaled`);
+  }
+  if (op === "stats") {
+    if ((w = wrongOp(present("value"), "no fields"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("value"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["welford-observed", "welford-stats", "welford-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "welford", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`welford "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.aggregate ?? []) as string[])];
+  let history: string[] = [...((last?.summaries ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    aggregate: [...state], summaries: [...history] });
+  const parseAgg = () => {
+    if (!state.length) return { n: 0, mean: 0, m2: 0, min: 0, max: 0 };
+    const m = state[0].match(/^n=(\d+),mean=([^,]+),m2=([^,]+),min=([^,]+),max=(.+)$/)!;
+    return { n: Number(m[1]), mean: Number(m[2]), m2: Number(m[3]), min: Number(m[4]), max: Number(m[5]) };
+  };
+  const agg = parseAgg();
+  const statsItems = (a: typeof agg) => {
+    const variance = a.m2 / a.n;
+    const sample = a.n > 1 ? a.m2 / (a.n - 1) : 0;
+    return [`count=${a.n}`, `mean=${fmt(a.mean)}`, `variance=${fmt(variance)}`,
+      `sampleVariance=${fmt(sample)}`, `stddev=${fmt(Math.sqrt(variance))}`,
+      `min=${fmt(a.min)}`, `max=${fmt(a.max)}`];
+  };
+  if (op === "observe") {
+    if (agg.n >= 1000000)
+      return refuse(`welford "${name}" trap ${trapId} observation cap 1000000 reached; nothing journaled`);
+    const n = agg.n + 1;
+    const delta = arg.value - agg.mean;
+    const mean = agg.mean + delta / n;
+    const m2 = agg.m2 + delta * (arg.value - mean);
+    const next = { n, mean, m2,
+      min: agg.n ? Math.min(agg.min, arg.value) : arg.value,
+      max: agg.n ? Math.max(agg.max, arg.value) : arg.value };
+    state = [`n=${n},mean=${mean},m2=${m2},min=${next.min},max=${next.max}`];
+    value = base("observed", `n=${n}`, r6(mean), statsItems(next), 1, n);
+    event = "welford-observed";
+  } else if (op === "stats") {
+    if (!agg.n)
+      return refuse(`welford "${name}" trap ${trapId} stats over empty — observe a value first; nothing journaled`);
+    const items = statsItems(agg);
+    history.push(items.join(","));
+    value = base("stats", "stats", r6(agg.mean), items, 1, agg.n);
+    event = "welford-stats";
+  } else {
+    if (!agg.n) value = base("empty", null, 0, [], 0, 0);
+    else value = base("status", "aggregate", r6(agg.mean), statsItems(agg), 0, agg.n);
+    event = "welford-status";
+  }
+  writeTrapResult(host, "welford", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

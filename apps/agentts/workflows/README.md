@@ -8283,6 +8283,27 @@ section `floyd-warshall`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.186 welford trap (PM sequence 2026-12-23s slice 2)
+
+**What.** `welford({name?, op, value?})`
+durable named observe/stats/status, online count/mean/variance exact deterministic so an agent tracks metric drift in O(1) memory instead of storing every sample, non-finite / stats-over-empty refused named per name
+per run, host-owned and journaled
+(`welford-observed` / `welford-stats` / `welford-status`;
+a SIGKILL replay returns the stored result exactly
+once). Observe folds one finite value (abs at most 1000000000, at most 1000000 observations) into a single O(1) Welford aggregate (count, mean, M2, min, max) — no sample list is kept; stats reports count/mean/population variance/sample variance/stddev/min/max exact to 6 decimal places, value the mean. Status reports the aggregate or empty. The aggregate carries n=,mean=,m2=,min=,max=, stats history carries the summary items.
+Result: `{name, op, status, key, value, items, total, count, changed, aggregate, summaries}`. Queryable with
+`agentts welford list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/value (non-finite or out of range), stats over empty,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `WelfordRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-welford.ts`,
+section `welford`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

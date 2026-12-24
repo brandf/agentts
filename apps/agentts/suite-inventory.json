@@ -1726,6 +1726,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "welford",
+   "file": "tests/test-welford.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "welford trap suite (PM sequence 2026-12-23s slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

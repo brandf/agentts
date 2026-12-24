@@ -203,6 +203,7 @@ export const WRAPPER_NAMES = new Set([
   "maxFlow",
   "assignment",
   "floydWarshall",
+  "welford",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -332,6 +333,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   maxFlow: ["MaxFlowSpec", "MaxFlowResult"],
   assignment: ["AssignmentSpec", "AssignmentResult"],
   floydWarshall: ["FloydWarshallSpec", "FloydWarshallResult"],
+  welford: ["WelfordSpec", "WelfordResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
