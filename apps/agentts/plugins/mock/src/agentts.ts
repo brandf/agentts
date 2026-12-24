@@ -341,6 +341,7 @@ const TRAP_FRAME_NAMES = new Set([
   "pieceTable",
   "eliasFanoEncoding",
   "frontCoding",
+  "jumpConsistentHash",
   "observe",
   "delegate",
   "checkpoint",
@@ -549,7 +550,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron" | "logisticRegression" | "principalComponent" | "dynamicTimeWarping" | "monteCarlo" | "simulatedAnnealing" | "primMst" | "randomForest" | "supportVector" | "adaboost" | "hiddenMarkov" | "qLearning" | "thompsonSampling" | "fourierTransform" | "geneticAlgorithm" | "alphaBetaSearch" | "autocorrelation" | "ridgeRegression" | "setCover" | "articulationPoints" | "rocAuc" | "crossValidation" | "confusionMatrix" | "boyerMooreMajority" | "maxSubarray" | "manacherPalindrome" | "rangeMinimumQuery" | "linearProgramming" | "binaryHeap" | "skipList" | "treap" | "binaryLiftingLca" | "eulerianPath" | "bridges" | "chineseRemainder" | "millerRabin" | "extendedEuclid" | "modularInverse" | "sieve" | "zAlgorithm" | "avlTree" | "cuckooHashing" | "shamirSecretSharing" | "hammingCode" | "crc32" | "burrowsWheeler" | "aliasMethod" | "spaceSaving" | "rendezvousHashing" | "reedSolomon" | "arithmeticCoding" | "bTree" | "redBlackTree" | "pairingHeap" | "suffixAutomaton" | "waveletTree" | "fibonacciHeap" | "splayTree" | "kdTree" | "bytePairEncoding" | "fmIndex" | "geohash" | "lamportClock" | "intervalTree" | "radixTree" | "cartesianTree" | "binomialHeap" | "quotientFilter" | "rope" | "deltaEncoding" | "runLengthEncoding" | "lzwCompression" | "bPlusTree" | "ternarySearchTree" | "robinHoodHashing" | "linearProbing" | "persistentArray" | "countingBloomFilter" | "hilbertCurve" | "quadTree" | "pieceTable" | "eliasFanoEncoding" | "frontCoding";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron" | "logisticRegression" | "principalComponent" | "dynamicTimeWarping" | "monteCarlo" | "simulatedAnnealing" | "primMst" | "randomForest" | "supportVector" | "adaboost" | "hiddenMarkov" | "qLearning" | "thompsonSampling" | "fourierTransform" | "geneticAlgorithm" | "alphaBetaSearch" | "autocorrelation" | "ridgeRegression" | "setCover" | "articulationPoints" | "rocAuc" | "crossValidation" | "confusionMatrix" | "boyerMooreMajority" | "maxSubarray" | "manacherPalindrome" | "rangeMinimumQuery" | "linearProgramming" | "binaryHeap" | "skipList" | "treap" | "binaryLiftingLca" | "eulerianPath" | "bridges" | "chineseRemainder" | "millerRabin" | "extendedEuclid" | "modularInverse" | "sieve" | "zAlgorithm" | "avlTree" | "cuckooHashing" | "shamirSecretSharing" | "hammingCode" | "crc32" | "burrowsWheeler" | "aliasMethod" | "spaceSaving" | "rendezvousHashing" | "reedSolomon" | "arithmeticCoding" | "bTree" | "redBlackTree" | "pairingHeap" | "suffixAutomaton" | "waveletTree" | "fibonacciHeap" | "splayTree" | "kdTree" | "bytePairEncoding" | "fmIndex" | "geohash" | "lamportClock" | "intervalTree" | "radixTree" | "cartesianTree" | "binomialHeap" | "quotientFilter" | "rope" | "deltaEncoding" | "runLengthEncoding" | "lzwCompression" | "bPlusTree" | "ternarySearchTree" | "robinHoodHashing" | "linearProbing" | "persistentArray" | "countingBloomFilter" | "hilbertCurve" | "quadTree" | "pieceTable" | "eliasFanoEncoding" | "frontCoding" | "jumpConsistentHash";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -12902,6 +12903,56 @@ export function frontCoding(
     );
   }
   return trapAndRefreshBoundLocals("frontCoding", withTrapSite(toJsonValue(spec, "frontCoding arg"), captureTrapSite())) as FrontCodingResult;
+}
+
+
+// ------------------------------------------------------- jump-consistent-hash
+/**
+ * Jump-consistent-hash trap (PM sequence 2026-12-24f slice 7):
+ * durable named configure/query/status, exact jump consistent hash over configured buckets+keys (assignments journaled, probe bucket exact, duplicate/bad keys/bad buckets/bad probe refused named) so an agent shards work with minimal remapping when buckets grow, reconfigure / query-before-configure refused named,
+ * host-owned and journaled. `jumpConsistentHash({name?, op, buckets?, keys?, probe?})` with op
+ * "configure" | "query" | "status". Configure buckets 16 keys alpha|beta|gamma|delta|epsilon|zeta journaling assignments alpha:15|beta:0|gamma:0|delta:4|epsilon:0|zeta:5; query probe theta returns bucket 8 exact (bucket 3 at half buckets; duplicate/bad keys, bad buckets, bad probe refused; query before configure refused). Status reports the assignments/keys or empty. Config carries buckets=/keys=/assignments= entries, query history carries query=probe:bucket entries.
+ * Journaled
+ * (`jump-consistent-hash-configured` / `jump-consistent-hash-queried` / `jump-consistent-hash-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable outside
+ * the run: `agentts jump-consistent-hash list <runId>
+ * [--name NAME] [--json]`. Bad op/fields, the named
+ * refusals above, fields on the wrong op, secret-named
+ * name/field, unknown fields, and direct-trap garbage
+ * refuse named `JumpConsistentHashRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface JumpConsistentHashSpec {
+  name?: string;
+  op: "configure" | "query" | "status";
+  buckets?: number;
+  keys?: string[];
+  probe?: string;
+}
+export interface JumpConsistentHashResult {
+  name: string;
+  op: "configure" | "query" | "status";
+  status: "configured" | "queried" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  config: string[];
+  computations: string[];
+}
+export function jumpConsistentHash(
+  spec: JumpConsistentHashSpec,
+): JumpConsistentHashResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `jumpConsistentHash spec ${JSON.stringify(spec)} is invalid — write jumpConsistentHash({ op: "configure", buckets: 16, keys: ["alpha"] })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("jumpConsistentHash", withTrapSite(toJsonValue(spec, "jumpConsistentHash arg"), captureTrapSite())) as JumpConsistentHashResult;
 }
 
 // --------------------------------------------------------------------- job

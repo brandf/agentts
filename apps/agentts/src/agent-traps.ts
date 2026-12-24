@@ -29952,3 +29952,139 @@ export function resolveFrontCodingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- jump-consistent-hash
+/** One jump-consistent-hash trap (2026-12-24f slice 7)
+ * — see agentts.ts jumpConsistentHash(). Journal-derived per
+ * name per run (jump-consistent-hash-configured, jump-consistent-hash-queried, jump-consistent-hash-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveJumpConsistentHashTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "JumpConsistentHashRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`jump-consistent-hash trap ${trapId} for run ${runId} carries a non-object spec — jumpConsistentHash is {name?, op, buckets?, keys?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "buckets", "keys", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `jump-consistent-hash trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a jump-consistent-hash trap (they would journal); nothing journaled`
+      : `jump-consistent-hash trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`jump-consistent-hash trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`jump-consistent-hash trap ${trapId} name "${name}" is secret-named — name the jump-consistent-hash, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`jump-consistent-hash "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`jump-consistent-hash "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "buckets/keys"))) return w;
+    if (!validInt(arg.buckets, 2, 1024))
+      return refuse(`jump-consistent-hash "${name}" trap ${trapId} bad buckets — buckets is an integer 2..1024; nothing journaled`);
+    if (!Array.isArray(arg.keys) || arg.keys.length < 1 || arg.keys.length > 32 ||
+        !arg.keys.every(validWord) || new Set(arg.keys).size !== arg.keys.length)
+      return refuse(`jump-consistent-hash "${name}" trap ${trapId} bad keys — keys are 1..32 distinct lowercase words; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("buckets", "keys"), "probe"))) return w;
+    if (!validWord(arg.probe))
+      return refuse(`jump-consistent-hash "${name}" trap ${trapId} bad probe — probe is a lowercase word; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("buckets", "keys", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["jump-consistent-hash-configured", "jump-consistent-hash-queried", "jump-consistent-hash-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "jump-consistent-hash", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`jump-consistent-hash "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const jumpBucket = (word: string, buckets: number) => {
+    let key = 14695981039346656037n;
+    for (let i = 0; i < word.length; i++) {
+      key ^= BigInt(word.charCodeAt(i));
+      key = (key * 1099511628211n) & ((1n << 64n) - 1n);
+    }
+    let b = -1, j = 0;
+    while (j < buckets) {
+      b = j;
+      key = (key * 2862933555777941757n + 1n) & ((1n << 64n) - 1n);
+      const r = Number((key >> 33n) + 1n);
+      j = Math.floor(((b + 1) * 2147483648) / r);
+    }
+    return b;
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`jump-consistent-hash "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const buckets = arg.buckets as number;
+    const keys = arg.keys as string[];
+    const assignments = keys.map((k) => `${k}:${jumpBucket(k, buckets)}`).join("|");
+    state = [`buckets=${buckets}`, `keys=${keys.join("|")}`,
+      `assignments=${assignments}`];
+    value = base("configured", `buckets=${buckets}`, buckets,
+      [`assignments=${assignments}`, `keys=${keys.length}`], 1, keys.length);
+    event = "jump-consistent-hash-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`jump-consistent-hash "${name}" trap ${trapId} query before configure — configure buckets/keys first; nothing journaled`);
+    const buckets = Number(state[0].slice("buckets=".length));
+    const nKeys = state[1].slice("keys=".length).split("|").length;
+    const bucket = jumpBucket(arg.probe, buckets);
+    const halfBuckets = jumpBucket(arg.probe, Math.floor(buckets / 2));
+    history.push(`query=${arg.probe}:${bucket}`);
+    value = base("queried", `probe=${arg.probe}`, bucket,
+      [`bucket=${bucket}`, `probe=${arg.probe}`, `halfBuckets=${halfBuckets}`],
+      1, nKeys);
+    event = "jump-consistent-hash-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const buckets = Number(state[0].slice("buckets=".length));
+      const nKeys = state[1].slice("keys=".length).split("|").length;
+      value = base("status", `buckets=${buckets}`, buckets,
+        [state[2], `keys=${nKeys}`], 0, nKeys);
+    }
+    event = "jump-consistent-hash-status";
+  }
+
+  writeTrapResult(host, "jump-consistent-hash", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

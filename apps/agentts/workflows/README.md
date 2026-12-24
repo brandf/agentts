@@ -10423,6 +10423,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.282 jump-consistent-hash trap (PM sequence 2026-12-24f slice 7)
+
+**What.** `jumpConsistentHash({name?, op, buckets?, keys?, probe?})`
+durable named configure/query/status, exact jump consistent hash over configured buckets+keys (assignments journaled, probe bucket exact, duplicate/bad keys/bad buckets/bad probe refused named) so an agent shards work with minimal remapping when buckets grow, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`jump-consistent-hash-configured` / `jump-consistent-hash-queried` / `jump-consistent-hash-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure buckets 16 keys alpha|beta|gamma|delta|epsilon|zeta journaling assignments alpha:15|beta:0|gamma:0|delta:4|epsilon:0|zeta:5; query probe theta returns bucket 8 exact (bucket 3 at half buckets; duplicate/bad keys, bad buckets, bad probe refused; query before configure refused). Status reports the assignments/keys or empty. Config carries buckets=/keys=/assignments= entries, query history carries query=probe:bucket entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts jump-consistent-hash list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `JumpConsistentHashRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-jump-consistent-hash.ts`,
+section `jump-consistent-hash`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
