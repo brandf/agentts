@@ -21312,3 +21312,117 @@ export function resolveBoyerMooreMajorityTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- max-subarray
+/** One max-subarray trap (2026-12-23x slice 4)
+ * — see agentts.ts maxSubarray(). Journal-derived per
+ * name per run (max-subarray-configured, max-subarray-computed, max-subarray-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveMaxSubarrayTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "MaxSubarrayRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`max-subarray trap ${trapId} for run ${runId} carries a non-object spec — max-subarray is {name?, op, series?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "series"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `max-subarray trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a max-subarray trap (they would journal); nothing journaled`
+      : `max-subarray trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`max-subarray trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`max-subarray trap ${trapId} name "${name}" is secret-named — name the max-subarray, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "compute", "status"].includes(op)) {
+    return refuse(`max-subarray "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"compute\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`max-subarray "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if (Array.isArray(arg.series) && arg.series.length === 0)
+      return refuse(`max-subarray "${name}" trap ${trapId} empty series — configure at least one sample; nothing journaled`);
+    if (!validNums(arg.series, 1, 64))
+      return refuse(`max-subarray "${name}" trap ${trapId} series must be 1..64 finite numbers; nothing journaled`);
+  }
+  if (op === "compute" || op === "status") {
+    if ((w = wrongOp(present("series"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["max-subarray-configured", "max-subarray-computed", "max-subarray-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "max-subarray", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`max-subarray "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`max-subarray "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    state = [`series=${arg.series.map(fmt).join("|")}`];
+    value = base("configured", `series=${arg.series.map(fmt).join(",")}`, arg.series.length, [...state], 1);
+    event = "max-subarray-configured";
+  } else if (op === "compute") {
+    if (!state.length)
+      return refuse(`max-subarray "${name}" trap ${trapId} compute before configure — configure a series first; nothing journaled`);
+    const series = state[0].slice("series=".length).split("|").map(Number);
+    let best = series[0], bestStart = 0, bestEnd = 0;
+    let cur = series[0], curStart = 0;
+    for (let i = 1; i < series.length; i++) {
+      if (cur < 0) { cur = series[i]; curStart = i; }
+      else cur += series[i];
+      if (cur > best) { best = cur; bestStart = curStart; bestEnd = i; }
+    }
+    const sum = r6(best);
+    history.push(`sum=${fmt(sum)},start=${bestStart},end=${bestEnd}`);
+    value = base("computed", `sum=${fmt(sum)}`, sum,
+      [`sum=${fmt(sum)}`, `start=${bestStart}`, `end=${bestEnd}`], 1);
+    event = "max-subarray-computed";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "config", state.length, [...state], 0);
+    event = "max-subarray-status";
+  }
+
+  writeTrapResult(host, "max-subarray", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

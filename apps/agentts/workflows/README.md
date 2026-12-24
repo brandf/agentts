@@ -9073,6 +9073,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.223 max-subarray trap (PM sequence 2026-12-23x slice 4)
+
+**What.** `maxSubarray({name?, op, series?})`
+durable named configure/compute/status, exact Kadane maximum subarray (sum + start/end indices, earliest tie-break) so an agent finds the best contiguous window in a metric series, reconfigure / compute-before-configure / empty series refused named per name
+per run, host-owned and journaled
+(`max-subarray-configured` / `max-subarray-computed` / `max-subarray-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records a series of 1..64 finite numbers (empty series refused, reconfigure refused); compute runs Kadane's algorithm reporting the maximum subarray sum with start/end indices, earliest window winning ties: -2,1,-3,4,-1,2,1,-5,4 gives sum=6 start=3 end=6 (compute before configure refused). Status reports the config or empty. Config carries a series= entry, computation history carries sum=/start=/end= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts max-subarray list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `MaxSubarrayRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-max-subarray.ts`,
+section `max-subarray`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
