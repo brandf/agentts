@@ -32354,3 +32354,153 @@ export function resolveTfIdfTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- cosine-similarity
+/** One cosine-similarity trap (2026-12-24i slice 2)
+ * — see agentts.ts cosineSimilarity(). Journal-derived per
+ * name per run (cosine-similarity-configured, cosine-similarity-queried, cosine-similarity-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveCosineSimilarityTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "CosineSimilarityRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`cosine-similarity trap ${trapId} for run ${runId} carries a non-object spec — cosineSimilarity is {name?, op, vectors?, queryVec?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "vectors", "queryVec", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `cosine-similarity trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a cosine-similarity trap (they would journal); nothing journaled`
+      : `cosine-similarity trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`cosine-similarity trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`cosine-similarity trap ${trapId} name "${name}" is secret-named — name the cosine-similarity, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`cosine-similarity "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`cosine-similarity "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "vectors/queryVec"))) return w;
+    if (!validNums(arg.queryVec, -1000, 1000, 1, 8) ||
+        (arg.queryVec as number[]).every((x) => x === 0))
+      return refuse(`cosine-similarity "${name}" trap ${trapId} bad queryVec — queryVec is 1..8 finite [-1000, 1000] numbers, not all zero; nothing journaled`);
+    if (!Array.isArray(arg.vectors) || arg.vectors.length < 2 || arg.vectors.length > 16 ||
+        !arg.vectors.every((r: any) => validNums(r, -1000, 1000, 1, 8)))
+      return refuse(`cosine-similarity "${name}" trap ${trapId} bad vectors — vectors are 2..16 rows of 1..8 finite [-1000, 1000] numbers; nothing journaled`);
+    if (!arg.vectors.every((r: number[]) => r.length === (arg.queryVec as number[]).length))
+      return refuse(`cosine-similarity "${name}" trap ${trapId} dimension mismatch — every vector must match queryVec dimension ${(arg.queryVec as number[]).length}; nothing journaled`);
+    if (arg.vectors.some((r: number[]) => r.every((x) => x === 0)))
+      return refuse(`cosine-similarity "${name}" trap ${trapId} zero vector — vectors must be non-zero; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("vectors", "queryVec"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 16))
+      return refuse(`cosine-similarity "${name}" trap ${trapId} bad probe — probe is an integer rank 1..16; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("vectors", "queryVec", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["cosine-similarity-configured", "cosine-similarity-queried", "cosine-similarity-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "cosine-similarity", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`cosine-similarity "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const splitmix64 = (x0: bigint) => {
+    let x = (x0 + 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 30n)) * 0xBF58476D1CE4E5B9n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 27n)) * 0x94D049BB133111EBn) & ((1n << 64n) - 1n);
+    return x ^ (x >> 31n);
+  };
+  const rand01 = (seed: number, i: number) => {
+    const h = splitmix64((BigInt(seed) + BigInt(i) * 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n));
+    return (Number(h >> 11n) + 1) / 9007199254740992;
+  };
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`cosine-similarity "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const vectors = arg.vectors as number[][];
+    const q = arg.queryVec as number[];
+    const qNorm = Math.sqrt(q.reduce((a, x) => a + x * x, 0));
+    const norms = vectors.map((v) => Math.sqrt(v.reduce((a, x) => a + x * x, 0)));
+    const scores = vectors.map((v, i) =>
+      v.reduce((a, x, j) => a + x * q[j], 0) / (norms[i] * qNorm));
+    const order = vectors.map((_, i) => i)
+      .sort((x, y) => scores[y] - scores[x] || x - y);
+    const normsEncoded = norms.map(fmt).join("|");
+    const rankingEncoded = order.map((i) => `vec${i + 1}:${fmt(scores[i])}`).join("|");
+    state = [`vectors=${vectors.map((r) => r.join(",")).join(";")}`,
+      `queryVec=${q.join("|")}`, `norms=${normsEncoded}`,
+      `ranking=${rankingEncoded}`];
+    value = base("configured", `ranking=${rankingEncoded}`, Number(fmt(scores[order[0]])),
+      [`ranking=${rankingEncoded}`, `norms=${normsEncoded}`], 1, vectors.length);
+    event = "cosine-similarity-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`cosine-similarity "${name}" trap ${trapId} query before configure — configure vectors/queryVec first; nothing journaled`);
+    const ranking = state[3].slice("ranking=".length).split("|");
+    if ((arg.probe as number) > ranking.length)
+      return refuse(`cosine-similarity "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${ranking.length} configured vectors; nothing journaled`);
+    const [vecPart, score] = ranking[(arg.probe as number) - 1].split(":");
+    const vec = vecPart.slice("vec".length);
+    history.push(`query=probe${arg.probe}:vec${vec}:${score}`);
+    value = base("queried", `probe=${arg.probe}`, Number(score),
+      [`probe=${arg.probe}`, `vec=${vec}`, `score=${score}`], 1, ranking.length);
+    event = "cosine-similarity-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const ranking = state[3].slice("ranking=".length);
+      value = base("status", `ranking=${ranking}`,
+        Number(ranking.split("|")[0].split(":")[1]),
+        [state[3], state[2]], 0, ranking.split("|").length);
+    }
+    event = "cosine-similarity-status";
+  }
+
+  writeTrapResult(host, "cosine-similarity", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

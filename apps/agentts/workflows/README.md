@@ -10784,6 +10784,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.298 cosine-similarity trap (PM sequence 2026-12-24i slice 2)
+
+**What.** `cosineSimilarity({name?, op, vectors?, queryVec?, probe?})`
+durable named configure/query/status, exact cosine similarities over configured vectors+query (norms/scores journaled, ranking exact, dimension mismatch/zero/bad vectors refused named) so an agent finds nearest context/examples reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`cosine-similarity-configured` / `cosine-similarity-queried` / `cosine-similarity-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure vectors 1,0;1,1;0,2;2,1, queryVec 1|1 journaling norms 1.000000|1.414214|2.000000|2.236068 and ranking vec2:1.000000|vec4:0.948683|vec1:0.707107|vec3:0.707107; query probe 1 returns vec2 score 1.000000 exact (dimension mismatch, zero vector, bad vectors, bad queryVec, bad probe refused; query before configure refused). Status reports the ranking/norms or empty. Config carries vectors=/queryVec=/norms=/ranking= entries, query history carries query=probeP:vecV:score entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts cosine-similarity list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `CosineSimilarityRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cosine-similarity.ts`,
+section `cosine-similarity`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
