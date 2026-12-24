@@ -10692,6 +10692,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.294 pid-controller trap (PM sequence 2026-12-24h slice 5)
+
+**What.** `pidController({name?, op, gains?, setpoint?, measurements?, probe?})`
+durable named configure/query/status, exact PID control over configured gains+setpoint+measurements (integral/derivative journaled, control outputs exact, bad gains/bad setpoint/bad measurements refused named) so an agent steers a metric to target without oscillation, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`pid-controller-configured` / `pid-controller-queried` / `pid-controller-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure gains 2|0.5|0.1, setpoint 10, measurements 6|7|8.5|9.5|10.2 journaling errors 4.000000|3.000000|1.500000|0.500000|-0.200000, integral 8.800000, outputs 10.000000|9.400000|7.100000|5.400000|3.930000; query probe 3 returns output 7.100000 exact (bad gains, bad setpoint, bad measurements, bad probe refused; query before configure refused). Status reports the outputs/integral or empty. Config carries gains=/setpoint=/measurements=/errors=/integral=/outputs= entries, query history carries query=probeP:output entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts pid-controller list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `PidControllerRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-pid-controller.ts`,
+section `pid-controller`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -2698,6 +2698,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "pid-controller",
+   "file": "tests/test-pid-controller.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "pid-controller trap suite (PM sequence 2026-12-24h slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

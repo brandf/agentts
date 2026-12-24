@@ -31713,3 +31713,155 @@ export function resolveParticleFilterTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- pid-controller
+/** One pid-controller trap (2026-12-24h slice 5)
+ * — see agentts.ts pidController(). Journal-derived per
+ * name per run (pid-controller-configured, pid-controller-queried, pid-controller-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolvePidControllerTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "PidControllerRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`pid-controller trap ${trapId} for run ${runId} carries a non-object spec — pidController is {name?, op, gains?, setpoint?, measurements?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "gains", "setpoint", "measurements", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `pid-controller trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a pid-controller trap (they would journal); nothing journaled`
+      : `pid-controller trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`pid-controller trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`pid-controller trap ${trapId} name "${name}" is secret-named — name the pid-controller, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`pid-controller "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`pid-controller "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "gains/setpoint/measurements"))) return w;
+    if (!validNums(arg.gains, 0, 1000, 3, 3) ||
+        arg.gains.every((x: number) => x === 0))
+      return refuse(`pid-controller "${name}" trap ${trapId} bad gains — gains are [kp, ki, kd] finite [0, 1000] not all zero; nothing journaled`);
+    if (!validNum(arg.setpoint, -1000000, 1000000))
+      return refuse(`pid-controller "${name}" trap ${trapId} bad setpoint — setpoint is a finite number; nothing journaled`);
+    if (!validNums(arg.measurements, -1000000, 1000000, 1, 64))
+      return refuse(`pid-controller "${name}" trap ${trapId} bad measurements — measurements are 1..64 finite numbers; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("gains", "setpoint", "measurements"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 64))
+      return refuse(`pid-controller "${name}" trap ${trapId} bad probe — probe is an integer step index 1..64; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("gains", "setpoint", "measurements", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["pid-controller-configured", "pid-controller-queried", "pid-controller-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "pid-controller", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`pid-controller "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const splitmix64 = (x0: bigint) => {
+    let x = (x0 + 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 30n)) * 0xBF58476D1CE4E5B9n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 27n)) * 0x94D049BB133111EBn) & ((1n << 64n) - 1n);
+    return x ^ (x >> 31n);
+  };
+  const rand01 = (seed: number, i: number) => {
+    const h = splitmix64((BigInt(seed) + BigInt(i) * 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n));
+    return (Number(h >> 11n) + 1) / 9007199254740992;
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`pid-controller "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const [kp, ki, kd] = arg.gains as number[];
+    const measurements = arg.measurements as number[];
+    let integral = 0;
+    let prev: number | null = null;
+    const errors: number[] = [];
+    const outputs: number[] = [];
+    for (const x of measurements) {
+      const e = (arg.setpoint as number) - x;
+      integral += e;
+      const derivative = prev === null ? 0 : e - prev;
+      prev = e;
+      errors.push(e);
+      outputs.push(kp * e + ki * integral + kd * derivative);
+    }
+    state = [`gains=${(arg.gains as number[]).join("|")}`,
+      `setpoint=${arg.setpoint}`, `measurements=${measurements.join("|")}`,
+      `errors=${errors.map(fmt).join("|")}`, `integral=${fmt(integral)}`,
+      `outputs=${outputs.map(fmt).join("|")}`];
+    value = base("configured", `setpoint=${arg.setpoint}`, arg.setpoint as number,
+      [`outputs=${outputs.map(fmt).join("|")}`, `integral=${fmt(integral)}`],
+      1, measurements.length);
+    event = "pid-controller-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`pid-controller "${name}" trap ${trapId} query before configure — configure gains/setpoint/measurements first; nothing journaled`);
+    const outputs = state[5].slice("outputs=".length).split("|");
+    if ((arg.probe as number) > outputs.length)
+      return refuse(`pid-controller "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${outputs.length} configured measurements; nothing journaled`);
+    const errors = state[3].slice("errors=".length).split("|");
+    const output = outputs[(arg.probe as number) - 1];
+    history.push(`query=probe${arg.probe}:${output}`);
+    value = base("queried", `probe=${arg.probe}`, Number(output),
+      [`probe=${arg.probe}`, `output=${output}`,
+       `error=${errors[(arg.probe as number) - 1]}`], 1, outputs.length);
+    event = "pid-controller-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const nMeas = state[2].slice("measurements=".length).split("|").length;
+      value = base("status", state[1], Number(state[1].slice("setpoint=".length)),
+        [state[5], state[4]], 0, nMeas);
+    }
+    event = "pid-controller-status";
+  }
+
+  writeTrapResult(host, "pid-controller", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
