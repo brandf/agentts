@@ -21672,3 +21672,142 @@ export function resolveRangeMinimumQueryTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- linear-programming
+/** One linear-programming trap (2026-12-23x slice 7)
+ * — see agentts.ts linearProgramming(). Journal-derived per
+ * name per run (linear-programming-configured, linear-programming-solved, linear-programming-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveLinearProgrammingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "LinearProgrammingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`linear-programming trap ${trapId} for run ${runId} carries a non-object spec — linear-programming is {name?, op, cx?, cy?, constraints?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "cx", "cy", "constraints"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `linear-programming trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a linear-programming trap (they would journal); nothing journaled`
+      : `linear-programming trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`linear-programming trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`linear-programming trap ${trapId} name "${name}" is secret-named — name the linear-programming, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "solve", "status"].includes(op)) {
+    return refuse(`linear-programming "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"solve\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`linear-programming "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if (!validNum(arg.cx, 1000000) || !validNum(arg.cy, 1000000))
+      return refuse(`linear-programming "${name}" trap ${trapId} cx and cy must be finite numbers; nothing journaled`);
+    const constraintRe = /^-?\d+(\.\d+)?,-?\d+(\.\d+)?,-?\d+(\.\d+)?$/;
+    if (!Array.isArray(arg.constraints) || arg.constraints.length < 1 ||
+        arg.constraints.length > 16 ||
+        !arg.constraints.every((c: any) => typeof c === "string" && constraintRe.test(c)))
+      return refuse(`linear-programming "${name}" trap ${trapId} bad constraint — constraints are 1..16 "a,b,c" strings meaning a*x+b*y<=c; nothing journaled`);
+  }
+  if (op === "solve" || op === "status") {
+    if ((w = wrongOp(present("cx", "cy", "constraints"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["linear-programming-configured", "linear-programming-solved", "linear-programming-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "linear-programming", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`linear-programming "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`linear-programming "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    state = [`cx=${fmt(arg.cx)},cy=${fmt(arg.cy)},constraints=${arg.constraints.join("|")}`];
+    value = base("configured", `cx=${fmt(arg.cx)},cy=${fmt(arg.cy)}`, arg.constraints.length, [...state], 1);
+    event = "linear-programming-configured";
+  } else if (op === "solve") {
+    if (!state.length)
+      return refuse(`linear-programming "${name}" trap ${trapId} solve before configure — configure an objective and constraints first; nothing journaled`);
+    const m = state[0].match(/^cx=([^,]+),cy=([^,]+),constraints=(.+)$/)!;
+    const cx = Number(m[1]), cy = Number(m[2]);
+    const cons = m[3].split("|").map((s) => s.split(",").map(Number));
+    const rays: [number, number][] = [[1, 0], [0, 1]];
+    for (const [a, b] of cons) {
+      if (b >= 0 && -a >= 0) rays.push([b, -a]);
+      if (-b >= 0 && a >= 0) rays.push([-b, a]);
+    }
+    const feasible = (x: number, y: number) =>
+      x >= -1e-9 && y >= -1e-9 && cons.every(([a, b, c]) => a * x + b * y <= c + 1e-9);
+    const unbounded = rays.some(([dx, dy]) => (dx || dy) &&
+      cons.every(([a, b]) => a * dx + b * dy <= 1e-9) && cx * dx + cy * dy > 1e-9);
+    const lines: [number, number, number][] = [...cons as [number, number, number][],
+      [1, 0, 0], [0, 1, 0]];
+    const vertices: [number, number][] = [];
+    for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) {
+      const [a1, b1, c1] = lines[i], [a2, b2, c2] = lines[j];
+      const det = a1 * b2 - a2 * b1;
+      if (Math.abs(det) < 1e-12) continue;
+      const x = (c1 * b2 - c2 * b1) / det, y = (a1 * c2 - a2 * c1) / det;
+      if (feasible(x, y)) vertices.push([Math.max(0, x), Math.max(0, y)]);
+    }
+    if (!vertices.length)
+      return refuse(`linear-programming "${name}" trap ${trapId} infeasible — no feasible vertex satisfies the constraints with x,y>=0; nothing journaled`);
+    if (unbounded)
+      return refuse(`linear-programming "${name}" trap ${trapId} unbounded — the objective grows without bound over the feasible region; nothing journaled`);
+    vertices.sort((p, q) => (cx * q[0] + cy * q[1]) - (cx * p[0] + cy * p[1]) ||
+      p[0] - q[0] || p[1] - q[1]);
+    const [x, y] = vertices[0];
+    const objectiveMilli = Math.round(1000 * (cx * x + cy * y));
+    const xMilli = Math.round(1000 * x), yMilli = Math.round(1000 * y);
+    history.push(`objectiveMilli=${objectiveMilli},xMilli=${xMilli},yMilli=${yMilli}`);
+    value = base("solved", `objective=${objectiveMilli}`, objectiveMilli,
+      [`objectiveMilli=${objectiveMilli}`, `xMilli=${xMilli}`, `yMilli=${yMilli}`], 1);
+    event = "linear-programming-solved";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "config", state.length, [...state], 0);
+    event = "linear-programming-status";
+  }
+
+  writeTrapResult(host, "linear-programming", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

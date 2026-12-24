@@ -676,6 +676,7 @@ function usage(): never {
   agentts max-subarray list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (max-subarray trap, PM 2026-12-23x slice 4: list a run's journaled max-subarray records — workflows maxSubarray({name?, op, series?}) durable named configure/compute/status, exact Kadane maximum subarray (sum + start/end indices, earliest tie-break) so an agent finds the best contiguous window in a metric series, reconfigure / compute-before-configure / empty series refused named)
   agentts manacher-palindrome list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (manacher-palindrome trap, PM 2026-12-23x slice 5: list a run's journaled manacher-palindrome records — workflows manacherPalindrome({name?, op, text?}) durable named configure/compute/status, exact longest palindromic substring (Manacher radii, earliest tie-break) so an agent finds mirrored structure in text/sequences in linear time, reconfigure / compute-before-configure / empty text refused named)
   agentts range-minimum-query list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (range-minimum-query trap, PM 2026-12-23x slice 6: list a run's journaled range-minimum-query records — workflows rangeMinimumQuery({name?, op, series?, lo?, hi?}) durable named configure/query/status, exact sparse-table RMQ (value + earliest index) so an agent answers many window-minimum queries over a metric series in O(1), reconfigure / query-before-configure / bad range refused named)
+  agentts linear-programming list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (linear-programming trap, PM 2026-12-23x slice 7: list a run's journaled linear-programming records — workflows linearProgramming({name?, op, cx?, cy?, constraints?}) durable named configure/solve/status, exact bounded 2-variable LP optimum over constraint vertices (scaled integers, infeasible/unbounded refused named) so an agent allocates two scarce resources optimally instead of guessing, reconfigure / solve-before-configure / bad constraint refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -9483,6 +9484,54 @@ async function cmdRangeMinimumQuery(args: string[]): Promise<number> {
   }
 }
 
+/** LinearProgramming list (PM 2026-12-23x slice 7):
+ * a run's journaled linear-programming records. Flag
+ * discipline matches lineage. */
+async function cmdLinearProgramming(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`linear-programming refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listLinearProgramming(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "linear-programming": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no linear-programming for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`linear-programming "${e.name}" ${e.op} ${e.linearProgrammingStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -12056,6 +12105,8 @@ async function main(): Promise<number> {
         return await cmdManacherPalindrome(args);
       case "range-minimum-query":
         return await cmdRangeMinimumQuery(args);
+      case "linear-programming":
+        return await cmdLinearProgramming(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

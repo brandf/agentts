@@ -9142,6 +9142,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.226 linear-programming trap (PM sequence 2026-12-23x slice 7)
+
+**What.** `linearProgramming({name?, op, cx?, cy?, constraints?})`
+durable named configure/solve/status, exact bounded 2-variable LP optimum over constraint vertices (scaled integers, infeasible/unbounded refused named) so an agent allocates two scarce resources optimally instead of guessing, reconfigure / solve-before-configure / bad constraint refused named per name
+per run, host-owned and journaled
+(`linear-programming-configured` / `linear-programming-solved` / `linear-programming-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records objective coefficients cx, cy and 1..16 constraints as "a,b,c" strings meaning a*x+b*y<=c with x,y>=0 (bad constraint refused, reconfigure refused); solve enumerates constraint/axis vertices, refuses infeasible or unbounded programs named, and reports the optimum as scaled integers round(1000*x): maximize 3x+2y subject to x+y<=4, 2x+y<=5 gives objectiveMilli=9000 xMilli=1000 yMilli=3000 (solve before configure refused). Status reports the config or empty. Config carries a cx=/cy=/constraints= entry, solution history carries objectiveMilli=/xMilli=/yMilli= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts linear-programming list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `LinearProgrammingRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-linear-programming.ts`,
+section `linear-programming`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

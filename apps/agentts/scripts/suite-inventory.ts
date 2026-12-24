@@ -361,6 +361,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-max-subarray.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-manacher-palindrome.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-range-minimum-query.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-linear-programming.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

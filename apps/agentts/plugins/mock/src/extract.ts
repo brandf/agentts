@@ -243,6 +243,7 @@ export const WRAPPER_NAMES = new Set([
   "maxSubarray",
   "manacherPalindrome",
   "rangeMinimumQuery",
+  "linearProgramming",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -412,6 +413,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   maxSubarray: ["MaxSubarraySpec", "MaxSubarrayResult"],
   manacherPalindrome: ["ManacherPalindromeSpec", "ManacherPalindromeResult"],
   rangeMinimumQuery: ["RangeMinimumQuerySpec", "RangeMinimumQueryResult"],
+  linearProgramming: ["LinearProgrammingSpec", "LinearProgrammingResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
