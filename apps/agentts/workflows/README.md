@@ -9414,6 +9414,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.238 z-algorithm trap (PM sequence 2026-12-23z slice 5)
+
+**What.** `zAlgorithm({name?, op, text?})`
+durable named configure/compute/status, exact Z-array for configured text so an agent finds pattern occurrences in linear time, reconfigure / compute-before-configure / empty text refused named per name
+per run, host-owned and journaled
+(`z-algorithm-configured` / `z-algorithm-computed` / `z-algorithm-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records a text (empty text and reconfigure refused); compute returns the exact Z-array in linear time: text=aabaab gives z=0|1|0|3|1|0 with maxZ=3 (compute before configure refused). Status reports the text or empty. Config carries a text= entry, computation history carries a z= entry.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts z-algorithm list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `ZAlgorithmRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-z-algorithm.ts`,
+section `z-algorithm`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

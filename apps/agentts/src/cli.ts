@@ -688,6 +688,7 @@ function usage(): never {
   agentts extended-euclid list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (extended-euclid trap, PM 2026-12-23z slice 2: list a run's journaled extended-euclid records — workflows extendedEuclid({name?, op, a?, b?}) durable named configure/solve/status, exact gcd + Bezout coefficients (a*x+b*y=gcd identity journaled) so an agent gets modular arithmetic foundations exact, reconfigure / solve-before-configure / zero input refused named)
   agentts modular-inverse list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (modular-inverse trap, PM 2026-12-23z slice 3: list a run's journaled modular-inverse records — workflows modularInverse({name?, op, a?, modulus?}) durable named configure/solve/status, exact inverse of a mod m when coprime (a*inv mod m = 1 journaled), non-coprime refused named, reconfigure / solve-before-configure refused named)
   agentts sieve list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (sieve trap, PM 2026-12-23z slice 4: list a run's journaled sieve records — workflows sieve({name?, op, limit?}) durable named configure/compute/status, exact prime list/count/sum up to configured limit (Sieve of Eratosthenes) so an agent enumerates primes deterministically, reconfigure / compute-before-configure / bad limit refused named)
+  agentts z-algorithm list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (z-algorithm trap, PM 2026-12-23z slice 5: list a run's journaled z-algorithm records — workflows zAlgorithm({name?, op, text?}) durable named configure/compute/status, exact Z-array for configured text so an agent finds pattern occurrences in linear time, reconfigure / compute-before-configure / empty text refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -10071,6 +10072,54 @@ async function cmdSieve(args: string[]): Promise<number> {
   }
 }
 
+/** ZAlgorithm list (PM 2026-12-23z slice 5):
+ * a run's journaled z-algorithm records. Flag
+ * discipline matches lineage. */
+async function cmdZAlgorithm(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`z-algorithm refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listZAlgorithm(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "z-algorithm": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no z-algorithm for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`z-algorithm "${e.name}" ${e.op} ${e.zAlgorithmStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -12668,6 +12717,8 @@ async function main(): Promise<number> {
         return await cmdModularInverse(args);
       case "sieve":
         return await cmdSieve(args);
+      case "z-algorithm":
+        return await cmdZAlgorithm(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
