@@ -8535,6 +8535,27 @@ section `gradient-descent`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.198 graph-coloring trap (PM sequence 2026-12-23t slice 7)
+
+**What.** `graphColoring({name?, op, from?, to?})`
+durable named add-edge/color/status, exact chromatic number + coloring (bounded backtracking) so an agent assigns conflict-free slots/channels with provably fewest resources, self-edge / duplicate edge / color-over-empty refused named per name
+per run, host-owned and journaled
+(`graph-coloring-edge-added` / `graph-coloring-colored` / `graph-coloring-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-edge records one undirected conflict edge (at most 12 nodes and 66 edges, self-edges and duplicate edges in either direction refused); color finds the exact chromatic number by bounded backtracking over sorted nodes (fewest colors first, lowest colors first) and reports items node=color, value the color count. Status reports the edges or empty. Edges carry from-to with sorted endpoints, coloring history carries the node=color assignment.
+Result: `{name, op, status, key, value, items, total, count, changed, edges, colorings}`. Queryable with
+`agentts graph-coloring list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/from/to, self-edge, duplicate edge, color over no edges,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `GraphColoringRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-graph-coloring.ts`,
+section `graph-coloring`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

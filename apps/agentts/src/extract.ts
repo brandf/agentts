@@ -215,6 +215,7 @@ export const WRAPPER_NAMES = new Set([
   "exponentialSmoothing",
   "markovChain",
   "gradientDescent",
+  "graphColoring",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -356,6 +357,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   exponentialSmoothing: ["ExponentialSmoothingSpec", "ExponentialSmoothingResult"],
   markovChain: ["MarkovChainSpec", "MarkovChainResult"],
   gradientDescent: ["GradientDescentSpec", "GradientDescentResult"],
+  graphColoring: ["GraphColoringSpec", "GraphColoringResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
