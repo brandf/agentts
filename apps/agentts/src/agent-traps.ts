@@ -21426,3 +21426,121 @@ export function resolveMaxSubarrayTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- manacher-palindrome
+/** One manacher-palindrome trap (2026-12-23x slice 5)
+ * — see agentts.ts manacherPalindrome(). Journal-derived per
+ * name per run (manacher-palindrome-configured, manacher-palindrome-computed, manacher-palindrome-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveManacherPalindromeTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ManacherPalindromeRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`manacher-palindrome trap ${trapId} for run ${runId} carries a non-object spec — manacher-palindrome is {name?, op, text?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "text"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `manacher-palindrome trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a manacher-palindrome trap (they would journal); nothing journaled`
+      : `manacher-palindrome trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`manacher-palindrome trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`manacher-palindrome trap ${trapId} name "${name}" is secret-named — name the manacher-palindrome, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "compute", "status"].includes(op)) {
+    return refuse(`manacher-palindrome "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"compute\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`manacher-palindrome "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if (arg.text === "")
+      return refuse(`manacher-palindrome "${name}" trap ${trapId} empty text — configure at least one character; nothing journaled`);
+    if (!validText(arg.text, 128))
+      return refuse(`manacher-palindrome "${name}" trap ${trapId} text must be 1..128 chars [A-Za-z0-9_-]; nothing journaled`);
+  }
+  if (op === "compute" || op === "status") {
+    if ((w = wrongOp(present("text"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["manacher-palindrome-configured", "manacher-palindrome-computed", "manacher-palindrome-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "manacher-palindrome", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`manacher-palindrome "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`manacher-palindrome "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    state = [`text=${arg.text}`];
+    value = base("configured", `text=${arg.text}`, arg.text.length, [...state], 1);
+    event = "manacher-palindrome-configured";
+  } else if (op === "compute") {
+    if (!state.length)
+      return refuse(`manacher-palindrome "${name}" trap ${trapId} compute before configure — configure text first; nothing journaled`);
+    const text = state[0].slice("text=".length);
+    const t = "#" + [...text].join("#") + "#";
+    const radii = new Array(t.length).fill(0);
+    let center = 0, right = 0, bestLen = 0, bestStart = 0;
+    for (let i = 0; i < t.length; i++) {
+      let r = i < right ? Math.min(right - i, radii[2 * center - i]) : 0;
+      while (i - r - 1 >= 0 && i + r + 1 < t.length && t[i - r - 1] === t[i + r + 1]) r++;
+      radii[i] = r;
+      if (i + r > right) { center = i; right = i + r; }
+      if (r > bestLen) { bestLen = r; bestStart = (i - r) / 2; }
+    }
+    const palindrome = text.slice(bestStart, bestStart + bestLen);
+    const end = bestStart + bestLen - 1;
+    history.push(`palindrome=${palindrome},start=${bestStart},end=${end},length=${bestLen}`);
+    value = base("computed", `palindrome=${palindrome}`, bestLen,
+      [`palindrome=${palindrome}`, `start=${bestStart}`, `end=${end}`, `length=${bestLen}`], 1);
+    event = "manacher-palindrome-computed";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "config", state.length, [...state], 0);
+    event = "manacher-palindrome-status";
+  }
+
+  writeTrapResult(host, "manacher-palindrome", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

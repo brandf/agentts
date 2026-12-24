@@ -241,6 +241,7 @@ export const WRAPPER_NAMES = new Set([
   "confusionMatrix",
   "boyerMooreMajority",
   "maxSubarray",
+  "manacherPalindrome",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -408,6 +409,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   confusionMatrix: ["ConfusionMatrixSpec", "ConfusionMatrixResult"],
   boyerMooreMajority: ["BoyerMooreMajoritySpec", "BoyerMooreMajorityResult"],
   maxSubarray: ["MaxSubarraySpec", "MaxSubarrayResult"],
+  manacherPalindrome: ["ManacherPalindromeSpec", "ManacherPalindromeResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

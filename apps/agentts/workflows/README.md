@@ -9096,6 +9096,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.224 manacher-palindrome trap (PM sequence 2026-12-23x slice 5)
+
+**What.** `manacherPalindrome({name?, op, text?})`
+durable named configure/compute/status, exact longest palindromic substring (Manacher radii, earliest tie-break) so an agent finds mirrored structure in text/sequences in linear time, reconfigure / compute-before-configure / empty text refused named per name
+per run, host-owned and journaled
+(`manacher-palindrome-configured` / `manacher-palindrome-computed` / `manacher-palindrome-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records text of 1..128 chars [A-Za-z0-9_-] (empty text refused, reconfigure refused); compute runs Manacher's linear-time radii scan reporting the longest palindromic substring with start/end/length, earliest span winning ties: babad gives palindrome=bab start=0 end=2 length=3 (compute before configure refused). Status reports the config or empty. Config carries a text= entry, computation history carries palindrome=/start=/end=/length= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts manacher-palindrome list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `ManacherPalindromeRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-manacher-palindrome.ts`,
+section `manacher-palindrome`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
