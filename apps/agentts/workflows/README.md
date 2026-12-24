@@ -10239,6 +10239,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.274 linear-probing trap (PM sequence 2026-12-24e slice 6)
+
+**What.** `linearProbing({name?, op, keys?, capacity?, probe?})`
+durable named configure/query/status, exact linear-probing hash table over configured keys (table/insert probes journaled, probe slot/probes exact, duplicate/bad keys/bad capacity/bad probe refused named) so an agent measures clustering before choosing a table size, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`linear-probing-configured` / `linear-probing-queried` / `linear-probing-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure keys 12|22|32|42|15|25 capacity 10 journaling table -|-|12|22|32|42|15|25|-|- insert probes 1|2|3|4|2|3 maxCluster 6 (hash key mod capacity); query probe 25 found slot 7 in 3 probes exact (duplicate/bad keys, bad capacity, bad probe refused; query before configure refused). Status reports the table/maxCluster or empty. Config carries keys=/capacity=/table=/insertProbes= entries, query history carries query=probe:slot:probes entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts linear-probing list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `LinearProbingRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-linear-probing.ts`,
+section `linear-probing`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

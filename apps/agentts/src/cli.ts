@@ -724,6 +724,7 @@ function usage(): never {
   agentts b-plus-tree list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (b-plus-tree trap, PM 2026-12-24e slice 3: list a run's journaled b-plus-tree records — workflows bPlusTree({name?, op, keys?, probe?}) durable named configure/query/status, exact B+ tree leaves over configured keys (leaves/separators journaled, probe leaf/position exact, duplicate/bad keys/bad probe refused named) so an agent routes key lookups through separators to one leaf, reconfigure / query-before-configure refused named)
   agentts ternary-search-tree list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (ternary-search-tree trap, PM 2026-12-24e slice 4: list a run's journaled ternary-search-tree records — workflows ternarySearchTree({name?, op, words?, word?}) durable named configure/query/status, exact ternary search tree over configured words (nodes journaled, word path/steps exact, duplicate/bad word refused named) so an agent searches a word set with shared prefixes in few comparisons, reconfigure / query-before-configure refused named)
   agentts robin-hood-hashing list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (robin-hood-hashing trap, PM 2026-12-24e slice 5: list a run's journaled robin-hood-hashing records — workflows robinHoodHashing({name?, op, keys?, capacity?, probe?}) durable named configure/query/status, exact robin-hood hash table over configured keys (slots/distances journaled, probe slot/probes exact, duplicate/bad keys/bad capacity/bad probe refused named) so an agent keeps hash lookups short by stealing from the rich, reconfigure / query-before-configure refused named)
+  agentts linear-probing list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (linear-probing trap, PM 2026-12-24e slice 6: list a run's journaled linear-probing records — workflows linearProbing({name?, op, keys?, capacity?, probe?}) durable named configure/query/status, exact linear-probing hash table over configured keys (table/insert probes journaled, probe slot/probes exact, duplicate/bad keys/bad capacity/bad probe refused named) so an agent measures clustering before choosing a table size, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -11847,6 +11848,55 @@ async function cmdRobinHoodHashing(args: string[]): Promise<number> {
   }
 }
 
+
+/** Linear-probing list (PM 2026-12-24e slice 6):
+ * a run's journaled linear-probing records. Flag
+ * discipline matches lineage. */
+async function cmdLinearProbing(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`linear-probing refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listLinearProbing(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "linear-probing": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no linear-probing for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`linear-probing "${e.name}" ${e.op} ${e.linearProbingStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -14516,6 +14566,8 @@ async function main(): Promise<number> {
         return await cmdTernarySearchTree(args);
       case "robin-hood-hashing":
         return await cmdRobinHoodHashing(args);
+      case "linear-probing":
+        return await cmdLinearProbing(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

@@ -28770,3 +28770,148 @@ export function resolveRobinHoodHashingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- linear-probing
+/** One linear-probing trap (2026-12-24e slice 6)
+ * — see agentts.ts linearProbing(). Journal-derived per
+ * name per run (linear-probing-configured, linear-probing-queried, linear-probing-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveLinearProbingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "LinearProbingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`linear-probing trap ${trapId} for run ${runId} carries a non-object spec — linearProbing is {name?, op, keys?, capacity?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "keys", "capacity", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `linear-probing trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a linear-probing trap (they would journal); nothing journaled`
+      : `linear-probing trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`linear-probing trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`linear-probing trap ${trapId} name "${name}" is secret-named — name the linear-probing, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`linear-probing "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`linear-probing "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "keys/capacity"))) return w;
+    if (!Array.isArray(arg.keys) || arg.keys.length < 2 || arg.keys.length > 32 ||
+        !arg.keys.every((v: any) => validInt(v, 0, 100000)) ||
+        new Set(arg.keys).size !== arg.keys.length)
+      return refuse(`linear-probing "${name}" trap ${trapId} bad keys — keys are 2..32 unique non-negative integers; nothing journaled`);
+    if (!validInt(arg.capacity, 4, 64) || arg.capacity <= arg.keys.length)
+      return refuse(`linear-probing "${name}" trap ${trapId} bad capacity — capacity is an integer greater than the key count, at most 64; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("keys", "capacity"), "probe"))) return w;
+    if (!validInt(arg.probe, 0, 100000))
+      return refuse(`linear-probing "${name}" trap ${trapId} bad probe — probe is a non-negative integer; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("keys", "capacity", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["linear-probing-configured", "linear-probing-queried", "linear-probing-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "linear-probing", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`linear-probing "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const parseTable = (s: string) => s.slice("table=".length).split("|")
+    .map((slot) => slot === "-" ? null : Number(slot));
+  const maxClusterOf = (table: (number | null)[]) => {
+    let best = 0; let cur = 0;
+    for (const slot of table) {
+      cur = slot === null ? 0 : cur + 1;
+      if (cur > best) best = cur;
+    }
+    return best;
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`linear-probing "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const keys = arg.keys as number[];
+    const capacity = arg.capacity as number;
+    const table: (number | null)[] = Array.from({ length: capacity }, () => null);
+    const insertProbes: number[] = [];
+    for (const k of keys) {
+      let i = k % capacity; let probes = 1;
+      while (table[i] !== null) { i = (i + 1) % capacity; probes++; }
+      table[i] = k; insertProbes.push(probes);
+    }
+    const tableStr = table.map((s) => s === null ? "-" : String(s)).join("|");
+    const maxCluster = maxClusterOf(table);
+    state = [`keys=${keys.join("|")}`, `capacity=${capacity}`, `table=${tableStr}`,
+      `insertProbes=${insertProbes.join("|")}`];
+    value = base("configured", `slots=${capacity}`, maxCluster,
+      [`table=${tableStr}`, `maxCluster=${maxCluster}`], 1, keys.length);
+    event = "linear-probing-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`linear-probing "${name}" trap ${trapId} query before configure — configure keys/capacity first; nothing journaled`);
+    const capacity = Number(state[1].slice("capacity=".length));
+    const table = parseTable(state[2]);
+    let i = arg.probe % capacity; let probes = 0; let slot = -1;
+    for (let step = 0; step < capacity; step++) {
+      probes++;
+      if (table[i] === null) break;
+      if (table[i] === arg.probe) { slot = i; break; }
+      i = (i + 1) % capacity;
+    }
+    history.push(`query=${arg.probe}:${slot}:${probes}`);
+    value = base("queried", `probe=${arg.probe}`, slot,
+      [`found=${slot >= 0 ? 1 : 0}`, `slot=${slot}`, `probes=${probes}`], 1,
+      state[0].slice("keys=".length).split("|").length);
+    event = "linear-probing-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const capacity = Number(state[1].slice("capacity=".length));
+      const maxCluster = maxClusterOf(parseTable(state[2]));
+      value = base("status", `slots=${capacity}`, maxCluster,
+        [state[2], `maxCluster=${maxCluster}`], 0,
+        state[0].slice("keys=".length).split("|").length);
+    }
+    event = "linear-probing-status";
+  }
+
+  writeTrapResult(host, "linear-probing", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
