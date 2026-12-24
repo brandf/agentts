@@ -9779,6 +9779,29 @@ mock leg; CLI cross-process).
 
 
 
+### 1.254 wavelet-tree trap (PM sequence 2026-12-24b slice 7)
+
+**What.** `waveletTree({name?, op, values?, lo?, hi?, k?, target?})`
+durable named configure/query/status, exact wavelet tree over configured sequence (levels journaled, kth-in-range + count-in-range exact, bad range/k refused named) so an agent answers order statistics over event streams fast, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`wavelet-tree-configured` / `wavelet-tree-queried` / `wavelet-tree-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure builds the wavelet tree of [5,2,8,2,9,1,5,3] over value range 1..9 (mid-split bitvectors, 0=left) journaling levels 00101000/100010;11/0001;11;01/110; query lo=1 hi=6 k=3 target=2 descends the tree for the exact kth smallest 2 and counts target occurrences 2 in range (bad range/k, empty values refused; query before configure refused). Status reports the levels or empty. Config carries values=/levels= entries, query history carries query=lo-hi:k:kth:count entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts wavelet-tree list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `WaveletTreeRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-wavelet-tree.ts`,
+section `wavelet-tree`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

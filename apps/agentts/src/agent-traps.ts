@@ -25849,3 +25849,159 @@ export function resolveSuffixAutomatonTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- wavelet-tree
+/** One wavelet-tree trap (2026-12-24b slice 7)
+ * — see agentts.ts waveletTree(). Journal-derived per
+ * name per run (wavelet-tree-configured, wavelet-tree-queried, wavelet-tree-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveWaveletTreeTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "WaveletTreeRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`wavelet-tree trap ${trapId} for run ${runId} carries a non-object spec — wavelet-tree is {name?, op, values?, lo?, hi?, k?, target?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "values", "lo", "hi", "k", "target"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `wavelet-tree trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a wavelet-tree trap (they would journal); nothing journaled`
+      : `wavelet-tree trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`wavelet-tree trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`wavelet-tree trap ${trapId} name "${name}" is secret-named — name the wavelet-tree, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`wavelet-tree "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"query\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`wavelet-tree "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("lo", "hi", "k", "target"), "values"))) return w;
+    if (!Array.isArray(arg.values) || arg.values.length < 1 || arg.values.length > 32 ||
+        !arg.values.every((x: any) => validInt(x, -1000000, 1000000)))
+      return refuse(`wavelet-tree "${name}" trap ${trapId} bad values — values are 1..32 integers, empty refused; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("values"), "lo/hi/k/target"))) return w;
+    if (!validInt(arg.lo, 0, 1000000) || !validInt(arg.hi, 0, 1000000) ||
+        !validInt(arg.k, 1, 1000000) || !validInt(arg.target, -1000000, 1000000))
+      return refuse(`wavelet-tree "${name}" trap ${trapId} bad query — lo/hi/k/target are integers with k >= 1; nothing journaled`);
+    if (arg.lo > arg.hi)
+      return refuse(`wavelet-tree "${name}" trap ${trapId} bad range — lo must be <= hi; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("values", "lo", "hi", "k", "target"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["wavelet-tree-configured", "wavelet-tree-queried", "wavelet-tree-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "wavelet-tree", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`wavelet-tree "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const buildLevels = (vals: number[]): string[][] => {
+    const levels: string[][] = [];
+    const walk = (vs: number[], vlo: number, vhi: number, d: number) => {
+      if (vlo === vhi || !vs.length) return;
+      const mid = Math.floor((vlo + vhi) / 2);
+      (levels[d] ??= []).push(vs.map((v) => v <= mid ? "0" : "1").join(""));
+      walk(vs.filter((v) => v <= mid), vlo, mid, d + 1);
+      walk(vs.filter((v) => v > mid), mid + 1, vhi, d + 1);
+    };
+    walk(vals, Math.min(...vals), Math.max(...vals), 0);
+    return levels;
+  };
+  const kthInRange = (vals: number[], lo: number, hi: number, k: number,
+    vlo: number, vhi: number): number => {
+    if (vlo === vhi) return vlo;
+    const mid = Math.floor((vlo + vhi) / 2);
+    const leftBefore = vals.slice(0, lo).filter((v) => v <= mid).length;
+    const leftIn = vals.slice(lo, hi + 1).filter((v) => v <= mid).length;
+    if (k <= leftIn) {
+      return kthInRange(vals.filter((v) => v <= mid),
+        leftBefore, leftBefore + leftIn - 1, k, vlo, mid);
+    }
+    const rightBefore = lo - leftBefore;
+    const rightIn = (hi - lo + 1) - leftIn;
+    return kthInRange(vals.filter((v) => v > mid),
+      rightBefore, rightBefore + rightIn - 1, k - leftIn, mid + 1, vhi);
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`wavelet-tree "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const vals = arg.values as number[];
+    const levels = buildLevels(vals);
+    state = [`values=${vals.join("|")}`,
+      `levels=${levels.map((l) => l.join(";")).join("/")}`];
+    value = base("configured", `values=${vals.length}`, vals.length,
+      levels.flat(), 1);
+    event = "wavelet-tree-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`wavelet-tree "${name}" trap ${trapId} query before configure — configure values first; nothing journaled`);
+    const vals = state[0].slice("values=".length).split("|").map(Number);
+    if (arg.hi >= vals.length)
+      return refuse(`wavelet-tree "${name}" trap ${trapId} bad range — hi=${arg.hi} past ${vals.length} values; nothing journaled`);
+    if (arg.k > arg.hi - arg.lo + 1)
+      return refuse(`wavelet-tree "${name}" trap ${trapId} bad k — k=${arg.k} past range length ${arg.hi - arg.lo + 1}; nothing journaled`);
+    const kth = kthInRange(vals, arg.lo, arg.hi, arg.k,
+      Math.min(...vals), Math.max(...vals));
+    const count = vals.slice(arg.lo, arg.hi + 1).filter((v) => v === arg.target).length;
+    history.push(`query=${arg.lo}-${arg.hi}:${arg.k}:${kth}:${count}`);
+    value = base("queried", `range=${arg.lo}-${arg.hi}`, kth,
+      [`kth=${kth}`, `count=${count}`], 1);
+    event = "wavelet-tree-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const n = state[0].slice("values=".length).split("|").length;
+      value = base("status", `values=${n}`, n,
+        state[1].slice("levels=".length).split(/[/;]/), 0);
+    }
+    event = "wavelet-tree-status";
+  }
+
+  writeTrapResult(host, "wavelet-tree", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
