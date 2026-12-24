@@ -10830,6 +10830,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.300 needleman-wunsch trap (PM sequence 2026-12-24i slice 4)
+
+**What.** `needlemanWunsch({name?, op, seqA?, seqB?, scores?, probe?})`
+durable named configure/query/status, exact global alignment over configured sequences+scores (DP optimum journaled, alignment exact, bad sequences/scores refused named) so an agent compares full texts/logs reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`needleman-wunsch-configured` / `needleman-wunsch-queried` / `needleman-wunsch-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure seqA acgtacgt, seqB acgttacgt, scores 2|-1|-2 journaling score 14, alignedA acg-tacgt, alignedB acgttacgt; query probe 10 returns score 14 above 1 exact (bad seqA, bad seqB, bad scores, bad probe refused; query before configure refused). Status reports the score/alignment or empty. Config carries seqA=/seqB=/scores=/score=/alignedA=/alignedB= entries, query history carries query=probeP:score entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts needleman-wunsch list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `NeedlemanWunschRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-needleman-wunsch.ts`,
+section `needleman-wunsch`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
