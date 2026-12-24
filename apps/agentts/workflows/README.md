@@ -9710,6 +9710,29 @@ mock leg; CLI cross-process).
 
 
 
+### 1.251 red-black-tree trap (PM sequence 2026-12-24b slice 4)
+
+**What.** `redBlackTree({name?, op, keys?, probe?, lo?, hi?})`
+durable named configure/query/status, exact red-black insert with rotations/recoloring (root/colors/black-height journaled, inorder exact, duplicate/missing refused named) so an agent keeps ordered state balanced under churn, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`red-black-tree-configured` / `red-black-tree-queried` / `red-black-tree-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure inserts [41,38,31,12,19,8] with CLRS red-black insert (rotations/recoloring, NIL leaves black) giving root=38, inorder 8|12|19|31|38|41, colors 8:R|12:B|19:R|31:B|38:B|41:B, blackHeight=3; query probe=19 lo=12 hi=38 returns the exact sorted range 12,19,31,38 (duplicate/missing key, bad range refused; query before configure refused). Status reports the colors or empty. Config carries keys=/inorder=/colors=/root=/blackHeight= entries, query history carries query=probe:lo-hi:count entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts red-black-tree list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `RedBlackTreeRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-red-black-tree.ts`,
+section `red-black-tree`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

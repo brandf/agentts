@@ -25318,3 +25318,187 @@ export function resolveBTreeTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- red-black-tree
+/** One red-black-tree trap (2026-12-24b slice 4)
+ * — see agentts.ts redBlackTree(). Journal-derived per
+ * name per run (red-black-tree-configured, red-black-tree-queried, red-black-tree-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveRedBlackTreeTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "RedBlackTreeRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`red-black-tree trap ${trapId} for run ${runId} carries a non-object spec — red-black-tree is {name?, op, keys?, probe?, lo?, hi?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "keys", "probe", "lo", "hi"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `red-black-tree trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a red-black-tree trap (they would journal); nothing journaled`
+      : `red-black-tree trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`red-black-tree trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`red-black-tree trap ${trapId} name "${name}" is secret-named — name the red-black-tree, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`red-black-tree "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"query\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`red-black-tree "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe", "lo", "hi"), "keys"))) return w;
+    if (!Array.isArray(arg.keys) || arg.keys.length < 1 || arg.keys.length > 32 ||
+        !arg.keys.every((x: any) => validInt(x, -1000000, 1000000)))
+      return refuse(`red-black-tree "${name}" trap ${trapId} bad keys — keys are 1..32 integers, empty refused; nothing journaled`);
+    if (new Set(arg.keys).size !== arg.keys.length)
+      return refuse(`red-black-tree "${name}" trap ${trapId} duplicate key — each key at most once; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("keys"), "probe/lo/hi"))) return w;
+    if (!validInt(arg.probe, -1000000, 1000000) || !validInt(arg.lo, -1000000, 1000000) ||
+        !validInt(arg.hi, -1000000, 1000000))
+      return refuse(`red-black-tree "${name}" trap ${trapId} bad query — probe/lo/hi are integers; nothing journaled`);
+    if (arg.lo > arg.hi)
+      return refuse(`red-black-tree "${name}" trap ${trapId} bad range — lo must be <= hi; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("keys", "probe", "lo", "hi"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["red-black-tree-configured", "red-black-tree-queried", "red-black-tree-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "red-black-tree", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`red-black-tree "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`red-black-tree "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    type RB = { k: number; c: string; l: RB; r: RB; p: RB };
+    const NIL = { k: 0, c: "B" } as RB;
+    NIL.l = NIL; NIL.r = NIL; NIL.p = NIL;
+    let root: RB = NIL;
+    const left = (x: RB) => {
+      const y = x.r; x.r = y.l;
+      if (y.l !== NIL) y.l.p = x;
+      y.p = x.p;
+      if (x.p === NIL) root = y;
+      else if (x === x.p.l) x.p.l = y;
+      else x.p.r = y;
+      y.l = x; x.p = y;
+    };
+    const right = (x: RB) => {
+      const y = x.l; x.l = y.r;
+      if (y.r !== NIL) y.r.p = x;
+      y.p = x.p;
+      if (x.p === NIL) root = y;
+      else if (x === x.p.r) x.p.r = y;
+      else x.p.l = y;
+      y.r = x; x.p = y;
+    };
+    for (const k of arg.keys as number[]) {
+      const z: RB = { k, c: "R", l: NIL, r: NIL, p: NIL };
+      let y: RB = NIL; let x: RB = root;
+      while (x !== NIL) { y = x; x = k < x.k ? x.l : x.r; }
+      z.p = y;
+      if (y === NIL) root = z;
+      else if (k < y.k) y.l = z;
+      else y.r = z;
+      let zz = z;
+      while (zz.p.c === "R") {
+        if (zz.p === zz.p.p.l) {
+          const u = zz.p.p.r;
+          if (u.c === "R") {
+            zz.p.c = "B"; u.c = "B"; zz.p.p.c = "R"; zz = zz.p.p;
+          } else {
+            if (zz === zz.p.r) { zz = zz.p; left(zz); }
+            zz.p.c = "B"; zz.p.p.c = "R"; right(zz.p.p);
+          }
+        } else {
+          const u = zz.p.p.l;
+          if (u.c === "R") {
+            zz.p.c = "B"; u.c = "B"; zz.p.p.c = "R"; zz = zz.p.p;
+          } else {
+            if (zz === zz.p.l) { zz = zz.p; right(zz); }
+            zz.p.c = "B"; zz.p.p.c = "R"; left(zz.p.p);
+          }
+        }
+      }
+      root.c = "B";
+    }
+    const inorder: string[] = []; const colors: string[] = [];
+    const walk = (n: RB) => {
+      if (n === NIL) return;
+      walk(n.l); inorder.push(String(n.k)); colors.push(`${n.k}:${n.c}`); walk(n.r);
+    };
+    walk(root);
+    const bh = (n: RB): number => n === NIL ? 1 : bh(n.l) + (n.c === "B" ? 1 : 0);
+    state = [`keys=${(arg.keys as number[]).join("|")}`,
+      `inorder=${inorder.join("|")}`, `colors=${colors.join("|")}`,
+      `root=${root.k}`, `blackHeight=${bh(root)}`];
+    value = base("configured", `root=${root.k}`, inorder.length, inorder, 1);
+    event = "red-black-tree-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`red-black-tree "${name}" trap ${trapId} query before configure — configure keys first; nothing journaled`);
+    const keys = state[1].slice("inorder=".length).split("|").map(Number);
+    if (!keys.includes(arg.probe))
+      return refuse(`red-black-tree "${name}" trap ${trapId} missing key — probe ${arg.probe} is not in the tree; nothing journaled`);
+    const range = keys.filter((k) => k >= arg.lo && k <= arg.hi);
+    history.push(`query=${arg.probe}:${arg.lo}-${arg.hi}:${range.length}`);
+    value = base("queried", `probe=${arg.probe}`, range.length,
+      range.map(String), 1);
+    event = "red-black-tree-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      value = base("status", state[3],
+        state[1].slice("inorder=".length).split("|").length,
+        state[2].slice("colors=".length).split("|"), 0);
+    }
+    event = "red-black-tree-status";
+  }
+
+  writeTrapResult(host, "red-black-tree", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
