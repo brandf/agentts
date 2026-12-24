@@ -14086,3 +14086,146 @@ export function resolveKruskalTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- k-means
+/** One k-means trap (2026-12-23p slice 5)
+ * — see agentts.ts kMeans(). Journal-derived per
+ * name per run (k-means-point-added, k-means-clustered, k-means-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveKMeansTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "KMeansRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`k-means trap ${trapId} for run ${runId} carries a non-object spec — k-means is {name?, op, point?, x?, y?, k?, iterations?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "point", "x", "y", "k", "iterations"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `k-means trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a k-means trap (they would journal); nothing journaled`
+      : `k-means trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`k-means trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`k-means trap ${trapId} name "${name}" is secret-named — name the k-means, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-point", "cluster", "status"].includes(op)) {
+    return refuse(`k-means "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-point", "cluster", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`k-means "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-point") {
+    if (!validName(arg.point) || !validInt(arg.x, -100000, 100000) || !validInt(arg.y, -100000, 100000))
+      return refuse(`k-means "${name}" trap ${trapId} point must be a non-secret name and x/y integers -100000..100000; nothing journaled`);
+    if ((w = wrongOp(present("k", "iterations"), "point/x/y only"))) return w;
+  }
+  if (op === "cluster") {
+    if (!validInt(arg.k, 1, 8))
+      return refuse(`k-means "${name}" trap ${trapId} k must be an integer 1..8; nothing journaled`);
+    if (arg.iterations !== undefined && !validInt(arg.iterations, 1, 20))
+      return refuse(`k-means "${name}" trap ${trapId} iterations must be an integer 1..20; nothing journaled`);
+    if ((w = wrongOp(present("point", "x", "y"), "k/iterations only"))) return w;
+  }
+  if (op === "status") {
+    if (arg.point !== undefined && !validName(arg.point))
+      return refuse(`k-means "${name}" trap ${trapId} point must be a non-secret name; nothing journaled`);
+    if ((w = wrongOp(present("x", "y", "k", "iterations"), "point only"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["k-means-point-added", "k-means-clustered", "k-means-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "kMeans", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`k-means "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let points: string[] = [...((last?.points ?? []) as string[])];
+  let clusters: string[] = [...((last?.clusters ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: points.length, count: clusters.length, changed,
+    points: [...points], clusters: [...clusters] });
+  const parse = (s: string) => {
+    const eq = s.indexOf("="); const [x, y] = s.slice(eq + 1).split(":").map(Number);
+    return { point: s.slice(0, eq), x, y };
+  };
+  if (op === "add-point") {
+    if (points.some((s) => parse(s).point === arg.point))
+      return refuse(`k-means "${name}" trap ${trapId} duplicate point "${arg.point}" — the observations already hold it; nothing journaled`);
+    if (points.length >= 64)
+      return refuse(`k-means "${name}" trap ${trapId} already holds 64 points — point bound reached; nothing journaled`);
+    points.push(`${arg.point}=${arg.x}:${arg.y}`);
+    points.sort();
+    value = base("added", arg.point, points.length, [`${arg.point}=${arg.x}:${arg.y}`], 1);
+    event = "k-means-point-added";
+  } else if (op === "cluster") {
+    if (!points.length)
+      return refuse(`k-means "${name}" trap ${trapId} cluster with no points — add-point first; nothing journaled`);
+    if (arg.k > points.length)
+      return refuse(`k-means "${name}" trap ${trapId} k ${arg.k} exceeds point count ${points.length}; nothing journaled`);
+    const pts = points.map(parse);
+    let centroids = pts.slice(0, arg.k).map((p) => ({ x: p.x, y: p.y }));
+    const assign = () => pts.map((p) => {
+      let best = 0; let bestDist = Infinity;
+      centroids.forEach((c, i) => {
+        const d = (p.x - c.x) ** 2 + (p.y - c.y) ** 2;
+        if (d < bestDist) { bestDist = d; best = i; }
+      });
+      return best;
+    });
+    let members = assign();
+    for (let round = 0; round < (arg.iterations ?? 10); round++) {
+      const next = centroids.map((c, i) => {
+        const mine = pts.filter((_, j) => members[j] === i);
+        if (!mine.length) return c;
+        return { x: Math.round(mine.reduce((s, p) => s + p.x, 0) / mine.length),
+          y: Math.round(mine.reduce((s, p) => s + p.y, 0) / mine.length) };
+      });
+      const stable = next.every((c, i) => c.x === centroids[i].x && c.y === centroids[i].y);
+      centroids = next;
+      members = assign();
+      if (stable) break;
+    }
+    clusters = centroids.map((c, i) => {
+      const mine = pts.filter((_, j) => members[j] === i).map((p) => p.point);
+      return `c${i}=${c.x}:${c.y}:${mine.join(",") || "-"}`;
+    });
+    const totalDist = pts.reduce((s, p, j) =>
+      s + (p.x - centroids[members[j]].x) ** 2 + (p.y - centroids[members[j]].y) ** 2, 0);
+    value = base("clustered", `k${arg.k}`, totalDist, [...clusters], pts.length);
+    event = "k-means-clustered";
+  } else {
+    if (arg.point !== undefined) {
+      const hit = points.find((s) => parse(s).point === arg.point);
+      if (!hit)
+        return refuse(`k-means "${name}" trap ${trapId} status of unknown point "${arg.point}"; nothing journaled`);
+      value = base("status", arg.point, points.length, [hit], 0);
+    } else {
+      value = base(points.length ? "status" : "empty", null, points.length, [...points], 0);
+    }
+    event = "k-means-status";
+  }
+  writeTrapResult(host, "kMeans", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

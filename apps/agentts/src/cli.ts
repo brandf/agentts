@@ -618,6 +618,7 @@ function usage(): never {
   agentts interval-scheduling list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (interval-scheduling trap, PM 2026-12-23p slice 2: list a run's journaled interval-scheduling records — workflows intervalScheduling({name?, op, task?, start?, end?}) durable named add-interval/select/status, greedy-by-finish maximum set of non-overlapping tasks exact so the most work packs into a window, duplicate task/start-not-before-end refused named)
   agentts huffman list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (huffman trap, PM 2026-12-23p slice 3: list a run's journaled huffman records — workflows huffman({name?, op, symbol?, freq?}) durable named add-symbol/build/status, optimal prefix codes over a bounded symbol/frequency table exact with deterministic tie-break, duplicate symbol/build-under-two refused named)
   agentts kruskal list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (kruskal trap, PM 2026-12-23p slice 4: list a run's journaled kruskal records — workflows kruskal({name?, op, from?, to?, weight?, node?}) durable named add-edge/span/status, minimum spanning tree over a bounded weighted graph exact so every node connects at least total cost, self-edge/duplicate/disconnected refused named)
+  agentts k-means list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (k-means trap, PM 2026-12-23p slice 5: list a run's journaled k-means records — workflows kMeans({name?, op, point?, x?, y?, k?, iterations?}) durable named add-point/cluster/status, deterministic Lloyd clustering over bounded milli-coordinate points exact so observations group reproducibly, duplicate point/k-over-count refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -6641,6 +6642,54 @@ async function cmdKruskal(args: string[]): Promise<number> {
   }
 }
 
+/** K-means list (PM 2026-12-23p slice 5):
+ * a run's journaled k-means records. Flag
+ * discipline matches lineage. */
+async function cmdKMeans(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`k-means refused: ${msg} — nothing listed`);
+    return 1;
+  }
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listKMeans(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, kMeans: entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no k-means for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`k-means "${e.name}" ${e.op} ${e.kMeansStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -9098,6 +9147,8 @@ async function main(): Promise<number> {
         return await cmdHuffman(args);
       case "kruskal":
         return await cmdKruskal(args);
+      case "k-means":
+        return await cmdKMeans(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

@@ -7902,6 +7902,28 @@ section `kruskal`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.168 k-means trap (PM sequence 2026-12-23p slice 5)
+
+**What.** `kMeans({name?, op, point?, x?, y?, k?, iterations?})`
+durable named add-point/cluster/status, deterministic Lloyd clustering over bounded milli-coordinate points exact so observations group reproducibly, duplicate point/k-over-count refused named per name
+per run, host-owned and journaled
+(`k-means-point-added` / `k-means-clustered` / `k-means-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-point registers a milli-coordinate observation (bounded 64); cluster runs Lloyd iteration seeded from the first k points by id (nearest centroid by squared distance, ties to the lower cluster; centroids recomputed as rounded means; an empty cluster keeps its centroid; at most iterations rounds, default 10) and returns cN=cx:cy:members per cluster in items with value the total squared distance — the same observations always group the same way, exact. Status reports one point or every point. Points carries point=x:y sorted by point, clusters carries the last clustering.
+Result: `{name, op, status, key, value, items, total, count, changed, points, clusters}`. Queryable with
+`agentts k-means list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/point/x/y/k/iterations, duplicate point, cluster over no points, k over the point count, unknown point,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `KMeansRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-k-means.ts`,
+section `k-means`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
