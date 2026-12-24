@@ -1406,6 +1406,12 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind.startsWith("reservoir-")) {
+          const line =
+            `reservoir "${clean(str(ev.name) ?? "?", 60)}" ${kind.slice(10)} item=${str(ev.item) ?? "null"} seen=${num(ev.seen) ?? "null"} replacements=${num(ev.replacements) ?? "null"}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind === "context-compacted" || kind === "context-retrieved") {
           const line = kind === "context-compacted"
             ? `compacted context "${clean(str(ev.name) ?? "?", 80)}" (${num(ev.messageCount) ?? "?"} messages, ${num(ev.originalChars) ?? "?"} -> ${num(ev.summaryChars) ?? "?"} chars, original retained)`

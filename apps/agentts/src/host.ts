@@ -133,6 +133,7 @@ import {
   resolveStreakTrap,
   resolveCalibrationTrap,
   resolveCountMinSketchTrap,
+  resolveReservoirTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -8961,6 +8962,29 @@ export class Host {
       }));
   }
 
+  /** Queryable reservoir (PM 2026-12-23k slice 2):
+   * journaled reservoir-added, reservoir-sampled, reservoir-status records, optionally filtered by name. */
+  listReservoir(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`reservoir refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`reservoir refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["reservoir-added", "reservoir-sampled", "reservoir-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        reservoirStatus: e.status ?? null,
+        item: e.item ?? null,
+        seen: e.seen ?? null,
+        replacements: e.replacements ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -12244,6 +12268,11 @@ export class Host {
         // Count-min-sketch trap (PM 2026-12-23k slice 1):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveCountMinSketchTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "reservoir": {
+        // Reservoir trap (PM 2026-12-23k slice 2):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveReservoirTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

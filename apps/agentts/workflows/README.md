@@ -7045,6 +7045,31 @@ section `count-min-sketch`: estimate exact, overestimate named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.130 reservoir trap (PM sequence 2026-12-23k slice 2)
+
+**What.** `reservoir({ name?, op, item?, size?, seed? })`
+durable named reservoir sampling per name
+per run, host-owned and journaled
+(`reservoir-added` /
+`reservoir-sampled` /
+`reservoir-status`;
+a SIGKILL replay returns the stored result exactly
+once). The first add fixes size and seed (later drift refused named); Algorithm R with a seeded mulberry32 stream replays from the journal, so the sample and replacement count are exact.
+Result: `{name, op,
+status, item, size, seed, seen, sample, replacements}`. Queryable with
+`agentts reservoir list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/item/size/seed, size/seed drift, missing size/seed on first add,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `ReservoirRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-reservoir.ts`,
+section `reservoir`: sample exact, seeded selection named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -189,6 +189,7 @@ const TRAP_FRAME_NAMES = new Set([
   "streak",
   "calibration",
   "countMinSketch",
+  "reservoir",
   "observe",
   "delegate",
   "checkpoint",
@@ -397,7 +398,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -5241,6 +5242,57 @@ export function countMinSketch(
     );
   }
   return trapAndRefreshBoundLocals("countMinSketch", withTrapSite(toJsonValue(spec, "countMinSketch arg"), captureTrapSite())) as CountMinSketchResult;
+}
+
+// ------------------------------------------------------- reservoir
+/**
+ * Reservoir trap (PM sequence 2026-12-23k
+ * slice 2): durable named reservoir sampling,
+ * host-owned and journaled. `reservoir({
+ * name?, op, item?, size?, seed? })` with op
+ * "add" | "sample" | "status". The first add fixes size and seed (later drift refused named); Algorithm R with a seeded mulberry32 stream replays from the journal, so the sample and replacement count are exact.
+ * Journaled
+ * (`reservoir-added` /
+`reservoir-sampled` /
+`reservoir-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * item, size, seed, seen, sample, replacements}`. Queryable outside
+ * the run: `agentts reservoir list <runId>
+ * [--name NAME] [--json]`. Bad op/item/size/seed, size/seed drift, missing size/seed on first add,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `ReservoirRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface ReservoirSpec {
+  name?: string;
+  op: "add" | "sample" | "status";
+  item?: string;
+  size?: number;
+  seed?: number;
+}
+export interface ReservoirResult {
+  name: string;
+  op: "add" | "sample" | "status";
+  status: "added" | "sampled" | "status" | "empty";
+  item: string | null;
+  size: number | null;
+  seed: number | null;
+  seen: number;
+  sample: string[];
+  replacements: number;
+}
+export function reservoir(
+  spec: ReservoirSpec,
+): ReservoirResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `reservoir spec ${JSON.stringify(spec)} is invalid — write reservoir({ op: "add", item: "alpha", size: 3, seed: 42 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("reservoir", withTrapSite(toJsonValue(spec, "reservoir arg"), captureTrapSite())) as ReservoirResult;
 }
 
 // --------------------------------------------------------------------- job

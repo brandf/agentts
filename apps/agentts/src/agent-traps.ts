@@ -9554,3 +9554,126 @@ export function resolveCountMinSketchTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- reservoir
+/** One reservoir trap (2026-12-23k slice 2)
+ * — see agentts.ts reservoir(). Journal-derived per
+ * name per run (reservoir-added, reservoir-sampled, reservoir-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveReservoirTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ReservoirRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`reservoir trap ${trapId} for run ${runId} carries a non-object spec — reservoir is {name?, op, item?, size?, seed?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "item", "size", "seed"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `reservoir trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a reservoir trap (they would journal); nothing journaled`
+      : `reservoir trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`reservoir trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`reservoir trap ${trapId} name "${name}" is secret-named — name the reservoir, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add", "sample", "status"].includes(op)) {
+    return refuse(`reservoir "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"add\", \"sample\", \"status\"]; nothing journaled`);
+  }
+  const validItem = (v: any) => typeof v === "string" && v.length >= 1 &&
+    v.length <= 64 && !isSecretStateKey(v);
+  if (op === "add" && !validItem(arg.item)) {
+    return refuse(`reservoir "${name}" trap ${trapId} item must be a non-empty non-secret string of at most 64 chars; nothing journaled`);
+  }
+  if (arg.size !== undefined &&
+      (!Number.isInteger(arg.size) || arg.size < 1 || arg.size > 64)) {
+    return refuse(`reservoir "${name}" trap ${trapId} size must be an integer in 1..64; nothing journaled`);
+  }
+  if (arg.seed !== undefined &&
+      (!Number.isInteger(arg.seed) || arg.seed < 0 || arg.seed > 2147483647)) {
+    return refuse(`reservoir "${name}" trap ${trapId} seed must be an integer in 0..2147483647; nothing journaled`);
+  }
+  if ((op === "sample" || op === "status") &&
+      (arg.item !== undefined || arg.size !== undefined || arg.seed !== undefined)) {
+    return refuse(`reservoir "${name}" trap ${trapId} ${op} carries item/size/seed — ${op} takes none; nothing journaled`);
+  }
+
+  const journal = host.journal(runId);
+  const events = ["reservoir-added", "reservoir-sampled", "reservoir-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "reservoir", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`reservoir "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const items: string[] = [];
+  let size: number | null = null;
+  let seed: number | null = null;
+  for (const e of journal) {
+    if (e.name !== name || e.event !== "reservoir-added") continue;
+    if (size === null) { size = e.size; seed = e.seed; }
+    items.push(e.item);
+  }
+  if (op === "add") {
+    if (size === null && (arg.size === undefined || arg.seed === undefined)) {
+      return refuse(`reservoir "${name}" trap ${trapId} first add must carry size and seed — they fix the reservoir; nothing journaled`);
+    }
+    if (size !== null && arg.size !== undefined && arg.size !== size) {
+      return refuse(`reservoir "${name}" trap ${trapId} size ${arg.size} drifts from the fixed size ${size} — size is fixed per name; nothing journaled`);
+    }
+    if (seed !== null && arg.seed !== undefined && arg.seed !== seed) {
+      return refuse(`reservoir "${name}" trap ${trapId} seed ${arg.seed} drifts from the fixed seed ${seed} — seed is fixed per name; nothing journaled`);
+    }
+    if (size === null) { size = arg.size; seed = arg.seed; }
+    items.push(arg.item);
+  }
+  const sample: string[] = [];
+  let replacements = 0;
+  if (size !== null && seed !== null) {
+    let a = seed >>> 0;
+    const rand = (): number => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    items.forEach((item, i) => {
+      const seen = i + 1;
+      if (seen <= size!) {
+        sample.push(item);
+      } else {
+        const j = Math.floor(rand() * seen);
+        if (j < size!) { sample[j] = item; replacements++; }
+      }
+    });
+  }
+  let value: any;
+  let event: string;
+  if (op === "add") {
+    value = { name, op, status: "added", item: arg.item, size, seed,
+      seen: items.length, sample, replacements };
+    event = "reservoir-added";
+  } else if (op === "sample") {
+    value = { name, op, status: items.length === 0 ? "empty" : "sampled",
+      item: null, size, seed, seen: items.length, sample, replacements };
+    event = "reservoir-sampled";
+  } else {
+    value = { name, op, status: items.length === 0 ? "empty" : "status",
+      item: null, size, seed, seen: items.length, sample, replacements };
+    event = "reservoir-status";
+  }
+
+  writeTrapResult(host, "reservoir", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
