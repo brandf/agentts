@@ -182,6 +182,7 @@ const TRAP_FRAME_NAMES = new Set([
   "blackboard",
   "driftDetection",
   "bloomFilter",
+  "hyperLogLog",
   "observe",
   "delegate",
   "checkpoint",
@@ -390,7 +391,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -4868,6 +4869,57 @@ export function bloomFilter(
     );
   }
   return trapAndRefreshBoundLocals("bloomFilter", withTrapSite(toJsonValue(spec, "bloomFilter arg"), captureTrapSite())) as BloomFilterResult;
+}
+
+
+// ------------------------------------------------------- hyperloglog
+/**
+ * HyperLogLog trap (PM sequence 2026-12-23j
+ * slice 2): durable named cardinality estimation,
+ * host-owned and journaled. `hyperLogLog({
+ * name?, op, item? })` with op
+ * "add" | "estimate" | "status". Add updates one of 256 registers from the item hash; estimate applies linear counting in the small range and the harmonic-mean estimator above it, exact from journaled registers.
+ * Journaled
+ * (`hyperloglog-added` /
+`hyperloglog-estimated` /
+`hyperloglog-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * item, items, estimate, registersUsed, registers, register, rho}`. Queryable outside
+ * the run: `agentts hyperloglog list <runId>
+ * [--name NAME] [--json]`. Bad op/item,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `HyperLogLogRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface HyperLogLogSpec {
+  name?: string;
+  op: "add" | "estimate" | "status";
+  item?: string;
+}
+export interface HyperLogLogResult {
+  name: string;
+  op: "add" | "estimate" | "status";
+  status: "added" | "estimated" | "status" | "empty";
+  item: string | null;
+  items: number;
+  estimate: number;
+  registersUsed: number;
+  registers: number;
+  register: number | null;
+  rho: number | null;
+}
+export function hyperLogLog(
+  spec: HyperLogLogSpec,
+): HyperLogLogResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `hyperLogLog spec ${JSON.stringify(spec)} is invalid — write hyperLogLog({ op: "add", item: "alpha" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("hyperLogLog", withTrapSite(toJsonValue(spec, "hyperLogLog arg"), captureTrapSite())) as HyperLogLogResult;
 }
 
 // --------------------------------------------------------------------- job

@@ -720,6 +720,10 @@
       "apps/agentts/tests/workflows/workflow-clock.ts",
       "apps/agentts/tests/workflows/workflow-gate-hold.ts"
     ],
+    "hyperloglog": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-hyperloglog.ts"
+    ],
     "idempotency-key": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-idempotency-key.ts",
@@ -3311,6 +3315,18 @@
       "unresolved read arg: path.join(SLICES, prefixFor(\"run-gate-agent\") + \".out\")",
       "unresolved read arg: path.join(SLICES, prefixFor(\"run-gate-agent\") + \".snap\")",
       "unresolved read arg: path.join(SLICES, prefixFor(runId) + \".snap\")"
+    ],
+    "hyperloglog": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "idempotency-key": [
       "dynamic read arg: c",

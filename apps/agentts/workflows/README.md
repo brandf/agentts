@@ -6863,6 +6863,32 @@ section `bloom-filter`: add/check exact, absent named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.123 hyperloglog trap (PM sequence 2026-12-23j slice 2)
+
+**What.** `hyperLogLog({ name?, op, item? })`
+durable named cardinality estimation per name
+per run, host-owned and journaled
+(`hyperloglog-added` /
+`hyperloglog-estimated` /
+`hyperloglog-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add updates one of 256 registers from the item hash; estimate applies linear counting in the small range and the harmonic-mean estimator above it, exact from journaled registers.
+Result: `{name, op,
+status, item, items, estimate, registersUsed, registers, register, rho}`. Queryable with
+`agentts hyperloglog list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad
+op/item, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named
+`HyperLogLogRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-hyperloglog.ts`,
+section `hyperloglog`: add/estimate exact, registers named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

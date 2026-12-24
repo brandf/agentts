@@ -126,6 +126,7 @@ import {
   resolveBlackboardTrap,
   resolveDriftDetectionTrap,
   resolveBloomFilterTrap,
+  resolveHyperLogLogTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -8783,6 +8784,30 @@ export class Host {
       }));
   }
 
+
+  /** Queryable hyperloglog (PM 2026-12-23j slice 2):
+   * journaled hyperloglog-added, hyperloglog-estimated, hyperloglog-status records, optionally filtered by name. */
+  listHyperLogLog(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`hyperloglog refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`hyperloglog refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["hyperloglog-added", "hyperloglog-estimated", "hyperloglog-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        hyperLogLogStatus: e.status ?? null,
+        item: e.item ?? null,
+        items: e.items ?? null,
+        estimate: e.estimate ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -12031,6 +12056,11 @@ export class Host {
         // Bloom-filter trap (PM 2026-12-23j slice 1):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveBloomFilterTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "hyperLogLog": {
+        // HyperLogLog trap (PM 2026-12-23j slice 2):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveHyperLogLogTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

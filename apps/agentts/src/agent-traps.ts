@@ -8782,3 +8782,109 @@ export function resolveBloomFilterTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- hyperloglog
+/** One hyperloglog trap (2026-12-23j slice 2)
+ * — see agentts.ts hyperLogLog(). Journal-derived per
+ * name per run (hyperloglog-added, hyperloglog-estimated, hyperloglog-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveHyperLogLogTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "HyperLogLogRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`hyperloglog trap ${trapId} for run ${runId} carries a non-object spec — hyperLogLog is {name?, op, item?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "item"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `hyperloglog trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a hyperloglog trap (they would journal); nothing journaled`
+      : `hyperloglog trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`hyperloglog trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`hyperloglog trap ${trapId} name "${name}" is secret-named — name the hyperloglog, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add", "estimate", "status"].includes(op)) {
+    return refuse(`hyperloglog "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add", "estimate", "status"]; nothing journaled`);
+  }
+
+  if ((op === "estimate" || op === "status") && arg.item !== undefined) {
+    return refuse(`hyperloglog "${name}" trap ${trapId} ${op} carries item — ${op} takes none; nothing journaled`);
+  }
+  if (op === "add" &&
+      (typeof arg.item !== "string" || arg.item.length < 1 || arg.item.length > 128)) {
+    return refuse(`hyperloglog "${name}" trap ${trapId} item must be a string of 1..128 chars; nothing journaled`);
+  }
+  const journal = host.journal(runId);
+  const events = ["hyperloglog-added", "hyperloglog-estimated", "hyperloglog-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "hyperloglog", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`hyperloglog "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  const regs = new Array<number>(256).fill(0);
+  let items = 0;
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "hyperloglog-added") {
+      items++;
+      if (typeof e.register === "number" && typeof e.rho === "number") {
+        regs[e.register] = Math.max(regs[e.register], e.rho);
+      }
+    }
+  }
+  const estimateOf = (): number => {
+    const m = 256;
+    const used = regs.filter((r) => r > 0).length;
+    if (used === 0) return 0;
+    const zeros = m - used;
+    let est: number;
+    if (zeros > 0) {
+      const linear = m * Math.log(m / zeros);
+      est = linear <= 2.5 * m ? linear : 0;
+    } else est = 0;
+    if (est === 0) {
+      const alpha = 0.7213 / (1 + 1.079 / m);
+      const sum = regs.reduce((a, r) => a + 2 ** -r, 0);
+      est = alpha * m * m / sum;
+    }
+    return Math.round(est * 100) / 100;
+  };
+  let value: any;
+  let event: string;
+  if (op === "add") {
+    const h = parseInt(sha256Hex(arg.item).slice(0, 8), 16);
+    const register = h >>> 24;
+    const w = h & 0xffffff;
+    const rho = w === 0 ? 25 : 24 - Math.floor(Math.log2(w));
+    regs[register] = Math.max(regs[register], rho);
+    items++;
+    value = { name, op, status: "added", item: arg.item, items,
+      estimate: estimateOf(),
+      registersUsed: regs.filter((r) => r > 0).length,
+      registers: 256, register, rho };
+    event = "hyperloglog-added";
+  } else {
+    value = { name, op,
+      status: op === "estimate" ? "estimated" : items === 0 ? "empty" : "status",
+      item: null, items, estimate: estimateOf(),
+      registersUsed: regs.filter((r) => r > 0).length,
+      registers: 256, register: null, rho: null };
+    event = op === "estimate" ? "hyperloglog-estimated" : "hyperloglog-status";
+  }
+  writeTrapResult(host, "hyperloglog", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
