@@ -30088,3 +30088,157 @@ export function resolveJumpConsistentHashTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- simhash
+/** One simhash trap (2026-12-24g slice 1)
+ * — see agentts.ts simhash(). Journal-derived per
+ * name per run (simhash-configured, simhash-queried, simhash-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveSimhashTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SimhashRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`simhash trap ${trapId} for run ${runId} carries a non-object spec — simhash is {name?, op, documents?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "documents", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `simhash trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a simhash trap (they would journal); nothing journaled`
+      : `simhash trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`simhash trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`simhash trap ${trapId} name "${name}" is secret-named — name the simhash, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`simhash "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`simhash "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+
+  const validDocuments = (v: any) => Array.isArray(v) && v.length >= 2 && v.length <= 16 &&
+    v.every((doc: any) => typeof doc === "string" &&
+      /^[a-z][a-z0-9-]{0,31}:[a-z][a-z0-9-]*( [a-z][a-z0-9-]*){0,15}$/.test(doc)) &&
+    new Set(v.map((doc: string) => doc.split(":")[0])).size === v.length;
+  const validProbe = (v: any) => typeof v === "string" &&
+    /^[a-z][a-z0-9-]*( [a-z][a-z0-9-]*){0,15}$/.test(v);
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "documents"))) return w;
+    if (!validDocuments(arg.documents))
+      return refuse(`simhash "${name}" trap ${trapId} bad documents — documents are 2..16 distinct id:token token entries; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("documents"), "probe"))) return w;
+    if (!validProbe(arg.probe))
+      return refuse(`simhash "${name}" trap ${trapId} bad probe — probe is 1..16 lowercase tokens; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("documents", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["simhash-configured", "simhash-queried", "simhash-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "simhash", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`simhash "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+
+  const fnv64 = (word: string) => {
+    let h = 14695981039346656037n;
+    for (let i = 0; i < word.length; i++) {
+      h ^= BigInt(word.charCodeAt(i));
+      h = (h * 1099511628211n) & ((1n << 64n) - 1n);
+    }
+    return h;
+  };
+  const simhashOf = (tokens: string[]) => {
+    const vec = new Array(64).fill(0);
+    const counts = new Map<string, number>();
+    for (const t of tokens) counts.set(t, (counts.get(t) ?? 0) + 1);
+    for (const [tok, weight] of counts) {
+      const h = fnv64(tok);
+      for (let i = 0; i < 64; i++)
+        vec[i] += ((h >> BigInt(i)) & 1n) === 1n ? weight : -weight;
+    }
+    let fp = 0n;
+    for (let i = 0; i < 64; i++) if (vec[i] > 0) fp |= 1n << BigInt(i);
+    return fp;
+  };
+  const hex = (fp: bigint) => fp.toString(16).padStart(16, "0");
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`simhash "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const docs = (arg.documents as string[]).map((doc) => {
+      const [id, text] = [doc.slice(0, doc.indexOf(":")), doc.slice(doc.indexOf(":") + 1)];
+      return { id, fp: simhashOf(text.split(" ")) };
+    });
+    const fingerprints = docs.map((d) => `${d.id}:${hex(d.fp)}`).join("|");
+    state = [`documents=${docs.map((d) => d.id).join("|")}`,
+      `fingerprints=${fingerprints}`];
+    value = base("configured", `documents=${docs.length}`, docs.length,
+      [`fingerprints=${fingerprints}`, `documents=${docs.length}`], 1, docs.length);
+    event = "simhash-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`simhash "${name}" trap ${trapId} query before configure — configure documents first; nothing journaled`);
+    const entries = state[1].slice("fingerprints=".length).split("|")
+      .map((e) => { const [id, h] = e.split(":"); return { id, fp: BigInt(`0x${h}`) }; });
+    const probeFp = simhashOf((arg.probe as string).split(" "));
+    let nearest = entries[0], hamming = 65;
+    for (const e of entries) {
+      let x = probeFp ^ e.fp, d = 0;
+      while (x) { d += Number(x & 1n); x >>= 1n; }
+      if (d < hamming) { hamming = d; nearest = e; }
+    }
+    history.push(`query=${nearest.id}:${hamming}`);
+    value = base("queried", `nearest=${nearest.id}`, hamming,
+      [`nearest=${nearest.id}`, `hamming=${hamming}`, `fingerprint=${hex(probeFp)}`],
+      1, entries.length);
+    event = "simhash-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const nDocs = state[0].slice("documents=".length).split("|").length;
+      value = base("status", `documents=${nDocs}`, nDocs,
+        [state[1], `documents=${nDocs}`], 0, nDocs);
+    }
+    event = "simhash-status";
+  }
+
+  writeTrapResult(host, "simhash", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

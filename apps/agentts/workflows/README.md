@@ -10446,6 +10446,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.283 simhash trap (PM sequence 2026-12-24g slice 1)
+
+**What.** `simhash({name?, op, documents?, probe?})`
+durable named configure/query/status, exact simhash fingerprints over configured documents (fingerprints journaled, probe fingerprint/nearest/hamming exact, duplicate/bad documents/bad probe refused named) so an agent detects near-duplicate context/docs before spending tokens, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`simhash-configured` / `simhash-queried` / `simhash-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure documents alpha|beta|gamma|delta journaling fingerprints alpha:b26c8bd881e923ea|beta:a2608b8881e121e2|gamma:e4226435465d5df4|delta:46e27c8a69db4900; query probe "agent memory journal replay" returns fingerprint 10248900806121e2, nearest beta, hamming 11 exact (duplicate/bad documents, bad probe refused; query before configure refused). Status reports the fingerprints/documents or empty. Config carries documents=/fingerprints= entries, query history carries query=nearest:hamming entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts simhash list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `SimhashRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-simhash.ts`,
+section `simhash`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

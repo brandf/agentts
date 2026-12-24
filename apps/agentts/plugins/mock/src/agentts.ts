@@ -342,6 +342,7 @@ const TRAP_FRAME_NAMES = new Set([
   "eliasFanoEncoding",
   "frontCoding",
   "jumpConsistentHash",
+  "simhash",
   "observe",
   "delegate",
   "checkpoint",
@@ -550,7 +551,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron" | "logisticRegression" | "principalComponent" | "dynamicTimeWarping" | "monteCarlo" | "simulatedAnnealing" | "primMst" | "randomForest" | "supportVector" | "adaboost" | "hiddenMarkov" | "qLearning" | "thompsonSampling" | "fourierTransform" | "geneticAlgorithm" | "alphaBetaSearch" | "autocorrelation" | "ridgeRegression" | "setCover" | "articulationPoints" | "rocAuc" | "crossValidation" | "confusionMatrix" | "boyerMooreMajority" | "maxSubarray" | "manacherPalindrome" | "rangeMinimumQuery" | "linearProgramming" | "binaryHeap" | "skipList" | "treap" | "binaryLiftingLca" | "eulerianPath" | "bridges" | "chineseRemainder" | "millerRabin" | "extendedEuclid" | "modularInverse" | "sieve" | "zAlgorithm" | "avlTree" | "cuckooHashing" | "shamirSecretSharing" | "hammingCode" | "crc32" | "burrowsWheeler" | "aliasMethod" | "spaceSaving" | "rendezvousHashing" | "reedSolomon" | "arithmeticCoding" | "bTree" | "redBlackTree" | "pairingHeap" | "suffixAutomaton" | "waveletTree" | "fibonacciHeap" | "splayTree" | "kdTree" | "bytePairEncoding" | "fmIndex" | "geohash" | "lamportClock" | "intervalTree" | "radixTree" | "cartesianTree" | "binomialHeap" | "quotientFilter" | "rope" | "deltaEncoding" | "runLengthEncoding" | "lzwCompression" | "bPlusTree" | "ternarySearchTree" | "robinHoodHashing" | "linearProbing" | "persistentArray" | "countingBloomFilter" | "hilbertCurve" | "quadTree" | "pieceTable" | "eliasFanoEncoding" | "frontCoding" | "jumpConsistentHash";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron" | "logisticRegression" | "principalComponent" | "dynamicTimeWarping" | "monteCarlo" | "simulatedAnnealing" | "primMst" | "randomForest" | "supportVector" | "adaboost" | "hiddenMarkov" | "qLearning" | "thompsonSampling" | "fourierTransform" | "geneticAlgorithm" | "alphaBetaSearch" | "autocorrelation" | "ridgeRegression" | "setCover" | "articulationPoints" | "rocAuc" | "crossValidation" | "confusionMatrix" | "boyerMooreMajority" | "maxSubarray" | "manacherPalindrome" | "rangeMinimumQuery" | "linearProgramming" | "binaryHeap" | "skipList" | "treap" | "binaryLiftingLca" | "eulerianPath" | "bridges" | "chineseRemainder" | "millerRabin" | "extendedEuclid" | "modularInverse" | "sieve" | "zAlgorithm" | "avlTree" | "cuckooHashing" | "shamirSecretSharing" | "hammingCode" | "crc32" | "burrowsWheeler" | "aliasMethod" | "spaceSaving" | "rendezvousHashing" | "reedSolomon" | "arithmeticCoding" | "bTree" | "redBlackTree" | "pairingHeap" | "suffixAutomaton" | "waveletTree" | "fibonacciHeap" | "splayTree" | "kdTree" | "bytePairEncoding" | "fmIndex" | "geohash" | "lamportClock" | "intervalTree" | "radixTree" | "cartesianTree" | "binomialHeap" | "quotientFilter" | "rope" | "deltaEncoding" | "runLengthEncoding" | "lzwCompression" | "bPlusTree" | "ternarySearchTree" | "robinHoodHashing" | "linearProbing" | "persistentArray" | "countingBloomFilter" | "hilbertCurve" | "quadTree" | "pieceTable" | "eliasFanoEncoding" | "frontCoding" | "jumpConsistentHash" | "simhash";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -12953,6 +12954,55 @@ export function jumpConsistentHash(
     );
   }
   return trapAndRefreshBoundLocals("jumpConsistentHash", withTrapSite(toJsonValue(spec, "jumpConsistentHash arg"), captureTrapSite())) as JumpConsistentHashResult;
+}
+
+
+// ------------------------------------------------------- simhash
+/**
+ * Simhash trap (PM sequence 2026-12-24g slice 1):
+ * durable named configure/query/status, exact simhash fingerprints over configured documents (fingerprints journaled, probe fingerprint/nearest/hamming exact, duplicate/bad documents/bad probe refused named) so an agent detects near-duplicate context/docs before spending tokens, reconfigure / query-before-configure refused named,
+ * host-owned and journaled. `simhash({name?, op, documents?, probe?})` with op
+ * "configure" | "query" | "status". Configure documents alpha|beta|gamma|delta journaling fingerprints alpha:b26c8bd881e923ea|beta:a2608b8881e121e2|gamma:e4226435465d5df4|delta:46e27c8a69db4900; query probe "agent memory journal replay" returns fingerprint 10248900806121e2, nearest beta, hamming 11 exact (duplicate/bad documents, bad probe refused; query before configure refused). Status reports the fingerprints/documents or empty. Config carries documents=/fingerprints= entries, query history carries query=nearest:hamming entries.
+ * Journaled
+ * (`simhash-configured` / `simhash-queried` / `simhash-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable outside
+ * the run: `agentts simhash list <runId>
+ * [--name NAME] [--json]`. Bad op/fields, the named
+ * refusals above, fields on the wrong op, secret-named
+ * name/field, unknown fields, and direct-trap garbage
+ * refuse named `SimhashRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface SimhashSpec {
+  name?: string;
+  op: "configure" | "query" | "status";
+  documents?: string[];
+  probe?: string;
+}
+export interface SimhashResult {
+  name: string;
+  op: "configure" | "query" | "status";
+  status: "configured" | "queried" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  config: string[];
+  computations: string[];
+}
+export function simhash(
+  spec: SimhashSpec,
+): SimhashResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `simhash spec ${JSON.stringify(spec)} is invalid — write simhash({ op: "configure", documents: ["alpha:agent memory"] })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("simhash", withTrapSite(toJsonValue(spec, "simhash arg"), captureTrapSite())) as SimhashResult;
 }
 
 // --------------------------------------------------------------------- job

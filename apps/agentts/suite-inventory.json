@@ -2599,6 +2599,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "simhash",
+   "file": "tests/test-simhash.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "simhash trap suite (PM sequence 2026-12-24g slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
