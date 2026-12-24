@@ -262,6 +262,7 @@ export const WRAPPER_NAMES = new Set([
   "hammingCode",
   "crc32",
   "burrowsWheeler",
+  "aliasMethod",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -450,6 +451,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   hammingCode: ["HammingCodeSpec", "HammingCodeResult"],
   crc32: ["Crc32Spec", "Crc32Result"],
   burrowsWheeler: ["BurrowsWheelerSpec", "BurrowsWheelerResult"],
+  aliasMethod: ["AliasMethodSpec", "AliasMethodResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

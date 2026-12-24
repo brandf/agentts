@@ -24388,3 +24388,146 @@ export function resolveBurrowsWheelerTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- alias-method
+/** One alias-method trap (2026-12-24a slice 5)
+ * — see agentts.ts aliasMethod(). Journal-derived per
+ * name per run (alias-method-configured, alias-method-drawn, alias-method-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveAliasMethodTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "AliasMethodRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`alias-method trap ${trapId} for run ${runId} carries a non-object spec — alias-method is {name?, op, weights?, seed?, count?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "weights", "seed", "count"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `alias-method trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a alias-method trap (they would journal); nothing journaled`
+      : `alias-method trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`alias-method trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`alias-method trap ${trapId} name "${name}" is secret-named — name the alias-method, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "draw", "status"].includes(op)) {
+    return refuse(`alias-method "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"draw\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`alias-method "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("seed", "count"), "weights"))) return w;
+    if (!validNums(arg.weights, 2, 12) || !arg.weights.every((x: number) => x > 0))
+      return refuse(`alias-method "${name}" trap ${trapId} bad weights — weights are 2..12 strictly positive numbers, zero/negative refused; nothing journaled`);
+  }
+  if (op === "draw") {
+    if ((w = wrongOp(present("weights"), "seed/count"))) return w;
+    if (!validInt(arg.seed, 0, 2147483647) || !validInt(arg.count, 1, 32))
+      return refuse(`alias-method "${name}" trap ${trapId} bad draw — seed is an integer in 0..2^31-1, count in 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("weights", "seed", "count"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["alias-method-configured", "alias-method-drawn", "alias-method-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "alias-method", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`alias-method "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`alias-method "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const weights = arg.weights as number[];
+    const n = weights.length;
+    const sum = weights.reduce((a, b) => a + b, 0);
+    const scaled = weights.map((x) => (x * n) / sum);
+    const prob = new Array<number>(n).fill(1);
+    const alias = [...Array(n).keys()];
+    const small = scaled.map((s, i) => i).filter((i) => scaled[i] < 1);
+    const large = scaled.map((s, i) => i).filter((i) => scaled[i] >= 1);
+    while (small.length && large.length) {
+      const l = small.pop() as number;
+      const g = large.pop() as number;
+      prob[l] = scaled[l];
+      alias[l] = g;
+      scaled[g] = scaled[g] - (1 - scaled[l]);
+      (scaled[g] < 1 ? small : large).push(g);
+    }
+    state = [`weights=${weights.map(fmt).join("|")}`,
+      `prob=${prob.map(fmt).join("|")}`, `alias=${alias.join("|")}`];
+    value = base("configured", `n=${n}`, n,
+      [`prob=${prob.map(fmt).join("|")}`, `alias=${alias.join("|")}`], 1);
+    event = "alias-method-configured";
+  } else if (op === "draw") {
+    if (!state.length)
+      return refuse(`alias-method "${name}" trap ${trapId} draw before configure — configure weights first; nothing journaled`);
+    const prob = state[1].slice("prob=".length).split("|").map(Number);
+    const alias = state[2].slice("alias=".length).split("|").map(Number);
+    const n = prob.length;
+    let s = arg.seed as number;
+    const next = () => {
+      s = (Math.imul(1103515245, s) + 12345) & 0x7fffffff;
+      return s / 2147483648;
+    };
+    const draws: number[] = [];
+    for (let i = 0; i < arg.count; i++) {
+      const col = Math.floor(next() * n);
+      draws.push(next() < prob[col] ? col : alias[col]);
+    }
+    history.push(`draw=${arg.seed}:${draws.join("|")}`);
+    value = base("drawn", `seed=${arg.seed}`, arg.count,
+      [`draws=${draws.join("|")}`], 1);
+    event = "alias-method-drawn";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const n = state[1].slice("prob=".length).split("|").length;
+      value = base("status", `n=${n}`, n, [state[1], state[2]], 0);
+    }
+    event = "alias-method-status";
+  }
+
+  writeTrapResult(host, "alias-method", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

@@ -9572,6 +9572,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.245 alias-method trap (PM sequence 2026-12-24a slice 5)
+
+**What.** `aliasMethod({name?, op, weights?, seed?, count?})`
+durable named configure/draw/status, exact Vose alias table for configured weights (probability/alias tables journaled, seeded draws exact and distribution-faithful, zero/negative weight refused named) so an agent samples weighted choices in O(1) reproducibly, reconfigure / draw-before-configure refused named per name
+per run, host-owned and journaled
+(`alias-method-configured` / `alias-method-drawn` / `alias-method-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure builds the Vose alias table for 2..12 positive weights (weights 1/2/3/4 give prob=0.4|0.8|1|0.8, alias=3|3|2|2); draw takes count seeded draws (LCG 1103515245/12345 mod 2^31, column then coin; seed 42, count 8 gives 2|1|1|3|2|3|2|3) exactly reproducibly (draw before configure refused). Status reports the table or empty. Config carries weights=/prob=/alias= entries, draw history carries draw=seed:draws entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts alias-method list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `AliasMethodRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-alias-method.ts`,
+section `alias-method`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
