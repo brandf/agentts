@@ -217,6 +217,7 @@ const TRAP_FRAME_NAMES = new Set([
   "aStarPlanner",
   "topologicalPlan",
   "knapsack",
+  "stableMatching",
   "observe",
   "delegate",
   "checkpoint",
@@ -425,7 +426,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -6674,6 +6675,57 @@ export function knapsack(
     );
   }
   return trapAndRefreshBoundLocals("knapsack", withTrapSite(toJsonValue(spec, "knapsack arg"), captureTrapSite())) as KnapsackResult;
+}
+
+
+// ------------------------------------------------------- stable-matching
+/**
+ * StableMatching trap (PM sequence 2026-12-23o
+ * slice 2): durable named propose/rank/match/status, Gale-Shapley agent-to-task assignment exact with no blocking pair, incomplete/duplicate preference lists refused named,
+ * host-owned and journaled. `stableMatching({name?, op, agent?, receiver?, prefs?})` with op
+ * "propose" | "rank" | "match" | "status". Propose registers an agent's strict preference list over receivers; rank registers a receiver's strict ranking over agents. Match runs Gale-Shapley (agents propose in lexicographic order) and returns pairs as agent>receiver sorted by agent — the agent-optimal stable matching, no blocking pair. Match refuses named when the lists are incomplete: a preferred receiver with no ranking, a ranking missing an agent, or unequal sides. Status reports the pairs and, given an agent, its matched receiver; an unknown agent refuses named. Proposals and rankings carry every list as name:pref1,pref2 sorted by name.
+ * Journaled
+ * (`stable-matching-proposed` / `stable-matching-ranked` / `stable-matching-matched` / `stable-matching-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, pairs, proposals, rankings}`. Queryable outside
+ * the run: `agentts stable-matching list <runId>
+ * [--name NAME] [--json]`. Bad op/agent/receiver/prefs, duplicate agent or receiver, duplicate or empty preference list, incomplete lists at match, unknown agent,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `StableMatchingRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface StableMatchingSpec {
+  name?: string;
+  op: "propose" | "rank" | "match" | "status";
+  agent?: string;
+  receiver?: string;
+  prefs?: string[];
+}
+export interface StableMatchingResult {
+  name: string;
+  op: "propose" | "rank" | "match" | "status";
+  status: "proposed" | "ranked" | "matched" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  pairs: string[];
+  proposals: string[];
+  rankings: string[];
+}
+export function stableMatching(
+  spec: StableMatchingSpec,
+): StableMatchingResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `stableMatching spec ${JSON.stringify(spec)} is invalid — write stableMatching({ op: "propose", agent: "ann", prefs: ["xray", "yankee"] })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("stableMatching", withTrapSite(toJsonValue(spec, "stableMatching arg"), captureTrapSite())) as StableMatchingResult;
 }
 
 // --------------------------------------------------------------------- job

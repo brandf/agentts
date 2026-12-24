@@ -175,6 +175,7 @@ export const WRAPPER_NAMES = new Set([
   "aStarPlanner",
   "topologicalPlan",
   "knapsack",
+  "stableMatching",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -276,6 +277,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   aStarPlanner: ["AStarPlannerSpec", "AStarPlannerResult"],
   topologicalPlan: ["TopologicalPlanSpec", "TopologicalPlanResult"],
   knapsack: ["KnapsackSpec", "KnapsackResult"],
+  stableMatching: ["StableMatchingSpec", "StableMatchingResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

@@ -7682,6 +7682,28 @@ section `knapsack`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.158 stable-matching trap (PM sequence 2026-12-23o slice 2)
+
+**What.** `stableMatching({name?, op, agent?, receiver?, prefs?})`
+durable named propose/rank/match/status, Gale-Shapley agent-to-task assignment exact with no blocking pair, incomplete/duplicate preference lists refused named per name
+per run, host-owned and journaled
+(`stable-matching-proposed` / `stable-matching-ranked` / `stable-matching-matched` / `stable-matching-status`;
+a SIGKILL replay returns the stored result exactly
+once). Propose registers an agent's strict preference list over receivers; rank registers a receiver's strict ranking over agents. Match runs Gale-Shapley (agents propose in lexicographic order) and returns pairs as agent>receiver sorted by agent — the agent-optimal stable matching, no blocking pair. Match refuses named when the lists are incomplete: a preferred receiver with no ranking, a ranking missing an agent, or unequal sides. Status reports the pairs and, given an agent, its matched receiver; an unknown agent refuses named. Proposals and rankings carry every list as name:pref1,pref2 sorted by name.
+Result: `{name, op, status, key, value, items, total, count, changed, pairs, proposals, rankings}`. Queryable with
+`agentts stable-matching list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/agent/receiver/prefs, duplicate agent or receiver, duplicate or empty preference list, incomplete lists at match, unknown agent,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `StableMatchingRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-stable-matching.ts`,
+section `stable-matching`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -12769,3 +12769,150 @@ export function resolveKnapsackTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- stable-matching
+/** One stable-matching trap (2026-12-23o slice 2)
+ * — see agentts.ts stableMatching(). Journal-derived per
+ * name per run (stable-matching-proposed, stable-matching-ranked, stable-matching-matched, stable-matching-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveStableMatchingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "StableMatchingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`stable-matching trap ${trapId} for run ${runId} carries a non-object spec — stableMatching is {name?, op, agent?, receiver?, prefs?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "agent", "receiver", "prefs"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `stable-matching trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a stable-matching trap (they would journal); nothing journaled`
+      : `stable-matching trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`stable-matching trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`stable-matching trap ${trapId} name "${name}" is secret-named — name the stable-matching, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["propose", "rank", "match", "status"].includes(op)) {
+    return refuse(`stable-matching "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["propose", "rank", "match", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`stable-matching "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "propose" || op === "rank") {
+    const who = op === "propose" ? "agent" : "receiver";
+    if (!validName(arg[who]))
+      return refuse(`stable-matching "${name}" trap ${trapId} ${who} must be a non-secret name; nothing journaled`);
+    if (!validNames(arg.prefs, 1, 64))
+      return refuse(`stable-matching "${name}" trap ${trapId} prefs must be a non-empty list of unique non-secret names (duplicate or empty preference list refused); nothing journaled`);
+    if ((w = wrongOp(present(op === "propose" ? "receiver" : "agent"), `${who}/prefs only`))) return w;
+  }
+  if (op === "match" && (w = wrongOp(present("agent", "receiver", "prefs"), "none"))) return w;
+  if (op === "status") {
+    if (arg.agent !== undefined && !validName(arg.agent))
+      return refuse(`stable-matching "${name}" trap ${trapId} agent must be a non-secret name; nothing journaled`);
+    if ((w = wrongOp(present("receiver", "prefs"), "agent only"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["stable-matching-proposed", "stable-matching-ranked", "stable-matching-matched", "stable-matching-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "stable-matching", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`stable-matching "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  const proposals: string[] = [...((last?.proposals ?? []) as string[])];
+  const rankings: string[] = [...((last?.rankings ?? []) as string[])];
+  let pairs: string[] = [...((last?.pairs ?? []) as string[])];
+  const toMap = (rows: string[]) => new Map(rows.map((r) => {
+    const i = r.indexOf(":"); return [r.slice(0, i), r.slice(i + 1).split(",")] as [string, string[]];
+  }));
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: proposals.length, count: rankings.length, changed,
+    pairs: [...pairs], proposals: [...proposals], rankings: [...rankings] });
+  if (op === "propose" || op === "rank") {
+    const rows = op === "propose" ? proposals : rankings;
+    const who = op === "propose" ? arg.agent : arg.receiver;
+    if (toMap(rows).has(who))
+      return refuse(`stable-matching "${name}" trap ${trapId} duplicate ${op === "propose" ? "agent" : "receiver"} "${who}" — its preference list is already registered; nothing journaled`);
+    if (rows.length >= 64)
+      return refuse(`stable-matching "${name}" trap ${trapId} already holds 64 ${op === "propose" ? "agents" : "receivers"} — bound reached; nothing journaled`);
+    rows.push(`${who}:${(arg.prefs as string[]).join(",")}`);
+    rows.sort();
+    pairs = [];
+    value = base(op === "propose" ? "proposed" : "ranked", who, (arg.prefs as string[]).length,
+      [...toMap(rows).keys()].sort(), 1);
+    event = op === "propose" ? "stable-matching-proposed" : "stable-matching-ranked";
+  } else if (op === "match") {
+    const prop = toMap(proposals); const rank = toMap(rankings);
+    if (!prop.size)
+      return refuse(`stable-matching "${name}" trap ${trapId} match with no agents — propose first; nothing journaled`);
+    for (const [agent, prefs] of prop)
+      for (const r of prefs)
+        if (!rank.has(r))
+          return refuse(`stable-matching "${name}" trap ${trapId} incomplete preference lists — receiver "${r}" preferred by "${agent}" has no ranking; nothing journaled`);
+    if (prop.size !== rank.size)
+      return refuse(`stable-matching "${name}" trap ${trapId} incomplete preference lists — ${prop.size} agents vs ${rank.size} receivers, sides must be equal; nothing journaled`);
+    for (const [receiver, prefs] of rank) {
+      const missing = [...prop.keys()].filter((a) => !prefs.includes(a));
+      if (missing.length)
+        return refuse(`stable-matching "${name}" trap ${trapId} incomplete preference lists — ranking of "${receiver}" is missing agent "${missing.sort()[0]}"; nothing journaled`);
+      const extra = prefs.filter((a) => !prop.has(a));
+      if (extra.length)
+        return refuse(`stable-matching "${name}" trap ${trapId} incomplete preference lists — ranking of "${receiver}" names unknown agent "${extra.sort()[0]}"; nothing journaled`);
+    }
+    for (const [agent, prefs] of prop)
+      if (prefs.length !== rank.size)
+        return refuse(`stable-matching "${name}" trap ${trapId} incomplete preference lists — agent "${agent}" ranks ${prefs.length} of ${rank.size} receivers; nothing journaled`);
+    // Gale-Shapley: free agents propose in lexicographic order.
+    const nextIdx = new Map([...prop.keys()].map((a) => [a, 0]));
+    const heldBy = new Map<string, string>(); // receiver -> agent
+    const free = [...prop.keys()].sort();
+    while (free.length) {
+      const agent = free.shift()!;
+      const receiver = prop.get(agent)![nextIdx.get(agent)!];
+      nextIdx.set(agent, nextIdx.get(agent)! + 1);
+      const current = heldBy.get(receiver);
+      if (current === undefined) { heldBy.set(receiver, agent); continue; }
+      const order = rank.get(receiver)!;
+      if (order.indexOf(agent) < order.indexOf(current)) {
+        heldBy.set(receiver, agent);
+        free.push(current); free.sort();
+      } else { free.push(agent); free.sort(); }
+    }
+    pairs = [...heldBy.entries()].map(([r, a]) => `${a}>${r}`).sort();
+    value = base("matched", null, pairs.length, [...pairs], 1);
+    event = "stable-matching-matched";
+  } else {
+    const prop = toMap(proposals);
+    if (arg.agent !== undefined && !prop.has(arg.agent))
+      return refuse(`stable-matching "${name}" trap ${trapId} status of unknown agent "${arg.agent}"; nothing journaled`);
+    const pair = arg.agent !== undefined ? pairs.find((p) => p.startsWith(`${arg.agent}>`)) : undefined;
+    value = base(proposals.length || rankings.length ? "status" : "empty",
+      pair ? pair.split(">")[1] : (arg.agent ?? null),
+      pair ? 1 : pairs.length, [...pairs], 0);
+    event = "stable-matching-status";
+  }
+  writeTrapResult(host, "stable-matching", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
