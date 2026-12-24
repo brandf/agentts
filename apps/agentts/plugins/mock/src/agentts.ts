@@ -269,6 +269,7 @@ const TRAP_FRAME_NAMES = new Set([
   "supportVector",
   "adaboost",
   "hiddenMarkov",
+  "qLearning",
   "observe",
   "delegate",
   "checkpoint",
@@ -477,7 +478,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron" | "logisticRegression" | "principalComponent" | "dynamicTimeWarping" | "monteCarlo" | "simulatedAnnealing" | "primMst" | "randomForest" | "supportVector" | "adaboost" | "hiddenMarkov";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron" | "logisticRegression" | "principalComponent" | "dynamicTimeWarping" | "monteCarlo" | "simulatedAnnealing" | "primMst" | "randomForest" | "supportVector" | "adaboost" | "hiddenMarkov" | "qLearning";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -9303,6 +9304,60 @@ export function hiddenMarkov(
     );
   }
   return trapAndRefreshBoundLocals("hiddenMarkov", withTrapSite(toJsonValue(spec, "hiddenMarkov arg"), captureTrapSite())) as HiddenMarkovResult;
+}
+
+// ------------------------------------------------------- q-learning
+/**
+ * QLearning trap (PM sequence 2026-12-23v
+ * slice 5): durable named configure/update/policy/status, bounded deterministic tabular Q-learning with exact scaled Q values so an agent learns which action pays in each state, update-before-configure / unknown state-action / bad alpha-gamma refused named,
+ * host-owned and journaled. `qLearning({name?, op, states?, actions?, alpha?, gamma?, state?, action?, reward?, nextState?})` with op
+ * "configure" | "update" | "policy" | "status". Configure records 1..16 states, 1..8 actions, a learning rate alpha in (0,1], and a discount gamma in [0,1) (reconfiguring refused); update takes state/action/reward/nextState and applies the tabular Q update Q += alpha*(reward + gamma*max Q(nextState,.) - Q) with Q starting at 0 and stored exact to 6 decimal places, refusing named on an unknown state, action, or next state; policy reports, per state in configured order, the best action (ties to the earliest configured action) with its Q value. Status reports the config or empty. Config carries states=/actions=/alpha=/gamma= entries, update history carries q=state|action=value entries (the table is the latest value per pair) and policy= entries.
+ * Journaled
+ * (`q-learning-configured` / `q-learning-updated` / `q-learning-policy` / `q-learning-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, config, updates}`. Queryable outside
+ * the run: `agentts q-learning list <runId>
+ * [--name NAME] [--json]`. Bad op/states/actions/alpha/gamma/state/action/reward/nextState, reconfigure, update before configure, unknown state, unknown action,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `QLearningRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface QLearningSpec {
+  name?: string;
+  op: "configure" | "update" | "policy" | "status";
+  states?: string[];
+  actions?: string[];
+  alpha?: number;
+  gamma?: number;
+  state?: string;
+  action?: string;
+  reward?: number;
+  nextState?: string;
+}
+export interface QLearningResult {
+  name: string;
+  op: "configure" | "update" | "policy" | "status";
+  status: "configured" | "updated" | "policy" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  config: string[];
+  updates: string[];
+}
+export function qLearning(
+  spec: QLearningSpec,
+): QLearningResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `qLearning spec ${JSON.stringify(spec)} is invalid — write qLearning({ op: "configure", states: ["s0", "s1"], actions: ["left", "right"], alpha: 0.5, gamma: 0.9 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("qLearning", withTrapSite(toJsonValue(spec, "qLearning arg"), captureTrapSite())) as QLearningResult;
 }
 
 // --------------------------------------------------------------------- job

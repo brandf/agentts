@@ -1942,6 +1942,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "q-learning",
+   "file": "tests/test-q-learning.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "q-learning trap suite (PM sequence 2026-12-23v slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

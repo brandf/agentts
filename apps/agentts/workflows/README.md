@@ -8787,6 +8787,27 @@ section `hidden-markov`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.210 q-learning trap (PM sequence 2026-12-23v slice 5)
+
+**What.** `qLearning({name?, op, states?, actions?, alpha?, gamma?, state?, action?, reward?, nextState?})`
+durable named configure/update/policy/status, bounded deterministic tabular Q-learning with exact scaled Q values so an agent learns which action pays in each state, update-before-configure / unknown state-action / bad alpha-gamma refused named per name
+per run, host-owned and journaled
+(`q-learning-configured` / `q-learning-updated` / `q-learning-policy` / `q-learning-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records 1..16 states, 1..8 actions, a learning rate alpha in (0,1], and a discount gamma in [0,1) (reconfiguring refused); update takes state/action/reward/nextState and applies the tabular Q update Q += alpha*(reward + gamma*max Q(nextState,.) - Q) with Q starting at 0 and stored exact to 6 decimal places, refusing named on an unknown state, action, or next state; policy reports, per state in configured order, the best action (ties to the earliest configured action) with its Q value. Status reports the config or empty. Config carries states=/actions=/alpha=/gamma= entries, update history carries q=state|action=value entries (the table is the latest value per pair) and policy= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, updates}`. Queryable with
+`agentts q-learning list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/states/actions/alpha/gamma/state/action/reward/nextState, reconfigure, update before configure, unknown state, unknown action,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `QLearningRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-q-learning.ts`,
+section `q-learning`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

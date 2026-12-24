@@ -19620,3 +19620,162 @@ export function resolveHiddenMarkovTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- q-learning
+/** One q-learning trap (2026-12-23v slice 5)
+ * — see agentts.ts qLearning(). Journal-derived per
+ * name per run (q-learning-configured, q-learning-updated, q-learning-policy, q-learning-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveQLearningTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "QLearningRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`q-learning trap ${trapId} for run ${runId} carries a non-object spec — q-learning is {name?, op, states?, actions?, alpha?, gamma?, state?, action?, reward?, nextState?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "states", "actions", "alpha", "gamma", "state", "action", "reward", "nextState"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `q-learning trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a q-learning trap (they would journal); nothing journaled`
+      : `q-learning trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`q-learning trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`q-learning trap ${trapId} name "${name}" is secret-named — name the q-learning, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "update", "policy", "status"].includes(op)) {
+    return refuse(`q-learning "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"update\", \"policy\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`q-learning "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "configure") {
+    if (!validNames(arg.states, 1, 16) || !validNames(arg.actions, 1, 8) ||
+        !validNum(arg.alpha, 1) || arg.alpha <= 0 ||
+        !validNum(arg.gamma, 1) || arg.gamma < 0 || arg.gamma >= 1)
+      return refuse(`q-learning "${name}" trap ${trapId} states must be 1..16 names, actions 1..8 names, alpha in (0,1], gamma in [0,1) — bad alpha/gamma refused; nothing journaled`);
+    if ((w = wrongOp(present("state", "action", "reward", "nextState"), "states/actions/alpha/gamma"))) return w;
+  }
+  if (op === "update") {
+    if (!validName(arg.state) || !validName(arg.action) || !validName(arg.nextState) ||
+        !validNum(arg.reward, 1000000))
+      return refuse(`q-learning "${name}" trap ${trapId} state/action/nextState must be names and reward a finite number; nothing journaled`);
+    if ((w = wrongOp(present("states", "actions", "alpha", "gamma"), "state/action/reward/nextState"))) return w;
+  }
+  if (op === "policy" || op === "status") {
+    if ((w = wrongOp(present("states", "actions", "alpha", "gamma", "state", "action", "reward", "nextState"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["q-learning-configured", "q-learning-updated", "q-learning-policy", "q-learning-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "q-learning", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`q-learning "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.updates ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], updates: [...history] });
+  const parseConfig = () => {
+    const cfg = new Map(state.map((s) => {
+      const i = s.indexOf("="); return [s.slice(0, i), s.slice(i + 1)] as [string, string];
+    }));
+    return {
+      states: cfg.get("states")!.split("|"),
+      actions: cfg.get("actions")!.split("|"),
+      alpha: Number(cfg.get("alpha")),
+      gamma: Number(cfg.get("gamma")),
+    };
+  };
+  const qTable = () => {
+    const q = new Map<string, number>();
+    for (const h of history) {
+      if (!h.startsWith("q=")) continue;
+      const body = h.slice(2);
+      const eq = body.lastIndexOf("=");
+      q.set(body.slice(0, eq), Number(body.slice(eq + 1)));
+    }
+    return q;
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`q-learning "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    state = [
+      `states=${arg.states.join("|")}`,
+      `actions=${arg.actions.join("|")}`,
+      `alpha=${fmt(arg.alpha)}`,
+      `gamma=${fmt(arg.gamma)}`,
+    ];
+    value = base("configured", `states=${arg.states.join(",")}`, arg.states.length, [...state], 1);
+    event = "q-learning-configured";
+  } else if (op === "update" || op === "policy") {
+    if (!state.length)
+      return refuse(`q-learning "${name}" trap ${trapId} ${op} before configure — configure states/actions/alpha/gamma first; nothing journaled`);
+    const cfg = parseConfig();
+    const q = qTable();
+    const qOf = (st: string, ac: string) => q.get(`${st}|${ac}`) ?? 0;
+    if (op === "update") {
+      if (!cfg.states.includes(arg.state) || !cfg.states.includes(arg.nextState))
+        return refuse(`q-learning "${name}" trap ${trapId} unknown state "${cfg.states.includes(arg.state) ? arg.nextState : arg.state}" — states are ${cfg.states.join(",")}; nothing journaled`);
+      if (!cfg.actions.includes(arg.action))
+        return refuse(`q-learning "${name}" trap ${trapId} unknown action "${arg.action}" — actions are ${cfg.actions.join(",")}; nothing journaled`);
+      const target = arg.reward + cfg.gamma * Math.max(...cfg.actions.map((ac) => qOf(arg.nextState, ac)));
+      const old = qOf(arg.state, arg.action);
+      const next = r6(old + cfg.alpha * (target - old));
+      history.push(`q=${arg.state}|${arg.action}=${fmt(next)}`);
+      value = base("updated", `${arg.state}|${arg.action}`, next,
+        [`q=${fmt(next)}`, `target=${fmt(target)}`], 1);
+      event = "q-learning-updated";
+    } else {
+      const items = cfg.states.map((st) => {
+        let bestAction = cfg.actions[0], bestQ = qOf(st, bestAction);
+        for (const ac of cfg.actions.slice(1)) {
+          if (qOf(st, ac) > bestQ) { bestAction = ac; bestQ = qOf(st, ac); }
+        }
+        return `${st}->${bestAction}:${fmt(bestQ)}`;
+      });
+      history.push(`policy=${items.join("|")}`);
+      value = base("policy", "policy",
+        Math.max(...cfg.states.map((st) => Math.max(...cfg.actions.map((ac) => qOf(st, ac))))),
+        items, 1);
+      event = "q-learning-policy";
+    }
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "config", state.length, [...state], 0);
+    event = "q-learning-status";
+  }
+  writeTrapResult(host, "q-learning", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
