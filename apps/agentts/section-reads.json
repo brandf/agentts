@@ -854,6 +854,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-environments.ts"
     ],
+    "epsilon-greedy": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-epsilon-greedy.ts"
+    ],
     "escrow": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-escrow.ts"
@@ -4374,6 +4378,18 @@
       "unresolved const path: file = cost-actuals.jsonl",
       "unresolved path segments: environments.json",
       "unresolved read arg: path.join(dir, f)"
+    ],
+    "epsilon-greedy": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "escrow": [
       "dynamic read arg: c",

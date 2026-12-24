@@ -10600,6 +10600,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.290 epsilon-greedy trap (PM sequence 2026-12-24h slice 1)
+
+**What.** `epsilonGreedy({name?, op, arms?, rewards?, pulls?, epsilon?, seed?, step?})`
+durable named configure/query/status, exact epsilon-greedy arm selection over configured arms+rewards+epsilon+seed (pulls/estimates journaled, chosen arm exact, duplicate/bad arms/bad rewards/bad epsilon/bad seed refused named) so an agent balances exploring new tools/models vs exploiting the best-known one, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`epsilon-greedy-configured` / `epsilon-greedy-queried` / `epsilon-greedy-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure arms alpha|beta|gamma|delta, rewards 0.1|0.5|0.3|0.9, pulls 10|5|8|2, epsilon 0.25, seed 42 journaling estimates alpha:0.100000|beta:0.500000|gamma:0.300000|delta:0.900000 and best delta; query step 4 returns chosen alpha mode explore u 0.038030 exact (duplicate/bad arms, bad rewards, bad pulls, bad epsilon, bad seed, bad step refused; query before configure refused). Status reports the best/epsilon or empty. Config carries arms=/rewards=/pulls=/epsilon=/seed=/estimates=/best= entries, query history carries query=stepS:arm entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts epsilon-greedy list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `EpsilonGreedyRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-epsilon-greedy.ts`,
+section `epsilon-greedy`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

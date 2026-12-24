@@ -31098,3 +31098,154 @@ export function resolveGumbelTopkTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- epsilon-greedy
+/** One epsilon-greedy trap (2026-12-24h slice 1)
+ * — see agentts.ts epsilonGreedy(). Journal-derived per
+ * name per run (epsilon-greedy-configured, epsilon-greedy-queried, epsilon-greedy-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveEpsilonGreedyTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "EpsilonGreedyRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`epsilon-greedy trap ${trapId} for run ${runId} carries a non-object spec — epsilonGreedy is {name?, op, arms?, rewards?, pulls?, epsilon?, seed?, step?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "arms", "rewards", "pulls", "epsilon", "seed", "step"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `epsilon-greedy trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a epsilon-greedy trap (they would journal); nothing journaled`
+      : `epsilon-greedy trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`epsilon-greedy trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`epsilon-greedy trap ${trapId} name "${name}" is secret-named — name the epsilon-greedy, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`epsilon-greedy "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`epsilon-greedy "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("step"), "arms/rewards/pulls/epsilon/seed"))) return w;
+    if (!Array.isArray(arg.arms) || arg.arms.length < 2 || arg.arms.length > 16 ||
+        !arg.arms.every(validWord) || new Set(arg.arms).size !== arg.arms.length)
+      return refuse(`epsilon-greedy "${name}" trap ${trapId} bad arms — arms are 2..16 distinct lowercase words; nothing journaled`);
+    if (!validNums(arg.rewards, -1000, 1000, 2, 16) || arg.rewards.length !== arg.arms.length)
+      return refuse(`epsilon-greedy "${name}" trap ${trapId} bad rewards — rewards are one finite [-1000, 1000] mean estimate per arm; nothing journaled`);
+    if (!Array.isArray(arg.pulls) || arg.pulls.length !== arg.arms.length ||
+        !arg.pulls.every((x: any) => validInt(x, 0, 1000000)))
+      return refuse(`epsilon-greedy "${name}" trap ${trapId} bad pulls — pulls are one integer 0..1000000 per arm; nothing journaled`);
+    if (!validNum(arg.epsilon, 0, 1) || arg.epsilon === 0 || arg.epsilon === 1)
+      return refuse(`epsilon-greedy "${name}" trap ${trapId} bad epsilon — epsilon is a finite number in (0, 1); nothing journaled`);
+    if (!validInt(arg.seed, 0, 2147483647))
+      return refuse(`epsilon-greedy "${name}" trap ${trapId} bad seed — seed is an integer 0..2147483647; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("arms", "rewards", "pulls", "epsilon", "seed"), "step"))) return w;
+    if (!validInt(arg.step, 1, 1000000))
+      return refuse(`epsilon-greedy "${name}" trap ${trapId} bad step — step is an integer 1..1000000; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("arms", "rewards", "pulls", "epsilon", "seed", "step"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["epsilon-greedy-configured", "epsilon-greedy-queried", "epsilon-greedy-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "epsilon-greedy", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`epsilon-greedy "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const splitmix64 = (x0: bigint) => {
+    let x = (x0 + 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 30n)) * 0xBF58476D1CE4E5B9n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 27n)) * 0x94D049BB133111EBn) & ((1n << 64n) - 1n);
+    return x ^ (x >> 31n);
+  };
+  const rand01 = (seed: number, i: number) => {
+    const h = splitmix64((BigInt(seed) + BigInt(i) * 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n));
+    return (Number(h >> 11n) + 1) / 9007199254740992;
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`epsilon-greedy "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const arms = arg.arms as string[];
+    const rewards = arg.rewards as number[];
+    let bestI = 0;
+    for (let i = 1; i < arms.length; i++) if (rewards[i] > rewards[bestI]) bestI = i;
+    const estimates = arms.map((a, i) => `${a}:${fmt(rewards[i])}`).join("|");
+    state = [`arms=${arms.join("|")}`, `rewards=${rewards.join("|")}`,
+      `pulls=${(arg.pulls as number[]).join("|")}`, `epsilon=${arg.epsilon}`,
+      `seed=${arg.seed}`, `estimates=${estimates}`, `best=${arms[bestI]}`];
+    value = base("configured", `best=${arms[bestI]}`, rewards[bestI],
+      [`best=${arms[bestI]}`, `epsilon=${arg.epsilon}`], 1, arms.length);
+    event = "epsilon-greedy-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`epsilon-greedy "${name}" trap ${trapId} query before configure — configure arms/rewards/pulls/epsilon/seed first; nothing journaled`);
+    const arms = state[0].slice("arms=".length).split("|");
+    const epsilon = Number(state[3].slice("epsilon=".length));
+    const seed = Number(state[4].slice("seed=".length));
+    const best = state[6].slice("best=".length);
+    const u = rand01(seed, arg.step as number);
+    const explore = u < epsilon;
+    const chosen = explore
+      ? arms[Math.min(arms.length - 1, Math.floor(rand01(seed, (arg.step as number) + 1000) * arms.length))]
+      : best;
+    history.push(`query=step${arg.step}:${chosen}`);
+    value = base("queried", `step=${arg.step}`, arg.step as number,
+      [`chosen=${chosen}`, `mode=${explore ? "explore" : "exploit"}`, `u=${fmt(u)}`], 1, arms.length);
+    event = "epsilon-greedy-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const arms = state[0].slice("arms=".length).split("|");
+      const rewards = state[1].slice("rewards=".length).split("|").map(Number);
+      const best = state[6].slice("best=".length);
+      value = base("status", `best=${best}`, rewards[arms.indexOf(best)],
+        [state[6], state[3]], 0, arms.length);
+    }
+    event = "epsilon-greedy-status";
+  }
+
+  writeTrapResult(host, "epsilon-greedy", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
