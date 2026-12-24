@@ -246,6 +246,7 @@ const TRAP_FRAME_NAMES = new Set([
   "assignment",
   "floydWarshall",
   "welford",
+  "linearRegression",
   "observe",
   "delegate",
   "checkpoint",
@@ -454,7 +455,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -8131,6 +8132,54 @@ export function welford(
     );
   }
   return trapAndRefreshBoundLocals("welford", withTrapSite(toJsonValue(spec, "welford arg"), captureTrapSite())) as WelfordResult;
+}
+
+// ------------------------------------------------------- linear-regression
+/**
+ * LinearRegression trap (PM sequence 2026-12-23s
+ * slice 3): durable named add-point/fit/predict/status, least-squares slope/intercept/R² exact deterministic so an agent forecasts trend/cost from observations instead of eyeballing, degenerate x-variance / predict-before-fit / duplicate point refused named,
+ * host-owned and journaled. `linearRegression({name?, op, x?, y?})` with op
+ * "add-point" | "fit" | "predict" | "status". Add-point records one observation (at most 256 points, x/y finite abs at most 1000000, duplicate points refused); fit runs ordinary least squares exact to 6 decimal places and reports slope/intercept/r2/count, value the slope; predict applies the most recent fit (points added after a fit do not change it until the next fit) and reports x=/y=. Status reports the points or empty. Points carry x,y, fits carry slope=,intercept=,r2=,count=.
+ * Journaled
+ * (`linear-regression-point-added` / `linear-regression-fitted` / `linear-regression-predicted` / `linear-regression-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, points, fits}`. Queryable outside
+ * the run: `agentts linear-regression list <runId>
+ * [--name NAME] [--json]`. Bad op/x/y, duplicate point, fit over fewer than two points, degenerate x-variance, predict before fit,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `LinearRegressionRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface LinearRegressionSpec {
+  name?: string;
+  op: "add-point" | "fit" | "predict" | "status";
+  x?: number;
+  y?: number;
+}
+export interface LinearRegressionResult {
+  name: string;
+  op: "add-point" | "fit" | "predict" | "status";
+  status: "point-added" | "fitted" | "predicted" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  points: string[];
+  fits: string[];
+}
+export function linearRegression(
+  spec: LinearRegressionSpec,
+): LinearRegressionResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `linearRegression spec ${JSON.stringify(spec)} is invalid — write linearRegression({ op: "add-point", x: 0, y: 1 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("linearRegression", withTrapSite(toJsonValue(spec, "linearRegression arg"), captureTrapSite())) as LinearRegressionResult;
 }
 
 // --------------------------------------------------------------------- job

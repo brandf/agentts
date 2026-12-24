@@ -16514,3 +16514,130 @@ export function resolveWelfordTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- linear-regression
+/** One linear-regression trap (2026-12-23s slice 3)
+ * — see agentts.ts linearRegression(). Journal-derived per
+ * name per run (linear-regression-point-added, linear-regression-fitted, linear-regression-predicted, linear-regression-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveLinearRegressionTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "LinearRegressionRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`linear-regression trap ${trapId} for run ${runId} carries a non-object spec — linear-regression is {name?, op, x?, y?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "x", "y"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `linear-regression trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a linear-regression trap (they would journal); nothing journaled`
+      : `linear-regression trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`linear-regression trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`linear-regression trap ${trapId} name "${name}" is secret-named — name the linear-regression, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-point", "fit", "predict", "status"].includes(op)) {
+    return refuse(`linear-regression "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-point", "fit", "predict", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`linear-regression "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-point") {
+    if (!validNum(arg.x, 1000000) || !validNum(arg.y, 1000000))
+      return refuse(`linear-regression "${name}" trap ${trapId} x/y must be finite numbers with abs at most 1000000; nothing journaled`);
+  }
+  if (op === "fit") {
+    if ((w = wrongOp(present("x", "y"), "no fields"))) return w;
+  }
+  if (op === "predict") {
+    if ((w = wrongOp(present("y"), "x only"))) return w;
+    if (!validNum(arg.x, 1000000))
+      return refuse(`linear-regression "${name}" trap ${trapId} x must be a finite number with abs at most 1000000; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("x", "y"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["linear-regression-point-added", "linear-regression-fitted", "linear-regression-predicted", "linear-regression-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "linear-regression", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`linear-regression "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.points ?? []) as string[])];
+  let history: string[] = [...((last?.fits ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    points: [...state], fits: [...history] });
+  if (op === "add-point") {
+    const point = `${fmt(arg.x)},${fmt(arg.y)}`;
+    if (state.includes(point))
+      return refuse(`linear-regression "${name}" trap ${trapId} duplicate point "${point}" — each observation is added once; nothing journaled`);
+    if (state.length >= 256)
+      return refuse(`linear-regression "${name}" trap ${trapId} point cap 256 reached; nothing journaled`);
+    state.push(point);
+    value = base("point-added", point, state.length, [point], 1);
+    event = "linear-regression-point-added";
+  } else if (op === "fit") {
+    if (state.length < 2)
+      return refuse(`linear-regression "${name}" trap ${trapId} fit over fewer than two points — add at least two points first; nothing journaled`);
+    const pts = state.map((p) => p.split(",").map(Number) as [number, number]);
+    const n = pts.length;
+    const xbar = pts.reduce((s, p) => s + p[0], 0) / n;
+    const ybar = pts.reduce((s, p) => s + p[1], 0) / n;
+    let sxx = 0, sxy = 0, syy = 0;
+    for (const [x, y] of pts) { sxx += (x - xbar) ** 2; sxy += (x - xbar) * (y - ybar); syy += (y - ybar) ** 2; }
+    if (sxx === 0)
+      return refuse(`linear-regression "${name}" trap ${trapId} degenerate x-variance — every x is ${fmt(xbar)}, slope is undefined; nothing journaled`);
+    const slope = sxy / sxx;
+    const intercept = ybar - slope * xbar;
+    const r2 = syy === 0 ? 1 : (sxy * sxy) / (sxx * syy);
+    const items = [`slope=${fmt(slope)}`, `intercept=${fmt(intercept)}`, `r2=${fmt(r2)}`, `count=${n}`];
+    history.push(items.join(","));
+    value = base("fitted", "fit", r6(slope), items, 1);
+    event = "linear-regression-fitted";
+  } else if (op === "predict") {
+    if (!history.length)
+      return refuse(`linear-regression "${name}" trap ${trapId} predict before fit — fit the points first; nothing journaled`);
+    const m = history[history.length - 1].match(/^slope=([^,]+),intercept=([^,]+),r2=([^,]+),count=(\d+)$/)!;
+    const y = Number(m[1]) * arg.x + Number(m[2]);
+    const items = [`x=${fmt(arg.x)}`, `y=${fmt(y)}`];
+    value = base("predicted", `x=${fmt(arg.x)}`, r6(y), items, 1);
+    event = "linear-regression-predicted";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "points", state.length, [...state], 0);
+    event = "linear-regression-status";
+  }
+  writeTrapResult(host, "linear-regression", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

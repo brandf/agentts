@@ -8304,6 +8304,27 @@ section `welford`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.187 linear-regression trap (PM sequence 2026-12-23s slice 3)
+
+**What.** `linearRegression({name?, op, x?, y?})`
+durable named add-point/fit/predict/status, least-squares slope/intercept/R² exact deterministic so an agent forecasts trend/cost from observations instead of eyeballing, degenerate x-variance / predict-before-fit / duplicate point refused named per name
+per run, host-owned and journaled
+(`linear-regression-point-added` / `linear-regression-fitted` / `linear-regression-predicted` / `linear-regression-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-point records one observation (at most 256 points, x/y finite abs at most 1000000, duplicate points refused); fit runs ordinary least squares exact to 6 decimal places and reports slope/intercept/r2/count, value the slope; predict applies the most recent fit (points added after a fit do not change it until the next fit) and reports x=/y=. Status reports the points or empty. Points carry x,y, fits carry slope=,intercept=,r2=,count=.
+Result: `{name, op, status, key, value, items, total, count, changed, points, fits}`. Queryable with
+`agentts linear-regression list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/x/y, duplicate point, fit over fewer than two points, degenerate x-variance, predict before fit,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `LinearRegressionRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-linear-regression.ts`,
+section `linear-regression`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

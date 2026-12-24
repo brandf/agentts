@@ -1735,6 +1735,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "linear-regression",
+   "file": "tests/test-linear-regression.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "linear-regression trap suite (PM sequence 2026-12-23s slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
