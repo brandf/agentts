@@ -6748,6 +6748,35 @@ exact, stale/split-brain named, hostile + direct
 refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
+
+### 1.119 merkle-proof trap (PM sequence 2026-12-23i slice 5)
+
+**What.** `merkleProof({ name?, op, leaves?,
+leaf?, index?, proof? })` commits string leaves to
+a sha256 Merkle root per name per run, host-owned
+and journaled (`merkle-proof-committed` /
+`merkle-proof-proved` / `merkle-proof-verified` /
+`merkle-proof-status`; a SIGKILL replay returns
+the stored result exactly once). Re-committing
+different leaves refuses named as drift, prove
+returns the inclusion proof path for an index,
+verify checks leaf + proof against the committed
+root and refuses named on tamper. Result: `{name,
+op, status, root, leaf, index, proof, leaves,
+valid}`. Queryable with `agentts merkle-proof list
+<runId> [--name NAME] [--json]`; timeline plain
+words. Bad op/leaves/leaf/index/proof, fields on
+the wrong op, secret-named name/leaf/field,
+unknown fields, and direct-trap garbage refuse
+named `MerkleProofRefusal`. Host-owned: the mock
+adapter proves identically.
+
+**State.** Tested (`tests/test-merkle-proof.ts`,
+section `merkle-proof`: commit/prove/verify exact,
+tamper named, hostile + direct refusals, SIGKILL
+cross-shift exactly-once, mock leg; CLI
+cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

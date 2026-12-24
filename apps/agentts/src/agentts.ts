@@ -178,6 +178,7 @@ const TRAP_FRAME_NAMES = new Set([
   "snapshotDiff",
   "vectorClock",
   "leaderElection",
+  "merkleProof",
   "observe",
   "delegate",
   "checkpoint",
@@ -386,7 +387,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -4635,6 +4636,68 @@ export function leaderElection(
     );
   }
   return trapAndRefreshBoundLocals("leaderElection", withTrapSite(toJsonValue(spec, "leaderElection arg"), captureTrapSite())) as LeaderElectionResult;
+}
+
+
+// ------------------------------------------------------- merkle-proof
+/**
+ * Merkle-proof trap (PM sequence 2026-12-23i
+ * slice 5): Merkle inclusion proofs,
+ * host-owned and journaled. `merkleProof({ name?,
+ * op, leaves?, leaf?, index?, proof? })` with op
+ * "commit" | "prove" | "verify" | "status": commit
+ * hashes string leaves into a sha256 Merkle root
+ * (re-committing different leaves refuses named as
+ * drift), prove returns the inclusion proof path
+ * for an index, verify checks a leaf + proof
+ * against the committed root and refuses named on
+ * tamper. Journaled (`merkle-proof-committed` /
+ * `merkle-proof-proved` / `merkle-proof-verified` /
+ * `merkle-proof-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, root,
+ * leaf, index, proof, leaves, valid}`. Queryable
+ * outside the run: `agentts merkle-proof list
+ * <runId> [--name NAME] [--json]`. Bad
+ * op/leaves/leaf/index/proof, fields on the wrong
+ * op, secret-named name/leaf/field, unknown
+ * fields, and direct-trap garbage refuse named
+ * `MerkleProofRefusal`, nothing journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface MerkleProofStep {
+  hash: string;
+  side: "left" | "right";
+}
+export interface MerkleProofSpec {
+  name?: string;
+  op: "commit" | "prove" | "verify" | "status";
+  leaves?: string[];
+  leaf?: string;
+  index?: number;
+  proof?: MerkleProofStep[];
+}
+export interface MerkleProofResult {
+  name: string;
+  op: "commit" | "prove" | "verify" | "status";
+  status: "committed" | "proved" | "verified" | "status" | "uncommitted";
+  root: string | null;
+  leaf: string | null;
+  index: number | null;
+  proof: MerkleProofStep[];
+  leaves: number;
+  valid: boolean | null;
+  leafList: string[] | null;
+}
+export function merkleProof(
+  spec: MerkleProofSpec,
+): MerkleProofResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `merkleProof spec ${JSON.stringify(spec)} is invalid — write merkleProof({ op: "commit", leaves: ["a", "b"] })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("merkleProof", withTrapSite(toJsonValue(spec, "merkleProof arg"), captureTrapSite())) as MerkleProofResult;
 }
 
 // --------------------------------------------------------------------- job

@@ -8269,3 +8269,165 @@ export function resolveLeaderElectionTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- merkle-proof
+/** One merkle-proof trap (2026-12-23i slice 5)
+ * — see agentts.ts merkleProof(). Journal-derived per
+ * name per run (merkle-proof-committed, merkle-proof-proved, merkle-proof-verified, merkle-proof-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveMerkleProofTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "MerkleProofRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`merkle-proof trap ${trapId} for run ${runId} carries a non-object spec — merkleProof is {name?, op, leaves?, leaf?, index?, proof?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "leaves", "leaf", "index", "proof"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `merkle-proof trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a merkle-proof trap (they would journal); nothing journaled`
+      : `merkle-proof trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`merkle-proof trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`merkle-proof trap ${trapId} name "${name}" is secret-named — name the merkle-proof, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["commit", "prove", "verify", "status"].includes(op)) {
+    return refuse(`merkle-proof "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["commit", "prove", "verify", "status"]; nothing journaled`);
+  }
+
+  const validLeaf = (v: any) => typeof v === "string" && v.length > 0 &&
+    v.length <= 256 && !isSecretStateKey(v);
+  if (op === "status" && (arg.leaves !== undefined || arg.leaf !== undefined ||
+      arg.index !== undefined || arg.proof !== undefined)) {
+    return refuse(`merkle-proof "${name}" trap ${trapId} status carries leaves/leaf/index/proof — status takes none; nothing journaled`);
+  }
+  if (op === "commit") {
+    if (!Array.isArray(arg.leaves) || arg.leaves.length < 1 ||
+        arg.leaves.length > 256 || !arg.leaves.every(validLeaf)) {
+      return refuse(`merkle-proof "${name}" trap ${trapId} leaves must be 1..256 non-secret strings; nothing journaled`);
+    }
+    if (arg.leaf !== undefined || arg.index !== undefined || arg.proof !== undefined) {
+      return refuse(`merkle-proof "${name}" trap ${trapId} commit carries leaf/index/proof — commit takes leaves only; nothing journaled`);
+    }
+  }
+  if (op === "prove") {
+    if (!Number.isInteger(arg.index) || arg.index < 0) {
+      return refuse(`merkle-proof "${name}" trap ${trapId} carries index ${JSON.stringify(arg.index)?.slice(0, 40)} — index must be a non-negative integer; nothing journaled`);
+    }
+    if (arg.leaves !== undefined || arg.leaf !== undefined || arg.proof !== undefined) {
+      return refuse(`merkle-proof "${name}" trap ${trapId} prove carries leaves/leaf/proof — prove takes index only; nothing journaled`);
+    }
+  }
+  if (op === "verify") {
+    if (!validLeaf(arg.leaf)) {
+      return refuse(`merkle-proof "${name}" trap ${trapId} verify leaf must be a non-secret string; nothing journaled`);
+    }
+    if (!Array.isArray(arg.proof) || arg.proof.length > 16 ||
+        arg.proof.some((s: any) => !s || typeof s !== "object" ||
+          typeof s.hash !== "string" || !/^[0-9a-f]{64}$/.test(s.hash) ||
+          (s.side !== "left" && s.side !== "right") ||
+          unknownField(s, ["hash", "side"]))) {
+      return refuse(`merkle-proof "${name}" trap ${trapId} verify proof must be steps of {hash, side}; nothing journaled`);
+    }
+    if (arg.leaves !== undefined || arg.index !== undefined) {
+      return refuse(`merkle-proof "${name}" trap ${trapId} verify carries leaves/index — verify takes leaf+proof; nothing journaled`);
+    }
+  }
+  const journal = host.journal(runId);
+  const events = ["merkle-proof-committed", "merkle-proof-proved", "merkle-proof-verified", "merkle-proof-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "merkle-proof", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`merkle-proof "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  const leafHash = (leaf: string) => sha256Hex(`leaf:${leaf}`);
+  const pairHash = (a: string, b: string) => sha256Hex(`node:${a}:${b}`);
+  const rootOf = (leaves: string[]): string => {
+    let level = leaves.map(leafHash);
+    while (level.length > 1) {
+      const next: string[] = [];
+      for (let i = 0; i < level.length; i += 2) {
+        next.push(pairHash(level[i], level[i + 1] ?? level[i]));
+      }
+      level = next;
+    }
+    return level[0];
+  };
+  let committed: string[] | null = null;
+  let root: string | null = null;
+  for (const e of journal) {
+    if (e.name !== name || e.event !== "merkle-proof-committed") continue;
+    committed = e.leafList; root = e.root;
+  }
+  let value: any;
+  let event: string;
+  if (op === "commit") {
+    const newRoot = rootOf(arg.leaves);
+    if (root !== null && root !== newRoot) {
+      return refuse(`merkle-proof "${name}" trap ${trapId} commit drifts from the journaled root — nothing journaled`);
+    }
+    value = { name, op, status: "committed", root: newRoot, leaf: null,
+      index: null, proof: [], leaves: arg.leaves.length, valid: null,
+      leafList: arg.leaves };
+    event = "merkle-proof-committed";
+  } else if (op === "status") {
+    value = { name, op, status: root === null ? "uncommitted" : "status",
+      root, leaf: null, index: null, proof: [],
+      leaves: committed?.length ?? 0, valid: null, leafList: null };
+    event = "merkle-proof-status";
+  } else {
+    if (committed === null || root === null) {
+      return refuse(`merkle-proof "${name}" trap ${trapId} ${op} before commit — commit leaves first; nothing journaled`);
+    }
+    if (op === "prove") {
+      if (arg.index >= committed.length) {
+        return refuse(`merkle-proof "${name}" trap ${trapId} prove index ${arg.index} out of range — ${committed.length} leaves committed; nothing journaled`);
+      }
+      let level = committed.map(leafHash);
+      let idx = arg.index;
+      const proof: { hash: string; side: string }[] = [];
+      while (level.length > 1) {
+        const sib = idx % 2 === 0 ? idx + 1 : idx - 1;
+        proof.push({ hash: level[sib] ?? level[idx],
+          side: idx % 2 === 0 ? "right" : "left" });
+        const next: string[] = [];
+        for (let i = 0; i < level.length; i += 2) {
+          next.push(pairHash(level[i], level[i + 1] ?? level[i]));
+        }
+        level = next;
+        idx = Math.floor(idx / 2);
+      }
+      value = { name, op, status: "proved", root,
+        leaf: committed[arg.index], index: arg.index, proof,
+        leaves: committed.length, valid: null, leafList: null };
+      event = "merkle-proof-proved";
+    } else {
+      let h = leafHash(arg.leaf);
+      for (const step of arg.proof) {
+        h = step.side === "left" ? pairHash(step.hash, h) : pairHash(h, step.hash);
+      }
+      if (h !== root) {
+        return refuse(`merkle-proof "${name}" trap ${trapId} verify leaf "${arg.leaf}" is tampered — proof does not reach the committed root; nothing journaled`);
+      }
+      value = { name, op, status: "verified", root, leaf: arg.leaf,
+        index: null, proof: arg.proof, leaves: committed.length,
+        valid: true, leafList: null };
+      event = "merkle-proof-verified";
+    }
+  }
+  writeTrapResult(host, "merkle-proof", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

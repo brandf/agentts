@@ -1123,6 +1123,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "merkle-proof",
+   "file": "tests/test-merkle-proof.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "merkle-proof trap suite (PM sequence 2026-12-23i slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
