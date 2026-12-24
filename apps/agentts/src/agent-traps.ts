@@ -17714,3 +17714,132 @@ export function resolveExponentialSmoothingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- markov-chain
+/** One markov-chain trap (2026-12-23t slice 5)
+ * — see agentts.ts markovChain(). Journal-derived per
+ * name per run (markov-chain-transition-added, markov-chain-predicted, markov-chain-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveMarkovChainTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "MarkovChainRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`markov-chain trap ${trapId} for run ${runId} carries a non-object spec — markov-chain is {name?, op, from?, to?, count?, state?, steps?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "from", "to", "count", "state", "steps"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `markov-chain trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a markov-chain trap (they would journal); nothing journaled`
+      : `markov-chain trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`markov-chain trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`markov-chain trap ${trapId} name "${name}" is secret-named — name the markov-chain, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-transition", "predict", "status"].includes(op)) {
+    return refuse(`markov-chain "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["add-transition", "predict", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`markov-chain "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-transition") {
+    if ((w = wrongOp(present("state", "steps"), "from/to/count"))) return w;
+    if (!validName(arg.from) || !validName(arg.to) || !validInt(arg.count, 1, 1000000))
+      return refuse(`markov-chain "${name}" trap ${trapId} from/to must be names and count an integer 1..1000000; nothing journaled`);
+  }
+  if (op === "predict") {
+    if ((w = wrongOp(present("from", "to", "count"), "state/steps"))) return w;
+    if (!validName(arg.state) || !validInt(arg.steps, 1, 64))
+      return refuse(`markov-chain "${name}" trap ${trapId} state must be a name and steps an integer 1..64; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("from", "to", "count", "state", "steps"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["markov-chain-transition-added", "markov-chain-predicted", "markov-chain-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "markov-chain", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`markov-chain "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.transitions ?? []) as string[])];
+  let history: string[] = [...((last?.predictions ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    transitions: [...state], predictions: [...history] });
+  if (op === "add-transition") {
+    const tr = `${arg.from}>${arg.to}:${arg.count}`;
+    if (state.some((p) => p.startsWith(`${arg.from}>${arg.to}:`)))
+      return refuse(`markov-chain "${name}" trap ${trapId} duplicate transition "${arg.from}>${arg.to}" — each transition is added once; nothing journaled`);
+    if (state.length >= 256)
+      return refuse(`markov-chain "${name}" trap ${trapId} transition cap 256 reached; nothing journaled`);
+    state.push(tr);
+    value = base("transition-added", tr, state.length, [tr], 1);
+    event = "markov-chain-transition-added";
+  } else if (op === "predict") {
+    if (!state.length)
+      return refuse(`markov-chain "${name}" trap ${trapId} predict over no transitions — add transitions first; nothing journaled`);
+    const rows = new Map<string, { to: string; count: number }[]>();
+    for (const p of state) {
+      const [pair, c] = p.split(":");
+      const [from, to] = pair.split(">");
+      if (!rows.has(from)) rows.set(from, []);
+      rows.get(from)!.push({ to, count: Number(c) });
+    }
+    if (!rows.has(arg.state))
+      return refuse(`markov-chain "${name}" trap ${trapId} unknown state "${arg.state}" — it has no outgoing transitions; nothing journaled`);
+    let dist = new Map<string, number>([[arg.state, 1]]);
+    for (let s = 0; s < arg.steps; s++) {
+      const next = new Map<string, number>();
+      for (const [st, prob] of dist) {
+        const row = rows.get(st);
+        if (!row) { next.set(st, (next.get(st) ?? 0) + prob); continue; }
+        const total = row.reduce((a, r) => a + r.count, 0);
+        for (const r of row)
+          next.set(r.to, (next.get(r.to) ?? 0) + prob * r.count / total);
+      }
+      dist = next;
+    }
+    const entries = [...dist.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1);
+    const top = [...entries].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0];
+    const items = entries.map(([st, prob]) => `${st}=${fmt(prob)}`);
+    history.push(`${arg.state}+${arg.steps}:${items.join(";")}`);
+    value = base("predicted", top[0], r6(top[1]), items, 1);
+    event = "markov-chain-predicted";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "transitions", state.length, [...state], 0);
+    event = "markov-chain-status";
+  }
+  writeTrapResult(host, "markov-chain", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

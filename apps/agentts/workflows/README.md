@@ -8493,6 +8493,27 @@ section `exponential-smoothing`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.196 markov-chain trap (PM sequence 2026-12-23t slice 5)
+
+**What.** `markovChain({name?, op, from?, to?, count?, state?, steps?})`
+durable named add-transition/predict/status, n-step state distribution exact deterministic so an agent predicts where a stateful process lands instead of assuming it stays put, duplicate transition / unknown state / predict-over-empty refused named per name
+per run, host-owned and journaled
+(`markov-chain-transition-added` / `markov-chain-predicted` / `markov-chain-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-transition records one weighted directed transition (count integer 1..1000000, at most 256 transitions, duplicate from>to refused, self-transitions allowed); predict takes a state with outgoing transitions and steps 1..64 and iterates the exact normalized distribution (a state with no outgoing transitions is absorbing), reporting items state=probability sorted by state, value the largest probability, key its state. Status reports the transitions or empty. Transitions carry from>to:count, prediction history carries state+steps:distribution.
+Result: `{name, op, status, key, value, items, total, count, changed, transitions, predictions}`. Queryable with
+`agentts markov-chain list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/from/to/count/state/steps, duplicate transition, unknown state, predict over no transitions,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `MarkovChainRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-markov-chain.ts`,
+section `markov-chain`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

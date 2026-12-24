@@ -255,6 +255,7 @@ const TRAP_FRAME_NAMES = new Set([
   "kNearestNeighbors",
   "dbscan",
   "exponentialSmoothing",
+  "markovChain",
   "observe",
   "delegate",
   "checkpoint",
@@ -463,7 +464,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -8584,6 +8585,57 @@ export function exponentialSmoothing(
     );
   }
   return trapAndRefreshBoundLocals("exponentialSmoothing", withTrapSite(toJsonValue(spec, "exponentialSmoothing arg"), captureTrapSite())) as ExponentialSmoothingResult;
+}
+
+// ------------------------------------------------------- markov-chain
+/**
+ * MarkovChain trap (PM sequence 2026-12-23t
+ * slice 5): durable named add-transition/predict/status, n-step state distribution exact deterministic so an agent predicts where a stateful process lands instead of assuming it stays put, duplicate transition / unknown state / predict-over-empty refused named,
+ * host-owned and journaled. `markovChain({name?, op, from?, to?, count?, state?, steps?})` with op
+ * "add-transition" | "predict" | "status". Add-transition records one weighted directed transition (count integer 1..1000000, at most 256 transitions, duplicate from>to refused, self-transitions allowed); predict takes a state with outgoing transitions and steps 1..64 and iterates the exact normalized distribution (a state with no outgoing transitions is absorbing), reporting items state=probability sorted by state, value the largest probability, key its state. Status reports the transitions or empty. Transitions carry from>to:count, prediction history carries state+steps:distribution.
+ * Journaled
+ * (`markov-chain-transition-added` / `markov-chain-predicted` / `markov-chain-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, transitions, predictions}`. Queryable outside
+ * the run: `agentts markov-chain list <runId>
+ * [--name NAME] [--json]`. Bad op/from/to/count/state/steps, duplicate transition, unknown state, predict over no transitions,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `MarkovChainRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface MarkovChainSpec {
+  name?: string;
+  op: "add-transition" | "predict" | "status";
+  from?: string;
+  to?: string;
+  count?: number;
+  state?: string;
+  steps?: number;
+}
+export interface MarkovChainResult {
+  name: string;
+  op: "add-transition" | "predict" | "status";
+  status: "transition-added" | "predicted" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  transitions: string[];
+  predictions: string[];
+}
+export function markovChain(
+  spec: MarkovChainSpec,
+): MarkovChainResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `markovChain spec ${JSON.stringify(spec)} is invalid — write markovChain({ op: "add-transition", from: "sunny", to: "rainy", count: 1 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("markovChain", withTrapSite(toJsonValue(spec, "markovChain arg"), captureTrapSite())) as MarkovChainResult;
 }
 
 // --------------------------------------------------------------------- job

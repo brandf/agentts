@@ -1816,6 +1816,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "markov-chain",
+   "file": "tests/test-markov-chain.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "markov-chain trap suite (PM sequence 2026-12-23t slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
