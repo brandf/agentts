@@ -14354,3 +14354,114 @@ export function resolveNaiveBayesTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- kalman-filter
+/** One kalman-filter trap (2026-12-23p slice 7)
+ * — see agentts.ts kalmanFilter(). Journal-derived per
+ * name per run (kalman-filter-configured, kalman-filter-updated, kalman-filter-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveKalmanFilterTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "KalmanFilterRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`kalman-filter trap ${trapId} for run ${runId} carries a non-object spec — kalman-filter is {name?, op, estimate?, covariance?, measurement?, processNoise?, measurementNoise?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "estimate", "covariance", "measurement", "processNoise", "measurementNoise"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `kalman-filter trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a kalman-filter trap (they would journal); nothing journaled`
+      : `kalman-filter trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`kalman-filter trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`kalman-filter trap ${trapId} name "${name}" is secret-named — name the kalman-filter, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "update", "status"].includes(op)) {
+    return refuse(`kalman-filter "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "update", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`kalman-filter "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "configure") {
+    if (!validInt(arg.estimate, -10000000, 10000000) || !validInt(arg.covariance, 1, 10000000) ||
+        !validInt(arg.processNoise, 0, 10000000) || !validInt(arg.measurementNoise, 1, 10000000))
+      return refuse(`kalman-filter "${name}" trap ${trapId} estimate must be an integer -10000000..10000000, covariance/measurementNoise integers 1..10000000, processNoise an integer 0..10000000; nothing journaled`);
+    if ((w = wrongOp(present("measurement"), "estimate/covariance/processNoise/measurementNoise only"))) return w;
+  }
+  if (op === "update") {
+    if (!validInt(arg.measurement, -10000000, 10000000))
+      return refuse(`kalman-filter "${name}" trap ${trapId} measurement must be an integer -10000000..10000000; nothing journaled`);
+    if ((w = wrongOp(present("estimate", "covariance", "processNoise", "measurementNoise"), "measurement only"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("estimate", "covariance", "measurement", "processNoise", "measurementNoise"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["kalman-filter-configured", "kalman-filter-updated", "kalman-filter-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "kalmanFilter", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`kalman-filter "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let track: string[] = [...((last?.track ?? []) as string[])];
+  let history: string[] = [...((last?.history ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number,
+    items: string[], changed: number) => ({ name, op, status, key, value, items,
+    total: track.length, count: history.length, changed,
+    track: [...track], history: [...history] });
+  const parse = () => {
+    const [estimate, covariance, processNoise, measurementNoise] = track[0].split(":").map(Number);
+    return { estimate, covariance, processNoise, measurementNoise };
+  };
+  if (op === "configure") {
+    if (track.length)
+      return refuse(`kalman-filter "${name}" trap ${trapId} already configured — configure fixes the track once; nothing journaled`);
+    track = [`${arg.estimate}:${arg.covariance}:${arg.processNoise}:${arg.measurementNoise}`];
+    value = base("configured", "track", arg.estimate, [...track], 1);
+    event = "kalman-filter-configured";
+  } else if (op === "update") {
+    if (!track.length)
+      return refuse(`kalman-filter "${name}" trap ${trapId} update before configure — configure first; nothing journaled`);
+    const cur = parse();
+    const predicted = cur.covariance + cur.processNoise;
+    const gain = predicted / (predicted + cur.measurementNoise);
+    const estimate = Math.round(cur.estimate + gain * (arg.measurement - cur.estimate));
+    const covariance = Math.round((1 - gain) * predicted);
+    track = [`${estimate}:${covariance}:${cur.processNoise}:${cur.measurementNoise}`];
+    history.push(`${arg.measurement}=${estimate}:${covariance}`);
+    value = base("updated", "track", estimate, [`${estimate}:${covariance}`], 1);
+    event = "kalman-filter-updated";
+  } else {
+    if (!track.length) {
+      value = base("empty", null, 0, [], 0);
+    } else {
+      const cur = parse();
+      value = base("status", "track", cur.estimate, [`${cur.estimate}:${cur.covariance}`], 0);
+    }
+    event = "kalman-filter-status";
+  }
+  writeTrapResult(host, "kalmanFilter", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

@@ -7946,6 +7946,28 @@ section `naive-bayes`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.170 kalman-filter trap (PM sequence 2026-12-23p slice 7)
+
+**What.** `kalmanFilter({name?, op, estimate?, covariance?, measurement?, processNoise?, measurementNoise?})`
+durable named configure/update/status, scalar milli estimate/covariance tracking exact so a noisy metric is smoothed not chased, reconfigure/update-before-configure refused named per name
+per run, host-owned and journaled
+(`kalman-filter-configured` / `kalman-filter-updated` / `kalman-filter-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure fixes the milli estimate, covariance, process noise and measurement noise once; update predicts covariance up by the process noise, then corrects the estimate toward the measurement by the Kalman gain covariance/(covariance+measurementNoise), rounding estimate and covariance to milli — a noisy metric smoothed by its own uncertainty instead of chased sample by sample, exact. Status reports the current estimate:covariance or empty before configure. Track carries estimate:covariance:processNoise:measurementNoise, history carries measurement=estimate:covariance per update.
+Result: `{name, op, status, key, value, items, total, count, changed, track, history}`. Queryable with
+`agentts kalman-filter list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/estimate/covariance/measurement/processNoise/measurementNoise, reconfigure, update before configure,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `KalmanFilterRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-kalman-filter.ts`,
+section `kalman-filter`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
