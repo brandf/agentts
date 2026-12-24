@@ -9618,6 +9618,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.247 rendezvous-hashing trap (PM sequence 2026-12-24a slice 7)
+
+**What.** `rendezvousHashing({name?, op, nodes?, keys?, without?})`
+durable named configure/assign/status, exact highest-random-weight node selection for configured keys/nodes (assignments journaled, removing a node remaps only its keys, duplicate node/empty set refused named) so an agent shards work with minimal reshuffle, reconfigure / assign-before-configure refused named per name
+per run, host-owned and journaled
+(`rendezvous-hashing-configured` / `rendezvous-hashing-assigned` / `rendezvous-hashing-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure assigns each key to its highest-random-weight node (FNV-1a 32 of key:node; nodes east/west/north assign alpha:north|beta:east|gamma:north|delta:east|epsilon:north|zeta:west); assign with a removed node recomputes over the survivors and remaps only that node's keys (without west, only zeta moves west->north, the other five assignments exact unchanged; assign before configure refused). Status reports the assignments or empty. Config carries nodes=/keys=/assign= entries, assign history carries assign=without:remapped entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts rendezvous-hashing list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `RendezvousHashingRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-rendezvous-hashing.ts`,
+section `rendezvous-hashing`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

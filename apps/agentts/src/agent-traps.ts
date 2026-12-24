@@ -24668,3 +24668,145 @@ export function resolveSpaceSavingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- rendezvous-hashing
+/** One rendezvous-hashing trap (2026-12-24a slice 7)
+ * — see agentts.ts rendezvousHashing(). Journal-derived per
+ * name per run (rendezvous-hashing-configured, rendezvous-hashing-assigned, rendezvous-hashing-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveRendezvousHashingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "RendezvousHashingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`rendezvous-hashing trap ${trapId} for run ${runId} carries a non-object spec — rendezvous-hashing is {name?, op, nodes?, keys?, without?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "nodes", "keys", "without"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `rendezvous-hashing trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a rendezvous-hashing trap (they would journal); nothing journaled`
+      : `rendezvous-hashing trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`rendezvous-hashing trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`rendezvous-hashing trap ${trapId} name "${name}" is secret-named — name the rendezvous-hashing, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "assign", "status"].includes(op)) {
+    return refuse(`rendezvous-hashing "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"assign\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`rendezvous-hashing "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("without"), "nodes/keys"))) return w;
+    if (!validNames(arg.nodes, 1, 12))
+      return refuse(`rendezvous-hashing "${name}" trap ${trapId} bad nodes — nodes are 1..12 distinct names, duplicate/empty refused; nothing journaled`);
+    if (!validNames(arg.keys, 1, 32))
+      return refuse(`rendezvous-hashing "${name}" trap ${trapId} bad keys — keys are 1..32 distinct names, duplicate/empty refused; nothing journaled`);
+  }
+  if (op === "assign") {
+    if ((w = wrongOp(present("nodes", "keys"), "without"))) return w;
+    if (!validName(arg.without))
+      return refuse(`rendezvous-hashing "${name}" trap ${trapId} bad without — without names the removed node; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("nodes", "keys", "without"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["rendezvous-hashing-configured", "rendezvous-hashing-assigned", "rendezvous-hashing-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "rendezvous-hashing", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`rendezvous-hashing "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const weight = (key: string, node: string) => {
+    let h = 2166136261;
+    const s = `${key}:${node}`;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h;
+  };
+  const assignAll = (nodes: string[], keys: string[]) => keys.map((key) => {
+    let best = nodes[0];
+    for (const node of nodes)
+      if (weight(key, node) > weight(key, best)) best = node;
+    return `${key}:${best}`;
+  });
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`rendezvous-hashing "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const assign = assignAll(arg.nodes, arg.keys);
+    state = [`nodes=${(arg.nodes as string[]).join("|")}`,
+      `keys=${(arg.keys as string[]).join("|")}`, `assign=${assign.join("|")}`];
+    value = base("configured", `nodes=${(arg.nodes as string[]).length}`,
+      (arg.keys as string[]).length, assign, 1);
+    event = "rendezvous-hashing-configured";
+  } else if (op === "assign") {
+    if (!state.length)
+      return refuse(`rendezvous-hashing "${name}" trap ${trapId} assign before configure — configure nodes/keys first; nothing journaled`);
+    const nodes = state[0].slice("nodes=".length).split("|");
+    const keys = state[1].slice("keys=".length).split("|");
+    if (!nodes.includes(arg.without))
+      return refuse(`rendezvous-hashing "${name}" trap ${trapId} unknown node — "${arg.without}" is not a configured node; nothing journaled`);
+    if (nodes.length < 2)
+      return refuse(`rendezvous-hashing "${name}" trap ${trapId} last node — removing "${arg.without}" leaves no node to assign to; nothing journaled`);
+    const before = state[2].slice("assign=".length).split("|");
+    const after = assignAll(nodes.filter((n) => n !== arg.without), keys);
+    const remapped = after.filter((a, i) => a !== before[i]).length;
+    history.push(`assign=${arg.without}:${remapped}`);
+    value = base("assigned", `without=${arg.without}`, remapped, after, 1);
+    event = "rendezvous-hashing-assigned";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const nodes = state[0].slice("nodes=".length).split("|");
+      const keys = state[1].slice("keys=".length).split("|");
+      value = base("status", `nodes=${nodes.length}`, keys.length,
+        state[2].slice("assign=".length).split("|"), 0);
+    }
+    event = "rendezvous-hashing-status";
+  }
+
+  writeTrapResult(host, "rendezvous-hashing", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
