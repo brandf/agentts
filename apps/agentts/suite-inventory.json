@@ -1168,6 +1168,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "escrow",
+   "file": "tests/test-escrow.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "escrow trap suite (PM sequence 2026-12-23j slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

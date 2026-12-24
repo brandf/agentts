@@ -658,6 +658,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-environments.ts"
     ],
+    "escrow": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-escrow.ts"
+    ],
     "eval-harness": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-eval-harness.ts"
@@ -3121,6 +3125,18 @@
       "unresolved const path: file = cost-actuals.jsonl",
       "unresolved path segments: environments.json",
       "unresolved read arg: path.join(dir, f)"
+    ],
+    "escrow": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "eval-harness": [
       "dynamic read arg: c",

@@ -127,6 +127,7 @@ import {
   resolveDriftDetectionTrap,
   resolveBloomFilterTrap,
   resolveHyperLogLogTrap,
+  resolveEscrowTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -8808,6 +8809,31 @@ export class Host {
       }));
   }
 
+
+  /** Queryable escrow (PM 2026-12-23j slice 3):
+   * journaled escrow-held, escrow-released, escrow-refunded, escrow-status records, optionally filtered by name. */
+  listEscrow(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`escrow refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`escrow refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["escrow-held", "escrow-released", "escrow-refunded", "escrow-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        escrowStatus: e.status ?? null,
+        amount: e.amount ?? null,
+        by: e.by ?? null,
+        to: e.to ?? null,
+        settles: e.settles ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -12061,6 +12087,11 @@ export class Host {
         // HyperLogLog trap (PM 2026-12-23j slice 2):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveHyperLogLogTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "escrow": {
+        // Escrow trap (PM 2026-12-23j slice 3):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveEscrowTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

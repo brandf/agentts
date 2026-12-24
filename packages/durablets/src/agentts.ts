@@ -183,6 +183,7 @@ const TRAP_FRAME_NAMES = new Set([
   "driftDetection",
   "bloomFilter",
   "hyperLogLog",
+  "escrow",
   "observe",
   "delegate",
   "checkpoint",
@@ -391,7 +392,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -4920,6 +4921,58 @@ export function hyperLogLog(
     );
   }
   return trapAndRefreshBoundLocals("hyperLogLog", withTrapSite(toJsonValue(spec, "hyperLogLog arg"), captureTrapSite())) as HyperLogLogResult;
+}
+
+
+// ------------------------------------------------------- escrow
+/**
+ * Escrow trap (PM sequence 2026-12-23j
+ * slice 3): durable named escrow settlement,
+ * host-owned and journaled. `escrow({
+ * name?, op, amount?, by?, to? })` with op
+ * "hold" | "release" | "refund" | "status". Hold fixes amount and parties; release or refund settles exactly once — settling before a hold, a second hold, and double-settle refuse named.
+ * Journaled
+ * (`escrow-held` /
+`escrow-released` /
+`escrow-refunded` /
+`escrow-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * amount, by, to, holds, settles}`. Queryable outside
+ * the run: `agentts escrow list <runId>
+ * [--name NAME] [--json]`. Bad op/amount/party,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `EscrowRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface EscrowSpec {
+  name?: string;
+  op: "hold" | "release" | "refund" | "status";
+  amount?: number;
+  by?: string;
+  to?: string;
+}
+export interface EscrowResult {
+  name: string;
+  op: "hold" | "release" | "refund" | "status";
+  status: "held" | "released" | "refunded" | "status" | "empty";
+  amount: number | null;
+  by: string | null;
+  to: string | null;
+  holds: number;
+  settles: number;
+}
+export function escrow(
+  spec: EscrowSpec,
+): EscrowResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `escrow spec ${JSON.stringify(spec)} is invalid — write escrow({ op: "hold", amount: 100, by: "alice", to: "bob" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("escrow", withTrapSite(toJsonValue(spec, "escrow arg"), captureTrapSite())) as EscrowResult;
 }
 
 // --------------------------------------------------------------------- job

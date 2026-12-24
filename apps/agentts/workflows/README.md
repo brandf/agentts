@@ -6889,6 +6889,33 @@ section `hyperloglog`: add/estimate exact, registers named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.124 escrow trap (PM sequence 2026-12-23j slice 3)
+
+**What.** `escrow({ name?, op, amount?, by?, to? })`
+durable named escrow settlement per name
+per run, host-owned and journaled
+(`escrow-held` /
+`escrow-released` /
+`escrow-refunded` /
+`escrow-status`;
+a SIGKILL replay returns the stored result exactly
+once). Hold fixes amount and parties; release or refund settles exactly once — settling before a hold, a second hold, and double-settle refuse named.
+Result: `{name, op,
+status, amount, by, to, holds, settles}`. Queryable with
+`agentts escrow list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad
+op/amount/party, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named
+`EscrowRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-escrow.ts`,
+section `escrow`: hold/release exact, settle named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

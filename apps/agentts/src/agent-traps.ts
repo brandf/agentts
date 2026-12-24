@@ -8888,3 +8888,103 @@ export function resolveHyperLogLogTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- escrow
+/** One escrow trap (2026-12-23j slice 3)
+ * — see agentts.ts escrow(). Journal-derived per
+ * name per run (escrow-held, escrow-released, escrow-refunded, escrow-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveEscrowTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "EscrowRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`escrow trap ${trapId} for run ${runId} carries a non-object spec — escrow is {name?, op, amount?, by?, to?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "amount", "by", "to"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `escrow trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a escrow trap (they would journal); nothing journaled`
+      : `escrow trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`escrow trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`escrow trap ${trapId} name "${name}" is secret-named — name the escrow, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["hold", "release", "refund", "status"].includes(op)) {
+    return refuse(`escrow "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["hold", "release", "refund", "status"]; nothing journaled`);
+  }
+
+  if (op !== "hold" && (arg.amount !== undefined ||
+      arg.by !== undefined || arg.to !== undefined)) {
+    return refuse(`escrow "${name}" trap ${trapId} ${op} carries amount/by/to — ${op} takes none; nothing journaled`);
+  }
+  if (op === "hold") {
+    if (typeof arg.amount !== "number" || !Number.isFinite(arg.amount) ||
+        arg.amount <= 0) {
+      return refuse(`escrow "${name}" trap ${trapId} amount must be a positive number; nothing journaled`);
+    }
+    for (const f of ["by", "to"] as const) {
+      if (typeof arg[f] !== "string" || arg[f].length > 64 ||
+          !AGENT_NAME_RE.test(arg[f])) {
+        return refuse(`escrow "${name}" trap ${trapId} ${f} must be a party name matching ${AGENT_NAME_RE}; nothing journaled`);
+      }
+    }
+  }
+  const journal = host.journal(runId);
+  const events = ["escrow-held", "escrow-released", "escrow-refunded", "escrow-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "escrow", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`escrow "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+
+  let held: any = null;
+  let holds = 0;
+  let settles = 0;
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "escrow-held") { held = e; holds++; }
+    if (e.event === "escrow-released" || e.event === "escrow-refunded") settles++;
+  }
+  let value: any;
+  let event: string;
+  if (op === "hold") {
+    if (holds > 0) {
+      return refuse(`escrow "${name}" trap ${trapId} already held ${held.amount} from ${held.by} to ${held.to} — a second hold refuses; nothing journaled`);
+    }
+    holds++;
+    value = { name, op, status: "held", amount: arg.amount,
+      by: arg.by, to: arg.to, holds, settles };
+    event = "escrow-held";
+  } else if (op === "release" || op === "refund") {
+    if (held === null) {
+      return refuse(`escrow "${name}" trap ${trapId} ${op} before hold — hold first; nothing journaled`);
+    }
+    if (settles > 0) {
+      return refuse(`escrow "${name}" trap ${trapId} already settled — double-settle refuses; nothing journaled`);
+    }
+    settles++;
+    value = { name, op, status: op === "release" ? "released" : "refunded",
+      amount: held.amount, by: held.by, to: held.to, holds, settles };
+    event = op === "release" ? "escrow-released" : "escrow-refunded";
+  } else {
+    value = { name, op, status: held === null ? "empty" : "status",
+      amount: held?.amount ?? null, by: held?.by ?? null,
+      to: held?.to ?? null, holds, settles };
+    event = "escrow-status";
+  }
+  writeTrapResult(host, "escrow", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
