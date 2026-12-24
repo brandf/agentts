@@ -7070,6 +7070,31 @@ section `reservoir`: sample exact, seeded selection named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+
+### 1.131 gossip trap (PM sequence 2026-12-23k slice 3)
+
+**What.** `gossip({ name?, op, peer?, version?, value? })`
+durable named peer state merge per name
+per run, host-owned and journaled
+(`gossip-merged` /
+`gossip-duplicate` /
+`gossip-status`;
+a SIGKILL replay returns the stored result exactly
+once). Merge carries one peer's versioned value; higher version wins exact, an equal version with the same value is a journaled duplicate, stale versions and equal-version conflicts refuse named.
+Result: `{name, op,
+status, peer, version, value, state, peers, totalVersion, merges, duplicates}`. Queryable with
+`agentts gossip list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/peer/version/value, stale version, equal-version conflict,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `GossipRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-gossip.ts`,
+section `gossip`: merge exact, stale named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

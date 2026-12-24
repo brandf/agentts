@@ -9677,3 +9677,116 @@ export function resolveReservoirTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- gossip
+/** One gossip trap (2026-12-23k slice 3)
+ * — see agentts.ts gossip(). Journal-derived per
+ * name per run (gossip-merged, gossip-duplicate, gossip-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveGossipTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "GossipRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`gossip trap ${trapId} for run ${runId} carries a non-object spec — gossip is {name?, op, peer?, version?, value?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "peer", "version", "value"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `gossip trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a gossip trap (they would journal); nothing journaled`
+      : `gossip trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`gossip trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`gossip trap ${trapId} name "${name}" is secret-named — name the gossip, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["merge", "status"].includes(op)) {
+    return refuse(`gossip "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"merge\", \"status\"]; nothing journaled`);
+  }
+  const validPeer = (v: any) => typeof v === "string" && v.length <= 64 &&
+    AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  if (op === "merge") {
+    if (!validPeer(arg.peer)) {
+      return refuse(`gossip "${name}" trap ${trapId} peer must be a valid non-secret peer name; nothing journaled`);
+    }
+    if (!Number.isInteger(arg.version) || arg.version < 1) {
+      return refuse(`gossip "${name}" trap ${trapId} version must be a positive integer; nothing journaled`);
+    }
+    if (typeof arg.value !== "string" || arg.value.length < 1 || arg.value.length > 128) {
+      return refuse(`gossip "${name}" trap ${trapId} value must be a non-empty string of at most 128 chars; nothing journaled`);
+    }
+  }
+  if (op === "status" && (arg.peer !== undefined ||
+      arg.version !== undefined || arg.value !== undefined)) {
+    return refuse(`gossip "${name}" trap ${trapId} status carries peer/version/value — status takes none; nothing journaled`);
+  }
+
+  const journal = host.journal(runId);
+  const events = ["gossip-merged", "gossip-duplicate", "gossip-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "gossip", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`gossip "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const state: Record<string, { version: number; value: string }> = {};
+  let merges = 0;
+  let duplicates = 0;
+  for (const e of journal) {
+    if (e.name !== name) continue;
+    if (e.event === "gossip-merged") {
+      state[e.peer] = { version: e.version, value: e.value };
+      merges++;
+    } else if (e.event === "gossip-duplicate") {
+      duplicates++;
+    }
+  }
+  const snapshot = () => {
+    const sorted: Record<string, { version: number; value: string }> = {};
+    for (const k of Object.keys(state).sort()) sorted[k] = state[k];
+    return { state: sorted, peers: Object.keys(state).length,
+      totalVersion: Object.values(state).reduce((a, p) => a + p.version, 0),
+      merges, duplicates };
+  };
+  let value: any;
+  let event: string;
+  if (op === "merge") {
+    const current = state[arg.peer];
+    if (current && arg.version < current.version) {
+      return refuse(`gossip "${name}" trap ${trapId} peer "${arg.peer}" version ${arg.version} is stale — current version is ${current.version}, version wins; nothing journaled`);
+    }
+    if (current && arg.version === current.version && arg.value !== current.value) {
+      return refuse(`gossip "${name}" trap ${trapId} peer "${arg.peer}" version ${arg.version} conflicts with the merged value "${current.value}" — equal version, different value; nothing journaled`);
+    }
+    if (current && arg.version === current.version) {
+      duplicates++;
+      value = { name, op, status: "duplicate", peer: arg.peer,
+        version: arg.version, value: arg.value, ...snapshot() };
+      event = "gossip-duplicate";
+    } else {
+      state[arg.peer] = { version: arg.version, value: arg.value };
+      merges++;
+      value = { name, op, status: "merged", peer: arg.peer,
+        version: arg.version, value: arg.value, ...snapshot() };
+      event = "gossip-merged";
+    }
+  } else {
+    value = { name, op,
+      status: Object.keys(state).length === 0 ? "empty" : "status",
+      peer: null, version: null, value: null, ...snapshot() };
+    event = "gossip-status";
+  }
+
+  writeTrapResult(host, "gossip", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

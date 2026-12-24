@@ -190,6 +190,7 @@ const TRAP_FRAME_NAMES = new Set([
   "calibration",
   "countMinSketch",
   "reservoir",
+  "gossip",
   "observe",
   "delegate",
   "checkpoint",
@@ -398,7 +399,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -5293,6 +5294,59 @@ export function reservoir(
     );
   }
   return trapAndRefreshBoundLocals("reservoir", withTrapSite(toJsonValue(spec, "reservoir arg"), captureTrapSite())) as ReservoirResult;
+}
+
+// ------------------------------------------------------- gossip
+/**
+ * Gossip trap (PM sequence 2026-12-23k
+ * slice 3): durable named peer state merge,
+ * host-owned and journaled. `gossip({
+ * name?, op, peer?, version?, value? })` with op
+ * "merge" | "status". Merge carries one peer's versioned value; higher version wins exact, an equal version with the same value is a journaled duplicate, stale versions and equal-version conflicts refuse named.
+ * Journaled
+ * (`gossip-merged` /
+`gossip-duplicate` /
+`gossip-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status,
+ * peer, version, value, state, peers, totalVersion, merges, duplicates}`. Queryable outside
+ * the run: `agentts gossip list <runId>
+ * [--name NAME] [--json]`. Bad op/peer/version/value, stale version, equal-version conflict,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `GossipRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface GossipSpec {
+  name?: string;
+  op: "merge" | "status";
+  peer?: string;
+  version?: number;
+  value?: string;
+}
+export interface GossipResult {
+  name: string;
+  op: "merge" | "status";
+  status: "merged" | "duplicate" | "status" | "empty";
+  peer: string | null;
+  version: number | null;
+  value: string | null;
+  state: Record<string, { version: number; value: string }>;
+  peers: number;
+  totalVersion: number;
+  merges: number;
+  duplicates: number;
+}
+export function gossip(
+  spec: GossipSpec,
+): GossipResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `gossip spec ${JSON.stringify(spec)} is invalid — write gossip({ op: "merge", peer: "ada", version: 1, value: "up" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("gossip", withTrapSite(toJsonValue(spec, "gossip arg"), captureTrapSite())) as GossipResult;
 }
 
 // --------------------------------------------------------------------- job

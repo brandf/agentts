@@ -134,6 +134,7 @@ import {
   resolveCalibrationTrap,
   resolveCountMinSketchTrap,
   resolveReservoirTrap,
+  resolveGossipTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -8985,6 +8986,30 @@ export class Host {
       }));
   }
 
+  /** Queryable gossip (PM 2026-12-23k slice 3):
+   * journaled gossip-merged, gossip-duplicate, gossip-status records, optionally filtered by name. */
+  listGossip(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`gossip refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`gossip refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["gossip-merged", "gossip-duplicate", "gossip-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        gossipStatus: e.status ?? null,
+        peer: e.peer ?? null,
+        version: e.version ?? null,
+        peers: e.peers ?? null,
+        totalVersion: e.totalVersion ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -12273,6 +12298,11 @@ export class Host {
         // Reservoir trap (PM 2026-12-23k slice 2):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveReservoirTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "gossip": {
+        // Gossip trap (PM 2026-12-23k slice 3):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveGossipTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
