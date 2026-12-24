@@ -9234,6 +9234,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.230 binary-lifting-lca trap (PM sequence 2026-12-23y slice 4)
+
+**What.** `binaryLiftingLca({name?, op, parents?, a?, b?})`
+durable named configure/query/status, exact lowest-common-ancestor via binary lifting (depth + ancestor table) so an agent answers hierarchy/lineage questions in log time instead of walking parents, reconfigure / query-before-configure / unknown node refused named per name
+per run, host-owned and journaled
+(`binary-lifting-lca-configured` / `binary-lifting-lca-queried` / `binary-lifting-lca-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records 1..64 "node:parent" strings with exactly one "node:-" root, known parents and no cycles, computing each node depth (bad parents refused, reconfigure refused); query builds the binary-lifting ancestor table (up[k][v] = 2^k-th ancestor) and lifts both nodes to their lowest common ancestor: parents a:-,b:a,c:a,d:b,e:b,f:c give depths a:0,b:1,c:1,d:2,e:2,f:2 and query d,f gives lca=a depth=0 (query before configure and unknown node refused). Status reports the depth entries or empty. Config carries parents= and depths= entries, query history carries a=/b=/lca=/depth= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts binary-lifting-lca list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `BinaryLiftingLcaRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-binary-lifting-lca.ts`,
+section `binary-lifting-lca`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

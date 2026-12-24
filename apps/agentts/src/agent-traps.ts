@@ -22250,3 +22250,202 @@ export function resolveTreapTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- binary-lifting-lca
+/** One binary-lifting-lca trap (2026-12-23y slice 4)
+ * — see agentts.ts binaryLiftingLca(). Journal-derived per
+ * name per run (binary-lifting-lca-configured, binary-lifting-lca-queried, binary-lifting-lca-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveBinaryLiftingLcaTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BinaryLiftingLcaRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`binary-lifting-lca trap ${trapId} for run ${runId} carries a non-object spec — binary-lifting-lca is {name?, op, parents?, a?, b?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "parents", "a", "b"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `binary-lifting-lca trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a binary-lifting-lca trap (they would journal); nothing journaled`
+      : `binary-lifting-lca trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`binary-lifting-lca trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`binary-lifting-lca trap ${trapId} name "${name}" is secret-named — name the binary-lifting-lca, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`binary-lifting-lca "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"query\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`binary-lifting-lca "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("a", "b"), "parents only"))) return w;
+    const badParents = () => refuse(`binary-lifting-lca "${name}" trap ${trapId} bad parents — parents are 1..64 "node:parent" strings with exactly one "node:-" root, known parents, no cycles; nothing journaled`);
+    if (!Array.isArray(arg.parents) || arg.parents.length < 1 ||
+        arg.parents.length > 64 ||
+        !arg.parents.every((p: any) => typeof p === "string" &&
+          /^[^:\s]+:[^:\s]+$/.test(p)))
+      return badParents();
+    const nodes = arg.parents.map((p: string) => p.split(":")[0]);
+    const pars = arg.parents.map((p: string) => p.split(":")[1]);
+    if (!nodes.every(validName) ||
+        !pars.every((p: string) => p === "-" || validName(p)) ||
+        new Set(nodes).size !== nodes.length ||
+        pars.filter((p: string) => p === "-").length !== 1 ||
+        !pars.every((p: string) => p === "-" || nodes.includes(p)))
+      return badParents();
+    const parentOf = new Map<string, string>(
+      nodes.map((nd: string, i: number) => [nd, pars[i]] as [string, string]));
+    for (const nd of nodes) {
+      const seen = new Set<string>();
+      let cur: string | undefined = nd;
+      while (cur !== undefined && cur !== "-") {
+        if (seen.has(cur)) return badParents();
+        seen.add(cur);
+        cur = parentOf.get(cur);
+      }
+    }
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("parents"), "a and b only"))) return w;
+    if (!validName(arg.a) || !validName(arg.b))
+      return refuse(`binary-lifting-lca "${name}" trap ${trapId} bad node — a and b must be node names; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("parents", "a", "b"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["binary-lifting-lca-configured", "binary-lifting-lca-queried", "binary-lifting-lca-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "binary-lifting-lca", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`binary-lifting-lca "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const parseParents = (entries: string[]) => {
+    const parentOf = new Map<string, string>();
+    for (const e of entries) {
+      const [node, par] = e.split(":");
+      parentOf.set(node, par);
+    }
+    const depthOf = new Map<string, number>();
+    const depth = (node: string): number => {
+      if (depthOf.has(node)) return depthOf.get(node)!;
+      const par = parentOf.get(node)!;
+      const d = par === "-" ? 0 : depth(par) + 1;
+      depthOf.set(node, d);
+      return d;
+    };
+    for (const node of parentOf.keys()) depth(node);
+    return { parentOf, depthOf };
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`binary-lifting-lca "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const parents = arg.parents as string[];
+    const { parentOf, depthOf } = parseParents(parents);
+    const root = [...parentOf.entries()].find(([, p]) => p === "-")![0];
+    const depths = [...parentOf.keys()].sort()
+      .map((nd) => `${nd}:${depthOf.get(nd)}`);
+    state = [`parents=${parents.join("|")}`, `depths=${depths.join("|")}`];
+    value = base("configured", `root=${root}`, parents.length, depths, 1);
+    event = "binary-lifting-lca-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`binary-lifting-lca "${name}" trap ${trapId} query before configure — configure parents first; nothing journaled`);
+    const parents = state[0].slice("parents=".length).split("|");
+    const { parentOf, depthOf } = parseParents(parents);
+    for (const node of [arg.a, arg.b] as string[]) {
+      if (!parentOf.has(node))
+        return refuse(`binary-lifting-lca "${name}" trap ${trapId} unknown node "${node}" — not in the configured tree; nothing journaled`);
+    }
+    const LOG = 7;
+    const up = new Map<string, string[]>();
+    for (const node of parentOf.keys()) {
+      const row = [parentOf.get(node)!];
+      for (let k = 1; k < LOG; k++) row.push("-");
+      up.set(node, row);
+    }
+    for (let k = 1; k < LOG; k++) {
+      for (const node of parentOf.keys()) {
+        const mid = up.get(node)![k - 1];
+        up.get(node)![k] = mid === "-" ? "-" : up.get(mid)![k - 1];
+      }
+    }
+    let x = arg.a as string, y = arg.b as string;
+    const lift = (node: string, steps: number): string => {
+      let cur = node;
+      for (let k = 0; k < LOG; k++)
+        if (steps & (1 << k)) cur = up.get(cur)![k];
+      return cur;
+    };
+    if (depthOf.get(x)! < depthOf.get(y)!) [x, y] = [y, x];
+    x = lift(x, depthOf.get(x)! - depthOf.get(y)!);
+    let lca: string;
+    if (x === y) lca = x;
+    else {
+      for (let k = LOG - 1; k >= 0; k--) {
+        if (up.get(x)![k] !== up.get(y)![k]) {
+          x = up.get(x)![k];
+          y = up.get(y)![k];
+        }
+      }
+      lca = up.get(x)![0];
+    }
+    const lcaDepth = depthOf.get(lca)!;
+    history.push(`a=${arg.a},b=${arg.b},lca=${lca},depth=${lcaDepth}`);
+    value = base("queried", `lca=${lca}`, lcaDepth,
+      [`lca=${lca}`, `depth=${lcaDepth}`,
+       `aDepth=${depthOf.get(arg.a as string)}`,
+       `bDepth=${depthOf.get(arg.b as string)}`], 1);
+    event = "binary-lifting-lca-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const depths = state[1].slice("depths=".length).split("|");
+      value = base("status", "parents", depths.length, depths, 0);
+    }
+    event = "binary-lifting-lca-status";
+  }
+
+  writeTrapResult(host, "binary-lifting-lca", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
