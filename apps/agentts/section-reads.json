@@ -693,6 +693,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-count-min-sketch.ts"
     ],
+    "crc32": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-crc32.ts"
+    ],
     "crdt-counter": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-crdt-counter.ts"
@@ -3705,6 +3709,18 @@
       "unresolved path segments: queue.json"
     ],
     "count-min-sketch": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "crc32": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

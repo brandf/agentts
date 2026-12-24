@@ -2239,6 +2239,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "crc32",
+   "file": "tests/test-crc32.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "crc32 trap suite (PM sequence 2026-12-24a slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

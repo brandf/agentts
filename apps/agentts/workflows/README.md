@@ -9526,6 +9526,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.243 crc32 trap (PM sequence 2026-12-24a slice 3)
+
+**What.** `crc32({name?, op, payload?})`
+durable named configure/verify/status, exact CRC-32 (IEEE) checksum of configured payload (known test vector pinned, "123456789" -> 0xCBF43926), mismatch/empty payload refused named, so an agent verifies artifact integrity deterministically, reconfigure / verify-before-configure refused named per name
+per run, host-owned and journaled
+(`crc32-configured` / `crc32-verified` / `crc32-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure checksums the payload with CRC-32 IEEE (reflected polynomial 0xEDB88320; "123456789" gives 0xCBF43926 = 3421780262, the standard check value); verify recomputes over a presented payload and refuses a checksum mismatch named (verify before configure refused). Status reports the checksum or empty. Config carries payload=/crc=/bytes= entries, verify history carries verify=payload:crc entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts crc32 list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `Crc32Refusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-crc32.ts`,
+section `crc32`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

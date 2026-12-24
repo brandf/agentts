@@ -24132,3 +24132,125 @@ export function resolveHammingCodeTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- crc32
+/** One crc32 trap (2026-12-24a slice 3)
+ * — see agentts.ts crc32(). Journal-derived per
+ * name per run (crc32-configured, crc32-verified, crc32-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveCrc32Trap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "Crc32Refusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`crc32 trap ${trapId} for run ${runId} carries a non-object spec — crc32 is {name?, op, payload?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "payload"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `crc32 trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a crc32 trap (they would journal); nothing journaled`
+      : `crc32 trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`crc32 trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`crc32 trap ${trapId} name "${name}" is secret-named — name the crc32, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "verify", "status"].includes(op)) {
+    return refuse(`crc32 "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"verify\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`crc32 "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure" || op === "verify") {
+    if (!validText(arg.payload, 64))
+      return refuse(`crc32 "${name}" trap ${trapId} bad payload — payload is 1..64 chars of [A-Za-z0-9_-], never empty; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("payload"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["crc32-configured", "crc32-verified", "crc32-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "crc32", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`crc32 "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const crcOf = (text: string) => {
+    let crc = 0xFFFFFFFF;
+    for (let i = 0; i < text.length; i++) {
+      crc ^= text.charCodeAt(i);
+      for (let b = 0; b < 8; b++)
+        crc = (crc >>> 1) ^ (0xEDB88320 & -(crc & 1));
+    }
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  };
+  const hex = (v: number) => `0x${v.toString(16).toUpperCase().padStart(8, "0")}`;
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`crc32 "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const crc = crcOf(arg.payload);
+    state = [`payload=${arg.payload}`, `crc=${hex(crc)}`, `bytes=${arg.payload.length}`];
+    value = base("configured", `crc=${hex(crc)}`, crc,
+      [`crc=${hex(crc)}`, `bytes=${arg.payload.length}`], 1);
+    event = "crc32-configured";
+  } else if (op === "verify") {
+    if (!state.length)
+      return refuse(`crc32 "${name}" trap ${trapId} verify before configure — configure a payload first; nothing journaled`);
+    const crc = crcOf(arg.payload);
+    if (`crc=${hex(crc)}` !== state[1])
+      return refuse(`crc32 "${name}" trap ${trapId} checksum mismatch — payload ${arg.payload} checksums to ${hex(crc)}, configured ${state[1].slice(4)}; nothing journaled`);
+    history.push(`verify=${arg.payload}:${hex(crc)}`);
+    value = base("verified", `crc=${hex(crc)}`, crc,
+      [`crc=${hex(crc)}`, `bytes=${arg.payload.length}`], 1);
+    event = "crc32-verified";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const crcHex = state[1].slice("crc=".length);
+      value = base("status", `crc=${crcHex}`, parseInt(crcHex, 16),
+        [state[1], state[2]], 0);
+    }
+    event = "crc32-status";
+  }
+
+  writeTrapResult(host, "crc32", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
