@@ -9188,6 +9188,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.228 skip-list trap (PM sequence 2026-12-23y slice 2)
+
+**What.** `skipList({name?, op, keys?, key?})`
+durable named configure/search/status, exact deterministic-level skip-list search (found value or named absent, levels derived from key hash) so an agent gets ordered lookup with predictable structure instead of linear scans, reconfigure / search-before-configure / duplicate key refused named per name
+per run, host-owned and journaled
+(`skip-list-configured` / `skip-list-searched` / `skip-list-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure records 1..64 unique integer keys, stored sorted, each with a deterministic level 1..4 derived from the key hash (level = 1 + trailing zero bits of (key*2654435761)>>>0, capped at 4; duplicate key and bad keys refused, reconfigure refused); search reports found with the key level or named absent: keys [10,20,30,40,50,60,70,80] give levels 10:2,20:3,30:2,40:4,50:2,60:3,70:2,80:4, search 40 is found at level 4 and search 45 is absent (search before configure refused). Status reports the level entries or empty. Config carries keys= and levels= entries, search history carries key=/found=/level= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts skip-list list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `SkipListRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-skip-list.ts`,
+section `skip-list`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

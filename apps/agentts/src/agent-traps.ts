@@ -21958,3 +21958,135 @@ export function resolveBinaryHeapTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- skip-list
+/** One skip-list trap (2026-12-23y slice 2)
+ * — see agentts.ts skipList(). Journal-derived per
+ * name per run (skip-list-configured, skip-list-searched, skip-list-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveSkipListTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SkipListRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`skip-list trap ${trapId} for run ${runId} carries a non-object spec — skip-list is {name?, op, keys?, key?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "keys", "key"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `skip-list trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a skip-list trap (they would journal); nothing journaled`
+      : `skip-list trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`skip-list trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`skip-list trap ${trapId} name "${name}" is secret-named — name the skip-list, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "search", "status"].includes(op)) {
+    return refuse(`skip-list "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"configure\", \"search\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`skip-list "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("key"), "keys only"))) return w;
+    if (!Array.isArray(arg.keys) || arg.keys.length < 1 ||
+        arg.keys.length > 64 ||
+        !arg.keys.every((k: any) => validInt(k, -1000000, 1000000)))
+      return refuse(`skip-list "${name}" trap ${trapId} bad keys — keys are 1..64 integers; nothing journaled`);
+    if (new Set(arg.keys).size !== arg.keys.length)
+      return refuse(`skip-list "${name}" trap ${trapId} duplicate key — keys must be unique; nothing journaled`);
+  }
+  if (op === "search") {
+    if ((w = wrongOp(present("keys"), "key only"))) return w;
+    if (!validInt(arg.key, -1000000, 1000000))
+      return refuse(`skip-list "${name}" trap ${trapId} bad key — key must be an integer; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("keys", "key"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["skip-list-configured", "skip-list-searched", "skip-list-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "skip-list", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`skip-list "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  const levelOf = (key: number): number => {
+    let h = (key * 2654435761) >>> 0;
+    let level = 1;
+    while (level < 4 && (h & 1) === 0) { h >>>= 1; level++; }
+    return level;
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`skip-list "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const keys = [...(arg.keys as number[])].sort((a, b) => a - b);
+    const levels = keys.map((k) => `${k}:${levelOf(k)}`);
+    state = [`keys=${keys.join("|")}`, `levels=${levels.join("|")}`];
+    value = base("configured", `keys=${keys.length}`, keys.length, levels, 1);
+    event = "skip-list-configured";
+  } else if (op === "search") {
+    if (!state.length)
+      return refuse(`skip-list "${name}" trap ${trapId} search before configure — configure keys first; nothing journaled`);
+    const keys = state[0].slice("keys=".length).split("|").map(Number);
+    const key = arg.key as number;
+    if (keys.includes(key)) {
+      history.push(`key=${key},found=1,level=${levelOf(key)}`);
+      value = base("found", `key=${key}`, key,
+        [`key=${key}`, `level=${levelOf(key)}`, "found=1"], 1);
+    } else {
+      history.push(`key=${key},found=0`);
+      value = base("absent", `key=${key}`, null, [`key=${key}`, "found=0"], 1);
+    }
+    event = "skip-list-searched";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const keys = state[0].slice("keys=".length).split("|");
+      value = base("status", "keys", keys.length,
+        state[1].slice("levels=".length).split("|"), 0);
+    }
+    event = "skip-list-status";
+  }
+
+  writeTrapResult(host, "skip-list", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

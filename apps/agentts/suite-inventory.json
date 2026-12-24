@@ -2104,6 +2104,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "skip-list",
+   "file": "tests/test-skip-list.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "skip-list trap suite (PM sequence 2026-12-23y slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
