@@ -11274,6 +11274,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.320 shapley-value trap (PM sequence 2026-12-24l slice 3)
+
+**What.** `shapleyValue({name?, op, weights?, probe?})`
+durable named configure/query/status, exact Shapley values over configured weights for the quadratic cooperative game (player values journaled, values exact, bad weights refused named) so an agent attributes credit fairly among cooperating agents/tools, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`shapley-value-configured` / `shapley-value-queried` / `shapley-value-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure weights 1,2,3 journaling player values player1:6.000000|player2:12.000000|player3:18.000000 and totalValue 36.000000; query probe 1 returns player1 6.000000 exact (bad weights, bad probe refused; query before configure refused). Status reports the player values/totalValue or empty. Config carries weights=/result=/totalValue= entries, query history carries query=probeP:playerI:value entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts shapley-value list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `ShapleyValueRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-shapley-value.ts`,
+section `shapley-value`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

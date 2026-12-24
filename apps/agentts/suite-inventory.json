@@ -2932,6 +2932,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "shapley-value",
+   "file": "tests/test-shapley-value.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "shapley-value trap suite (PM sequence 2026-12-24l slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -770,6 +770,7 @@ function usage(): never {
   agentts baby-step-giant-step list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (baby-step-giant-step trap, PM 2026-12-24k slice 7: list a run's journaled baby-step-giant-step records — workflows babyStepGiantStep({name?, op, base?, target?, modulus?, probe?}) durable named configure/query/status, exact baby-step giant-step discrete logarithm over configured base+target+modulus (exponent journaled, exponent exact, bad base/target/modulus refused named) so an agent recovers exponents reproducibly, reconfigure / query-before-configure refused named)
   agentts dpll-sat-solver list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (dpll-sat-solver trap, PM 2026-12-24l slice 1: list a run's journaled dpll-sat-solver records — workflows dpllSatSolver({name?, op, clauses?, probe?}) durable named configure/query/status, exact DPLL satisfiability over configured clauses (assignment journaled, assignment exact, bad/unsatisfiable clauses refused named) so an agent checks plan/logic consistency exactly with a journaled assignment, reconfigure / query-before-configure refused named)
   agentts newton-raphson list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (newton-raphson trap, PM 2026-12-24l slice 2: list a run's journaled newton-raphson records — workflows newtonRaphson({name?, op, coefficients?, initial?, iterations?, probe?}) durable named configure/query/status, exact Newton-Raphson root over configured coefficients+initial+iterations (root journaled, root exact, bad coefficients/initial/iterations refused named) so an agent solves nonlinear equations reproducibly with journaled residual, reconfigure / query-before-configure refused named)
+  agentts shapley-value list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (shapley-value trap, PM 2026-12-24l slice 3: list a run's journaled shapley-value records — workflows shapleyValue({name?, op, weights?, probe?}) durable named configure/query/status, exact Shapley values over configured weights for the quadratic cooperative game (player values journaled, values exact, bad weights refused named) so an agent attributes credit fairly among cooperating agents/tools, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -14138,6 +14139,54 @@ async function cmdNewtonRaphson(args: string[]): Promise<number> {
   }
 }
 
+/** ShapleyValue list (PM 2026-12-24l slice 3):
+ * a run's journaled shapley-value records. Flag
+ * discipline matches lineage. */
+async function cmdShapleyValue(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`shapley-value refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listShapleyValue(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "shapley-value": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no shapley-value for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`shapley-value "${e.name}" ${e.op} ${e.shapleyValueStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -16899,6 +16948,8 @@ async function main(): Promise<number> {
         return await cmdDpllSatSolver(args);
       case "newton-raphson":
         return await cmdNewtonRaphson(args);
+      case "shapley-value":
+        return await cmdShapleyValue(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
