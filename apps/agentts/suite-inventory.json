@@ -2905,6 +2905,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "baby-step-giant-step",
+   "file": "tests/test-baby-step-giant-step.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "baby-step-giant-step trap suite (PM sequence 2026-12-24k slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

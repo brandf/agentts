@@ -35454,3 +35454,171 @@ export function resolveDelaunayTriangulationTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- baby-step-giant-step
+/** One baby-step-giant-step trap (2026-12-24k slice 7)
+ * — see agentts.ts babyStepGiantStep(). Journal-derived per
+ * name per run (baby-step-giant-step-configured, baby-step-giant-step-queried, baby-step-giant-step-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveBabyStepGiantStepTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BabyStepGiantStepRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`baby-step-giant-step trap ${trapId} for run ${runId} carries a non-object spec — babyStepGiantStep is {name?, op, base?, target?, modulus?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "base", "target", "modulus", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `baby-step-giant-step trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a baby-step-giant-step trap (they would journal); nothing journaled`
+      : `baby-step-giant-step trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`baby-step-giant-step trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`baby-step-giant-step trap ${trapId} name "${name}" is secret-named — name the baby-step-giant-step, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`baby-step-giant-step "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`baby-step-giant-step "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "base/target/modulus"))) return w;
+    if (!validInt(arg.modulus, 5, 1000000000) ||
+        (() => { const m = arg.modulus as number;
+          for (let p = 2; p * p <= m; p++) if (m % p === 0) return true;
+          return false; })())
+      return refuse(`baby-step-giant-step "${name}" trap ${trapId} bad modulus — modulus is a prime integer 5..1000000000; nothing journaled`);
+    if (!validInt(arg.base, 2, (arg.modulus as number) - 1))
+      return refuse(`baby-step-giant-step "${name}" trap ${trapId} bad base — base is an integer 2..modulus-1; nothing journaled`);
+    if (!validInt(arg.target, 1, (arg.modulus as number) - 1))
+      return refuse(`baby-step-giant-step "${name}" trap ${trapId} bad target — target is an integer 1..modulus-1; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("base", "target", "modulus"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`baby-step-giant-step "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("base", "target", "modulus", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["baby-step-giant-step-configured", "baby-step-giant-step-queried", "baby-step-giant-step-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "baby-step-giant-step", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`baby-step-giant-step "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`baby-step-giant-step "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const baseVal = arg.base as number; const target = arg.target as number;
+    const modulus = arg.modulus as number;
+    const mod = BigInt(modulus);
+    const powMod = (a: bigint, e: bigint): bigint => {
+      let r = 1n; let b = a % mod;
+      while (e > 0n) { if (e & 1n) r = (r * b) % mod; b = (b * b) % mod; e >>= 1n; }
+      return r;
+    };
+    const steps = Math.ceil(Math.sqrt(modulus));
+    const baby = new Map<bigint, number>();
+    let cur = 1n;
+    for (let j = 0; j < steps; j++) {
+      if (!baby.has(cur)) baby.set(cur, j);
+      cur = (cur * BigInt(baseVal)) % mod;
+    }
+    const factor = powMod(powMod(BigInt(baseVal), BigInt(steps)), mod - 2n);
+    let gamma = BigInt(target);
+    let exponent: number | null = null;
+    for (let i = 0; i <= steps; i++) {
+      const j = baby.get(gamma);
+      if (j !== undefined) {
+        const x = i * steps + j;
+        if (powMod(BigInt(baseVal), BigInt(x)) === BigInt(target) &&
+            (exponent === null || x < exponent)) exponent = x;
+      }
+      gamma = (gamma * factor) % mod;
+    }
+    if (exponent === null)
+      return refuse(`baby-step-giant-step "${name}" trap ${trapId} bad target — no discrete logarithm of ${target} base ${baseVal} mod ${modulus} exists; nothing journaled`);
+    const resultEncoded = `exponent:${exponent}|verified:${target}`;
+    const extra = `steps=${steps}`;
+    const configEntries = [`base=${baseVal}`, `target=${target}`, `modulus=${modulus}`];
+    const firstValue = exponent; const totalEntries = 2;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "baby-step-giant-step-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`baby-step-giant-step "${name}" trap ${trapId} query before configure — configure base/target/modulus first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`baby-step-giant-step "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "baby-step-giant-step-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "baby-step-giant-step-status";
+  }
+
+  writeTrapResult(host, "baby-step-giant-step", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

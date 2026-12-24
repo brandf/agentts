@@ -11208,6 +11208,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.317 baby-step-giant-step trap (PM sequence 2026-12-24k slice 7)
+
+**What.** `babyStepGiantStep({name?, op, base?, target?, modulus?, probe?})`
+durable named configure/query/status, exact baby-step giant-step discrete logarithm over configured base+target+modulus (exponent journaled, exponent exact, bad base/target/modulus refused named) so an agent recovers exponents reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`baby-step-giant-step-configured` / `baby-step-giant-step-queried` / `baby-step-giant-step-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure base 4, target 20, modulus 101 journaling exponent:13|verified:20 and steps 11; query probe 1 returns exponent 13 exact (bad base, bad target, bad modulus, unsolvable target, bad probe refused; query before configure refused). Status reports the exponent/steps or empty. Config carries base=/target=/modulus=/result=/steps= entries, query history carries query=probeP:measure:value entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts baby-step-giant-step list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `BabyStepGiantStepRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-baby-step-giant-step.ts`,
+section `baby-step-giant-step`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
