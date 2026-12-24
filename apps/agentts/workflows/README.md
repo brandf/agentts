@@ -10922,6 +10922,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.304 power-iteration trap (PM sequence 2026-12-24j slice 1)
+
+**What.** `powerIteration({name?, op, matrix?, iterations?, probe?})`
+durable named configure/query/status, exact dominant eigenvector/eigenvalue over configured matrix+iterations (vector journaled, eigenvalue exact, bad/zero matrix/bad iterations refused named) so an agent ranks influence/importance reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`power-iteration-configured` / `power-iteration-queried` / `power-iteration-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure matrix 4,1/2,3, iterations 50 journaling vector component1:0.707107|component2:0.707107 and eigenvalue 5.000000; query probe 1 returns component1 0.707107 exact (bad matrix, zero matrix, bad iterations, bad probe refused; query before configure refused). Status reports the vector/eigenvalue or empty. Config carries matrix=/iterations=/result=/eigenvalue= entries, query history carries query=probeP:componentI:value entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts power-iteration list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `PowerIterationRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-power-iteration.ts`,
+section `power-iteration`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

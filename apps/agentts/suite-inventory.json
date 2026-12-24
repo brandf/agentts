@@ -2788,6 +2788,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "power-iteration",
+   "file": "tests/test-power-iteration.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "power-iteration trap suite (PM sequence 2026-12-24j slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

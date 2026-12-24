@@ -754,6 +754,7 @@ function usage(): never {
   agentts hierarchical-clustering list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (hierarchical-clustering trap, PM 2026-12-24i slice 5: list a run's journaled hierarchical-clustering records — workflows hierarchicalClustering({name?, op, points?, linkage?, clusterCount?, probe?}) durable named configure/query/status, exact agglomerative clustering over configured points+linkage+cluster count (merges journaled, clusters exact, duplicate/bad points/bad linkage/count refused named) so an agent groups similar tasks/errors reproducibly, reconfigure / query-before-configure refused named)
   agentts apriori list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (apriori trap, PM 2026-12-24i slice 6: list a run's journaled apriori records — workflows apriori({name?, op, transactions?, minSupport?, minConfidence?, probe?}) durable named configure/query/status, exact frequent itemsets/rules over configured transactions+support+confidence (itemsets journaled, rules exact, duplicate/bad transactions/bad thresholds refused named) so an agent mines co-occurring tools/errors reproducibly, reconfigure / query-before-configure refused named)
   agentts isolation-forest list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (isolation-forest trap, PM 2026-12-24i slice 7: list a run's journaled isolation-forest records — workflows isolationForest({name?, op, points?, trees?, seed?, probe?}) durable named configure/query/status, exact deterministic isolation scoring over configured points+trees+seed (path lengths journaled, anomaly ranking exact, duplicate/bad points/bad trees/seed refused named) so an agent flags anomalous runs reproducibly, reconfigure / query-before-configure refused named)
+  agentts power-iteration list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (power-iteration trap, PM 2026-12-24j slice 1: list a run's journaled power-iteration records — workflows powerIteration({name?, op, matrix?, iterations?, probe?}) durable named configure/query/status, exact dominant eigenvector/eigenvalue over configured matrix+iterations (vector journaled, eigenvalue exact, bad/zero matrix/bad iterations refused named) so an agent ranks influence/importance reproducibly, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -13347,6 +13348,55 @@ async function cmdIsolationForest(args: string[]): Promise<number> {
   }
 }
 
+
+/** PowerIteration list (PM 2026-12-24j slice 1):
+ * a run's journaled power-iteration records. Flag
+ * discipline matches lineage. */
+async function cmdPowerIteration(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`power-iteration refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listPowerIteration(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "power-iteration": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no power-iteration for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`power-iteration "${e.name}" ${e.op} ${e.powerIterationStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -16076,6 +16126,8 @@ async function main(): Promise<number> {
         return await cmdApriori(args);
       case "isolation-forest":
         return await cmdIsolationForest(args);
+      case "power-iteration":
+        return await cmdPowerIteration(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
