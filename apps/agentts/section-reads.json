@@ -111,6 +111,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-binary-lifting-lca.ts"
     ],
+    "binomial-heap": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-binomial-heap.ts"
+    ],
     "bipartite-matching": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-bipartite-matching.ts"
@@ -2189,6 +2193,18 @@
       "unresolved path segments: queue.json"
     ],
     "binary-lifting-lca": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "binomial-heap": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

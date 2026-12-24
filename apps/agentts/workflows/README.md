@@ -10032,6 +10032,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.265 binomial-heap trap (PM sequence 2026-12-24d slice 4)
+
+**What.** `binomialHeap({name?, op, entries?, takes?})`
+durable named configure/query/status, exact binomial heap over configured entries (sorted/roots/orders journaled, extract-min sequence + remaining forest exact, duplicate/bad entry/takes-too-many refused named) so an agent merges priority queues by linking equal-order trees, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`binomial-heap-configured` / `binomial-heap-queried` / `binomial-heap-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure entries a:5,b:2,c:8,d:1,e:9,f:3,g:7,h:4 journaling sorted d:1|b:2|f:3|h:4|a:5|g:7|c:8|e:9, root d:1, forest orders 3; query takes 3 extracts d:1|b:2|f:3 leaving h:4|a:5|g:7|c:8|e:9 with orders 0|2 and root h:4 exact (duplicate entry, bad entry, takes-too-many refused; query before configure refused). Status reports the sorted/orders or empty. Config carries entries=/sorted=/roots=/orders= entries, query history carries query=takesN:extracted-names entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts binomial-heap list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `BinomialHeapRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-binomial-heap.ts`,
+section `binomial-heap`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

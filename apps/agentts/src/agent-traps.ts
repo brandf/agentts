@@ -27582,3 +27582,143 @@ export function resolveCartesianTreeTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- binomial-heap
+/** One binomial-heap trap (2026-12-24d slice 4)
+ * — see agentts.ts binomialHeap(). Journal-derived per
+ * name per run (binomial-heap-configured, binomial-heap-queried, binomial-heap-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveBinomialHeapTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BinomialHeapRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`binomial-heap trap ${trapId} for run ${runId} carries a non-object spec — binomialHeap is {name?, op, entries?, takes?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "entries", "takes"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `binomial-heap trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a binomial-heap trap (they would journal); nothing journaled`
+      : `binomial-heap trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`binomial-heap trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`binomial-heap trap ${trapId} name "${name}" is secret-named — name the binomial-heap, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`binomial-heap "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`binomial-heap "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("takes"), "entries"))) return w;
+    const okEntry = (v: any) => typeof v === "string" &&
+      /^[A-Za-z][A-Za-z0-9_-]*:\d+$/.test(v) &&
+      !isSecretStateKey(v.split(":")[0]) && Number(v.split(":")[1]) <= 100000;
+    if (!Array.isArray(arg.entries) || arg.entries.length < 2 ||
+        arg.entries.length > 16 || !arg.entries.every(okEntry) ||
+        new Set(arg.entries.map((v: string) => v.split(":")[0])).size !== arg.entries.length)
+      return refuse(`binomial-heap "${name}" trap ${trapId} bad entry — entries are 2..16 unique name:priority; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("entries"), "takes"))) return w;
+    if (!validInt(arg.takes, 1, 16))
+      return refuse(`binomial-heap "${name}" trap ${trapId} bad takes — takes is an integer 1..16; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("entries", "takes"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["binomial-heap-configured", "binomial-heap-queried", "binomial-heap-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "binomial-heap", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`binomial-heap "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  type Entry = { name: string; priority: number };
+  const parseEntries = (s: string): Entry[] => s === "-" ? [] : s.split("|").map((e) => {
+    const [n, p] = e.split(":"); return { name: n, priority: Number(p) };
+  });
+  const fmtEntries = (xs: Entry[]): string =>
+    xs.map((e) => `${e.name}:${e.priority}`).join("|") || "-";
+  const sortEntries = (xs: Entry[]): Entry[] =>
+    [...xs].sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name));
+  const ordersOf = (n: number): string => {
+    const out: number[] = [];
+    for (let i = 0; (1 << i) <= n; i++) if (n & (1 << i)) out.push(i);
+    return out.join("|") || "-";
+  };
+  const stateOf = (entries: Entry[]): string[] => {
+    const sorted = sortEntries(entries);
+    return [`entries=${fmtEntries(entries)}`, `sorted=${fmtEntries(sorted)}`,
+      `roots=${sorted.length ? fmtEntries([sorted[0]]) : "-"}`,
+      `orders=${ordersOf(entries.length)}`];
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`binomial-heap "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const entries = parseEntries((arg.entries as string[]).join("|"));
+    state = stateOf(entries);
+    value = base("configured", `root=${state[2].slice("roots=".length)}`, entries.length,
+      [state[1], state[3]], 1, entries.length);
+    event = "binomial-heap-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`binomial-heap "${name}" trap ${trapId} query before configure — configure entries first; nothing journaled`);
+    const entries = parseEntries(state[0].slice("entries=".length));
+    if (arg.takes > entries.length)
+      return refuse(`binomial-heap "${name}" trap ${trapId} takes-too-many — takes ${arg.takes} exceeds ${entries.length} entries; nothing journaled`);
+    const sorted = sortEntries(entries);
+    const extracted = sorted.slice(0, arg.takes);
+    const remainingNames = new Set(sorted.slice(arg.takes).map((e) => e.name));
+    const remaining = entries.filter((e) => remainingNames.has(e.name));
+    history.push(`query=takes${arg.takes}:${extracted.map((e) => e.name).join("|")}`);
+    state = stateOf(remaining);
+    value = base("queried", `takes=${arg.takes}`, arg.takes,
+      [`extracted=${fmtEntries(extracted)}`, `remaining=${fmtEntries(sortEntries(remaining))}`,
+       state[3]], arg.takes, remaining.length);
+    event = "binomial-heap-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const n = parseEntries(state[0].slice("entries=".length)).length;
+      value = base("status", `root=${state[2].slice("roots=".length)}`, n,
+        [state[1], state[3]], 0, n);
+    }
+    event = "binomial-heap-status";
+  }
+
+  writeTrapResult(host, "binomial-heap", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

@@ -2437,6 +2437,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "binomial-heap",
+   "file": "tests/test-binomial-heap.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "binomial-heap trap suite (PM sequence 2026-12-24d slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
