@@ -10715,6 +10715,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.295 xor-filter trap (PM sequence 2026-12-24h slice 6)
+
+**What.** `xorFilter({name?, op, keys?, probe?})`
+durable named configure/query/status, exact xor filter over configured keys (fingerprint array journaled, membership exact for members, duplicate/bad keys/bad probe refused named) so an agent tests set membership in bounded memory before expensive lookups, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`xor-filter-configured` / `xor-filter-queried` / `xor-filter-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure keys alpha|beta|gamma|delta|epsilon|zeta journaling segment 4, attempt 0, fingerprints 0|151|17|59|22|0|0|174|0|174|0|0; query probe alpha returns member 1 exact (duplicate/bad keys, bad probe refused; query before configure refused). Status reports the fingerprints/segment or empty. Config carries keys=/segment=/attempt=/fingerprints= entries, query history carries query=probe:member entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts xor-filter list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `XorFilterRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-xor-filter.ts`,
+section `xor-filter`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

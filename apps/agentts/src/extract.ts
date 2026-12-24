@@ -312,6 +312,7 @@ export const WRAPPER_NAMES = new Set([
   "attention",
   "particleFilter",
   "pidController",
+  "xorFilter",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -550,6 +551,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   attention: ["AttentionSpec", "AttentionResult"],
   particleFilter: ["ParticleFilterSpec", "ParticleFilterResult"],
   pidController: ["PidControllerSpec", "PidControllerResult"],
+  xorFilter: ["XorFilterSpec", "XorFilterResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

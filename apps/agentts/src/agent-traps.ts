@@ -31865,3 +31865,182 @@ export function resolvePidControllerTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- xor-filter
+/** One xor-filter trap (2026-12-24h slice 6)
+ * — see agentts.ts xorFilter(). Journal-derived per
+ * name per run (xor-filter-configured, xor-filter-queried, xor-filter-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveXorFilterTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "XorFilterRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`xor-filter trap ${trapId} for run ${runId} carries a non-object spec — xorFilter is {name?, op, keys?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "keys", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `xor-filter trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a xor-filter trap (they would journal); nothing journaled`
+      : `xor-filter trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`xor-filter trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`xor-filter trap ${trapId} name "${name}" is secret-named — name the xor-filter, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`xor-filter "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`xor-filter "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "keys"))) return w;
+    if (!Array.isArray(arg.keys) || arg.keys.length < 2 || arg.keys.length > 64 ||
+        !arg.keys.every(validWord) || new Set(arg.keys).size !== arg.keys.length)
+      return refuse(`xor-filter "${name}" trap ${trapId} bad keys — keys are 2..64 distinct lowercase words; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("keys"), "probe"))) return w;
+    if (!validWord(arg.probe))
+      return refuse(`xor-filter "${name}" trap ${trapId} bad probe — probe is a lowercase word; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("keys", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["xor-filter-configured", "xor-filter-queried", "xor-filter-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "xor-filter", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`xor-filter "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const splitmix64 = (x0: bigint) => {
+    let x = (x0 + 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 30n)) * 0xBF58476D1CE4E5B9n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 27n)) * 0x94D049BB133111EBn) & ((1n << 64n) - 1n);
+    return x ^ (x >> 31n);
+  };
+  const rand01 = (seed: number, i: number) => {
+    const h = splitmix64((BigInt(seed) + BigInt(i) * 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n));
+    return (Number(h >> 11n) + 1) / 9007199254740992;
+  };
+  const fnv = (s: string) => {
+    let h = 0xcbf29ce484222325n;
+    for (let i = 0; i < s.length; i++) {
+      h ^= BigInt(s.charCodeAt(i));
+      h = (h * 0x100000001b3n) & ((1n << 64n) - 1n);
+    }
+    return h;
+  };
+  const fingerprint = (k: string) =>
+    1 + Number((splitmix64(fnv(k) ^ 0x94D049BB133111EBn) >> 56n) % 255n);
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`xor-filter "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const keys = arg.keys as string[];
+    const segment = Math.max(4, Math.ceil(1.23 * keys.length / 3));
+    const totalSlots = segment * 3;
+    let built: number[] | null = null;
+    let attempt = 0;
+    for (; attempt < 100 && !built; attempt++) {
+      const positions = (k: string) => [0, 1, 2].map((seg) =>
+        seg * segment + Number(splitmix64(
+          (fnv(k) + BigInt(attempt) * 0x9E3779B97F4A7C15n +
+           BigInt(seg) * 0xBF58476D1CE4E5B9n) & ((1n << 64n) - 1n)) % BigInt(segment)));
+      const remaining = [...keys];
+      const stack: [string, number][] = [];
+      let ok = true;
+      while (remaining.length) {
+        const counts = new Array(totalSlots).fill(0);
+        for (const k of remaining) for (const p of positions(k)) counts[p]++;
+        const slot = counts.findIndex((c) => c === 1);
+        if (slot < 0) { ok = false; break; }
+        const k = remaining.find((x) => positions(x).includes(slot))!;
+        stack.push([k, slot]);
+        remaining.splice(remaining.indexOf(k), 1);
+      }
+      if (!ok) continue;
+      const arr = new Array(totalSlots).fill(0);
+      for (const [k, slot] of [...stack].reverse()) {
+        const others = positions(k).filter((p) => p !== slot);
+        arr[slot] = fingerprint(k) ^ arr[others[0]] ^ arr[others[1]];
+      }
+      built = arr;
+    }
+    if (!built)
+      return refuse(`xor-filter "${name}" trap ${trapId} bad keys — keys could not be peeled into an xor filter in 100 attempts; nothing journaled`);
+    state = [`keys=${keys.join("|")}`, `segment=${segment}`,
+      `attempt=${attempt - 1}`, `fingerprints=${built.join("|")}`];
+    value = base("configured", `segment=${segment}`, segment,
+      [`fingerprints=${built.join("|")}`, `segment=${segment}`], 1, keys.length);
+    event = "xor-filter-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`xor-filter "${name}" trap ${trapId} query before configure — configure keys first; nothing journaled`);
+    const keys = state[0].slice("keys=".length).split("|");
+    const segment = Number(state[1].slice("segment=".length));
+    const attempt = Number(state[2].slice("attempt=".length));
+    const arr = state[3].slice("fingerprints=".length).split("|").map(Number);
+    const probe = arg.probe as string;
+    const positions = [0, 1, 2].map((seg) =>
+      seg * segment + Number(splitmix64(
+        (fnv(probe) + BigInt(attempt) * 0x9E3779B97F4A7C15n +
+         BigInt(seg) * 0xBF58476D1CE4E5B9n) & ((1n << 64n) - 1n)) % BigInt(segment)));
+    const member =
+      (arr[positions[0]] ^ arr[positions[1]] ^ arr[positions[2]]) === fingerprint(probe) ? 1 : 0;
+    history.push(`query=${probe}:${member}`);
+    value = base("queried", `probe=${probe}`, member,
+      [`probe=${probe}`, `member=${member}`], 1, keys.length);
+    event = "xor-filter-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const nKeys = state[0].slice("keys=".length).split("|").length;
+      const segment = Number(state[1].slice("segment=".length));
+      value = base("status", `segment=${segment}`, segment,
+        [state[3], state[1]], 0, nKeys);
+    }
+    event = "xor-filter-status";
+  }
+
+  writeTrapResult(host, "xor-filter", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
