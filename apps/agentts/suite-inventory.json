@@ -2815,6 +2815,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "karatsuba-multiplication",
+   "file": "tests/test-karatsuba-multiplication.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "karatsuba-multiplication trap suite (PM sequence 2026-12-24j slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
