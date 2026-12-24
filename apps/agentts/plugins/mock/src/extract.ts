@@ -272,6 +272,7 @@ export const WRAPPER_NAMES = new Set([
   "pairingHeap",
   "suffixAutomaton",
   "waveletTree",
+  "fibonacciHeap",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -470,6 +471,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   pairingHeap: ["PairingHeapSpec", "PairingHeapResult"],
   suffixAutomaton: ["SuffixAutomatonSpec", "SuffixAutomatonResult"],
   waveletTree: ["WaveletTreeSpec", "WaveletTreeResult"],
+  fibonacciHeap: ["FibonacciHeapSpec", "FibonacciHeapResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

@@ -9802,6 +9802,29 @@ mock leg; CLI cross-process).
 
 
 
+### 1.255 fibonacci-heap trap (PM sequence 2026-12-24c slice 1)
+
+**What.** `fibonacciHeap({name?, op, entries?, decreases?, takes?})`
+durable named configure/extract/status, exact Fibonacci heap over configured entries (roots/root journaled, decrease-key + extract-min sequence exact, duplicate/bad decrease/extract-too-many refused named) so an agent reprioritizes queued work with cheap decrease-key, reconfigure / extract-before-configure refused named per name
+per run, host-owned and journaled
+(`fibonacci-heap-configured` / `fibonacci-heap-extracted` / `fibonacci-heap-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure inserts entries a:10 b:3 c:7 d:1 e:8 f:4 g:9 h:2 as lazy roots journaling root=d:1; extract decreases a to 0 (decrease-key cut) then extract-min with consolidation takes a:0, d:1, h:2 leaving root b:3 (duplicate entry, bad decrease, extract too many refused; extract before configure refused). Status reports the roots or empty. Config carries entries=/roots=/root= entries, extract history carries extract=label:pri|...:root=label:pri entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts fibonacci-heap list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `FibonacciHeapRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-fibonacci-heap.ts`,
+section `fibonacci-heap`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

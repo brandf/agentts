@@ -26005,3 +26005,199 @@ export function resolveWaveletTreeTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- fibonacci-heap
+/** One fibonacci-heap trap (2026-12-24c slice 1)
+ * — see agentts.ts fibonacciHeap(). Journal-derived per
+ * name per run (fibonacci-heap-configured, fibonacci-heap-extracted, fibonacci-heap-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveFibonacciHeapTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "FibonacciHeapRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`fibonacci-heap trap ${trapId} for run ${runId} carries a non-object spec — fibonacci-heap is {name?, op, entries?, decreases?, takes?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "entries", "decreases", "takes"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `fibonacci-heap trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a fibonacci-heap trap (they would journal); nothing journaled`
+      : `fibonacci-heap trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`fibonacci-heap trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`fibonacci-heap trap ${trapId} name "${name}" is secret-named — name the fibonacci-heap, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "extract", "status"].includes(op)) {
+    return refuse(`fibonacci-heap "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "extract", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`fibonacci-heap "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+
+  const parseEntries = (v: any): { label: string; pri: number }[] | null => {
+    if (!Array.isArray(v) || v.length < 1 || v.length > 32) return null;
+    const seen = new Set<string>(); const out: { label: string; pri: number }[] = [];
+    for (const e of v) {
+      if (typeof e !== "string") return null;
+      const m = /^([A-Za-z0-9_-]+):(-?\d+)$/.exec(e);
+      if (!m || !validName(m[1]) || seen.has(m[1])) return null;
+      const pri = Number(m[2]);
+      if (!validInt(pri, -1000000, 1000000)) return null;
+      seen.add(m[1]); out.push({ label: m[1], pri });
+    }
+    return out;
+  };
+  if (op === "configure") {
+    if ((w = wrongOp(present("decreases", "takes"), "entries"))) return w;
+    if (!parseEntries(arg.entries))
+      return refuse(`fibonacci-heap "${name}" trap ${trapId} bad entries — entries are 1..32 distinct label:priority pairs, duplicate/bad refused; nothing journaled`);
+  }
+  if (op === "extract") {
+    if ((w = wrongOp(present("entries"), "decreases/takes"))) return w;
+    if (!validInt(arg.takes, 1, 32))
+      return refuse(`fibonacci-heap "${name}" trap ${trapId} bad takes — takes is an integer >= 1; nothing journaled`);
+    if (arg.decreases !== undefined && !parseEntries(arg.decreases))
+      return refuse(`fibonacci-heap "${name}" trap ${trapId} bad decrease — decreases are distinct label:newPriority pairs; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("entries", "decreases", "takes"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["fibonacci-heap-configured", "fibonacci-heap-extracted", "fibonacci-heap-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "fibonacci-heap", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`fibonacci-heap "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+
+  interface FNode { label: string; pri: number; children: FNode[]; parent: FNode | null; marked: boolean }
+  const cmpNode = (a: FNode, b: FNode) => a.pri - b.pri || (a.label < b.label ? -1 : 1);
+  const buildHeap = (entries: { label: string; pri: number }[]) => {
+    const nodes = new Map<string, FNode>();
+    let roots: FNode[] = entries.map((e) => {
+      const n: FNode = { label: e.label, pri: e.pri, children: [], parent: null, marked: false };
+      nodes.set(e.label, n); return n;
+    });
+    const consolidate = () => {
+      const byDegree = new Map<number, FNode>();
+      for (let x of roots) {
+        let d = x.children.length;
+        while (byDegree.has(d)) {
+          let y = byDegree.get(d)!; byDegree.delete(d);
+          if (cmpNode(y, x) < 0) { const t = x; x = y; y = t; }
+          y.parent = x; y.marked = false; x.children.push(y);
+          d = x.children.length;
+        }
+        byDegree.set(d, x);
+      }
+      roots = [...byDegree.values()];
+      for (const r of roots) r.parent = null;
+    };
+    const cut = (x: FNode) => {
+      const p = x.parent; if (!p) return;
+      p.children = p.children.filter((c) => c !== x);
+      x.parent = null; x.marked = false; roots.push(x);
+      if (p.parent) { if (p.marked) cut(p); else p.marked = true; }
+    };
+    return {
+      roots: () => roots,
+      root: () => [...roots].sort(cmpNode)[0] ?? null,
+      decrease: (label: string, pri: number) => {
+        const n = nodes.get(label)!; n.pri = pri; cut(n);
+      },
+      extractMin: (): FNode => {
+        const min = [...roots].sort(cmpNode)[0];
+        roots = roots.filter((r) => r !== min);
+        for (const c of min.children) { c.parent = null; roots.push(c); }
+        min.children = [];
+        if (roots.length) consolidate();
+        return min;
+      },
+    };
+  };
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`fibonacci-heap "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const entries = parseEntries(arg.entries)!;
+    const heap = buildHeap(entries);
+    const root = heap.root()!;
+    state = [`entries=${entries.map((e) => `${e.label}:${e.pri}`).join("|")}`,
+      `roots=${entries.map((e) => e.label).join("|")}`,
+      `root=${root.label}:${root.pri}`];
+    value = base("configured", `root=${root.label}:${root.pri}`, root.pri,
+      entries.map((e) => `${e.label}:${e.pri}`), 1);
+    event = "fibonacci-heap-configured";
+  } else if (op === "extract") {
+    if (!state.length)
+      return refuse(`fibonacci-heap "${name}" trap ${trapId} extract before configure — configure entries first; nothing journaled`);
+    const entries = parseEntries(state[0].slice("entries=".length).split("|"))!;
+    const decreases = arg.decreases === undefined ? [] : parseEntries(arg.decreases)!;
+    for (const d of decreases) {
+      const cur = entries.find((e) => e.label === d.label);
+      if (!cur || d.pri >= cur.pri)
+        return refuse(`fibonacci-heap "${name}" trap ${trapId} bad decrease — ${d.label}:${d.pri} must name an entry and lower its priority; nothing journaled`);
+    }
+    if (arg.takes > entries.length)
+      return refuse(`fibonacci-heap "${name}" trap ${trapId} bad takes — takes=${arg.takes} past ${entries.length} entries; nothing journaled`);
+    const heap = buildHeap(entries);
+    for (const d of decreases) heap.decrease(d.label, d.pri);
+    const extracted: string[] = [];
+    for (let i = 0; i < arg.takes; i++) {
+      const m = heap.extractMin(); extracted.push(`${m.label}:${m.pri}`);
+    }
+    const root = heap.root();
+    history.push(`extract=${extracted.join("|")}:root=${root ? `${root.label}:${root.pri}` : "none"}`);
+    value = base("extracted", `extracted=${extracted.length}`, root ? root.pri : null,
+      extracted, 1);
+    event = "fibonacci-heap-extracted";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const entries = parseEntries(state[0].slice("entries=".length).split("|"))!;
+      const root = state[2].slice("root=".length);
+      value = base("status", `root=${root}`, Number(root.split(":")[1]),
+        entries.map((e) => `${e.label}:${e.pri}`), 0);
+    }
+    event = "fibonacci-heap-status";
+  }
+
+  writeTrapResult(host, "fibonacci-heap", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

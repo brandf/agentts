@@ -2347,6 +2347,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "fibonacci-heap",
+   "file": "tests/test-fibonacci-heap.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "fibonacci-heap trap suite (PM sequence 2026-12-24c slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
