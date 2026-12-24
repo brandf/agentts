@@ -8808,6 +8808,27 @@ section `q-learning`: exact, refused named, hostile +
 direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
+### 1.211 thompson-sampling trap (PM sequence 2026-12-23v slice 6)
+
+**What.** `thompsonSampling({name?, op, arm?, outcome?, seed?})`
+durable named add-arm/record/sample/status, seeded deterministic Beta-posterior sampling so an agent balances explore/exploit with reproducible choices, sample-before-arms / duplicate arm / unknown arm refused named per name
+per run, host-owned and journaled
+(`thompson-sampling-arm-added` / `thompson-sampling-recorded` / `thompson-sampling-sampled` / `thompson-sampling-status`;
+a SIGKILL replay returns the stored result exactly
+once). Add-arm registers one arm (at most 16, duplicate arms refused); record takes an arm and an outcome (1 success, 0 failure; unknown arms refused) and updates its Beta posterior from a uniform prior, so alpha=1+successes and beta=1+failures; sample takes a seed (0..2147483647) and draws one exact Beta(alpha,beta) sample per arm in registration order from a seeded 32-bit LCG, using the order-statistic identity for integer parameters (the alpha-th smallest of alpha+beta-1 uniforms), then chooses the arm with the largest sample (ties to the earliest registered) and reports every sample exact to 6 decimal places. Status reports the arms or empty. Arms carry arm:successes:failures, sample history carries chosen=/samples= entries.
+Result: `{name, op, status, key, value, items, total, count, changed, arms, samples}`. Queryable with
+`agentts thompson-sampling list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/arm/outcome/seed, duplicate arm, unknown arm, sample before arms,
+fields on the wrong op, secret-named name/field,
+unknown fields, and direct-trap garbage refuse
+named `ThompsonSamplingRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-thompson-sampling.ts`,
+section `thompson-sampling`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

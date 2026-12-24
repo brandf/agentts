@@ -19779,3 +19779,143 @@ export function resolveQLearningTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+// ------------------------------------------------------- thompson-sampling
+/** One thompson-sampling trap (2026-12-23v slice 6)
+ * — see agentts.ts thompsonSampling(). Journal-derived per
+ * name per run (thompson-sampling-arm-added, thompson-sampling-recorded, thompson-sampling-sampled, thompson-sampling-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveThompsonSamplingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ThompsonSamplingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`thompson-sampling trap ${trapId} for run ${runId} carries a non-object spec — thompson-sampling is {name?, op, arm?, outcome?, seed?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "arm", "outcome", "seed"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `thompson-sampling trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a thompson-sampling trap (they would journal); nothing journaled`
+      : `thompson-sampling trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`thompson-sampling trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`thompson-sampling trap ${trapId} name "${name}" is secret-named — name the thompson-sampling, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["add-arm", "record", "sample", "status"].includes(op)) {
+    return refuse(`thompson-sampling "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of [\"add-arm\", \"record\", \"sample\", \"status\"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNum = (v: any, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const validText = (v: any, hi: number) => typeof v === "string" &&
+    v.length >= 1 && v.length <= hi && /^[A-Za-z0-9_-]+$/.test(v) && !isSecretStateKey(v);
+  const validNums = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every((x: any) => validNum(x, 1000000));
+  const r6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? 0 : r; };
+  const fmt = (v: number) => String(r6(v));
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`thompson-sampling "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  if (op === "add-arm") {
+    if (!validName(arg.arm))
+      return refuse(`thompson-sampling "${name}" trap ${trapId} arm must be a name; nothing journaled`);
+    if ((w = wrongOp(present("outcome", "seed"), "arm"))) return w;
+  }
+  if (op === "record") {
+    if (!validName(arg.arm) || (arg.outcome !== 0 && arg.outcome !== 1))
+      return refuse(`thompson-sampling "${name}" trap ${trapId} arm must be a name and outcome 0 or 1; nothing journaled`);
+    if ((w = wrongOp(present("seed"), "arm/outcome"))) return w;
+  }
+  if (op === "sample") {
+    if (!validInt(arg.seed, 0, 2147483647))
+      return refuse(`thompson-sampling "${name}" trap ${trapId} seed must be an integer 0..2147483647; nothing journaled`);
+    if ((w = wrongOp(present("arm", "outcome"), "seed"))) return w;
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("arm", "outcome", "seed"), "no fields"))) return w;
+  }
+  const journal = host.journal(runId);
+  const events = ["thompson-sampling-arm-added", "thompson-sampling-recorded", "thompson-sampling-sampled", "thompson-sampling-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "thompson-sampling", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`thompson-sampling "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.arms ?? []) as string[])];
+  let history: string[] = [...((last?.samples ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    arms: [...state], samples: [...history] });
+  const parseArms = () => state.map((s) => {
+    const [arm, succ, fail] = s.split(":");
+    return { arm, succ: Number(succ), fail: Number(fail) };
+  });
+  if (op === "add-arm") {
+    if (state.some((s) => s.split(":")[0] === arg.arm))
+      return refuse(`thompson-sampling "${name}" trap ${trapId} duplicate arm "${arg.arm}" — each arm is added once; nothing journaled`);
+    if (state.length >= 16)
+      return refuse(`thompson-sampling "${name}" trap ${trapId} arm cap 16 reached; nothing journaled`);
+    const entry = `${arg.arm}:0:0`;
+    state.push(entry);
+    value = base("arm-added", arg.arm, state.length, [entry], 1);
+    event = "thompson-sampling-arm-added";
+  } else if (op === "record") {
+    const arms = parseArms();
+    const idx = arms.findIndex((a) => a.arm === arg.arm);
+    if (idx < 0)
+      return refuse(`thompson-sampling "${name}" trap ${trapId} unknown arm "${arg.arm}" — add the arm first; nothing journaled`);
+    if (arg.outcome === 1) arms[idx].succ++; else arms[idx].fail++;
+    state = arms.map((a) => `${a.arm}:${a.succ}:${a.fail}`);
+    value = base("recorded", arg.arm, arms[idx].succ + arms[idx].fail, [state[idx]], 1);
+    event = "thompson-sampling-recorded";
+  } else if (op === "sample") {
+    const arms = parseArms();
+    if (!arms.length)
+      return refuse(`thompson-sampling "${name}" trap ${trapId} sample before arms — add an arm first; nothing journaled`);
+    let s = arg.seed >>> 0;
+    const next = () => {
+      s = (Math.imul(1103515245, s) + 12345) >>> 0;
+      return s / 4294967296;
+    };
+    const draws = arms.map((a) => {
+      const alpha = 1 + a.succ, beta = 1 + a.fail;
+      const uniforms = Array.from({ length: alpha + beta - 1 }, () => next())
+        .sort((x, y) => x - y);
+      return { arm: a.arm, sample: uniforms[alpha - 1] };
+    });
+    let chosen = draws[0];
+    for (const d of draws.slice(1)) if (d.sample > chosen.sample) chosen = d;
+    const items = draws.map((d) => `${d.arm}=${fmt(d.sample)}`);
+    history.push(`chosen=${chosen.arm},samples=${items.join("|")}`);
+    value = base("sampled", `chosen=${chosen.arm}`, r6(chosen.sample), items, 1);
+    event = "thompson-sampling-sampled";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else value = base("status", "arms", state.length, [...state], 0);
+    event = "thompson-sampling-status";
+  }
+  writeTrapResult(host, "thompson-sampling", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

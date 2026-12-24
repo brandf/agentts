@@ -270,6 +270,7 @@ const TRAP_FRAME_NAMES = new Set([
   "adaboost",
   "hiddenMarkov",
   "qLearning",
+  "thompsonSampling",
   "observe",
   "delegate",
   "checkpoint",
@@ -478,7 +479,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron" | "logisticRegression" | "principalComponent" | "dynamicTimeWarping" | "monteCarlo" | "simulatedAnnealing" | "primMst" | "randomForest" | "supportVector" | "adaboost" | "hiddenMarkov" | "qLearning";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron" | "logisticRegression" | "principalComponent" | "dynamicTimeWarping" | "monteCarlo" | "simulatedAnnealing" | "primMst" | "randomForest" | "supportVector" | "adaboost" | "hiddenMarkov" | "qLearning" | "thompsonSampling";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -9358,6 +9359,55 @@ export function qLearning(
     );
   }
   return trapAndRefreshBoundLocals("qLearning", withTrapSite(toJsonValue(spec, "qLearning arg"), captureTrapSite())) as QLearningResult;
+}
+
+// ------------------------------------------------------- thompson-sampling
+/**
+ * ThompsonSampling trap (PM sequence 2026-12-23v
+ * slice 6): durable named add-arm/record/sample/status, seeded deterministic Beta-posterior sampling so an agent balances explore/exploit with reproducible choices, sample-before-arms / duplicate arm / unknown arm refused named,
+ * host-owned and journaled. `thompsonSampling({name?, op, arm?, outcome?, seed?})` with op
+ * "add-arm" | "record" | "sample" | "status". Add-arm registers one arm (at most 16, duplicate arms refused); record takes an arm and an outcome (1 success, 0 failure; unknown arms refused) and updates its Beta posterior from a uniform prior, so alpha=1+successes and beta=1+failures; sample takes a seed (0..2147483647) and draws one exact Beta(alpha,beta) sample per arm in registration order from a seeded 32-bit LCG, using the order-statistic identity for integer parameters (the alpha-th smallest of alpha+beta-1 uniforms), then chooses the arm with the largest sample (ties to the earliest registered) and reports every sample exact to 6 decimal places. Status reports the arms or empty. Arms carry arm:successes:failures, sample history carries chosen=/samples= entries.
+ * Journaled
+ * (`thompson-sampling-arm-added` / `thompson-sampling-recorded` / `thompson-sampling-sampled` / `thompson-sampling-status`), exact across SIGKILL
+ * replay, which returns the stored result exactly
+ * once per call. Result: `{name, op, status, key, value, items, total, count, changed, arms, samples}`. Queryable outside
+ * the run: `agentts thompson-sampling list <runId>
+ * [--name NAME] [--json]`. Bad op/arm/outcome/seed, duplicate arm, unknown arm, sample before arms,
+ * fields on the wrong op, secret-named name/field,
+ * unknown fields, and direct-trap garbage refuse
+ * named `ThompsonSamplingRefusal`, nothing
+ * journaled.
+ * Host-owned: mock included, identical.
+ */
+export interface ThompsonSamplingSpec {
+  name?: string;
+  op: "add-arm" | "record" | "sample" | "status";
+  arm?: string;
+  outcome?: number;
+  seed?: number;
+}
+export interface ThompsonSamplingResult {
+  name: string;
+  op: "add-arm" | "record" | "sample" | "status";
+  status: "arm-added" | "recorded" | "sampled" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  arms: string[];
+  samples: string[];
+}
+export function thompsonSampling(
+  spec: ThompsonSamplingSpec,
+): ThompsonSamplingResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `thompsonSampling spec ${JSON.stringify(spec)} is invalid — write thompsonSampling({ op: "add-arm", arm: "a" })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("thompsonSampling", withTrapSite(toJsonValue(spec, "thompsonSampling arg"), captureTrapSite())) as ThompsonSamplingResult;
 }
 
 // --------------------------------------------------------------------- job

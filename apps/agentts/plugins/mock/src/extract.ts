@@ -228,6 +228,7 @@ export const WRAPPER_NAMES = new Set([
   "adaboost",
   "hiddenMarkov",
   "qLearning",
+  "thompsonSampling",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -382,6 +383,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   adaboost: ["AdaboostSpec", "AdaboostResult"],
   hiddenMarkov: ["HiddenMarkovSpec", "HiddenMarkovResult"],
   qLearning: ["QLearningSpec", "QLearningResult"],
+  thompsonSampling: ["ThompsonSamplingSpec", "ThompsonSamplingResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
