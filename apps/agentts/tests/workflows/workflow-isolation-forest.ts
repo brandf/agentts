@@ -1,0 +1,77 @@
+// isolation-forest trap test workflow (PM
+// 2026-12-24i slice 7). Modes: basic/mock,
+// hostile (named refusals caught around a clean
+// act), direct-hostile, kill (act, park at a gate —
+// driver SIGKILLed, gate answered while dead,
+// restart replays exactly once, then on).
+import {
+  gate,
+  isolationForest,
+  type IsolationForestResult,
+  type IsolationForestSpec,
+} from "../../src/agentts";
+
+declare function trap<I, O>(type: string, arg: unknown): O;
+
+export interface IsolationForestInput { mode: string; label: string }
+export interface IsolationForestOut { value: string; lines: string[] }
+
+function attempt(label: string, fn: () => unknown): string {
+  try {
+    const r = fn() as { status?: string };
+    return `${label} UNEXPECTED-OK status=${r?.status}`;
+  } catch (e) {
+    const rec = e as { name?: string; message?: string };
+    return `${label} ${rec.name ?? "Error"}: ${String(rec.message ?? e).slice(0, 300)}`;
+  }
+}
+function describe(r: IsolationForestResult): string {
+  return `${r.name}:${r.op}:${r.status}:key=${r.key ?? "-"}:value=${r.value ?? "-"}:items=${r.items.join(",") || "-"}:total=${r.total}:count=${r.count}:changed=${r.changed}:config=${r.config.join(";") || "-"}:computations=${r.computations.join(";") || "-"}`;
+}
+
+export default function run(
+  input: IsolationForestInput,
+): IsolationForestOut {
+  const lines: string[] = [];
+  if (input.mode === "basic" || input.mode === "mock") {
+    lines.push(describe(isolationForest({ name: "main", op: "configure", points: [[0, 0], [1, 1], [2, 1], [1, 2], [2, 2], [10, 10]], trees: 8, seed: 42 })));
+    lines.push(describe(isolationForest({ name: "main", op: "query", probe: 1 })));
+    lines.push(describe(isolationForest({ name: "main", op: "status" })));
+    return { value: `${input.mode}:${lines[0]}`, lines };
+  }
+  if (input.mode === "hostile") {
+    lines.push(describe(isolationForest({ name: "main", op: "configure", points: [[0, 0], [1, 1], [2, 1], [1, 2], [2, 2], [10, 10]], trees: 8, seed: 42 })));
+    lines.push(attempt("bad-op", () => isolationForest({ name: "main", op: "peek" } as unknown as IsolationForestSpec)));
+    lines.push(attempt("reconfigure", () => isolationForest({ name: "main", op: "configure", points: [[0, 0], [1, 1], [2, 1], [1, 2], [2, 2], [10, 10]], trees: 8, seed: 42 })));
+    lines.push(attempt("query-before-configure", () => isolationForest({ name: "fresh", op: "query", probe: 1 })));
+    lines.push(attempt("duplicate-points", () => isolationForest({ name: "other", op: "configure", points: [[0, 0], [0, 0], [9, 9]], trees: 8, seed: 42 })));
+    lines.push(attempt("bad-points", () => isolationForest({ name: "other", op: "configure", points: [[0, 0], [1]], trees: 8, seed: 42 })));
+    lines.push(attempt("bad-trees", () => isolationForest({ name: "other", op: "configure", points: [[0, 0], [1, 1]], trees: 0, seed: 42 })));
+    lines.push(attempt("bad-seed", () => isolationForest({ name: "other", op: "configure", points: [[0, 0], [1, 1]], trees: 8, seed: -1 })));
+    lines.push(attempt("bad-probe", () => isolationForest({ name: "main", op: "query", probe: 0 })));
+    lines.push(attempt("points-on-query", () => isolationForest({ name: "main", op: "query", points: [[0, 0], [1, 1]], probe: 1 })));
+    lines.push(attempt("secret-name", () => isolationForest({ name: "apiKey", op: "status" })));
+    lines.push(attempt("secret-field", () => isolationForest({ name: "main", op: "status", password: "x" } as unknown as IsolationForestSpec)));
+    lines.push(attempt("unknown-field", () => isolationForest({ name: "main", op: "status", retries: 3 } as unknown as IsolationForestSpec)));
+    lines.push(`clean ${describe(isolationForest({ name: "main", op: "query", probe: 1 }))}`);
+    return { value: "hostile-done", lines };
+  }
+  if (input.mode === "direct-hostile") {
+    lines.push(describe(isolationForest({ name: "main", op: "configure", points: [[0, 0], [1, 1], [2, 1], [1, 2], [2, 2], [10, 10]], trees: 8, seed: 42 })));
+    lines.push(attempt("direct-garbage", () =>
+      trap<IsolationForestSpec, IsolationForestResult>("isolationForest", "just-a-string")));
+    lines.push(attempt("direct-secret", () =>
+      trap<IsolationForestSpec, IsolationForestResult>("isolationForest", { name: "main", op: "status", apiToken: "y" })));
+    lines.push(attempt("direct-bad-seed", () =>
+      trap<IsolationForestSpec, IsolationForestResult>("isolationForest", { name: "other", op: "configure", points: [[0, 0], [1, 1]], trees: 8, seed: -1 })));
+    lines.push(`clean ${describe(isolationForest({ name: "main", op: "status" }))}`);
+    return { value: "direct-hostile-done", lines };
+  }
+  if (input.mode === "kill") {
+    lines.push(describe(isolationForest({ name: "main", op: "configure", points: [[0, 0], [1, 1], [2, 1], [1, 2], [2, 2], [10, 10]], trees: 8, seed: 42 })));
+    const g = gate({ question: "finish isolation-forest?" });
+    const status = isolationForest({ name: "main", op: "query", probe: 1 });
+    return { value: `kill:${g.answer}:${describe(status)}`, lines };
+  }
+  throw new Error(`unknown mode ${input.mode}`);
+}

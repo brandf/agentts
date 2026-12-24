@@ -10899,6 +10899,29 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+
+### 1.303 isolation-forest trap (PM sequence 2026-12-24i slice 7)
+
+**What.** `isolationForest({name?, op, points?, trees?, seed?, probe?})`
+durable named configure/query/status, exact deterministic isolation scoring over configured points+trees+seed (path lengths journaled, anomaly ranking exact, duplicate/bad points/bad trees/seed refused named) so an agent flags anomalous runs reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`isolation-forest-configured` / `isolation-forest-queried` / `isolation-forest-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure points 0,0;1,1;2,1;1,2;2,2;10,10, trees 8, seed 42 journaling paths 2.375000|3.875000|3.875000|3.375000|3.375000|1.250000 and ranking point6:0.741730|point1:0.566848|point4:0.446337|point5:0.446337|point2:0.396061|point3:0.396061; query probe 1 returns point6 score 0.741730 exact (duplicate points, bad points, bad trees, bad seed, bad probe refused; query before configure refused). Status reports the ranking/paths or empty. Config carries points=/trees=/seed=/paths=/ranking= entries, query history carries query=probeP:pointI:score entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts isolation-forest list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `IsolationForestRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-isolation-forest.ts`,
+section `isolation-forest`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -33203,3 +33203,184 @@ export function resolveAprioriTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- isolation-forest
+/** One isolation-forest trap (2026-12-24i slice 7)
+ * — see agentts.ts isolationForest(). Journal-derived per
+ * name per run (isolation-forest-configured, isolation-forest-queried, isolation-forest-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveIsolationForestTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "IsolationForestRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`isolation-forest trap ${trapId} for run ${runId} carries a non-object spec — isolationForest is {name?, op, points?, trees?, seed?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "points", "trees", "seed", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `isolation-forest trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a isolation-forest trap (they would journal); nothing journaled`
+      : `isolation-forest trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`isolation-forest trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`isolation-forest trap ${trapId} name "${name}" is secret-named — name the isolation-forest, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`isolation-forest "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`isolation-forest "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "points/trees/seed"))) return w;
+    if (!Array.isArray(arg.points) || arg.points.length < 2 || arg.points.length > 32 ||
+        !arg.points.every((r: any) => validNums(r, -1000, 1000, 1, 8)) ||
+        !arg.points.every((r: number[]) => r.length === arg.points[0].length))
+      return refuse(`isolation-forest "${name}" trap ${trapId} bad points — points are 2..32 consistent-dimension rows of finite [-1000, 1000] numbers; nothing journaled`);
+    if (new Set(arg.points.map((r: number[]) => r.join(","))).size !== arg.points.length)
+      return refuse(`isolation-forest "${name}" trap ${trapId} duplicate points — points must be distinct; nothing journaled`);
+    if (!validInt(arg.trees, 1, 64))
+      return refuse(`isolation-forest "${name}" trap ${trapId} bad trees — trees is an integer 1..64; nothing journaled`);
+    if (!validInt(arg.seed, 0, 2147483647))
+      return refuse(`isolation-forest "${name}" trap ${trapId} bad seed — seed is an integer 0..2147483647; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("points", "trees", "seed"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`isolation-forest "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("points", "trees", "seed", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["isolation-forest-configured", "isolation-forest-queried", "isolation-forest-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "isolation-forest", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`isolation-forest "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const splitmix64 = (x0: bigint) => {
+    let x = (x0 + 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 30n)) * 0xBF58476D1CE4E5B9n) & ((1n << 64n) - 1n);
+    x = ((x ^ (x >> 27n)) * 0x94D049BB133111EBn) & ((1n << 64n) - 1n);
+    return x ^ (x >> 31n);
+  };
+  const rand01 = (seed: number, i: number) => {
+    const h = splitmix64((BigInt(seed) + BigInt(i) * 0x9E3779B97F4A7C15n) & ((1n << 64n) - 1n));
+    return (Number(h >> 11n) + 1) / 9007199254740992;
+  };
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`isolation-forest "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+    const points = arg.points as number[][];
+    const trees = arg.trees as number;
+    const seed = arg.seed as number;
+    const n = points.length;
+    const dim = points[0].length;
+    const cFactor = (m: number) => {
+      if (m <= 1) return 0;
+      let harmonic = 0;
+      for (let i = 1; i < m; i++) harmonic += 1 / i;
+      return 2 * harmonic - (2 * (m - 1)) / m;
+    };
+    type IsoNode = { leaf: true; size: number; depth: number } |
+      { leaf: false; feature: number; split: number; left: IsoNode; right: IsoNode };
+    let counter = 0;
+    const build = (idxs: number[], depth: number): IsoNode => {
+      if (idxs.length <= 1) return { leaf: true, size: idxs.length, depth };
+      const feature = Math.floor(rand01(seed, counter++) * dim);
+      const lo = Math.min(...idxs.map((i) => points[i][feature]));
+      const hi = Math.max(...idxs.map((i) => points[i][feature]));
+      if (hi === lo) return { leaf: true, size: idxs.length, depth };
+      const split = lo + rand01(seed, counter++) * (hi - lo);
+      const left = idxs.filter((i) => points[i][feature] < split);
+      const right = idxs.filter((i) => points[i][feature] >= split);
+      if (!left.length || !right.length)
+        return { leaf: true, size: idxs.length, depth };
+      return { leaf: false, feature, split,
+        left: build(left, depth + 1), right: build(right, depth + 1) };
+    };
+    const pathLength = (node: IsoNode, point: number[]): number =>
+      node.leaf ? node.depth + cFactor(node.size)
+        : pathLength(point[node.feature] < node.split ? node.left : node.right, point);
+    const forest: IsoNode[] = [];
+    for (let t = 0; t < trees; t++)
+      forest.push(build(points.map((_, i) => i), 0));
+    const paths = points.map((point) =>
+      forest.reduce((a, tree) => a + pathLength(tree, point), 0) / trees);
+    const scores = paths.map((p) => Math.pow(2, -p / cFactor(n)));
+    const order = points.map((_, i) => i)
+      .sort((x, y) => scores[y] - scores[x] || x - y);
+    const pathsEncoded = paths.map(fmt).join("|");
+    const rankingEncoded = order.map((i) => `point${i + 1}:${fmt(scores[i])}`).join("|");
+    state = [`points=${points.map((r) => r.join(",")).join(";")}`,
+      `trees=${trees}`, `seed=${seed}`, `paths=${pathsEncoded}`,
+      `ranking=${rankingEncoded}`];
+    value = base("configured", `ranking=${rankingEncoded}`, Number(fmt(scores[order[0]])),
+      [`ranking=${rankingEncoded}`, `paths=${pathsEncoded}`], 1, n);
+    event = "isolation-forest-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`isolation-forest "${name}" trap ${trapId} query before configure — configure points/trees/seed first; nothing journaled`);
+    const ranking = state[4].slice("ranking=".length).split("|");
+    if ((arg.probe as number) > ranking.length)
+      return refuse(`isolation-forest "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${ranking.length} configured points; nothing journaled`);
+    const [pointPart, score] = ranking[(arg.probe as number) - 1].split(":");
+    const point = pointPart.slice("point".length);
+    history.push(`query=probe${arg.probe}:point${point}:${score}`);
+    value = base("queried", `probe=${arg.probe}`, Number(score),
+      [`probe=${arg.probe}`, `point=${point}`, `score=${score}`], 1, ranking.length);
+    event = "isolation-forest-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const ranking = state[4].slice("ranking=".length);
+      value = base("status", `ranking=${ranking}`,
+        Number(ranking.split("|")[0].split(":")[1]),
+        [state[4], state[3]], 0, ranking.split("|").length);
+    }
+    event = "isolation-forest-status";
+  }
+
+  writeTrapResult(host, "isolation-forest", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
