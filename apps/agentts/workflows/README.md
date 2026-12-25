@@ -15301,6 +15301,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.473 hartung-knapp trap (PM sequence 2026-12-25h slice 2)
+
+**What.** `hartungKnapp({name?, op, effects?, variances?, probe?})`
+durable named configure/query/status, exact Hartung-Knapp variance adjustment for a random-effects pooled mean (DerSimonian-Laird tau-squared, pooled mean, q-scaled standard error and its t) over configured effects+variances (observations/pooled/standarderror/tstatistic/tau2 journaled, observations exact, bad effects/variances refused named) so an agent pools study effects with a standard error that admits few-study uncertainty, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`hartung-knapp-configured` / `hartung-knapp-queried`
+/ `hartung-knapp-status`; a SIGKILL replay returns the stored result
+exactly once). Configure effects: [0.1, 0.6, 1.1, 0.3], variances: [0.04, 0.09, 0.16, 0.01] journaling
+observations:4.000000|pooled:0.388213|standarderror:0.175387|tstatistic:2.213464|tau2:0.043883
+and qscale=1.318224; query probe 1 returns observations 4.000000 exact (bad
+effects, variances, bad probe refused; query before
+configure refused). Status reports the observations/qscale or empty. Config
+carries effects/variances/result/qscale= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts hartung-knapp list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HartungKnappRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-hartung-knapp.ts`, section `hartung-knapp`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
