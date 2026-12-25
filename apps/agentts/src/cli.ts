@@ -982,6 +982,7 @@ function usage(): never {
   agentts shannon-index list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (shannon-index trap, PM 2026-12-25p slice 2: list a run's journaled shannon-index records — workflows shannonIndex({name?, op, counts?, probe?}) durable named configure/query/status, exact Shannon diversity index for species counts (minus the sum of each species proportion times its natural log, with the richness and maximum log richness) over configured counts (observations/shannon/richness/maximum journaled, observations exact, bad counts refused named) so an agent states information-theoretic species diversity, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts brillouin-index list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (brillouin-index trap, PM 2026-12-25p slice 3: list a run's journaled brillouin-index records — workflows brillouinIndex({name?, op, counts?, probe?}) durable named configure/query/status, exact Brillouin diversity index for species counts (log total factorial minus the sum of log species count factorials, over the total, with the richness and Shannon index) over configured counts (observations/brillouin/richness/shannon journaled, observations exact, bad counts refused named) so an agent states fully censused community diversity below the Shannon value, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts fisher-alpha list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (fisher-alpha trap, PM 2026-12-25p slice 4: list a run's journaled fisher-alpha records — workflows fisherAlpha({name?, op, counts?, probe?}) durable named configure/query/status, exact Fisher alpha diversity parameter for species counts (the alpha solving richness equals alpha times log one plus total over alpha, found by bisection, with the richness and mean count) over configured counts (observations/fisheralpha/richness/meancount journaled, observations exact, bad counts refused named) so an agent states log-series diversity independent of sample size, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts renyi-entropy list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (renyi-entropy trap, PM 2026-12-25p slice 5: list a run's journaled renyi-entropy records — workflows renyiEntropy({name?, op, distribution?, renyiorder?, probe?}) durable named configure/query/status, exact Renyi entropy of a stated order for a distribution (log of the sum of probabilities to the order, over one minus the order, with the power sum and Shannon entropy) over configured distribution+renyiorder (observations/renyi/sumpower/shannon journaled, observations exact, bad distribution/renyiorder refused named) so an agent states order-weighted entropy generalizing the Shannon limit, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -24533,6 +24534,54 @@ async function cmdFisherAlpha(args: string[]): Promise<number> {
   }
 }
 
+/** Renyi entropy list (PM 2026-12-25p slice 5):
+ * a run's journaled renyi-entropy records. Flag
+ * discipline matches lineage. */
+async function cmdRenyiEntropy(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`renyi-entropy refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listRenyiEntropy(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "renyi-entropy": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no renyi-entropy for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`renyi-entropy "${e.name}" ${e.op} ${e.renyiEntropyStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -27718,6 +27767,8 @@ async function main(): Promise<number> {
         return await cmdBrillouinIndex(args);
       case "fisher-alpha":
         return await cmdFisherAlpha(args);
+      case "renyi-entropy":
+        return await cmdRenyiEntropy(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

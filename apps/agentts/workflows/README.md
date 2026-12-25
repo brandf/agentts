@@ -16835,6 +16835,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.532 renyi-entropy trap (PM sequence 2026-12-25p slice 5)
+
+**What.** `renyiEntropy({name?, op, distribution?, renyiorder?, probe?})`
+durable named configure/query/status, exact Renyi entropy of a stated order for a distribution (log of the sum of probabilities to the order, over one minus the order, with the power sum and Shannon entropy) over configured distribution+renyiorder (observations/renyi/sumpower/shannon journaled, observations exact, bad distribution/renyiorder refused named) so an agent states order-weighted entropy generalizing the Shannon limit, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`renyi-entropy-configured` / `renyi-entropy-queried`
+/ `renyi-entropy-status`; a SIGKILL replay returns the stored result
+exactly once). Configure distribution: [0.5, 0.3, 0.2], renyiorder: 2 journaling
+observations:3.000000|renyi:0.967584|sumpower:0.380000|shannon:1.029653
+and maximumprobability=0.500000; query probe 1 returns observations 3.000000 exact (bad
+distribution, renyiorder, bad probe refused; query before
+configure refused). Status reports the observations/maximumprobability or empty. Config
+carries distribution/renyiorder/result/maximumprobability= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts renyi-entropy list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RenyiEntropyRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-renyi-entropy.ts`, section `renyi-entropy`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
