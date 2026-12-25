@@ -16107,6 +16107,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.504 v-measure trap (PM sequence 2026-12-25l slice 5)
+
+**What.** `vMeasure({name?, op, firstlabels?, secondlabels?, probe?})`
+durable named configure/query/status, exact V-measure between true and predicted cluster labelings (harmonic mean of homogeneity and completeness, each stated, with the mutual information, natural log) over configured firstlabels+secondlabels (observations/vmeasure/homogeneity/completeness/mutualinformation journaled, observations exact, bad firstlabels/secondlabels refused named) so an agent states balanced cluster agreement in entropy terms, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`v-measure-configured` / `v-measure-queried`
+/ `v-measure-status`; a SIGKILL replay returns the stored result
+exactly once). Configure firstlabels: [1, 1, 2, 2, 3, 3], secondlabels: [1, 1, 1, 2, 3, 3] journaling
+observations:6.000000|vmeasure:0.739667|homogeneity:0.710310|completeness:0.771556|mutualinformation:0.780355
+and jointentropy=1.329661; query probe 1 returns observations 6.000000 exact (bad
+firstlabels, secondlabels, bad probe refused; query before
+configure refused). Status reports the observations/jointentropy or empty. Config
+carries firstlabels/secondlabels/result/jointentropy= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts v-measure list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `VMeasureRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-v-measure.ts`, section `v-measure`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -4588,6 +4588,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "v-measure",
+   "file": "tests/test-v-measure.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "v-measure trap suite (PM sequence 2026-12-25l slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
