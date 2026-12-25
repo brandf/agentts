@@ -45085,3 +45085,224 @@ export function resolveMonteCarloTreeSearchTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- bayesian-optimization
+/** One bayesian-optimization trap (2026-12-24s slice 5)
+ * — see agentts.ts bayesianOptimization(). Journal-derived per
+ * name per run (bayesian-optimization-configured, bayesian-optimization-queried, bayesian-optimization-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveBayesianOptimizationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BayesianOptimizationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`bayesian-optimization trap ${trapId} for run ${runId} carries a non-object spec — bayesianOptimization is {name?, op, candidates?, values?, observed?, lengthscale?, iterations?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "candidates", "values", "observed", "lengthscale", "iterations", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `bayesian-optimization trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a bayesian-optimization trap (they would journal); nothing journaled`
+      : `bayesian-optimization trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`bayesian-optimization trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`bayesian-optimization trap ${trapId} name "${name}" is secret-named — name the bayesian-optimization, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`bayesian-optimization "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`bayesian-optimization "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "candidates, values, observed, lengthscale, iterations"))) return w;
+    if (!validNums(arg.candidates, -1000000, 1000000, 4, 64) ||
+        new Set(arg.candidates).size !== arg.candidates.length)
+      return refuse(`bayesian-optimization "${name}" trap ${trapId} bad candidates — candidates are 4..64 distinct finite numbers; nothing journaled`);
+    if (!Array.isArray(arg.values) || !arg.values.every((x: any) => validNum(x, -1000000, 1000000)) ||
+        (Array.isArray(arg.candidates) && arg.values.length !== arg.candidates.length))
+      return refuse(`bayesian-optimization "${name}" trap ${trapId} bad values — values are finite numbers, one per candidate; nothing journaled`);
+    if (!Array.isArray(arg.observed) || arg.observed.length < 1 ||
+        !arg.observed.every((x: any) => validInt(x, 0,
+          (Array.isArray(arg.candidates) ? arg.candidates.length : 1) - 1)) ||
+        new Set(arg.observed).size !== arg.observed.length ||
+        (Array.isArray(arg.candidates) && arg.observed.length >= arg.candidates.length))
+      return refuse(`bayesian-optimization "${name}" trap ${trapId} bad observed — observed are distinct candidate indices, at least one and fewer than the candidates; nothing journaled`);
+    if (!validNum(arg.lengthscale, 0, 1000000) || arg.lengthscale <= 0)
+      return refuse(`bayesian-optimization "${name}" trap ${trapId} bad lengthscale — lengthscale is a positive finite number; nothing journaled`);
+    if (!validInt(arg.iterations, 1, 64) ||
+        (Array.isArray(arg.candidates) && Array.isArray(arg.observed) &&
+          arg.observed.length + arg.iterations > arg.candidates.length))
+      return refuse(`bayesian-optimization "${name}" trap ${trapId} bad iterations — iterations is an integer 1..64, observed plus iterations at most the candidates; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("candidates", "values", "observed", "lengthscale", "iterations"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`bayesian-optimization "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("candidates", "values", "observed", "lengthscale", "iterations", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["bayesian-optimization-configured", "bayesian-optimization-queried", "bayesian-optimization-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "bayesian-optimization", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`bayesian-optimization "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`bayesian-optimization "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const candidates = arg.candidates as number[];
+    const values = arg.values as number[];
+    const lengthscale = arg.lengthscale as number;
+    const iterations = arg.iterations as number;
+    const solveLinear = (Ain: number[][], bin: number[]) => {
+      const dim = bin.length;
+      const A = Ain.map((row, i) => [...row, bin[i]]);
+      for (let col = 0; col < dim; col++) {
+        let piv = col;
+        for (let r = col + 1; r < dim; r++)
+          if (Math.abs(A[r][col]) > Math.abs(A[piv][col])) piv = r;
+        const tmp = A[col]; A[col] = A[piv]; A[piv] = tmp;
+        for (let r = 0; r < dim; r++) {
+          if (r !== col) {
+            const f = A[r][col] / A[col][col];
+            for (let c = col; c < dim + 1; c++) A[r][c] -= f * A[col][c];
+          }
+        }
+      }
+      return [...Array(dim).keys()].map((i) => A[i][dim] / A[i][i]);
+    };
+    const erfAs = (x: number) => {
+      const sign = x >= 0 ? 1 : -1;
+      const ax = Math.abs(x);
+      const t = 1.0 / (1.0 + 0.3275911 * ax);
+      const y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t
+        - 0.284496736) * t + 0.254829592) * t * Math.exp(-ax * ax);
+      return sign * y;
+    };
+    const kernel = (a: number, b: number) => {
+      const d = (a - b) / lengthscale;
+      return Math.exp(-0.5 * d * d);
+    };
+    const obs = [...(arg.observed as number[])];
+    const chosen: number[] = [];
+    for (let it = 0; it < iterations; it++) {
+      const m = obs.length;
+      const K: number[][] = [...Array(m).keys()].map((i) =>
+        [...Array(m).keys()].map((j) =>
+          kernel(candidates[obs[i]], candidates[obs[j]]) + (i === j ? 1e-6 : 0)));
+      const y = obs.map((i) => values[i]);
+      const alpha = solveLinear(K, y);
+      const bestObserved = Math.max(...y);
+      let bestIdx = -1;
+      let bestEi = -Infinity;
+      for (let idx = 0; idx < candidates.length; idx++) {
+        if (obs.includes(idx)) continue;
+        const ks = obs.map((i) => kernel(candidates[idx], candidates[i]));
+        const mu = ks.reduce((a, v, i) => a + v * alpha[i], 0);
+        const v = solveLinear(K, ks);
+        const varr = 1.0 - ks.reduce((a, kv, i) => a + kv * v[i], 0);
+        const sigma = Math.sqrt(Math.max(varr, 0));
+        const imp = mu - bestObserved;
+        let ei: number;
+        if (sigma < 1e-12) {
+          ei = Math.max(imp, 0);
+        } else {
+          const z = imp / sigma;
+          const cdf = 0.5 * (1.0 + erfAs(z / Math.sqrt(2.0)));
+          const pdf = Math.exp(-0.5 * z * z) / Math.sqrt(2.0 * Math.PI);
+          ei = imp * cdf + sigma * pdf;
+        }
+        if (ei > bestEi) {
+          bestEi = ei;
+          bestIdx = idx;
+        }
+      }
+      obs.push(bestIdx);
+      chosen.push(bestIdx);
+    }
+    let bestI = obs[0];
+    for (const i of obs) if (values[i] > values[bestI]) bestI = i;
+    const resultEncoded = `iterations:${fmt(iterations)}|best:${fmt(candidates[bestI])}|bestvalue:${fmt(values[bestI])}|chosen:${chosen.map(fmt).join(",")}`;
+    const extra = `samples=${candidates.length}`;
+    const configEntries = [`candidates=${(arg.candidates as number[]).join(",")}`, `values=${(arg.values as number[]).join(",")}`, `observed=${(arg.observed as number[]).join(",")}`, `lengthscale=${arg.lengthscale}`, `iterations=${arg.iterations}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 5;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "bayesian-optimization-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`bayesian-optimization "${name}" trap ${trapId} query before configure — configure candidates, values, observed, lengthscale, iterations first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`bayesian-optimization "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "bayesian-optimization-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "bayesian-optimization-status";
+  }
+
+  writeTrapResult(host, "bayesian-optimization", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

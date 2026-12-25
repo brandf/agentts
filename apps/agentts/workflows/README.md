@@ -12663,6 +12663,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.371 bayesian-optimization trap (PM sequence 2026-12-24s slice 5)
+
+**What.** `bayesianOptimization({name?, op, candidates?, values?, observed?, lengthscale?, iterations?, probe?})`
+durable named configure/query/status, exact Bayesian optimization (GP posterior, expected-improvement acquisition) over configured candidates+values+observed+lengthscale+iterations (iterations/best/bestvalue/chosen journaled, iterations exact, bad candidates/values/observed/lengthscale/iterations refused named) so an agent chooses the next expensive evaluation, reproducibly with journaled best candidate, best value and chosen sequence, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`bayesian-optimization-configured` / `bayesian-optimization-queried`
+/ `bayesian-optimization-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 11 candidates, candidates/values/observed as in the workflow, lengthscale 1, iterations 4 journaling
+iterations:4.000000|best:4.000000|bestvalue:2.200000|chosen:8.000000,7.000000,2.000000,9.000000
+and samples 11; query probe 1 returns iterations 4.000000 exact (bad
+candidates, values, observed, lengthscale, iterations, bad probe refused; query before
+configure refused). Status reports the iterations/samples or empty. Config
+carries candidates/values/observed/lengthscale/iterations/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts bayesian-optimization list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BayesianOptimizationRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-bayesian-optimization.ts`, section `bayesian-optimization`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -388,6 +388,7 @@ export const WRAPPER_NAMES = new Set([
   "multidimensionalScaling",
   "quantileRegression",
   "monteCarloTreeSearch",
+  "bayesianOptimization",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -702,6 +703,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   multidimensionalScaling: ["MultidimensionalScalingSpec", "MultidimensionalScalingResult"],
   quantileRegression: ["QuantileRegressionSpec", "QuantileRegressionResult"],
   monteCarloTreeSearch: ["MonteCarloTreeSearchSpec", "MonteCarloTreeSearchResult"],
+  bayesianOptimization: ["BayesianOptimizationSpec", "BayesianOptimizationResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
