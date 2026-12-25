@@ -17667,6 +17667,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.564 pianka-overlap trap (sequence 2026-12-25u slice 2)
+
+**What.** `piankaOverlap({name?, op, groupA?, groupB?, probe?})`
+durable named configure/query/status, exact Pianka niche overlap for two resource count samples (the cross relative-abundance sum over the geometric mean of within concentration sums, with the denominator and richness of the first sample) over configured groupA+groupB (observations/overlap/denominator/richnessa journaled, observations exact, bad groupA/groupB refused named) so an agent states resource-use overlap strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`pianka-overlap-configured` / `pianka-overlap-queried`
+/ `pianka-overlap-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groupA: [40, 30, 20, 10], groupB: [10, 20, 30, 40] journaling
+observations:200.000000|overlap:0.666667|denominator:0.300000|richnessa:4.000000
+and numerator=0.200000; query probe 1 returns observations 200.000000 exact (bad
+groupA, groupB, bad probe refused; query before
+configure refused). Status reports the observations/numerator or empty. Config
+carries groupA/groupB/result/numerator= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts pianka-overlap list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PiankaOverlapRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-pianka-overlap.ts`, section `pianka-overlap`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
