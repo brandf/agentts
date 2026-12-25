@@ -14391,6 +14391,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.438 dffits trap (PM sequence 2026-12-25c slice 2)
+
+**What.** `dffits({name?, op, residuals?, leverages?, parameters?, mse?, probe?})`
+durable named configure/query/status, exact DFFITS influence (externally studentized residual times root leverage over one minus leverage, max/mean absolute against twice root parameters over points) over configured residuals+leverages+parameters+mse (observations/maxabs/meanabs/threshold/flagged journaled, observations exact, bad residuals/leverages/parameters/mse refused named) so an agent flags points whose deletion moves the fitted values most, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`dffits-configured` / `dffits-queried`
+/ `dffits-status`; a SIGKILL replay returns the stored result
+exactly once). Configure residuals: [1, -2, 3, 0.5, -1], leverages: [0.1, 0.2, 0.5, 0.25, 0.2], parameters: 2, mse: 8 journaling
+observations:5.000000|maxabs:2.449490|meanabs:0.635748|threshold:1.264911|flagged:1.000000
+and df=2; query probe 1 returns observations 5.000000 exact (bad
+residuals, leverages, parameters, mse, bad probe refused; query before
+configure refused). Status reports the observations/df or empty. Config
+carries residuals/leverages/parameters/mse/result/df= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts dffits list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DffitsRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-dffits.ts`, section `dffits`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
