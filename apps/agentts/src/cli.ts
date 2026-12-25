@@ -936,6 +936,7 @@ function usage(): never {
   agentts net-reclassification list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (net-reclassification trap, PM 2026-12-25i slice 5: list a run's journaled net-reclassification records — workflows netReclassification({name?, op, eventsup?, eventsdown?, eventstotal?, noneventsup?, noneventsdown?, noneventstotal?, probe?}) durable named configure/query/status, exact categorical net reclassification improvement for a revised risk model (net upward movement among events plus net downward movement among nonevents, each component stated) over configured eventsup+eventsdown+eventstotal+noneventsup+noneventsdown+noneventstotal (observations/nri/eventnri/noneventnri/eventtotal journaled, observations exact, bad eventsup/eventsdown/eventstotal/noneventsup/noneventsdown/noneventstotal refused named) so an agent states how much a new model improves risk-category assignment, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts integrated-discrimination list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (integrated-discrimination trap, PM 2026-12-25i slice 6: list a run's journaled integrated-discrimination records — workflows integratedDiscrimination({name?, op, oldprobabilities?, newprobabilities?, outcomes?, probe?}) durable named configure/query/status, exact integrated discrimination improvement for a revised risk model (new minus old discrimination slope between event and nonevent mean probabilities, each slope stated) over configured oldprobabilities+newprobabilities+outcomes (observations/idi/newdiscrimination/olddiscrimination/eventrate journaled, observations exact, bad oldprobabilities/newprobabilities/outcomes refused named) so an agent states the separation gain a new model adds over the old, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts restricted-mean-survival list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (restricted-mean-survival trap, PM 2026-12-25i slice 7: list a run's journaled restricted-mean-survival records — workflows restrictedMeanSurvival({name?, op, times?, events?, tau?, probe?}) durable named configure/query/status, exact restricted mean survival time to a horizon tau (Kaplan-Meier step integral with right censoring, survival at tau and the events inside the horizon) over configured times+events+tau (observations/rmst/survivalattau/events/tau journaled, observations exact, bad times/events/tau refused named) so an agent states mean event-free time inside a stated horizon, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts pabak list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (pabak trap, PM 2026-12-25j slice 1: list a run's journaled pabak records — workflows pabak({name?, op, bothpositive?, firstonly?, secondonly?, bothnegative?, probe?}) durable named configure/query/status, exact prevalence-adjusted bias-adjusted kappa for two raters (twice observed agreement minus one, with the prevalence and bias indices stated) over configured bothpositive+firstonly+secondonly+bothnegative (observations/pabak/agreement/prevalenceindex/biasindex journaled, observations exact, bad bothpositive/firstonly/secondonly/bothnegative refused named) so an agent states rater agreement adjusted away from prevalence and bias effects, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -22279,6 +22280,54 @@ async function cmdRestrictedMeanSurvival(args: string[]): Promise<number> {
   }
 }
 
+/** PABAK agreement list (PM 2026-12-25j slice 1):
+ * a run's journaled pabak records. Flag
+ * discipline matches lineage. */
+async function cmdPabak(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`pabak refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listPabak(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "pabak": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no pabak for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`pabak "${e.name}" ${e.op} ${e.pabakStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -25372,6 +25421,8 @@ async function main(): Promise<number> {
         return await cmdIntegratedDiscrimination(args);
       case "restricted-mean-survival":
         return await cmdRestrictedMeanSurvival(args);
+      case "pabak":
+        return await cmdPabak(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

@@ -15639,6 +15639,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.486 pabak trap (PM sequence 2026-12-25j slice 1)
+
+**What.** `pabak({name?, op, bothpositive?, firstonly?, secondonly?, bothnegative?, probe?})`
+durable named configure/query/status, exact prevalence-adjusted bias-adjusted kappa for two raters (twice observed agreement minus one, with the prevalence and bias indices stated) over configured bothpositive+firstonly+secondonly+bothnegative (observations/pabak/agreement/prevalenceindex/biasindex journaled, observations exact, bad bothpositive/firstonly/secondonly/bothnegative refused named) so an agent states rater agreement adjusted away from prevalence and bias effects, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`pabak-configured` / `pabak-queried`
+/ `pabak-status`; a SIGKILL replay returns the stored result
+exactly once). Configure bothpositive: 40, firstonly: 10, secondonly: 5, bothnegative: 45 journaling
+observations:100.000000|pabak:0.700000|agreement:0.850000|prevalenceindex:-0.050000|biasindex:0.050000
+and discordant=15.000000; query probe 1 returns observations 100.000000 exact (bad
+bothpositive, firstonly, secondonly, bothnegative, bad probe refused; query before
+configure refused). Status reports the observations/discordant or empty. Config
+carries bothpositive/firstonly/secondonly/bothnegative/result/discordant= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts pabak list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PabakRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-pabak.ts`, section `pabak`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
