@@ -16887,6 +16887,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.534 min-entropy trap (PM sequence 2026-12-25p slice 7)
+
+**What.** `minEntropy({name?, op, distribution?, probe?})`
+durable named configure/query/status, exact min-entropy for a distribution (minus the natural log of the maximum probability, with the maximum probability and Shannon entropy) over configured distribution (observations/minentropy/maximumprobability/shannon journaled, observations exact, bad distribution refused named) so an agent states worst-case guessing entropy set by the likeliest outcome, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`min-entropy-configured` / `min-entropy-queried`
+/ `min-entropy-status`; a SIGKILL replay returns the stored result
+exactly once). Configure distribution: [0.5, 0.3, 0.2] journaling
+observations:3.000000|minentropy:0.693147|maximumprobability:0.500000|shannon:1.029653
+and support=3.000000; query probe 1 returns observations 3.000000 exact (bad
+distribution, bad probe refused; query before
+configure refused). Status reports the observations/support or empty. Config
+carries distribution/result/support= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts min-entropy list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MinEntropyRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-min-entropy.ts`, section `min-entropy`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
