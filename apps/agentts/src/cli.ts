@@ -806,6 +806,7 @@ function usage(): never {
   agentts optics-clustering list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (optics-clustering trap, PM 2026-12-24q slice 1: list a run's journaled optics-clustering records — workflows opticsClustering({name?, op, points?, epsilon?, minPoints?, probe?}) durable named configure/query/status, exact OPTICS density ordering with epsilon extraction over configured points+epsilon+minPoints (clusters/labels/noise journaled, clusters exact, bad points/epsilon/minPoints refused named) so an agent finds density clusters in scores or embeddings and labels noise points without fixing k in advance, reproducibly with journaled labels, reconfigure / query-before-configure refused named)
   agentts kernel-pca list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (kernel-pca trap, PM 2026-12-24q slice 2: list a run's journaled kernel-pca records — workflows kernelPca({name?, op, points?, gamma?, dimensions?, probe?}) durable named configure/query/status, exact kernel PCA (centered RBF kernel, Jacobi eigendecomposition) over configured points+gamma+dimensions (dimensions/eigenvalues/projection journaled, dimensions exact, bad points/gamma/dimensions refused named) so an agent reduces nonlinear embedding structure to a few coordinates, reproducibly with journaled eigenvalues and projection, reconfigure / query-before-configure refused named)
   agentts non-negative-matrix-factorization list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (non-negative-matrix-factorization trap, PM 2026-12-24q slice 3: list a run's journaled non-negative-matrix-factorization records — workflows nonNegativeMatrixFactorization({name?, op, matrix?, rank?, iterations?, probe?}) durable named configure/query/status, exact non-negative matrix factorization (Lee-Seung multiplicative updates) over configured matrix+rank+iterations (rank/error/factors journaled, rank exact, bad matrix/rank/iterations refused named) so an agent factors count or score matrices into interpretable non-negative parts, reproducibly with journaled factors and reconstruction error, reconfigure / query-before-configure refused named)
+  agentts latent-dirichlet-allocation list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (latent-dirichlet-allocation trap, PM 2026-12-24q slice 4: list a run's journaled latent-dirichlet-allocation records — workflows latentDirichletAllocation({name?, op, documents?, topics?, alpha?, beta?, iterations?, seed?, probe?}) durable named configure/query/status, exact latent Dirichlet allocation (collapsed Gibbs sampling, seeded) over configured documents+topics+alpha+beta+iterations+seed (topics/perplexity/counts journaled, topics exact, bad documents/topics/alpha/beta/iterations/seed refused named) so an agent discovers topics in document or outcome counts reproducibly from a seed, with journaled perplexity and per-document topic counts, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -15909,6 +15910,54 @@ async function cmdNonNegativeMatrixFactorization(args: string[]): Promise<number
   }
 }
 
+/** LatentDirichletAllocation list (PM 2026-12-24q slice 4):
+ * a run's journaled latent-dirichlet-allocation records. Flag
+ * discipline matches lineage. */
+async function cmdLatentDirichletAllocation(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`latent-dirichlet-allocation refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listLatentDirichletAllocation(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "latent-dirichlet-allocation": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no latent-dirichlet-allocation for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`latent-dirichlet-allocation "${e.name}" ${e.op} ${e.latentDirichletAllocationStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -18742,6 +18791,8 @@ async function main(): Promise<number> {
         return await cmdKernelPca(args);
       case "non-negative-matrix-factorization":
         return await cmdNonNegativeMatrixFactorization(args);
+      case "latent-dirichlet-allocation":
+        return await cmdLatentDirichletAllocation(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

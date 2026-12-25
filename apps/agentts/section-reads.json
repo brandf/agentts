@@ -1233,6 +1233,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-lasso-regression.ts"
     ],
+    "latent-dirichlet-allocation": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-latent-dirichlet-allocation.ts"
+    ],
     "layering": [
       "apps/agentts/plugins/briefing/src/adapter.ts",
       "apps/agentts/plugins/direct/src/adapter.ts",
@@ -5759,6 +5763,18 @@
       "unresolved read arg: this.tickStatePath()"
     ],
     "lasso-regression": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "latent-dirichlet-allocation": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

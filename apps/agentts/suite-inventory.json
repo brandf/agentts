@@ -3256,6 +3256,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "latent-dirichlet-allocation",
+   "file": "tests/test-latent-dirichlet-allocation.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "latent-dirichlet-allocation trap suite (PM sequence 2026-12-24q slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

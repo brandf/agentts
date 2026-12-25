@@ -12273,6 +12273,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.356 latent-dirichlet-allocation trap (PM sequence 2026-12-24q slice 4)
+
+**What.** `latentDirichletAllocation({name?, op, documents?, topics?, alpha?, beta?, iterations?, seed?, probe?})`
+durable named configure/query/status, exact latent Dirichlet allocation (collapsed Gibbs sampling, seeded) over configured documents+topics+alpha+beta+iterations+seed (topics/perplexity/counts journaled, topics exact, bad documents/topics/alpha/beta/iterations/seed refused named) so an agent discovers topics in document or outcome counts reproducibly from a seed, with journaled perplexity and per-document topic counts, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`latent-dirichlet-allocation-configured` / `latent-dirichlet-allocation-queried`
+/ `latent-dirichlet-allocation-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 4 documents over 6 words, topics 2, alpha 0.1, beta 0.01, iterations 50, seed 42 journaling
+topics:2.000000|perplexity:3.431345|counts:9.000000,1.000000,10.000000,0.000000,1.000000,10.000000,1.000000,13.000000
+and samples 4; query probe 1 returns topics 2.000000 exact (bad
+documents, bad topics, bad alpha, bad beta, bad iterations, bad seed, bad probe refused; query before
+configure refused). Status reports the topics/samples or empty. Config
+carries documents/topics/alpha/beta/iterations/seed/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts latent-dirichlet-allocation list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LatentDirichletAllocationRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-latent-dirichlet-allocation.ts`, section `latent-dirichlet-allocation`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
