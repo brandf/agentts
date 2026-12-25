@@ -731,6 +731,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-alveolar-gas-equation.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-henderson-hasselbalch-equation.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-kleiber-metabolic-rate.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-nicholson-bailey-model.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

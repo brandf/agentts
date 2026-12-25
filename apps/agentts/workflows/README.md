@@ -18473,6 +18473,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.596 nicholson-bailey-model trap (sequence 2026-12-25y slice 6)
+
+**What.** `nicholsonBaileyModel({name?, op, parasitoid?, probe?})`
+durable named configure/query/status, exact Nicholson-Bailey model for parasitoid parameters (growth factor times hosts times exponential of negative attack rate times parasitoids, with next parasitoids and escape fraction) over configured parasitoid (hosts/parasitoids/escape/growth journaled, hosts exact, bad parasitoid refused named) so an agent states next-generation hosts above current hosts, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`nicholson-bailey-model-configured` / `nicholson-bailey-model-queried`
+/ `nicholson-bailey-model-status`; a SIGKILL replay returns the stored result
+exactly once). Configure parasitoid: [2, 100, 10, 0.05] journaling
+hosts:121.306132|parasitoids:39.346934|escape:0.606531|growth:1.213061
+and exponent=-0.500000; query probe 1 returns hosts 121.306132 exact (bad
+parasitoid, bad probe refused; query before
+configure refused). Status reports the hosts/exponent or
+empty. Config carries parasitoid/result/exponent= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts nicholson-bailey-model list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `NicholsonBaileyModelRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-nicholson-bailey-model.ts`, section `nicholson-bailey-model`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
