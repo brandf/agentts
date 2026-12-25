@@ -12325,6 +12325,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.358 diffusion-map trap (PM sequence 2026-12-24q slice 6)
+
+**What.** `diffusionMap({name?, op, points?, bandwidth?, dimensions?, steps?, probe?})`
+durable named configure/query/status, exact diffusion map (normalized Gaussian kernel eigendecomposition) over configured points+bandwidth+dimensions+steps (dimensions/eigenvalues/embedding journaled, dimensions exact, bad points/bandwidth/dimensions/steps refused named) so an agent embeds scores or embeddings by diffusion geometry, reproducibly with journaled eigenvalues and embedding, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`diffusion-map-configured` / `diffusion-map-queried`
+/ `diffusion-map-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 8 points (two blobs near 0,0 and 5,5), bandwidth 1, dimensions 2, steps 1 journaling
+dimensions:2.000000|eigenvalues:1.000000,0.024838|embedding:-0.179795,0.000000,-0.179795,0.000000,-0.179795,-0.006626,-0.179795,0.006626,0.179805,0.000000,0.179805,0.006050,0.179805,-0.006050,0.179805,0.000000
+and samples 8; query probe 1 returns dimensions 2.000000 exact (bad
+points, bad bandwidth, bad dimensions, bad steps, bad probe refused; query before
+configure refused). Status reports the dimensions/samples or empty. Config
+carries points/bandwidth/dimensions/steps/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts diffusion-map list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DiffusionMapRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-diffusion-map.ts`, section `diffusion-map`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

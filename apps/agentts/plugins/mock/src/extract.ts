@@ -375,6 +375,7 @@ export const WRAPPER_NAMES = new Set([
   "nonNegativeMatrixFactorization",
   "latentDirichletAllocation",
   "isomap",
+  "diffusionMap",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -676,6 +677,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   nonNegativeMatrixFactorization: ["NonNegativeMatrixFactorizationSpec", "NonNegativeMatrixFactorizationResult"],
   latentDirichletAllocation: ["LatentDirichletAllocationSpec", "LatentDirichletAllocationResult"],
   isomap: ["IsomapSpec", "IsomapResult"],
+  diffusionMap: ["DiffusionMapSpec", "DiffusionMapResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

@@ -808,6 +808,7 @@ function usage(): never {
   agentts non-negative-matrix-factorization list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (non-negative-matrix-factorization trap, PM 2026-12-24q slice 3: list a run's journaled non-negative-matrix-factorization records — workflows nonNegativeMatrixFactorization({name?, op, matrix?, rank?, iterations?, probe?}) durable named configure/query/status, exact non-negative matrix factorization (Lee-Seung multiplicative updates) over configured matrix+rank+iterations (rank/error/factors journaled, rank exact, bad matrix/rank/iterations refused named) so an agent factors count or score matrices into interpretable non-negative parts, reproducibly with journaled factors and reconstruction error, reconfigure / query-before-configure refused named)
   agentts latent-dirichlet-allocation list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (latent-dirichlet-allocation trap, PM 2026-12-24q slice 4: list a run's journaled latent-dirichlet-allocation records — workflows latentDirichletAllocation({name?, op, documents?, topics?, alpha?, beta?, iterations?, seed?, probe?}) durable named configure/query/status, exact latent Dirichlet allocation (collapsed Gibbs sampling, seeded) over configured documents+topics+alpha+beta+iterations+seed (topics/perplexity/counts journaled, topics exact, bad documents/topics/alpha/beta/iterations/seed refused named) so an agent discovers topics in document or outcome counts reproducibly from a seed, with journaled perplexity and per-document topic counts, reconfigure / query-before-configure refused named)
   agentts isomap list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (isomap trap, PM 2026-12-24q slice 5: list a run's journaled isomap records — workflows isomap({name?, op, points?, neighbors?, dimensions?, probe?}) durable named configure/query/status, exact Isomap (kNN graph, Floyd geodesics, classical MDS) over configured points+neighbors+dimensions (dimensions/eigenvalues/embedding journaled, dimensions exact, bad points/neighbors/dimensions refused named) so an agent unfolds manifold embedding structure by geodesic distance, reproducibly with journaled eigenvalues and embedding, reconfigure / query-before-configure refused named)
+  agentts diffusion-map list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (diffusion-map trap, PM 2026-12-24q slice 6: list a run's journaled diffusion-map records — workflows diffusionMap({name?, op, points?, bandwidth?, dimensions?, steps?, probe?}) durable named configure/query/status, exact diffusion map (normalized Gaussian kernel eigendecomposition) over configured points+bandwidth+dimensions+steps (dimensions/eigenvalues/embedding journaled, dimensions exact, bad points/bandwidth/dimensions/steps refused named) so an agent embeds scores or embeddings by diffusion geometry, reproducibly with journaled eigenvalues and embedding, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -16007,6 +16008,54 @@ async function cmdIsomap(args: string[]): Promise<number> {
   }
 }
 
+/** DiffusionMap list (PM 2026-12-24q slice 6):
+ * a run's journaled diffusion-map records. Flag
+ * discipline matches lineage. */
+async function cmdDiffusionMap(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`diffusion-map refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listDiffusionMap(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "diffusion-map": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no diffusion-map for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`diffusion-map "${e.name}" ${e.op} ${e.diffusionMapStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -18844,6 +18893,8 @@ async function main(): Promise<number> {
         return await cmdLatentDirichletAllocation(args);
       case "isomap":
         return await cmdIsomap(args);
+      case "diffusion-map":
+        return await cmdDiffusionMap(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
