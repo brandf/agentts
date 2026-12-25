@@ -4939,6 +4939,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "alatalo-evenness",
+   "file": "tests/test-alatalo-evenness.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "alatalo-evenness trap suite (PM sequence 2026-12-25r slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

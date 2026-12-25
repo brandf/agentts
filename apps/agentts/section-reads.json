@@ -50,6 +50,10 @@
       "apps/agentts/scripts/alarm-check-watchdog.ts",
       "apps/agentts/tests/test-alarm-check-watchdog.ts"
     ],
+    "alatalo-evenness": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-alatalo-evenness.ts"
+    ],
     "alias-method": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-alias-method.ts"
@@ -3127,6 +3131,18 @@
       "dynamic read arg: f",
       "unresolved read arg: args.dir",
       "unresolved read arg: path.join(args.dir, f)"
+    ],
+    "alatalo-evenness": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "alias-method": [
       "dynamic read arg: c",
