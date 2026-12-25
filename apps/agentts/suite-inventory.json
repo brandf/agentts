@@ -4615,6 +4615,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "kullback-leibler-divergence",
+   "file": "tests/test-kullback-leibler-divergence.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "kullback-leibler-divergence trap suite (PM sequence 2026-12-25m slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

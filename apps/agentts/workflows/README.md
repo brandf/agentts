@@ -16185,6 +16185,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.507 kullback-leibler-divergence trap (PM sequence 2026-12-25m slice 1)
+
+**What.** `kullbackLeiblerDivergence({name?, op, firstdistribution?, seconddistribution?, probe?})`
+durable named configure/query/status, exact Kullback-Leibler divergence from the second distribution to the first (sum of p log(p/q), natural log, with the reverse divergence and both entropies) over configured firstdistribution+seconddistribution (observations/kullbackleibler/reversedivergence/firstentropy/secondentropy journaled, observations exact, bad firstdistribution/seconddistribution refused named) so an agent states the asymmetric information cost of coding one distribution with another, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`kullback-leibler-divergence-configured` / `kullback-leibler-divergence-queried`
+/ `kullback-leibler-divergence-status`; a SIGKILL replay returns the stored result
+exactly once). Configure firstdistribution: [0.6, 0.3, 0.1], seconddistribution: [0.2, 0.3, 0.5] journaling
+observations:3.000000|kullbackleibler:0.498224|reversedivergence:0.584996|firstentropy:0.897946|secondentropy:1.029653
+and crossentropy=1.396169; query probe 1 returns observations 3.000000 exact (bad
+firstdistribution, seconddistribution, bad probe refused; query before
+configure refused). Status reports the observations/crossentropy or empty. Config
+carries firstdistribution/seconddistribution/result/crossentropy= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts kullback-leibler-divergence list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `KullbackLeiblerDivergenceRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-kullback-leibler-divergence.ts`, section `kullback-leibler-divergence`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
