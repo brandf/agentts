@@ -14105,6 +14105,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.427 aicc trap (PM sequence 2026-12-25a slice 5)
+
+**What.** `aicc({name?, op, loglikelihood?, observations?, parameters?, probe?})`
+durable named configure/query/status, exact corrected AIC AICc (AIC plus small-sample correction 2k(k+1) over n-k-1) over configured loglikelihood+observations+parameters (observations/aicc/aic/correction/parameters journaled, observations exact, bad loglikelihood/observations/parameters refused named) so an agent compares models fairly on small samples, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`aicc-configured` / `aicc-queried`
+/ `aicc-status`; a SIGKILL replay returns the stored result
+exactly once). Configure loglikelihood: -40, observations: 20, parameters: 3 journaling
+observations:20.000000|aicc:87.500000|aic:86.000000|correction:1.500000|parameters:3.000000
+and df=16; query probe 1 returns observations 20.000000 exact (bad
+loglikelihood, observations, parameters, bad probe refused; query before
+configure refused). Status reports the observations/df or empty. Config
+carries loglikelihood/observations/parameters/result/df= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts aicc list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AiccRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-aicc.ts`, section `aicc`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
