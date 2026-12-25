@@ -13065,6 +13065,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.387 runs-test trap (PM sequence 2026-12-24u slice 7)
+
+**What.** `runsTest({name?, op, sequence?, alpha?, probe?})`
+durable named configure/query/status, exact Wald-Wolfowitz runs test (run count, expected runs, z-score, normal p-value) over configured sequence+alpha (observations/runs/expected/zscore/pvalue/significant journaled, observations exact, bad sequence/alpha refused named) so an agent tests whether an outcome sequence is random, reproducibly with journaled statistic and p-value, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`runs-test-configured` / `runs-test-queried`
+/ `runs-test-status`; a SIGKILL replay returns the stored result
+exactly once). Configure sequence: [0, 0, 0, 1, 1, 0, 1, 1, 1, 0, 0, 1], alpha: 0.05 journaling
+observations:12.000000|runs:6.000000|expected:7.000000|zscore:-0.605530|pvalue:0.544827|significant:0.000000
+and ones=6; query probe 1 returns observations 12.000000 exact (bad
+sequence, alpha, bad probe refused; query before
+configure refused). Status reports the observations/ones or empty. Config
+carries sequence/alpha/result/ones= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts runs-test list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RunsTestRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-runs-test.ts`, section `runs-test`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
