@@ -18148,6 +18148,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.583 fst-fixation-index trap (sequence 2026-12-25w slice 7)
+
+**What.** `fstFixationIndex({name?, op, frequencies?, probe?})`
+durable named configure/query/status, exact Fst fixation index for two subpopulation allele frequencies (total heterozygosity minus within heterozygosity over total, with both heterozygosities and the mean frequency) over configured frequencies (fst/within/total/mean journaled, fst exact, bad frequencies refused named) so an agent states population differentiation strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`fst-fixation-index-configured` / `fst-fixation-index-queried`
+/ `fst-fixation-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure frequencies: [0.2, 0.8] journaling
+fst:0.360000|within:0.320000|total:0.500000|mean:0.500000
+and divergence=0.600000; query probe 1 returns fst 0.360000 exact (bad
+frequencies, bad probe refused; query before
+configure refused). Status reports the fst/divergence or
+empty. Config carries frequencies/result/divergence= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts fst-fixation-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `FstFixationIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-fst-fixation-index.ts`, section `fst-fixation-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -5299,6 +5299,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "fst-fixation-index",
+   "file": "tests/test-fst-fixation-index.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "fst-fixation-index trap suite (sequence 2026-12-25w slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

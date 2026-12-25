@@ -1321,6 +1321,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-front-coding.ts"
     ],
+    "fst-fixation-index": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-fst-fixation-index.ts"
+    ],
     "fuzzy-c-means": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-fuzzy-c-means.ts"
@@ -6930,6 +6934,18 @@
       "unresolved path segments: queue.json"
     ],
     "front-coding": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "fst-fixation-index": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
