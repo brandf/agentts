@@ -17848,6 +17848,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.571 effective-population-size trap (sequence 2026-12-25v slice 2)
+
+**What.** `effectivePopulationSize({name?, op, breeders?, probe?})`
+durable named configure/query/status, exact effective population size for breeding sex counts (four times the male-female product over their sum, with the effective-to-census ratio and male share) over configured breeders (observations/effective/ratio/maleshare journaled, observations exact, bad breeders refused named) so an agent states drift-effective size below the census count, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`effective-population-size-configured` / `effective-population-size-queried`
+/ `effective-population-size-status`; a SIGKILL replay returns the stored result
+exactly once). Configure breeders: [30, 70] journaling
+observations:100.000000|effective:84.000000|ratio:0.840000|maleshare:0.300000
+and femaleshare=0.700000; query probe 1 returns observations 100.000000 exact (bad
+breeders, bad probe refused; query before
+configure refused). Status reports the observations/femaleshare or
+empty. Config carries breeders/result/femaleshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts effective-population-size list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `EffectivePopulationSizeRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-effective-population-size.ts`, section `effective-population-size`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
