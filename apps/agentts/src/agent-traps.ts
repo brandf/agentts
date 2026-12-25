@@ -40845,3 +40845,240 @@ export function resolveHdbscanTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- local-linear-embedding
+/** One local-linear-embedding trap (2026-12-24p slice 5)
+ * — see agentts.ts localLinearEmbedding(). Journal-derived per
+ * name per run (local-linear-embedding-configured, local-linear-embedding-queried, local-linear-embedding-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveLocalLinearEmbeddingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "LocalLinearEmbeddingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`local-linear-embedding trap ${trapId} for run ${runId} carries a non-object spec — localLinearEmbedding is {name?, op, points?, neighbors?, dimensions?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "points", "neighbors", "dimensions", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `local-linear-embedding trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a local-linear-embedding trap (they would journal); nothing journaled`
+      : `local-linear-embedding trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`local-linear-embedding trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`local-linear-embedding trap ${trapId} name "${name}" is secret-named — name the local-linear-embedding, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`local-linear-embedding "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`local-linear-embedding "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "points, neighbors, dimensions"))) return w;
+    if (!Array.isArray(arg.points) || arg.points.length < 2 || arg.points.length > 64 ||
+        !arg.points.every((r: any) => validNums(r, -1000000, 1000000, 1, 8)) ||
+        !arg.points.every((r: number[]) => r.length === arg.points[0].length))
+      return refuse(`local-linear-embedding "${name}" trap ${trapId} bad points — points is 2..64 equal-length finite vectors of dimension 1..8; nothing journaled`);
+    if (!validInt(arg.neighbors, 1, 63) || arg.neighbors >= arg.points.length)
+      return refuse(`local-linear-embedding "${name}" trap ${trapId} bad neighbors — neighbors is an integer 1..points.length-1; nothing journaled`);
+    if (!validInt(arg.dimensions, 1, 4) || arg.dimensions >= arg.points.length)
+      return refuse(`local-linear-embedding "${name}" trap ${trapId} bad dimensions — dimensions is an integer 1..4 below points.length; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("points", "neighbors", "dimensions"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`local-linear-embedding "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("points", "neighbors", "dimensions", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["local-linear-embedding-configured", "local-linear-embedding-queried", "local-linear-embedding-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "local-linear-embedding", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`local-linear-embedding "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`local-linear-embedding "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const points = arg.points as number[][];
+    const neighbors = arg.neighbors as number;
+    const dimensions = arg.dimensions as number;
+    const n = points.length;
+    const dim = points[0].length;
+    const dist = (a: number[], b: number[]) => {
+      let d2 = 0;
+      for (let d = 0; d < dim; d++) d2 += (a[d] - b[d]) * (a[d] - b[d]);
+      return Math.sqrt(d2);
+    };
+    const W: number[][] = Array.from({ length: n }, () => new Array<number>(n).fill(0));
+    for (let i = 0; i < n; i++) {
+      const nb = [...Array(n).keys()].filter((j) => j !== i)
+        .sort((x, y) => dist(points[i], points[x]) - dist(points[i], points[y]) || x - y)
+        .slice(0, neighbors);
+      const G: number[][] = nb.map((ja) => nb.map((jb) => {
+        let s = 0;
+        for (let d = 0; d < dim; d++) {
+          s += (points[i][d] - points[ja][d]) * (points[i][d] - points[jb][d]);
+        }
+        return s;
+      }));
+      let trace = 0;
+      for (let a = 0; a < neighbors; a++) trace += G[a][a];
+      const reg = trace > 0 ? 1e-3 * trace / neighbors : 1e-9;
+      for (let a = 0; a < neighbors; a++) G[a][a] += reg;
+      const M: number[][] = G.map((row) => [...row, 1]);
+      for (let col = 0; col < neighbors; col++) {
+        let piv = col;
+        for (let r = col + 1; r < neighbors; r++) {
+          if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
+        }
+        [M[col], M[piv]] = [M[piv], M[col]];
+        for (let r = 0; r < neighbors; r++) {
+          if (r === col) continue;
+          const f = M[r][col] / M[col][col];
+          for (let c = col; c <= neighbors; c++) M[r][c] -= f * M[col][c];
+        }
+      }
+      let w = M.map((row, a) => row[neighbors] / row[a]);
+      const wSum = w.reduce((a, x) => a + x, 0);
+      w = w.map((x) => x / wSum);
+      nb.forEach((j, a) => { W[i][j] = w[a]; });
+    }
+    const A: number[][] = W.map((row, i) => row.map((x, j) => (i === j ? 1 : 0) - x));
+    const Mm: number[][] = Array.from({ length: n }, (_, i) =>
+      Array.from({ length: n }, (_, j) => {
+        let s = 0;
+        for (let t = 0; t < n; t++) s += A[t][i] * A[t][j];
+        return s;
+      }));
+    const a: number[][] = Mm.map((row) => [...row]);
+    const V: number[][] = Array.from({ length: n }, (_, i) =>
+      Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
+    for (let sweep = 0; sweep < 100; sweep++) {
+      let off = 0;
+      for (let p = 0; p < n; p++) {
+        for (let q = p + 1; q < n; q++) {
+          if (Math.abs(a[p][q]) < 1e-12) continue;
+          off += Math.abs(a[p][q]);
+          const theta = (a[q][q] - a[p][p]) / (2 * a[p][q]);
+          const t = (theta >= 0 ? 1 : -1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
+          const c = 1 / Math.sqrt(t * t + 1);
+          const s = t * c;
+          for (let k = 0; k < n; k++) {
+            const akp = a[k][p];
+            const akq = a[k][q];
+            a[k][p] = c * akp - s * akq;
+            a[k][q] = s * akp + c * akq;
+          }
+          for (let k = 0; k < n; k++) {
+            const apk = a[p][k];
+            const aqk = a[q][k];
+            a[p][k] = c * apk - s * aqk;
+            a[q][k] = s * apk + c * aqk;
+          }
+          for (let k = 0; k < n; k++) {
+            const vkp = V[k][p];
+            const vkq = V[k][q];
+            V[k][p] = c * vkp - s * vkq;
+            V[k][q] = s * vkp + c * vkq;
+          }
+        }
+      }
+      if (off < 1e-12) break;
+    }
+    const order = [...Array(n).keys()].sort((x, y) => a[x][x] - a[y][y]);
+    const eigenvalues = [...Array(dimensions).keys()].map((d) => a[order[1 + d]][order[1 + d]]);
+    const emb: number[][] = [...Array(dimensions).keys()].map((d) => {
+      let vec = [...Array(n).keys()].map((i) => V[i][order[1 + d]]);
+      const pivot = vec.reduce((best, x, i) => Math.abs(x) > Math.abs(vec[best]) ? i : best, 0);
+      if (vec[pivot] < 0) vec = vec.map((x) => -x);
+      return vec;
+    });
+    const flat: number[] = [];
+    for (let i = 0; i < n; i++) for (let d = 0; d < dimensions; d++) flat.push(emb[d][i]);
+    const resultEncoded = `dimensions:${fmt(dimensions)}|embedding:${flat.map(fmt).join(",")}|eigenvalues:${eigenvalues.map(fmt).join(",")}`;
+    const extra = `samples=${points.length}`;
+    const configEntries = [`points=${encodeMatrix(points)}`,
+      `neighbors=${neighbors}`,
+      `dimensions=${dimensions}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 3;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "local-linear-embedding-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`local-linear-embedding "${name}" trap ${trapId} query before configure — configure points, neighbors, dimensions first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`local-linear-embedding "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "local-linear-embedding-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "local-linear-embedding-status";
+  }
+
+  writeTrapResult(host, "local-linear-embedding", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

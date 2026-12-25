@@ -12117,6 +12117,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.350 local-linear-embedding trap (PM sequence 2026-12-24p slice 5)
+
+**What.** `localLinearEmbedding({name?, op, points?, neighbors?, dimensions?, probe?})`
+durable named configure/query/status, exact locally linear embedding over configured points+neighbors+dimensions (dimensions/embedding/eigenvalues journaled, dimensions exact, bad points/neighbors/dimensions refused named) so an agent reduces embedding dimensionality while preserving local geometry, reproducibly with journaled coordinates,
+reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`local-linear-embedding-configured` / `local-linear-embedding-queried`
+/ `local-linear-embedding-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 8 curve points, neighbors 3, dimensions 2 journaling
+dimensions:2.000000|embedding:-0.446145,0.634953,-0.366763,0.154250,-0.264052,-0.226428,-0.137888,-0.414870,0.012177,-0.396478,0.187643,-0.206420,0.390883,0.075276,0.624144,0.379715|eigenvalues:0.000000,0.003030
+and samples 8; query probe 1 returns dimensions 2.000000 exact (bad
+points, bad neighbors, bad dimensions, bad probe refused; query before
+configure refused). Status reports the dimensions/samples or empty. Config
+carries points/neighbors/dimensions/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts local-linear-embedding list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LocalLinearEmbeddingRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-local-linear-embedding.ts`, section `local-linear-embedding`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

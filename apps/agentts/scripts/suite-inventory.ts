@@ -485,6 +485,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-gaussian-process.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-birch-clustering.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-hdbscan.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-local-linear-embedding.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

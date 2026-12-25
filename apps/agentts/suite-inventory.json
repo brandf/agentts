@@ -3202,6 +3202,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "local-linear-embedding",
+   "file": "tests/test-local-linear-embedding.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "local-linear-embedding trap suite (PM sequence 2026-12-24p slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

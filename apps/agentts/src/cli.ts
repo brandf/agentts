@@ -800,6 +800,7 @@ function usage(): never {
   agentts gaussian-process list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (gaussian-process trap, PM 2026-12-24p slice 2: list a run's journaled gaussian-process records — workflows gaussianProcess({name?, op, xs?, ys?, targets?, lengthScale?, noise?, probe?}) durable named configure/query/status, exact Gaussian-process regression (RBF kernel, Cholesky solve) over configured xs+ys+targets+lengthScale+noise (mean/variance/targets journaled, mean exact, bad xs/ys/targets/lengthScale/noise refused named) so an agent predicts metric values at new inputs with calibrated uncertainty, reproducibly with journaled means and variances, reconfigure / query-before-configure refused named)
   agentts birch-clustering list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (birch-clustering trap, PM 2026-12-24p slice 3: list a run's journaled birch-clustering records — workflows birchClustering({name?, op, points?, threshold?, probe?}) durable named configure/query/status, exact BIRCH CF-tree clustering over configured points+threshold (clusters/centroids/largest journaled, clusters exact, bad points/threshold refused named) so an agent summarises a stream of scores or embeddings into clustering features in one pass, reproducibly with journaled centroids, reconfigure / query-before-configure refused named)
   agentts hdbscan list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (hdbscan trap, PM 2026-12-24p slice 4: list a run's journaled hdbscan records — workflows hdbscan({name?, op, points?, minClusterSize?, minSamples?, probe?}) durable named configure/query/status, exact HDBSCAN (mutual reachability, MST, condensed tree, stability selection) over configured points+minClusterSize+minSamples (clusters/labels/noise journaled, clusters exact, bad points/minClusterSize/minSamples refused named) so an agent finds variable-density clusters in scores or embeddings and labels noise points, reproducibly with journaled labels, reconfigure / query-before-configure refused named)
+  agentts local-linear-embedding list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (local-linear-embedding trap, PM 2026-12-24p slice 5: list a run's journaled local-linear-embedding records — workflows localLinearEmbedding({name?, op, points?, neighbors?, dimensions?, probe?}) durable named configure/query/status, exact locally linear embedding over configured points+neighbors+dimensions (dimensions/embedding/eigenvalues journaled, dimensions exact, bad points/neighbors/dimensions refused named) so an agent reduces embedding dimensionality while preserving local geometry, reproducibly with journaled coordinates, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -15615,6 +15616,54 @@ async function cmdHdbscan(args: string[]): Promise<number> {
   }
 }
 
+/** LocalLinearEmbedding list (PM 2026-12-24p slice 5):
+ * a run's journaled local-linear-embedding records. Flag
+ * discipline matches lineage. */
+async function cmdLocalLinearEmbedding(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`local-linear-embedding refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listLocalLinearEmbedding(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "local-linear-embedding": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no local-linear-embedding for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`local-linear-embedding "${e.name}" ${e.op} ${e.localLinearEmbeddingStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -18436,6 +18485,8 @@ async function main(): Promise<number> {
         return await cmdBirchClustering(args);
       case "hdbscan":
         return await cmdHdbscan(args);
+      case "local-linear-embedding":
+        return await cmdLocalLinearEmbedding(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
