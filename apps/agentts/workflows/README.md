@@ -11741,6 +11741,36 @@ behaves identically.
 SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
 
 
+### 1.337 local-outlier-factor trap (PM sequence 2026-12-24n slice 6)
+
+**What.** `localOutlierFactor({name?, op, points?, neighbors?, probe?})`
+durable named configure/query/status, exact local outlier factor over
+configured points+neighbors (per-point factors journaled, factors exact,
+bad points/neighbors refused named) so an agent flags anomalous runs or
+embeddings relative to local density exactly, reconfigure /
+query-before-configure refused named per name per run, host-owned and
+journaled (`local-outlier-factor-configured` /
+`local-outlier-factor-queried` / `local-outlier-factor-status`; a
+SIGKILL replay returns the stored result exactly once). Configure points
+(0,0),(0,1),(1,0),(1,1),(0.5,0.5),(10,10), neighbors 2 journaling
+lof1:0.967456|lof2:0.967456|lof3:0.967456|lof4:0.967456|lof5:1.108194|lof6:13.789145
+and points 6; query probe 1 returns lof1 0.967456 exact (bad points, bad
+neighbors, bad probe refused; query before configure refused). Status
+reports the factors/points or empty. Config carries
+points/neighbors/result/points= entries, query history carries
+query=probeP:label:value entries. Result: `{name, op, status, key,
+value, items, total, count, changed, config, computations}`. Queryable
+with `agentts local-outlier-factor list <runId> [--name NAME] [--json]`;
+timeline plain words. Bad op/fields, the named refusals above, fields on
+the wrong op, secret-named name/field, unknown fields, and direct-trap
+garbage refuse named `LocalOutlierFactorRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-local-outlier-factor.ts`, section
+`local-outlier-factor`: exact, refused named, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
