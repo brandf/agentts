@@ -14495,6 +14495,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.442 goldfeld-quandt trap (PM sequence 2026-12-25c slice 6)
+
+**What.** `goldfeldQuandt({name?, op, rsslow?, dflow?, rsshigh?, dfhigh?, probe?})`
+durable named configure/query/status, exact Goldfeld-Quandt heteroskedasticity F ratio (high-group residual variance over low-group residual variance from split residual sums of squares and their degrees of freedom) over configured rsslow+dflow+rsshigh+dfhigh (observations/fstatistic/variance1/variance2/ratio journaled, observations exact, bad rsslow/dflow/rsshigh/dfhigh refused named) so an agent tests whether error variance grows across the ordering variable, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`goldfeld-quandt-configured` / `goldfeld-quandt-queried`
+/ `goldfeld-quandt-status`; a SIGKILL replay returns the stored result
+exactly once). Configure rsslow: 20, dflow: 10, rsshigh: 60, dfhigh: 10 journaling
+observations:20.000000|fstatistic:3.000000|variance1:2.000000|variance2:6.000000|ratio:3.000000
+and df=10/10; query probe 1 returns observations 20.000000 exact (bad
+rsslow, dflow, rsshigh, dfhigh, bad probe refused; query before
+configure refused). Status reports the observations/df or empty. Config
+carries rsslow/dflow/rsshigh/dfhigh/result/df= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts goldfeld-quandt list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `GoldfeldQuandtRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-goldfeld-quandt.ts`, section `goldfeld-quandt`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
