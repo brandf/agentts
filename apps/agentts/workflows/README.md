@@ -14625,6 +14625,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.447 diagnostic-odds-ratio trap (PM sequence 2026-12-25d slice 4)
+
+**What.** `diagnosticOddsRatio({name?, op, truepositives?, falsepositives?, truenegatives?, falsenegatives?, probe?})`
+durable named configure/query/status, exact diagnostic odds ratio (true-positive times true-negative over false-positive times false-negative, with sensitivity/specificity/positive predictive value) over configured truepositives+falsepositives+truenegatives+falsenegatives (observations/dor/sensitivity/specificity/ppv journaled, observations exact, bad truepositives/falsepositives/truenegatives/falsenegatives refused named) so an agent summarizes a diagnostic test discrimination in one odds number, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`diagnostic-odds-ratio-configured` / `diagnostic-odds-ratio-queried`
+/ `diagnostic-odds-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure truepositives: 40, falsepositives: 10, truenegatives: 45, falsenegatives: 5 journaling
+observations:100.000000|dor:36.000000|sensitivity:0.888889|specificity:0.818182|ppv:0.800000
+and positives=45; query probe 1 returns observations 100.000000 exact (bad
+truepositives, falsepositives, truenegatives, falsenegatives, bad probe refused; query before
+configure refused). Status reports the observations/positives or empty. Config
+carries truepositives/falsepositives/truenegatives/falsenegatives/result/positives= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts diagnostic-odds-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DiagnosticOddsRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-diagnostic-odds-ratio.ts`, section `diagnostic-odds-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

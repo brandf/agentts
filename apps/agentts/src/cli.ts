@@ -897,6 +897,7 @@ function usage(): never {
   agentts welch-t-test list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (welch-t-test trap, PM 2026-12-25d slice 1: list a run's journaled welch-t-test records — workflows welchTTest({name?, op, mean1?, mean2?, variance1?, variance2?, size1?, size2?, probe?}) durable named configure/query/status, exact Welch two-sample t-test (mean difference over root variance-over-size sum, Welch-Satterthwaite degrees of freedom) over configured mean1+mean2+variance1+variance2+size1+size2 (observations/tstatistic/df/difference/standarderror journaled, observations exact, bad mean1/mean2/variance1/variance2/size1/size2 refused named) so an agent compares two group means without assuming equal variances, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts sidak-correction list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (sidak-correction trap, PM 2026-12-25d slice 2: list a run's journaled sidak-correction records — workflows sidakCorrection({name?, op, pvalues?, alpha?, probe?}) durable named configure/query/status, exact Sidak correction (adjusted p-values one minus one-minus-p to the tests power, per-test alpha one minus one-minus-alpha to the reciprocal-tests power) over configured pvalues+alpha (observations/rejected/minadjusted/maxadjusted/peralpha journaled, observations exact, bad pvalues/alpha refused named) so an agent controls family-wise error for independent tests slightly sharper than Bonferroni, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts hochberg-stepup list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (hochberg-stepup trap, PM 2026-12-25d slice 3: list a run's journaled hochberg-stepup records — workflows hochbergStepup({name?, op, pvalues?, alpha?, probe?}) durable named configure/query/status, exact Hochberg step-up procedure (sorted p-values scanned from largest against alpha over remaining rank, monotone adjusted p-values capped at one) over configured pvalues+alpha (observations/rejected/minadjusted/maxadjusted/alpha journaled, observations exact, bad pvalues/alpha refused named) so an agent controls family-wise error with a step-up scan more powerful than Holm under independence, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts diagnostic-odds-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (diagnostic-odds-ratio trap, PM 2026-12-25d slice 4: list a run's journaled diagnostic-odds-ratio records — workflows diagnosticOddsRatio({name?, op, truepositives?, falsepositives?, truenegatives?, falsenegatives?, probe?}) durable named configure/query/status, exact diagnostic odds ratio (true-positive times true-negative over false-positive times false-negative, with sensitivity/specificity/positive predictive value) over configured truepositives+falsepositives+truenegatives+falsenegatives (observations/dor/sensitivity/specificity/ppv journaled, observations exact, bad truepositives/falsepositives/truenegatives/falsenegatives refused named) so an agent summarizes a diagnostic test discrimination in one odds number, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -20368,6 +20369,54 @@ async function cmdHochbergStepup(args: string[]): Promise<number> {
   }
 }
 
+/** Diagnostic odds ratio list (PM 2026-12-25d slice 4):
+ * a run's journaled diagnostic-odds-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdDiagnosticOddsRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`diagnostic-odds-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listDiagnosticOddsRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "diagnostic-odds-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no diagnostic-odds-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`diagnostic-odds-ratio "${e.name}" ${e.op} ${e.diagnosticOddsRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -23383,6 +23432,8 @@ async function main(): Promise<number> {
         return await cmdSidakCorrection(args);
       case "hochberg-stepup":
         return await cmdHochbergStepup(args);
+      case "diagnostic-odds-ratio":
+        return await cmdDiagnosticOddsRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
