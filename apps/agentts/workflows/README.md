@@ -11622,6 +11622,36 @@ behaves identically.
 SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
 
 
+### 1.333 benjamini-hochberg trap (PM sequence 2026-12-24n slice 2)
+
+**What.** `benjaminiHochberg({name?, op, pValues?, alpha?, probe?})`
+durable named configure/query/status, exact Benjamini-Hochberg
+false-discovery q-values over configured pValues+alpha (q-values
+journaled, q-values exact, bad pValues/alpha refused named) so an agent
+controls false discoveries across many eval comparisons exactly,
+reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`benjamini-hochberg-configured` /
+`benjamini-hochberg-queried` / `benjamini-hochberg-status`; a SIGKILL
+replay returns the stored result exactly once). Configure pValues
+0.01,0.04,0.03,0.005,0.2, alpha 0.05 journaling
+q1:0.025000|q2:0.050000|q3:0.050000|q4:0.025000|q5:0.200000 and rejected
+4; query probe 1 returns q1 0.025000 exact (bad pValues, bad alpha, bad
+probe refused; query before configure refused). Status reports the
+q-values/rejected or empty. Config carries
+pValues/alpha/result/rejected= entries, query history carries
+query=probeP:label:value entries. Result: `{name, op, status, key,
+value, items, total, count, changed, config, computations}`. Queryable
+with `agentts benjamini-hochberg list <runId> [--name NAME] [--json]`;
+timeline plain words. Bad op/fields, the named refusals above, fields on
+the wrong op, secret-named name/field, unknown fields, and direct-trap
+garbage refuse named `BenjaminiHochbergRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-benjamini-hochberg.ts`, section
+`benjamini-hochberg`: exact, refused named, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

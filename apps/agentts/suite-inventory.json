@@ -3049,6 +3049,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "benjamini-hochberg",
+   "file": "tests/test-benjamini-hochberg.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "benjamini-hochberg trap suite (PM sequence 2026-12-24n slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
