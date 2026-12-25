@@ -13481,6 +13481,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.403 ansari-bradley trap (PM sequence 2026-12-24x slice 2)
+
+**What.** `ansariBradley({name?, op, groupA?, groupB?, alpha?, probe?})`
+durable named configure/query/status, exact Ansari-Bradley scale test (both-ends ranks with tie averaging, permutation mean/variance, z-score, p-value) over configured groupA+groupB+alpha (observations/statistic/zscore/pvalue/significant journaled, observations exact, bad groupA/groupB/alpha refused named) so an agent compares the spread of two outcome groups without assuming normality, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`ansari-bradley-configured` / `ansari-bradley-queried`
+/ `ansari-bradley-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groupA: [1, 4, 11, 15], groupB: [6, 7, 8, 9, 10], alpha: 0.05 journaling
+observations:9.000000|statistic:6.000000|zscore:-2.458803|pvalue:0.013940|significant:1.000000
+and groupone=4; query probe 1 returns observations 9.000000 exact (bad
+groupA, groupB, alpha, bad probe refused; query before
+configure refused). Status reports the observations/groupone or empty. Config
+carries groupA/groupB/alpha/result/groupone= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts ansari-bradley list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AnsariBradleyRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-ansari-bradley.ts`, section `ansari-bradley`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -3679,6 +3679,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "ansari-bradley",
+   "file": "tests/test-ansari-bradley.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "ansari-bradley trap suite (PM sequence 2026-12-24x slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
