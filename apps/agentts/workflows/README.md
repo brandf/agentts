@@ -12195,6 +12195,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.353 optics-clustering trap (PM sequence 2026-12-24q slice 1)
+
+**What.** `opticsClustering({name?, op, points?, epsilon?, minPoints?, probe?})`
+durable named configure/query/status, exact OPTICS density ordering with epsilon extraction over configured points+epsilon+minPoints (clusters/labels/noise journaled, clusters exact, bad points/epsilon/minPoints refused named) so an agent finds density clusters in scores or embeddings and labels noise points without fixing k in advance, reproducibly with journaled labels, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`optics-clustering-configured` / `optics-clustering-queried`
+/ `optics-clustering-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 9 points (two blobs near 0,0 and 5,5 plus a far noise point), epsilon 1, minPoints 3 journaling
+clusters:2.000000|labels:0.000000,0.000000,0.000000,0.000000,1.000000,1.000000,1.000000,1.000000,-1.000000|noise:1.000000
+and samples 9; query probe 1 returns clusters 2.000000 exact (bad
+points, bad epsilon, bad minPoints, bad probe refused; query before
+configure refused). Status reports the clusters/samples or empty. Config
+carries points/epsilon/minPoints/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts optics-clustering list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `OpticsClusteringRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-optics-clustering.ts`, section `optics-clustering`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

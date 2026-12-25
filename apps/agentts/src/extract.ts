@@ -370,6 +370,7 @@ export const WRAPPER_NAMES = new Set([
   "localLinearEmbedding",
   "kMedoids",
   "fuzzyCMeans",
+  "opticsClustering",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -666,6 +667,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   localLinearEmbedding: ["LocalLinearEmbeddingSpec", "LocalLinearEmbeddingResult"],
   kMedoids: ["KMedoidsSpec", "KMedoidsResult"],
   fuzzyCMeans: ["FuzzyCMeansSpec", "FuzzyCMeansResult"],
+  opticsClustering: ["OpticsClusteringSpec", "OpticsClusteringResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

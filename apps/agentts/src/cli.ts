@@ -803,6 +803,7 @@ function usage(): never {
   agentts local-linear-embedding list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (local-linear-embedding trap, PM 2026-12-24p slice 5: list a run's journaled local-linear-embedding records — workflows localLinearEmbedding({name?, op, points?, neighbors?, dimensions?, probe?}) durable named configure/query/status, exact locally linear embedding over configured points+neighbors+dimensions (dimensions/embedding/eigenvalues journaled, dimensions exact, bad points/neighbors/dimensions refused named) so an agent reduces embedding dimensionality while preserving local geometry, reproducibly with journaled coordinates, reconfigure / query-before-configure refused named)
   agentts k-medoids list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (k-medoids trap, PM 2026-12-24p slice 6: list a run's journaled k-medoids records — workflows kMedoids({name?, op, points?, clusters?, iterations?, probe?}) durable named configure/query/status, exact k-medoids (PAM alternate) over configured points+clusters+iterations (clusters/medoids/cost journaled, clusters exact, bad points/clusters/iterations refused named) so an agent clusters scores or embeddings around real representative points robustly, reproducibly with journaled medoids and cost, reconfigure / query-before-configure refused named)
   agentts fuzzy-c-means list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (fuzzy-c-means trap, PM 2026-12-24p slice 7: list a run's journaled fuzzy-c-means records — workflows fuzzyCMeans({name?, op, points?, clusters?, fuzzifier?, iterations?, probe?}) durable named configure/query/status, exact fuzzy c-means over configured points+clusters+fuzzifier+iterations (clusters/centers/objective journaled, clusters exact, bad points/clusters/fuzzifier/iterations refused named) so an agent soft-clusters scores or embeddings with graded membership, reproducibly with journaled centers and objective, reconfigure / query-before-configure refused named)
+  agentts optics-clustering list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (optics-clustering trap, PM 2026-12-24q slice 1: list a run's journaled optics-clustering records — workflows opticsClustering({name?, op, points?, epsilon?, minPoints?, probe?}) durable named configure/query/status, exact OPTICS density ordering with epsilon extraction over configured points+epsilon+minPoints (clusters/labels/noise journaled, clusters exact, bad points/epsilon/minPoints refused named) so an agent finds density clusters in scores or embeddings and labels noise points without fixing k in advance, reproducibly with journaled labels, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -15762,6 +15763,54 @@ async function cmdFuzzyCMeans(args: string[]): Promise<number> {
   }
 }
 
+/** OpticsClustering list (PM 2026-12-24q slice 1):
+ * a run's journaled optics-clustering records. Flag
+ * discipline matches lineage. */
+async function cmdOpticsClustering(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`optics-clustering refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listOpticsClustering(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "optics-clustering": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no optics-clustering for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`optics-clustering "${e.name}" ${e.op} ${e.opticsClusteringStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -18589,6 +18638,8 @@ async function main(): Promise<number> {
         return await cmdKMedoids(args);
       case "fuzzy-c-means":
         return await cmdFuzzyCMeans(args);
+      case "optics-clustering":
+        return await cmdOpticsClustering(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
