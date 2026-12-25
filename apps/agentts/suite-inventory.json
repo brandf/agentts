@@ -4147,6 +4147,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "spearman-brown",
+   "file": "tests/test-spearman-brown.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "spearman-brown trap suite (PM sequence 2026-12-25e slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

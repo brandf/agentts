@@ -458,6 +458,7 @@ import {
   resolvePopulationAttributableFractionTrap,
   resolveBenjaminiYekutieliTrap,
   resolveCohensWTrap,
+  resolveSpearmanBrownTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -17171,6 +17172,30 @@ export class Host {
       }));
   }
 
+  /** Queryable spearman-brown (PM 2026-12-25e slice 5):
+   * journaled spearman-brown-configured, spearman-brown-queried, spearman-brown-status records, optionally filtered by name. */
+  listSpearmanBrown(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`spearman-brown refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`spearman-brown refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["spearman-brown-configured", "spearman-brown-queried", "spearman-brown-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        spearmanBrownStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -22079,6 +22104,11 @@ export class Host {
         // Cohen w chi-square effect trap (PM 2026-12-25e slice 4):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveCohensWTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "spearmanBrown": {
+        // Spearman-Brown prophecy trap (PM 2026-12-25e slice 5):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveSpearmanBrownTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

@@ -14833,6 +14833,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.455 spearman-brown trap (PM sequence 2026-12-25e slice 5)
+
+**What.** `spearmanBrown({name?, op, correlation?, lengthfactor?, probe?})`
+durable named configure/query/status, exact Spearman-Brown prophecy reliability (length factor times correlation over one plus length-minus-one times correlation, with the reliability gain) over configured correlation+lengthfactor (observations/reliability/correlation/lengthfactor/gain journaled, observations exact, bad correlation/lengthfactor refused named) so an agent predicts test reliability after lengthening or shortening a scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`spearman-brown-configured` / `spearman-brown-queried`
+/ `spearman-brown-status`; a SIGKILL replay returns the stored result
+exactly once). Configure correlation: 0.8, lengthfactor: 2 journaling
+observations:2.000000|reliability:0.888889|correlation:0.800000|lengthfactor:2.000000|gain:0.088889
+and semfactor=0.333333; query probe 1 returns observations 2.000000 exact (bad
+correlation, lengthfactor, bad probe refused; query before
+configure refused). Status reports the observations/semfactor or empty. Config
+carries correlation/lengthfactor/result/semfactor= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts spearman-brown list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SpearmanBrownRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-spearman-brown.ts`, section `spearman-brown`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
