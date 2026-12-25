@@ -3877,6 +3877,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "scotts-pi",
+   "file": "tests/test-scotts-pi.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "scotts-pi trap suite (PM sequence 2026-12-25a slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

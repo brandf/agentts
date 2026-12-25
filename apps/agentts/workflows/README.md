@@ -14053,6 +14053,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.425 scotts-pi trap (PM sequence 2026-12-25a slice 3)
+
+**What.** `scottsPi({name?, op, table?, probe?})`
+durable named configure/query/status, exact Scott pi two-rater agreement (diagonal agreement corrected by pooled-marginal chance) over configured table (observations/pi/agreement/chance/categories journaled, observations exact, bad table refused named) so an agent sizes two-rater agreement beyond pooled chance, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`scotts-pi-configured` / `scotts-pi-queried`
+/ `scotts-pi-status`; a SIGKILL replay returns the stored result
+exactly once). Configure table: [[10, 5], [3, 12]] journaling
+observations:30.000000|pi:0.464286|agreement:0.733333|chance:0.502222|categories:2.000000
+and cells=4; query probe 1 returns observations 30.000000 exact (bad
+table, bad probe refused; query before
+configure refused). Status reports the observations/cells or empty. Config
+carries table/result/cells= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts scotts-pi list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ScottsPiRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-scotts-pi.ts`, section `scotts-pi`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
