@@ -4210,6 +4210,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "grubbs-test",
+   "file": "tests/test-grubbs-test.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "grubbs-test trap suite (PM sequence 2026-12-25f slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

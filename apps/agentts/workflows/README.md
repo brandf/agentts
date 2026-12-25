@@ -15015,6 +15015,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.462 grubbs-test trap (PM sequence 2026-12-25f slice 5)
+
+**What.** `grubbsTest({name?, op, values?, probe?})`
+durable named configure/query/status, exact Grubbs outlier statistic (largest absolute deviation from the mean over the sample standard deviation, with mean and sd) over configured values (observations/statistic/mean/sd/maxdeviation journaled, observations exact, bad values refused named) so an agent sizes the most extreme point against the sample spread, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`grubbs-test-configured` / `grubbs-test-queried`
+/ `grubbs-test-status`; a SIGKILL replay returns the stored result
+exactly once). Configure values: [2, 3, 3, 4, 4, 5, 12] journaling
+observations:7.000000|statistic:2.173331|mean:4.714286|sd:3.352327|maxdeviation:7.285714
+and outlier=12.000000; query probe 1 returns observations 7.000000 exact (bad
+values, bad probe refused; query before
+configure refused). Status reports the observations/outlier or empty. Config
+carries values/result/outlier= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts grubbs-test list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `GrubbsTestRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-grubbs-test.ts`, section `grubbs-test`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
