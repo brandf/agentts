@@ -662,6 +662,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-menhinick-index.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-chao1-richness.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-hill-number.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-tsallis-entropy.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

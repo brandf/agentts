@@ -16705,6 +16705,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.527 tsallis-entropy trap (PM sequence 2026-12-25o slice 7)
+
+**What.** `tsallisEntropy({name?, op, distribution?, tsallisorder?, probe?})`
+durable named configure/query/status, exact Tsallis entropy of a stated order for a distribution (one minus the sum of probabilities to the order, over the order minus one, with the power sum and Shannon entropy) over configured distribution+tsallisorder (observations/tsallis/sumpower/shannon journaled, observations exact, bad distribution/tsallisorder refused named) so an agent states nonextensive entropy generalizing the Shannon limit, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`tsallis-entropy-configured` / `tsallis-entropy-queried`
+/ `tsallis-entropy-status`; a SIGKILL replay returns the stored result
+exactly once). Configure distribution: [0.5, 0.3, 0.2], tsallisorder: 2 journaling
+observations:3.000000|tsallis:0.620000|sumpower:0.380000|shannon:1.029653
+and maximumprobability=0.500000; query probe 1 returns observations 3.000000 exact (bad
+distribution, tsallisorder, bad probe refused; query before
+configure refused). Status reports the observations/maximumprobability or empty. Config
+carries distribution/tsallisorder/result/maximumprobability= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts tsallis-entropy list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `TsallisEntropyRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-tsallis-entropy.ts`, section `tsallis-entropy`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

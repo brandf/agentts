@@ -977,6 +977,7 @@ function usage(): never {
   agentts menhinick-index list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (menhinick-index trap, PM 2026-12-25o slice 4: list a run's journaled menhinick-index records — workflows menhinickIndex({name?, op, counts?, probe?}) durable named configure/query/status, exact Menhinick richness index for species counts (richness over the square root of the total count, with the richness and square root total) over configured counts (observations/menhinick/richness/sqrttotal journaled, observations exact, bad counts refused named) so an agent states species richness scaled by root sample size, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts chao1-richness list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (chao1-richness trap, PM 2026-12-25o slice 5: list a run's journaled chao1-richness records — workflows chao1Richness({name?, op, counts?, probe?}) durable named configure/query/status, exact Chao1 richness estimate for species counts (observed richness plus singletons squared over twice the doubletons, with the richness and singleton count) over configured counts (observations/chao1/richness/singletons journaled, observations exact, bad counts refused named) so an agent states estimated total richness including unseen species, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts hill-number list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (hill-number trap, PM 2026-12-25o slice 6: list a run's journaled hill-number records — workflows hillNumber({name?, op, counts?, hillorder?, probe?}) durable named configure/query/status, exact Hill number of a stated order for species counts (the sum of species proportions to the order, raised to one over one minus the order, with the richness and power sum) over configured counts+hillorder (observations/hill/richness/sumpower journaled, observations exact, bad counts/hillorder refused named) so an agent states effective species diversity in units of equally abundant species, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts tsallis-entropy list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (tsallis-entropy trap, PM 2026-12-25o slice 7: list a run's journaled tsallis-entropy records — workflows tsallisEntropy({name?, op, distribution?, tsallisorder?, probe?}) durable named configure/query/status, exact Tsallis entropy of a stated order for a distribution (one minus the sum of probabilities to the order, over the order minus one, with the power sum and Shannon entropy) over configured distribution+tsallisorder (observations/tsallis/sumpower/shannon journaled, observations exact, bad distribution/tsallisorder refused named) so an agent states nonextensive entropy generalizing the Shannon limit, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -24288,6 +24289,54 @@ async function cmdHillNumber(args: string[]): Promise<number> {
   }
 }
 
+/** Tsallis entropy list (PM 2026-12-25o slice 7):
+ * a run's journaled tsallis-entropy records. Flag
+ * discipline matches lineage. */
+async function cmdTsallisEntropy(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`tsallis-entropy refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listTsallisEntropy(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "tsallis-entropy": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no tsallis-entropy for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`tsallis-entropy "${e.name}" ${e.op} ${e.tsallisEntropyStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -27463,6 +27512,8 @@ async function main(): Promise<number> {
         return await cmdChao1Richness(args);
       case "hill-number":
         return await cmdHillNumber(args);
+      case "tsallis-entropy":
+        return await cmdTsallisEntropy(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
