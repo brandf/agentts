@@ -15899,6 +15899,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.496 expected-calibration-error trap (PM sequence 2026-12-25k slice 4)
+
+**What.** `expectedCalibrationError({name?, op, probabilities?, outcomes?, bins?, probe?})`
+durable named configure/query/status, exact expected calibration error for predicted probabilities (equal-width-bin weighted gap between mean probability and outcome rate, with the maximum bin gap and positive rate) over configured probabilities+outcomes+bins (observations/expectedcalibrationerror/maximumgap/bins/positiverate journaled, observations exact, bad probabilities/outcomes/bins refused named) so an agent states how far stated probabilities drift from observed frequencies, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`expected-calibration-error-configured` / `expected-calibration-error-queried`
+/ `expected-calibration-error-status`; a SIGKILL replay returns the stored result
+exactly once). Configure probabilities: [0.9, 0.8, 0.7, 0.6, 0.4, 0.3, 0.2, 0.1], outcomes: [1, 1, 0, 1, 0, 0, 1, 0], bins: 4 journaling
+observations:8.000000|expectedcalibrationerror:0.250000|maximumgap:0.350000|bins:4.000000|positiverate:0.500000
+and meanprobability=0.500000; query probe 1 returns observations 8.000000 exact (bad
+probabilities, outcomes, bins, bad probe refused; query before
+configure refused). Status reports the observations/meanprobability or empty. Config
+carries probabilities/outcomes/bins/result/meanprobability= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts expected-calibration-error list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ExpectedCalibrationErrorRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-expected-calibration-error.ts`, section `expected-calibration-error`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
