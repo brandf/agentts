@@ -597,6 +597,7 @@ export const WRAPPER_NAMES = new Set([
   "kosambiMapping",
   "mutationSelectionBalance",
   "geneticDriftVariance",
+  "levinsPatchOccupancy",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1120,6 +1121,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   kosambiMapping: ["KosambiMappingSpec", "KosambiMappingResult"],
   mutationSelectionBalance: ["MutationSelectionBalanceSpec", "MutationSelectionBalanceResult"],
   geneticDriftVariance: ["GeneticDriftVarianceSpec", "GeneticDriftVarianceResult"],
+  levinsPatchOccupancy: ["LevinsPatchOccupancySpec", "LevinsPatchOccupancyResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

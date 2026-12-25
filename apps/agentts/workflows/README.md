@@ -18073,6 +18073,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.580 levins-patch-occupancy trap (sequence 2026-12-25w slice 4)
+
+**What.** `levinsPatchOccupancy({name?, op, rates?, probe?})`
+durable named configure/query/status, exact Levins patch occupancy for colonization and extinction rates (one minus extinction over colonization, with the empty share and both rates) over configured rates (occupancy/empty/colonization/extinction journaled, occupancy exact, bad rates refused named) so an agent states metapopulation equilibrium occupancy strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`levins-patch-occupancy-configured` / `levins-patch-occupancy-queried`
+/ `levins-patch-occupancy-status`; a SIGKILL replay returns the stored result
+exactly once). Configure rates: [0.4, 0.1] journaling
+occupancy:0.750000|empty:0.250000|colonization:0.400000|extinction:0.100000
+and turnover=0.075000; query probe 1 returns occupancy 0.750000 exact (bad
+rates, bad probe refused; query before
+configure refused). Status reports the occupancy/turnover or
+empty. Config carries rates/result/turnover= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts levins-patch-occupancy list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LevinsPatchOccupancyRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-levins-patch-occupancy.ts`, section `levins-patch-occupancy`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
