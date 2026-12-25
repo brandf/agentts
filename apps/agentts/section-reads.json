@@ -192,6 +192,10 @@
       "apps/agentts/suite-inventory.json",
       "apps/agentts/tests/test-bra248.ts"
     ],
+    "box-pierce": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-box-pierce.ts"
+    ],
     "boyer-moore-majority": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-boyer-moore-majority.ts"
@@ -2995,6 +2999,18 @@
       "unresolved read arg: path.join(REPO_ROOT, f)",
       "unresolved read arg: path.join(REPO_ROOT, key)",
       "unresolved read arg: this.tickStatePath()"
+    ],
+    "box-pierce": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "boyer-moore-majority": [
       "dynamic read arg: c",

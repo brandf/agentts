@@ -407,6 +407,7 @@ import {
   resolveHodgesLehmannTrap,
   resolveBartlettTrap,
   resolveAnsariBradleyTrap,
+  resolveBoxPierceTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -15896,6 +15897,30 @@ export class Host {
       }));
   }
 
+  /** Queryable box-pierce (PM 2026-12-24x slice 3):
+   * journaled box-pierce-configured, box-pierce-queried, box-pierce-status records, optionally filtered by name. */
+  listBoxPierce(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`box-pierce refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`box-pierce refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["box-pierce-configured", "box-pierce-queried", "box-pierce-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        boxPierceStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -20549,6 +20574,11 @@ export class Host {
         // Ansari-Bradley scale test trap (PM 2026-12-24x slice 2):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveAnsariBradleyTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "boxPierce": {
+        // Box-Pierce portmanteau test trap (PM 2026-12-24x slice 3):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveBoxPierceTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
