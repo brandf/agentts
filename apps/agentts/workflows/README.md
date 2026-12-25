@@ -15353,6 +15353,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.475 peto-odds-ratio trap (PM sequence 2026-12-25h slice 4)
+
+**What.** `petoOddsRatio({name?, op, a?, b?, c?, d?, probe?})`
+durable named configure/query/status, exact Peto pooled odds ratio across stratified two-by-two tables (summed observed-minus-expected over summed hypergeometric variance as the log odds ratio, with its z) over configured a+b+c+d (observations/oddsratio/logodds/zstatistic/variance journaled, observations exact, bad a/b/c/d refused named) so an agent pools an odds ratio by the Peto one-step method, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`peto-odds-ratio-configured` / `peto-odds-ratio-queried`
+/ `peto-odds-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure a: [8, 12], b: [2, 8], c: [4, 6], d: [6, 14] journaling
+observations:60.000000|oddsratio:3.725604|logodds:1.315229|zstatistic:2.564400|variance:3.801619
+and standarderror=0.512880; query probe 1 returns observations 60.000000 exact (bad
+a, b, c, d, bad probe refused; query before
+configure refused). Status reports the observations/standarderror or empty. Config
+carries a/b/c/d/result/standarderror= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts peto-odds-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PetoOddsRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-peto-odds-ratio.ts`, section `peto-odds-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
