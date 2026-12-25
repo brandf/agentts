@@ -17433,6 +17433,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.555 ace-richness trap (PM sequence 2026-12-25s slice 7)
+
+**What.** `aceRichness({name?, op, counts?, probe?})`
+durable named configure/query/status, exact ACE abundance-coverage richness for species counts (abundant richness plus rare richness over rare coverage plus a coefficient-of-variation correction, with the richness and rare species count) over configured counts (observations/ace/richness/rare journaled, observations exact, bad counts refused named) so an agent states estimated total richness above the observed count, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`ace-richness-configured` / `ace-richness-queried`
+/ `ace-richness-status`; a SIGKILL replay returns the stored result
+exactly once). Configure counts: [1, 1, 2, 3, 20, 30] journaling
+observations:57.000000|ace:7.786667|richness:6.000000|rare:4.000000
+and coverage=0.714286; query probe 1 returns observations 57.000000 exact (bad
+counts, bad probe refused; query before
+configure refused). Status reports the observations/coverage or empty. Config
+carries counts/result/coverage= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts ace-richness list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AceRichnessRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-ace-richness.ts`, section `ace-richness`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

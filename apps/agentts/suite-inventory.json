@@ -5047,6 +5047,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "ace-richness",
+   "file": "tests/test-ace-richness.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "ace-richness trap suite (PM sequence 2026-12-25s slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
