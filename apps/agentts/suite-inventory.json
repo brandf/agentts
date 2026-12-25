@@ -3778,6 +3778,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "phi-coefficient",
+   "file": "tests/test-phi-coefficient.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "phi-coefficient trap suite (PM sequence 2026-12-24y slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

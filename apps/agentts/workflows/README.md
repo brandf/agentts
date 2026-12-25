@@ -13767,6 +13767,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.414 phi-coefficient trap (PM sequence 2026-12-24y slice 6)
+
+**What.** `phiCoefficient({name?, op, table?, probe?})`
+durable named configure/query/status, exact phi coefficient (2x2 association, chi-square equals n times phi squared, odds ratio) over configured table (observations/phi/chisquare/oddsratio/df journaled, observations exact, bad table refused named) so an agent sizes binary-binary association with sign, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`phi-coefficient-configured` / `phi-coefficient-queried`
+/ `phi-coefficient-status`; a SIGKILL replay returns the stored result
+exactly once). Configure table: [[10, 5], [3, 12]] journaling
+observations:30.000000|phi:0.470871|chisquare:6.651584|oddsratio:8.000000|df:1.000000
+and cells=4; query probe 1 returns observations 30.000000 exact (bad
+table, bad probe refused; query before
+configure refused). Status reports the observations/cells or empty. Config
+carries table/result/cells= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts phi-coefficient list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PhiCoefficientRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-phi-coefficient.ts`, section `phi-coefficient`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
