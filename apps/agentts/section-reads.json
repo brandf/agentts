@@ -1078,6 +1078,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-fisher-exact.ts"
     ],
+    "fleiss-kappa": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-fleiss-kappa.ts"
+    ],
     "floyd-warshall": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-floyd-warshall.ts"
@@ -5574,6 +5578,18 @@
       "unresolved path segments: queue.json"
     ],
     "fisher-exact": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "fleiss-kappa": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

@@ -53612,3 +53612,139 @@ export function resolveCohensFTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolveFleissKappaTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "FleissKappaRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`fleiss-kappa trap ${trapId} for run ${runId} carries a non-object spec — fleiss-kappa is {name?, op, ratings?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "ratings", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `fleiss-kappa trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a fleiss-kappa trap (they would journal); nothing journaled`
+      : `fleiss-kappa trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`fleiss-kappa trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`fleiss-kappa trap ${trapId} name "${name}" is secret-named — name the fleiss-kappa, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`fleiss-kappa "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`fleiss-kappa "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "ratings"))) return w;
+    if (!(validRect(arg.ratings, -100000, 100000, 2, 64, 2, 16)))
+      return refuse(`fleiss-kappa "${name}" trap ${trapId} bad ratings — ratings is 2..64 rows of 2..16 numbers -100000..100000; nothing journaled`);
+
+    if ((arg.ratings as number[][]).some((r) => r.some((x) => x < 0 || !Number.isInteger(x))) ||
+        (arg.ratings as number[][]).some((r) => r.reduce((s, x) => s + x, 0) !== (arg.ratings as number[][])[0].reduce((s, x) => s + x, 0)) ||
+        (arg.ratings as number[][])[0].reduce((s, x) => s + x, 0) < 2 ||
+        (arg.ratings as number[][])[0].filter((_c, j) => (arg.ratings as number[][]).reduce((s, r) => s + r[j], 0) > 0).length < 2)
+      return refuse(`fleiss-kappa "${"${name}"}" trap ${"${trapId}"} bad ratings — ratings rows are nonnegative integer category counts with one constant rater total at least 2 across at least 2 used categories; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("ratings"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`fleiss-kappa "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("ratings", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["fleiss-kappa-configured", "fleiss-kappa-queried", "fleiss-kappa-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "fleissKappa", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`fleiss-kappa "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`fleiss-kappa "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const ratings = arg.ratings as number[][];
+    const subjects = ratings.length; const categories = ratings[0].length;
+    const raters = ratings[0].reduce((s, x) => s + x, 0);
+    const agreement = ratings.reduce((s, r) =>
+      s + (r.reduce((t, x) => t + x * x, 0) - raters) / (raters * (raters - 1)), 0) / subjects;
+    const chance = ratings[0].reduce((s, _c, j) => {
+      const pj = ratings.reduce((t, r) => t + r[j], 0) / (subjects * raters);
+      return s + pj * pj; }, 0);
+    const kappa = (agreement - chance) / (1 - chance);
+    const resultEncoded = `observations:${fmt(subjects)}|kappa:${fmt(kappa)}|agreement:${fmt(agreement)}|chance:${fmt(chance)}|raters:${fmt(raters)}`;
+    const extra = `categories=${categories}`;
+    const configEntries = [`ratings=${encodeMatrix(arg.ratings)}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 1;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "fleiss-kappa-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`fleiss-kappa "${name}" trap ${trapId} query before configure — configure ratings first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`fleiss-kappa "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "fleiss-kappa-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "fleiss-kappa-status";
+  }
+
+  writeTrapResult(host, "fleissKappa", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

@@ -14027,6 +14027,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.424 fleiss-kappa trap (PM sequence 2026-12-25a slice 2)
+
+**What.** `fleissKappa({name?, op, ratings?, probe?})`
+durable named configure/query/status, exact Fleiss kappa multi-rater agreement (mean per-subject agreement corrected by category-proportion chance) over configured ratings (observations/kappa/agreement/chance/raters journaled, observations exact, bad ratings refused named) so an agent sizes agreement among many raters beyond chance, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`fleiss-kappa-configured` / `fleiss-kappa-queried`
+/ `fleiss-kappa-status`; a SIGKILL replay returns the stored result
+exactly once). Configure ratings: [[3, 0], [2, 1], [1, 2], [0, 3]] journaling
+observations:4.000000|kappa:0.333333|agreement:0.666667|chance:0.500000|raters:3.000000
+and categories=2; query probe 1 returns observations 4.000000 exact (bad
+ratings, bad probe refused; query before
+configure refused). Status reports the observations/categories or empty. Config
+carries ratings/result/categories= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts fleiss-kappa list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `FleissKappaRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-fleiss-kappa.ts`, section `fleiss-kappa`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
