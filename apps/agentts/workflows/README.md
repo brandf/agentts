@@ -15977,6 +15977,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.499 davies-bouldin-index trap (PM sequence 2026-12-25k slice 7)
+
+**What.** `daviesBouldinIndex({name?, op, points?, labels?, probe?})`
+durable named configure/query/status, exact Davies-Bouldin index for a clustering (mean over clusters of the worst scatter-sum to centroid-separation ratio, Euclidean, with mean scatter and maximum ratio) over configured points+labels (observations/daviesbouldin/clusters/meanscatter/maxratio journaled, observations exact, bad points/labels refused named) so an agent states cluster compactness against separation where lower is better, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`davies-bouldin-index-configured` / `davies-bouldin-index-queried`
+/ `davies-bouldin-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure points: [[0, 0], [0, 2], [10, 10], [10, 12], [20, 0], [20, 2]], labels: [1, 1, 2, 2, 3, 3] journaling
+observations:6.000000|daviesbouldin:0.141421|clusters:3.000000|meanscatter:1.000000|maxratio:0.141421
+and minimumseparation=14.142136; query probe 1 returns observations 6.000000 exact (bad
+points, labels, bad probe refused; query before
+configure refused). Status reports the observations/minimumseparation or empty. Config
+carries points/labels/result/minimumseparation= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts davies-bouldin-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DaviesBouldinIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-davies-bouldin-index.ts`, section `davies-bouldin-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

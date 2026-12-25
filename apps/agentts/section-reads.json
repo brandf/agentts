@@ -962,6 +962,10 @@
       "apps/agentts/suite-inventory.json",
       "apps/agentts/tests/test-bra274.ts"
     ],
+    "davies-bouldin-index": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-davies-bouldin-index.ts"
+    ],
     "dbscan": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-dbscan.ts"
@@ -5543,6 +5547,18 @@
       "unresolved read arg: path.join(REPO_ROOT, f)",
       "unresolved read arg: path.join(REPO_ROOT, key)",
       "unresolved read arg: this.tickStatePath()"
+    ],
+    "davies-bouldin-index": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "dbscan": [
       "dynamic read arg: c",

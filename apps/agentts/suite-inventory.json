@@ -4543,6 +4543,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "davies-bouldin-index",
+   "file": "tests/test-davies-bouldin-index.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "davies-bouldin-index trap suite (PM sequence 2026-12-25k slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

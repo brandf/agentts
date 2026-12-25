@@ -516,6 +516,7 @@ export const WRAPPER_NAMES = new Set([
   "expectedCalibrationError",
   "balancedAccuracy",
   "fowlkesMallowsIndex",
+  "daviesBouldinIndex",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -958,6 +959,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   expectedCalibrationError: ["ExpectedCalibrationErrorSpec", "ExpectedCalibrationErrorResult"],
   balancedAccuracy: ["BalancedAccuracySpec", "BalancedAccuracyResult"],
   fowlkesMallowsIndex: ["FowlkesMallowsIndexSpec", "FowlkesMallowsIndexResult"],
+  daviesBouldinIndex: ["DaviesBouldinIndexSpec", "DaviesBouldinIndexResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
