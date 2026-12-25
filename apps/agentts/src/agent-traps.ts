@@ -46246,3 +46246,238 @@ export function resolveQuadraticDiscriminantAnalysisTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- matrix-completion
+/** One matrix-completion trap (2026-12-24t slice 4)
+ * — see agentts.ts matrixCompletion(). Journal-derived per
+ * name per run (matrix-completion-configured, matrix-completion-queried, matrix-completion-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveMatrixCompletionTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "MatrixCompletionRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`matrix-completion trap ${trapId} for run ${runId} carries a non-object spec — matrixCompletion is {name?, op, ratings?, rank?, lambda?, iterations?, seed?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "ratings", "rank", "lambda", "iterations", "seed", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `matrix-completion trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a matrix-completion trap (they would journal); nothing journaled`
+      : `matrix-completion trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`matrix-completion trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`matrix-completion trap ${trapId} name "${name}" is secret-named — name the matrix-completion, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`matrix-completion "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`matrix-completion "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "ratings, rank, lambda, iterations, seed"))) return w;
+    if (!(validRect(arg.ratings, 0, 5, 2, 16, 2, 16)))
+      return refuse(`matrix-completion "${name}" trap ${trapId} bad ratings — ratings is 2..16 equal-length rows of 2..16 numbers 0..5 (0 is missing); nothing journaled`);
+    if (!(validInt(arg.rank, 1, 8)))
+      return refuse(`matrix-completion "${name}" trap ${trapId} bad rank — rank is an integer 1..8; nothing journaled`);
+    if (!(validNum(arg.lambda, 0.001, 10)))
+      return refuse(`matrix-completion "${name}" trap ${trapId} bad lambda — lambda is a number 0.001..10; nothing journaled`);
+    if (!(validInt(arg.iterations, 1, 500)))
+      return refuse(`matrix-completion "${name}" trap ${trapId} bad iterations — iterations is an integer 1..500; nothing journaled`);
+    if (!(validInt(arg.seed, 0, 2147483647)))
+      return refuse(`matrix-completion "${name}" trap ${trapId} bad seed — seed is an integer 0..2147483647; nothing journaled`);
+    if ((arg.ratings as number[][]).flat().filter((x) => x > 0).length < 4 ||
+        (arg.ratings as number[][]).flat().filter((x) => x === 0).length < 1)
+      return refuse(`matrix-completion "${name}" trap ${trapId} bad ratings — ratings need at least 4 observed and 1 missing entry; nothing journaled`);
+    if ((arg.rank as number) > Math.min((arg.ratings as number[][]).length, (arg.ratings as number[][])[0].length))
+      return refuse(`matrix-completion "${name}" trap ${trapId} bad rank — rank exceeds the ratings dimensions; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("ratings", "rank", "lambda", "iterations", "seed"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`matrix-completion "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("ratings", "rank", "lambda", "iterations", "seed", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["matrix-completion-configured", "matrix-completion-queried", "matrix-completion-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "matrix-completion", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`matrix-completion "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`matrix-completion "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const ratings = arg.ratings as number[][];
+    const rank = arg.rank as number;
+    const lambda = arg.lambda as number;
+    const iterations = arg.iterations as number;
+    let rngState = (arg.seed as number) >>> 0;
+    const rand = () => {
+      rngState = (rngState + 0x6d2b79f5) >>> 0;
+      let t = rngState;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const rows = ratings.length;
+    const cols = ratings[0].length;
+    const userFactors: number[][] = Array.from({ length: rows }, () =>
+      Array.from({ length: rank }, () => (rand() - 0.5) * 0.2));
+    const itemFactors: number[][] = Array.from({ length: cols }, () =>
+      Array.from({ length: rank }, () => (rand() - 0.5) * 0.2));
+    const observed: [number, number, number][] = [];
+    for (let i = 0; i < rows; i++)
+      for (let j = 0; j < cols; j++)
+        if (ratings[i][j] > 0) observed.push([i, j, ratings[i][j]]);
+    const solve = (matrix: number[][], rhs: number[]): number[] => {
+      const size = rhs.length;
+      const m = matrix.map((row, i) => [...row, rhs[i]]);
+      for (let col = 0; col < size; col++) {
+        let piv = col;
+        for (let r = col + 1; r < size; r++)
+          if (Math.abs(m[r][col]) > Math.abs(m[piv][col])) piv = r;
+        const tmp = m[col]; m[col] = m[piv]; m[piv] = tmp;
+        for (let r = col + 1; r < size; r++) {
+          const factor = m[r][col] / m[col][col];
+          for (let cc = col; cc <= size; cc++) m[r][cc] -= factor * m[col][cc];
+        }
+      }
+      const x = new Array<number>(size).fill(0);
+      for (let i = size - 1; i >= 0; i--) {
+        let acc = m[i][size];
+        for (let j = i + 1; j < size; j++) acc -= m[i][j] * x[j];
+        x[i] = acc / m[i][i];
+      }
+      return x;
+    };
+    for (let iter = 0; iter < iterations; iter++) {
+      for (let i = 0; i < rows; i++) {
+        const matrix = Array.from({ length: rank }, (_, a2) =>
+          Array.from({ length: rank }, (_, b2) => (a2 === b2 ? lambda : 0)));
+        const rhs = new Array<number>(rank).fill(0);
+        for (const [ii, j, r] of observed) {
+          if (ii !== i) continue;
+          for (let a2 = 0; a2 < rank; a2++) {
+            rhs[a2] += itemFactors[j][a2] * r;
+            for (let b2 = 0; b2 < rank; b2++)
+              matrix[a2][b2] += itemFactors[j][a2] * itemFactors[j][b2];
+          }
+        }
+        userFactors[i] = solve(matrix, rhs);
+      }
+      for (let j = 0; j < cols; j++) {
+        const matrix = Array.from({ length: rank }, (_, a2) =>
+          Array.from({ length: rank }, (_, b2) => (a2 === b2 ? lambda : 0)));
+        const rhs = new Array<number>(rank).fill(0);
+        for (const [i, jj, r] of observed) {
+          if (jj !== j) continue;
+          for (let a2 = 0; a2 < rank; a2++) {
+            rhs[a2] += userFactors[i][a2] * r;
+            for (let b2 = 0; b2 < rank; b2++)
+              matrix[a2][b2] += userFactors[i][a2] * userFactors[i][b2];
+          }
+        }
+        itemFactors[j] = solve(matrix, rhs);
+      }
+    }
+    const predict = (i: number, j: number) =>
+      userFactors[i].reduce((s, x, k) => s + x * itemFactors[j][k], 0);
+    const rmse = Math.sqrt(observed.reduce((s, [i, j, r]) =>
+      s + (r - predict(i, j)) ** 2, 0) / observed.length);
+    const missing: number[] = [];
+    for (let i = 0; i < rows; i++)
+      for (let j = 0; j < cols; j++)
+        if (ratings[i][j] === 0) missing.push(predict(i, j));
+    const mean = missing.reduce((s, x) => s + x, 0) / missing.length;
+    const norm = Math.sqrt([...userFactors, ...itemFactors]
+      .reduce((s, row) => s + row.reduce((t, x) => t + x * x, 0), 0));
+    const resultEncoded = `observed:${fmt(observed.length)}|rmse:${fmt(rmse)}|mean:${fmt(mean)}|norm:${fmt(norm)}`;
+    const extra = `samples=${observed.length}`;
+
+    const configEntries = [`ratings=${encodeMatrix(arg.ratings)}`, `rank=${arg.rank}`, `lambda=${arg.lambda}`, `iterations=${arg.iterations}`, `seed=${arg.seed}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 5;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "matrix-completion-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`matrix-completion "${name}" trap ${trapId} query before configure — configure ratings, rank, lambda, iterations, seed first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`matrix-completion "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "matrix-completion-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "matrix-completion-status";
+  }
+
+  writeTrapResult(host, "matrix-completion", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

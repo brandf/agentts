@@ -3445,6 +3445,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "matrix-completion",
+   "file": "tests/test-matrix-completion.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "matrix-completion trap suite (PM sequence 2026-12-24t slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

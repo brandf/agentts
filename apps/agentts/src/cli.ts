@@ -827,6 +827,7 @@ function usage(): never {
   agentts fisher-exact list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (fisher-exact trap, PM 2026-12-24t slice 1: list a run's journaled fisher-exact records — workflows fisherExact({name?, op, a?, b?, c?, d?, probe?}) durable named configure/query/status, exact Fisher exact test (hypergeometric recurrence, two-sided p-value, odds and risk ratios) over configured a+b+c+d (total/oddsratio/pvalue/riskratio journaled, total exact, bad a/b/c/d refused named) so an agent tests whether a 2x2 outcome table shows association, reproducibly with journaled odds ratio, p-value and risk ratio, reconfigure / query-before-configure refused named)
   agentts one-way-anova list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (one-way-anova trap, PM 2026-12-24t slice 2: list a run's journaled one-way-anova records — workflows oneWayAnova({name?, op, groups?, alpha?, probe?}) durable named configure/query/status, exact one-way ANOVA (F statistic, incomplete-beta p-value, eta-squared) over configured groups+alpha (groups/f/pvalue/eta/significant journaled, groups exact, bad groups/alpha refused named) so an agent tests whether group outcome means differ, reproducibly with journaled F statistic, p-value and eta-squared, reconfigure / query-before-configure refused named)
   agentts quadratic-discriminant-analysis list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (quadratic-discriminant-analysis trap, PM 2026-12-24t slice 3: list a run's journaled quadratic-discriminant-analysis records — workflows quadraticDiscriminantAnalysis({name?, op, points?, labels?, target?, regularization?, probe?}) durable named configure/query/status, exact quadratic discriminant analysis (per-class Gaussian covariance, log-determinant and Mahalanobis scores) over configured points+labels+target+regularization (classes/predicted/margin/score journaled, classes exact, bad points/labels/target/regularization refused named) so an agent classifies a target with class-specific covariance, reproducibly with journaled predicted label, margin and score, reconfigure / query-before-configure refused named)
+  agentts matrix-completion list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (matrix-completion trap, PM 2026-12-24t slice 4: list a run's journaled matrix-completion records — workflows matrixCompletion({name?, op, ratings?, rank?, lambda?, iterations?, seed?, probe?}) durable named configure/query/status, exact matrix completion (seeded factor init, ridge-regularized alternating least squares) over configured ratings+rank+lambda+iterations+seed (observed/rmse/mean/norm journaled, observed exact, bad ratings/rank/lambda/iterations/seed refused named) so an agent fills missing rating or score entries, reproducibly with journaled reconstruction RMSE, missing-entry mean and factor norm, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -16938,6 +16939,54 @@ async function cmdQuadraticDiscriminantAnalysis(args: string[]): Promise<number>
   }
 }
 
+/** Matrix completion list (PM 2026-12-24t slice 4):
+ * a run's journaled matrix-completion records. Flag
+ * discipline matches lineage. */
+async function cmdMatrixCompletion(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`matrix-completion refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listMatrixCompletion(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "matrix-completion": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no matrix-completion for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`matrix-completion "${e.name}" ${e.op} ${e.matrixCompletionStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -19813,6 +19862,8 @@ async function main(): Promise<number> {
         return await cmdOneWayAnova(args);
       case "quadratic-discriminant-analysis":
         return await cmdQuadraticDiscriminantAnalysis(args);
+      case "matrix-completion":
+        return await cmdMatrixCompletion(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

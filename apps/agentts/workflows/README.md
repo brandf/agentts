@@ -12812,6 +12812,30 @@ mock adapter behaves identically.
 named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
+### 1.377 matrix-completion trap (PM sequence 2026-12-24t slice 4)
+
+**What.** `matrixCompletion({name?, op, ratings?, rank?, lambda?, iterations?, seed?, probe?})`
+durable named configure/query/status, exact matrix completion (seeded factor init, ridge-regularized alternating least squares) over configured ratings+rank+lambda+iterations+seed (observed/rmse/mean/norm journaled, observed exact, bad ratings/rank/lambda/iterations/seed refused named) so an agent fills missing rating or score entries, reproducibly with journaled reconstruction RMSE, missing-entry mean and factor norm, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`matrix-completion-configured` / `matrix-completion-queried`
+/ `matrix-completion-status`; a SIGKILL replay returns the stored result
+exactly once). Configure ratings [[5, 3, 0, 1, 0], [4, 0, 4, 1, 0], [1, 1, 0, 5, 4], [0, 1, 5, 4, 4]], rank 2, lambda 0.1, iterations 50, seed 7 journaling
+observed:14.000000|rmse:0.108749|mean:3.160490|norm:6.263246
+and samples=14; query probe 1 returns observed 14.000000 exact (bad
+ratings, rank, lambda, iterations, seed, bad probe refused; query before
+configure refused). Status reports the observed/samples or empty. Config
+carries ratings/rank/lambda/iterations/seed/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts matrix-completion list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MatrixCompletionRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-matrix-completion.ts`, section `matrix-completion`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
 
 ## 2. Versioning and pinning
 

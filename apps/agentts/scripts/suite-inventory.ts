@@ -512,6 +512,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-fisher-exact.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-one-way-anova.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-quadratic-discriminant-analysis.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-matrix-completion.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],
