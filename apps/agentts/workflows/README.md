@@ -16601,6 +16601,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.523 palma-ratio trap (PM sequence 2026-12-25o slice 3)
+
+**What.** `palmaRatio({name?, op, incomes?, probe?})`
+durable named configure/query/status, exact Palma ratio for incomes (the top decile income share over the bottom forty percent income share, with both shares) over configured incomes (observations/palma/topshare/bottomshare journaled, observations exact, bad incomes refused named) so an agent states tail-to-tail income inequality ignoring the middle, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`palma-ratio-configured` / `palma-ratio-queried`
+/ `palma-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure incomes: [5, 8, 10, 12, 15, 18, 22, 28, 40, 92] journaling
+observations:10.000000|palma:2.628571|topshare:0.368000|bottomshare:0.140000
+and totalincome=250.000000; query probe 1 returns observations 10.000000 exact (bad
+incomes, bad probe refused; query before
+configure refused). Status reports the observations/totalincome or empty. Config
+carries incomes/result/totalincome= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts palma-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PalmaRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-palma-ratio.ts`, section `palma-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

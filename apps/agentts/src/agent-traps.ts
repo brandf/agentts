@@ -67790,3 +67790,145 @@ export function resolveHooverIndexTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolvePalmaRatioTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "PalmaRatioRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`palma-ratio trap ${trapId} for run ${runId} carries a non-object spec — palma-ratio is {name?, op, incomes?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "incomes", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `palma-ratio trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a palma-ratio trap (they would journal); nothing journaled`
+      : `palma-ratio trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`palma-ratio trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`palma-ratio trap ${trapId} name "${name}" is secret-named — name the palma-ratio, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`palma-ratio "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`palma-ratio "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "incomes"))) return w;
+    if (!(validNums(arg.incomes, 0, 100000, 2, 256)))
+      return refuse(`palma-ratio "${name}" trap ${trapId} bad incomes — incomes is 2..256 numbers 0..100000; nothing journaled`);
+
+    const crossSorted = [...(arg.incomes as number[])].sort((a, b) => a - b);
+    const crossTotal = crossSorted.reduce((s, v) => s + v, 0);
+    const crossTop = crossSorted.slice(-crossSorted.length / 10)
+      .reduce((s, v) => s + v, 0) / crossTotal;
+    const crossBottom = crossSorted.slice(0, crossSorted.length * 4 / 10)
+      .reduce((s, v) => s + v, 0) / crossTotal;
+    if ((arg.incomes as number[]).length < 10 ||
+        (arg.incomes as number[]).length % 10 !== 0 ||
+        (arg.incomes as number[]).some((v) => v <= 0) ||
+        crossTop <= crossBottom)
+      return refuse(`palma-ratio "${"${name}"}" trap ${"${trapId}"} bad incomes — incomes must hold a multiple of ten strictly positive entries, at least ten, with the top decile share above the bottom forty percent share so the ratio exceeds one; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("incomes"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`palma-ratio "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("incomes", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["palma-ratio-configured", "palma-ratio-queried", "palma-ratio-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "palmaRatio", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`palma-ratio "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`palma-ratio "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const incomes = arg.incomes as number[];
+    const count = incomes.length;
+    const sorted = [...incomes].sort((a, b) => a - b);
+    const totalincome = sorted.reduce((s, v) => s + v, 0);
+    const topshare = sorted.slice(-count / 10)
+      .reduce((s, v) => s + v, 0) / totalincome;
+    const bottomshare = sorted.slice(0, count * 4 / 10)
+      .reduce((s, v) => s + v, 0) / totalincome;
+    const palma = topshare / bottomshare;
+    const resultEncoded = `observations:${fmt(count)}|palma:${fmt(palma)}|topshare:${fmt(topshare)}|bottomshare:${fmt(bottomshare)}`;
+    const extra = `totalincome=${fmt(totalincome)}`;
+    const configEntries = [`incomes=${(arg.incomes as number[]).join(",")}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 1;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "palma-ratio-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`palma-ratio "${name}" trap ${trapId} query before configure — configure incomes first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`palma-ratio "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "palma-ratio-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "palma-ratio-status";
+  }
+
+  writeTrapResult(host, "palmaRatio", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

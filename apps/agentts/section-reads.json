@@ -2108,6 +2108,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-pairing-heap.ts"
     ],
+    "palma-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-palma-ratio.ts"
+    ],
     "parked-inbox": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-parked-inbox.ts"
@@ -8565,6 +8569,18 @@
       "unresolved path segments: queue.json"
     ],
     "pairing-heap": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "palma-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

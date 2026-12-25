@@ -973,6 +973,7 @@ function usage(): never {
   agentts atkinson-index list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (atkinson-index trap, PM 2026-12-25n slice 7: list a run's journaled atkinson-index records — workflows atkinsonIndex({name?, op, incomes?, epsilon?, probe?}) durable named configure/query/status, exact Atkinson inequality index for incomes at aversion epsilon (one minus the equally distributed equivalent income over the mean income, with both incomes stated) over configured incomes+epsilon (observations/atkinson/meanincome/equallydistributed journaled, observations exact, bad incomes/epsilon refused named) so an agent states welfare loss from income inequality at a stated aversion, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts theil-index list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (theil-index trap, PM 2026-12-25o slice 1: list a run's journaled theil-index records — workflows theilIndex({name?, op, incomes?, probe?}) durable named configure/query/status, exact Theil inequality index for incomes (mean of each income over the mean times the log of that ratio, natural log, with the mean and total income) over configured incomes (observations/theil/meanincome/totalincome journaled, observations exact, bad incomes refused named) so an agent states entropy-based income inequality decomposable by group, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts hoover-index list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (hoover-index trap, PM 2026-12-25o slice 2: list a run's journaled hoover-index records — workflows hooverIndex({name?, op, incomes?, probe?}) durable named configure/query/status, exact Hoover inequality index for incomes (half the sum of absolute deviations from the mean over the total income, with the mean and total income) over configured incomes (observations/hoover/meanincome/totalincome journaled, observations exact, bad incomes refused named) so an agent states the share of income that would have to move to reach equality, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts palma-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (palma-ratio trap, PM 2026-12-25o slice 3: list a run's journaled palma-ratio records — workflows palmaRatio({name?, op, incomes?, probe?}) durable named configure/query/status, exact Palma ratio for incomes (the top decile income share over the bottom forty percent income share, with both shares) over configured incomes (observations/palma/topshare/bottomshare journaled, observations exact, bad incomes refused named) so an agent states tail-to-tail income inequality ignoring the middle, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -24092,6 +24093,54 @@ async function cmdHooverIndex(args: string[]): Promise<number> {
   }
 }
 
+/** Palma ratio list (PM 2026-12-25o slice 3):
+ * a run's journaled palma-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdPalmaRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`palma-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listPalmaRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "palma-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no palma-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`palma-ratio "${e.name}" ${e.op} ${e.palmaRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -27259,6 +27308,8 @@ async function main(): Promise<number> {
         return await cmdTheilIndex(args);
       case "hoover-index":
         return await cmdHooverIndex(args);
+      case "palma-ratio":
+        return await cmdPalmaRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
