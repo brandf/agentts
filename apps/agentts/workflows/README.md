@@ -18623,6 +18623,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.602 macaulay-duration trap (sequence 2026-12-25z slice 5)
+
+**What.** `macaulayDuration({name?, op, bond?, probe?})`
+durable named configure/query/status, exact Macaulay duration for bond parameters (present-value-weighted cash-flow times over price, with modified duration and convexity) over configured bond (duration/price/modified/convexity journaled, duration exact, bad bond refused named) so an agent states duration below maturity above modified duration, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`macaulay-duration-configured` / `macaulay-duration-queried`
+/ `macaulay-duration-status`; a SIGKILL replay returns the stored result
+exactly once). Configure bond: [100, 0.05, 0.05, 3] journaling
+duration:2.859410|price:100.000000|modified:2.723248|convexity:10.205624
+and couponpayment=5.000000; query probe 1 returns duration 2.859410 exact (bad
+bond, bad probe refused; query before
+configure refused). Status reports the duration/couponpayment or
+empty. Config carries bond/result/couponpayment= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts macaulay-duration list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MacaulayDurationRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-macaulay-duration.ts`, section `macaulay-duration`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -605,6 +605,7 @@ import {
   resolveSolowSteadyStateTrap,
   resolveGordonGrowthModelTrap,
   resolveCapitalAssetPricingModelTrap,
+  resolveMacaulayDurationTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -20846,6 +20847,30 @@ export class Host {
       }));
   }
 
+  /** Queryable macaulay-duration (sequence 2026-12-25z slice 5):
+   * journaled macaulay-duration-configured, macaulay-duration-queried, macaulay-duration-status records, optionally filtered by name. */
+  listMacaulayDuration(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`macaulay-duration refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`macaulay-duration refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["macaulay-duration-configured", "macaulay-duration-queried", "macaulay-duration-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        macaulayDurationStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -26489,6 +26514,11 @@ export class Host {
         // Capital asset pricing model trap (sequence 2026-12-25z slice 4):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveCapitalAssetPricingModelTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "macaulayDuration": {
+        // Macaulay duration trap (sequence 2026-12-25z slice 5):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveMacaulayDurationTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

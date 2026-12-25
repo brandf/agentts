@@ -2024,6 +2024,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-lzw-compression.ts"
     ],
+    "macaulay-duration": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-macaulay-duration.ts"
+    ],
     "main-breakage": [
       "CHANGELOG.md",
       "apps/agentts/run.sh",
@@ -8633,6 +8637,18 @@
       "unresolved path segments: queue.json"
     ],
     "lzw-compression": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "macaulay-duration": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

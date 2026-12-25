@@ -619,6 +619,7 @@ export const WRAPPER_NAMES = new Set([
   "solowSteadyState",
   "gordonGrowthModel",
   "capitalAssetPricingModel",
+  "macaulayDuration",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1164,6 +1165,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   solowSteadyState: ["SolowSteadyStateSpec", "SolowSteadyStateResult"],
   gordonGrowthModel: ["GordonGrowthModelSpec", "GordonGrowthModelResult"],
   capitalAssetPricingModel: ["CapitalAssetPricingModelSpec", "CapitalAssetPricingModelResult"],
+  macaulayDuration: ["MacaulayDurationSpec", "MacaulayDurationResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

@@ -1052,6 +1052,7 @@ function usage(): never {
   agentts solow-steady-state list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (solow-steady-state trap, sequence 2026-12-25z slice 2: list a run's journaled solow-steady-state records — workflows solowSteadyState({name?, op, economy?, probe?}) durable named configure/query/status, exact Solow steady state for economy parameters (savings times productivity over break-even rate, raised to one over labor share, with steady output where investment equals break-even) over configured economy (capital/output/investment/breakeven journaled, capital exact, bad economy refused named) so an agent states steady capital above one with investment equal to break-even, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts gordon-growth-model list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (gordon-growth-model trap, sequence 2026-12-25z slice 3: list a run's journaled gordon-growth-model records — workflows gordonGrowthModel({name?, op, dividend?, probe?}) durable named configure/query/status, exact Gordon growth model for dividend parameters (next dividend over required return minus growth, with dividend yield and the spread) over configured dividend (price/yield/spread/growth journaled, price exact, bad dividend refused named) so an agent states price above the next dividend, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts capital-asset-pricing-model list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (capital-asset-pricing-model trap, sequence 2026-12-25z slice 4: list a run's journaled capital-asset-pricing-model records — workflows capitalAssetPricingModel({name?, op, asset?, probe?}) durable named configure/query/status, exact capital asset pricing model for asset parameters (risk-free rate plus beta times market premium, with the premium and systematic excess) over configured asset (expected/premium/excess/beta journaled, expected exact, bad asset refused named) so an agent states expected return above the market return for beta above one, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts macaulay-duration list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (macaulay-duration trap, sequence 2026-12-25z slice 5: list a run's journaled macaulay-duration records — workflows macaulayDuration({name?, op, bond?, probe?}) durable named configure/query/status, exact Macaulay duration for bond parameters (present-value-weighted cash-flow times over price, with modified duration and convexity) over configured bond (duration/price/modified/convexity journaled, duration exact, bad bond refused named) so an agent states duration below maturity above modified duration, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -27963,6 +27964,54 @@ async function cmdCapitalAssetPricingModel(args: string[]): Promise<number> {
   }
 }
 
+/** Macaulay duration list (sequence 2026-12-25z slice 5):
+ * a run's journaled macaulay-duration records. Flag
+ * discipline matches lineage. */
+async function cmdMacaulayDuration(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`macaulay-duration refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listMacaulayDuration(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "macaulay-duration": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no macaulay-duration for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`macaulay-duration "${e.name}" ${e.op} ${e.macaulayDurationStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -31288,6 +31337,8 @@ async function main(): Promise<number> {
         return await cmdGordonGrowthModel(args);
       case "capital-asset-pricing-model":
         return await cmdCapitalAssetPricingModel(args);
+      case "macaulay-duration":
+        return await cmdMacaulayDuration(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
