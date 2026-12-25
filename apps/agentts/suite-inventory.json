@@ -3796,6 +3796,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "partial-eta-squared",
+   "file": "tests/test-partial-eta-squared.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "partial-eta-squared trap suite (PM sequence 2026-12-24z slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -866,6 +866,7 @@ function usage(): never {
   agentts cramers-v list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (cramers-v trap, PM 2026-12-24y slice 5: list a run's journaled cramers-v records — workflows cramersV({name?, op, table?, probe?}) durable named configure/query/status, exact Cramer V association (chi-square scaled by sample size and smaller table dimension) over configured table (observations/effect/chisquare/rows/cols journaled, observations exact, bad table refused named) so an agent sizes categorical association on a 0-to-1 scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts phi-coefficient list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (phi-coefficient trap, PM 2026-12-24y slice 6: list a run's journaled phi-coefficient records — workflows phiCoefficient({name?, op, table?, probe?}) durable named configure/query/status, exact phi coefficient (2x2 association, chi-square equals n times phi squared, odds ratio) over configured table (observations/phi/chisquare/oddsratio/df journaled, observations exact, bad table refused named) so an agent sizes binary-binary association with sign, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts cliffs-delta list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (cliffs-delta trap, PM 2026-12-24y slice 7: list a run's journaled cliffs-delta records — workflows cliffsDelta({name?, op, groupA?, groupB?, probe?}) durable named configure/query/status, exact Cliff delta ordinal dominance (share of cross-group pairs where groupB exceeds groupA minus the reverse) over configured groupA+groupB (observations/effect/greater/less/ties journaled, observations exact, bad groupA/groupB refused named) so an agent sizes ordinal group dominance without distributional assumptions, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts partial-eta-squared list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (partial-eta-squared trap, PM 2026-12-24z slice 1: list a run's journaled partial-eta-squared records — workflows partialEtaSquared({name?, op, groups?, probe?}) durable named configure/query/status, exact partial eta-squared effect size (between-group sum of squares over between plus within, excluding other factors) over configured groups (observations/partialeta/ssbetween/sswithin/dfbetween journaled, observations exact, bad groups refused named) so an agent sizes one factor share of its own error variance, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -18849,6 +18850,54 @@ async function cmdCliffsDelta(args: string[]): Promise<number> {
   }
 }
 
+/** Partial eta-squared effect size list (PM 2026-12-24z slice 1):
+ * a run's journaled partial-eta-squared records. Flag
+ * discipline matches lineage. */
+async function cmdPartialEtaSquared(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`partial-eta-squared refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listPartialEtaSquared(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "partial-eta-squared": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no partial-eta-squared for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`partial-eta-squared "${e.name}" ${e.op} ${e.partialEtaSquaredStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -21802,6 +21851,8 @@ async function main(): Promise<number> {
         return await cmdPhiCoefficient(args);
       case "cliffs-delta":
         return await cmdCliffsDelta(args);
+      case "partial-eta-squared":
+        return await cmdPartialEtaSquared(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
