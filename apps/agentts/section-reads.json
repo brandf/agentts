@@ -2046,6 +2046,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-t-digest.ts"
     ],
+    "t-sne": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-t-sne.ts"
+    ],
     "tabu-search": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-tabu-search.ts"
@@ -7702,6 +7706,18 @@
       "dynamic read arg: ref"
     ],
     "t-digest": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "t-sne": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

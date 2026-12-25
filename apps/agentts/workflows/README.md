@@ -12377,6 +12377,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.360 t-sne trap (PM sequence 2026-12-24r slice 1)
+
+**What.** `tSne({name?, op, points?, perplexity?, iterations?, seed?, probe?})`
+durable named configure/query/status, exact t-SNE (perplexity-calibrated affinities, deterministic seeded init, gradient descent) over configured points+perplexity+iterations+seed (perplexity/kl/embedding journaled, perplexity exact, bad points/perplexity/iterations/seed refused named) so an agent embeds score or embedding clusters in 2D, reproducibly from a seed, with journaled KL divergence and embedding, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`t-sne-configured` / `t-sne-queried`
+/ `t-sne-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 8 points, perplexity 2, iterations 250, seed 42 journaling
+perplexity:2.000000|kl:0.092826|embedding:-3.253509,4.502457,-2.333618,5.169161,-4.293288,5.314800,-2.806343,3.262551,3.397300,-4.862385,4.126926,-5.962253,3.364996,-3.543761,2.315120,-5.207732
+and samples 8; query probe 1 returns perplexity 2.000000 exact (bad
+points, bad perplexity, bad iterations, bad seed, bad probe refused; query before
+configure refused). Status reports the perplexity/samples or empty. Config
+carries points/perplexity/iterations/seed/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts t-sne list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `TSneRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-t-sne.ts`, section `t-sne`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

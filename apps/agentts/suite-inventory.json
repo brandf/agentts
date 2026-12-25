@@ -3292,6 +3292,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "t-sne",
+   "file": "tests/test-t-sne.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "t-sne trap suite (PM sequence 2026-12-24r slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
