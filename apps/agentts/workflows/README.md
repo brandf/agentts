@@ -11532,6 +11532,37 @@ adapter behaves identically.
 SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
 
 
+### 1.330 differential-evolution trap (PM sequence 2026-12-24m slice 6)
+
+**What.** `differentialEvolution({name?, op, bounds?, coefficients?,
+seed?, probe?})` durable named configure/query/status, exact seeded
+differential-evolution optimization over configured
+bounds+coefficients+seed (best/objective journaled, best exact, bad
+bounds/coefficients/seed refused named) so an agent searches continuous
+spaces reproducibly, reconfigure / query-before-configure refused named
+per name per run, host-owned and journaled
+(`differential-evolution-configured` / `differential-evolution-queried`
+/ `differential-evolution-status`; a SIGKILL replay returns the stored
+result exactly once). Configure bounds 0,4, coefficients 1,-4,5, seed 42
+journaling best:2.000000|objective:1.000000 and evaluations 610; query
+probe 1 returns best 2.000000 exact (bad bounds, bad coefficients, bad
+seed, bad probe refused; query before configure refused). Status reports
+the best/evaluations or empty. Config carries
+bounds=/coefficients=/seed=/result=/evaluations= entries, query history
+carries query=probeP:label:value entries. Result: `{name, op, status,
+key, value, items, total, count, changed, config, computations}`.
+Queryable with `agentts differential-evolution list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DifferentialEvolutionRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-differential-evolution.ts`, section
+`differential-evolution`: exact, refused named, hostile + direct
+refusals, SIGKILL cross-shift exactly-once, mock leg; CLI
+cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
