@@ -5407,6 +5407,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "kleiber-metabolic-rate",
+   "file": "tests/test-kleiber-metabolic-rate.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "kleiber-metabolic-rate trap suite (sequence 2026-12-25y slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -18448,6 +18448,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.595 kleiber-metabolic-rate trap (sequence 2026-12-25y slice 5)
+
+**What.** `kleiberMetabolicRate({name?, op, metabolism?, probe?})`
+durable named configure/query/status, exact Kleiber metabolic rate for metabolism parameters (coefficient times mass to the three-quarter power, with per-mass rate and the exponent) over configured metabolism (metabolic/permass/exponent/mass journaled, metabolic exact, bad metabolism refused named) so an agent states metabolic rate above the coefficient, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`kleiber-metabolic-rate-configured` / `kleiber-metabolic-rate-queried`
+/ `kleiber-metabolic-rate-status`; a SIGKILL replay returns the stored result
+exactly once). Configure metabolism: [70, 16] journaling
+metabolic:560.000000|permass:35.000000|exponent:0.750000|mass:16.000000
+and scalefactor=8.000000; query probe 1 returns metabolic 560.000000 exact (bad
+metabolism, bad probe refused; query before
+configure refused). Status reports the metabolic/scalefactor or
+empty. Config carries metabolism/result/scalefactor= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts kleiber-metabolic-rate list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `KleiberMetabolicRateRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-kleiber-metabolic-rate.ts`, section `kleiber-metabolic-rate`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
