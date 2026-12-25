@@ -14599,6 +14599,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.446 hochberg-stepup trap (PM sequence 2026-12-25d slice 3)
+
+**What.** `hochbergStepup({name?, op, pvalues?, alpha?, probe?})`
+durable named configure/query/status, exact Hochberg step-up procedure (sorted p-values scanned from largest against alpha over remaining rank, monotone adjusted p-values capped at one) over configured pvalues+alpha (observations/rejected/minadjusted/maxadjusted/alpha journaled, observations exact, bad pvalues/alpha refused named) so an agent controls family-wise error with a step-up scan more powerful than Holm under independence, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`hochberg-stepup-configured` / `hochberg-stepup-queried`
+/ `hochberg-stepup-status`; a SIGKILL replay returns the stored result
+exactly once). Configure pvalues: [0.01, 0.04, 0.03, 0.005], alpha: 0.05 journaling
+observations:4.000000|rejected:4.000000|minadjusted:0.020000|maxadjusted:0.040000|alpha:0.050000
+and tests=4; query probe 1 returns observations 4.000000 exact (bad
+pvalues, alpha, bad probe refused; query before
+configure refused). Status reports the observations/tests or empty. Config
+carries pvalues/alpha/result/tests= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts hochberg-stepup list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HochbergStepupRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-hochberg-stepup.ts`, section `hochberg-stepup`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
