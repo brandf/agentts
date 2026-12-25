@@ -43297,3 +43297,190 @@ export function resolveUmapTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- self-organizing-map
+/** One self-organizing-map trap (2026-12-24r slice 3)
+ * — see agentts.ts selfOrganizingMap(). Journal-derived per
+ * name per run (self-organizing-map-configured, self-organizing-map-queried, self-organizing-map-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveSelfOrganizingMapTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SelfOrganizingMapRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`self-organizing-map trap ${trapId} for run ${runId} carries a non-object spec — selfOrganizingMap is {name?, op, points?, gridWidth?, gridHeight?, iterations?, seed?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "points", "gridWidth", "gridHeight", "iterations", "seed", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `self-organizing-map trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a self-organizing-map trap (they would journal); nothing journaled`
+      : `self-organizing-map trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`self-organizing-map trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`self-organizing-map trap ${trapId} name "${name}" is secret-named — name the self-organizing-map, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`self-organizing-map "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`self-organizing-map "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "points, gridWidth, gridHeight, iterations, seed"))) return w;
+    if (!Array.isArray(arg.points) || arg.points.length < 4 || arg.points.length > 64 ||
+        !arg.points.every((r: any) => validNums(r, -1000000, 1000000, 2, 8)) ||
+        !arg.points.every((r: number[]) => r.length === arg.points[0].length))
+      return refuse(`self-organizing-map "${name}" trap ${trapId} bad points — points is 4..64 equal-length finite rows of length 2..8; nothing journaled`);
+    if (!validInt(arg.gridWidth, 1, 16))
+      return refuse(`self-organizing-map "${name}" trap ${trapId} bad gridWidth — gridWidth is an integer 1..16; nothing journaled`);
+    if (!validInt(arg.gridHeight, 1, 16) || (Number.isInteger(arg.gridWidth) && arg.gridWidth * arg.gridHeight > 64))
+      return refuse(`self-organizing-map "${name}" trap ${trapId} bad gridHeight — gridHeight is an integer 1..16 with gridWidth*gridHeight <= 64; nothing journaled`);
+    if (!validInt(arg.iterations, 1, 10000))
+      return refuse(`self-organizing-map "${name}" trap ${trapId} bad iterations — iterations is an integer 1..10000; nothing journaled`);
+    if (!validInt(arg.seed, 0, 2147483647))
+      return refuse(`self-organizing-map "${name}" trap ${trapId} bad seed — seed is an integer 0..2147483647; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("points", "gridWidth", "gridHeight", "iterations", "seed"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`self-organizing-map "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("points", "gridWidth", "gridHeight", "iterations", "seed", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["self-organizing-map-configured", "self-organizing-map-queried", "self-organizing-map-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "self-organizing-map", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`self-organizing-map "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`self-organizing-map "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    let rngState = (arg.seed as number) >>> 0;
+    const rand = () => {
+      rngState = (rngState + 0x6d2b79f5) >>> 0;
+      let t = rngState;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const points = arg.points as number[][];
+    const gridWidth = arg.gridWidth as number;
+    const gridHeight = arg.gridHeight as number;
+    const iterations = arg.iterations as number;
+    const n = points.length;
+    const dim = points[0].length;
+    const units = gridWidth * gridHeight;
+    const W: number[][] = Array.from({ length: units }, () => {
+      const base = points[Math.floor(rand() * n) % n];
+      return base.map((v) => v + (rand() - 0.5) * 0.01);
+    });
+    const sigma0 = Math.max(gridWidth, gridHeight) / 2;
+    for (let it = 0; it < iterations; it++) {
+      const frac = it / iterations;
+      const lr = 0.5 * Math.exp(-3 * frac);
+      const sigma = Math.max(sigma0 * Math.exp(-3 * frac), 0.01);
+      const x = points[it % n];
+      let bmu = 0; let best = Infinity;
+      for (let u = 0; u < units; u++) {
+        const d = x.reduce((acc, v, k) => acc + (v - W[u][k]) * (v - W[u][k]), 0);
+        if (d < best) { best = d; bmu = u; }
+      }
+      const bx = bmu % gridWidth; const by = Math.floor(bmu / gridWidth);
+      for (let u = 0; u < units; u++) {
+        const ux = u % gridWidth; const uy = Math.floor(u / gridWidth);
+        const gd2 = (ux - bx) * (ux - bx) + (uy - by) * (uy - by);
+        const h = Math.exp(-gd2 / (2 * sigma * sigma));
+        for (let k = 0; k < dim; k++) W[u][k] += lr * h * (x[k] - W[u][k]);
+      }
+    }
+    let qe = 0;
+    for (const x of points) {
+      qe += Math.sqrt(Math.min(...W.map((w) =>
+        x.reduce((acc, v, k) => acc + (v - w[k]) * (v - w[k]), 0))));
+    }
+    qe /= n;
+    const resultEncoded = `units:${fmt(units)}|error:${fmt(qe)}|weights:${W.flat().map(fmt).join(",")}`;
+    const extra = `samples=${points.length}`;
+    const configEntries = [`points=${encodeMatrix(arg.points)}`, `gridWidth=${arg.gridWidth}`, `gridHeight=${arg.gridHeight}`, `iterations=${arg.iterations}`, `seed=${arg.seed}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 5;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "self-organizing-map-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`self-organizing-map "${name}" trap ${trapId} query before configure — configure points, gridWidth, gridHeight, iterations, seed first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`self-organizing-map "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "self-organizing-map-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "self-organizing-map-status";
+  }
+
+  writeTrapResult(host, "self-organizing-map", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

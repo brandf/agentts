@@ -3310,6 +3310,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "self-organizing-map",
+   "file": "tests/test-self-organizing-map.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "self-organizing-map trap suite (PM sequence 2026-12-24r slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

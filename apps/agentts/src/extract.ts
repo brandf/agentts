@@ -379,6 +379,7 @@ export const WRAPPER_NAMES = new Set([
   "truncatedSvd",
   "tSne",
   "umap",
+  "selfOrganizingMap",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -684,6 +685,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   truncatedSvd: ["TruncatedSvdSpec", "TruncatedSvdResult"],
   tSne: ["TSneSpec", "TSneResult"],
   umap: ["UmapSpec", "UmapResult"],
+  selfOrganizingMap: ["SelfOrganizingMapSpec", "SelfOrganizingMapResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

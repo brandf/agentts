@@ -12429,6 +12429,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.362 self-organizing-map trap (PM sequence 2026-12-24r slice 3)
+
+**What.** `selfOrganizingMap({name?, op, points?, gridWidth?, gridHeight?, iterations?, seed?, probe?})`
+durable named configure/query/status, exact Kohonen self-organizing map training over configured points+gridWidth+gridHeight+iterations+seed (units/error/weights journaled, units exact, bad points/gridWidth/gridHeight/iterations/seed refused named) so an agent maps scores or embeddings onto a topology-preserving grid, reproducibly from a seed, with journaled quantization error and unit weights, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`self-organizing-map-configured` / `self-organizing-map-queried`
+/ `self-organizing-map-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 8 points, gridWidth 2, gridHeight 2, iterations 200, seed 42 journaling
+units:4.000000|error:0.171302|weights:5.024416,5.053939,2.538248,2.538057,2.535855,2.535993,0.050114,0.022399
+and samples 8; query probe 1 returns units 4.000000 exact (bad
+points, bad gridWidth, bad gridHeight, bad iterations, bad seed, bad probe refused; query before
+configure refused). Status reports the units/samples or empty. Config
+carries points/gridWidth/gridHeight/iterations/seed/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts self-organizing-map list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SelfOrganizingMapRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-self-organizing-map.ts`, section `self-organizing-map`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
