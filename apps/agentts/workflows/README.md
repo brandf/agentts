@@ -14729,6 +14729,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.451 attributable-fraction trap (PM sequence 2026-12-25e slice 1)
+
+**What.** `attributableFraction({name?, op, exposedevents?, exposedtotal?, unexposedevents?, unexposedtotal?, probe?})`
+durable named configure/query/status, exact attributable fraction among the exposed (exposed minus unexposed event risk over exposed risk, with both risks and the risk difference) over configured exposedevents+exposedtotal+unexposedevents+unexposedtotal (observations/af/riskexposed/riskunexposed/riskdifference journaled, observations exact, bad exposedevents/exposedtotal/unexposedevents/unexposedtotal refused named) so an agent states what share of exposed cases the exposure itself accounts for, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`attributable-fraction-configured` / `attributable-fraction-queried`
+/ `attributable-fraction-status`; a SIGKILL replay returns the stored result
+exactly once). Configure exposedevents: 30, exposedtotal: 100, unexposedevents: 15, unexposedtotal: 100 journaling
+observations:200.000000|af:0.500000|riskexposed:0.300000|riskunexposed:0.150000|riskdifference:0.150000
+and nnh=6.666667; query probe 1 returns observations 200.000000 exact (bad
+exposedevents, exposedtotal, unexposedevents, unexposedtotal, bad probe refused; query before
+configure refused). Status reports the observations/nnh or empty. Config
+carries exposedevents/exposedtotal/unexposedevents/unexposedtotal/result/nnh= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts attributable-fraction list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AttributableFractionRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-attributable-fraction.ts`, section `attributable-fraction`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
