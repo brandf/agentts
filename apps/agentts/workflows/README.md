@@ -11887,6 +11887,40 @@ exact, refused named, hostile + direct refusals, SIGKILL cross-shift
 exactly-once, mock leg; CLI cross-process).
 
 
+### 1.342 particle-swarm trap (PM sequence 2026-12-24o slice 4)
+
+**What.** `particleSwarm({name?, op, bounds?, coefficients?, seed?, particles?,
+iterations?, probe?})` durable named configure/query/status, exact
+seeded particle-swarm optimization of the sphere objective over
+configured bounds+coefficients+seed+particles+iterations
+(best/position/evaluations journaled, best exact, bad
+bounds/coefficients/seed/particles/iterations refused named) so an agent
+searches continuous spaces reproducibly with a journaled best,
+reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`particle-swarm-configured` /
+`particle-swarm-queried` / `particle-swarm-status`; a SIGKILL replay
+returns the stored result exactly once). Configure bounds -5,5/-5,5,
+coefficients 0.7,1.4,1.4, seed 42, particles 12, iterations 25
+journaling
+best:0.000009|position:-0.001794,-0.002449|evaluations:312.000000 and
+dimensions 2; query probe 1 returns best 0.000009 exact (bad bounds, bad
+coefficients, bad seed, bad particles, bad iterations, bad probe
+refused; query before configure refused). Status reports the
+best/dimensions or empty. Config carries
+bounds/coefficients/seed/particles/iterations/result/dimensions=
+entries, query history carries query=probeP:label:value entries. Result:
+`{name, op, status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts particle-swarm list <runId>
+[--name NAME] [--json]`; timeline plain words. Bad op/fields, the named
+refusals above, fields on the wrong op, secret-named name/field, unknown
+fields, and direct-trap garbage refuse named `ParticleSwarmRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-particle-swarm.ts`, section `particle-swarm`: exact,
+refused named, hostile + direct refusals, SIGKILL cross-shift
+exactly-once, mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

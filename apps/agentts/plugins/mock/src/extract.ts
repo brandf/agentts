@@ -359,6 +359,7 @@ export const WRAPPER_NAMES = new Set([
   "spearmanCorrelation",
   "wilcoxonSignedRank",
   "chiSquaredTest",
+  "particleSwarm",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -644,6 +645,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   spearmanCorrelation: ["SpearmanCorrelationSpec", "SpearmanCorrelationResult"],
   wilcoxonSignedRank: ["WilcoxonSignedRankSpec", "WilcoxonSignedRankResult"],
   chiSquaredTest: ["ChiSquaredTestSpec", "ChiSquaredTestResult"],
+  particleSwarm: ["ParticleSwarmSpec", "ParticleSwarmResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

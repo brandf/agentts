@@ -1600,6 +1600,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-particle-filter.ts"
     ],
+    "particle-swarm": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-particle-swarm.ts"
+    ],
     "perceptron": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-perceptron.ts"
@@ -6318,6 +6322,18 @@
       "unresolved path segments: queue.json"
     ],
     "particle-filter": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "particle-swarm": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
