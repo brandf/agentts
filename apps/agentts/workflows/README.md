@@ -14469,6 +14469,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.441 intraclass-correlation trap (PM sequence 2026-12-25c slice 5)
+
+**What.** `intraclassCorrelation({name?, op, ratings?, probe?})`
+durable named configure/query/status, exact intraclass correlation ICC(1,1) one-way random effects (between minus within mean square over between plus raters minus one times within, from a subjects-by-raters ratings matrix) over configured ratings (observations/icc/msbetween/mswithin/grandmean journaled, observations exact, bad ratings refused named) so an agent sizes rater agreement against subject spread before trusting averaged scores, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`intraclass-correlation-configured` / `intraclass-correlation-queried`
+/ `intraclass-correlation-status`; a SIGKILL replay returns the stored result
+exactly once). Configure ratings: [[9, 8, 10], [6, 5, 7], [8, 9, 8], [4, 5, 3]] journaling
+observations:12.000000|icc:0.855769|msbetween:15.666667|mswithin:0.833333|grandmean:6.833333
+and subjects=4; query probe 1 returns observations 12.000000 exact (bad
+ratings, bad probe refused; query before
+configure refused). Status reports the observations/subjects or empty. Config
+carries ratings/result/subjects= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts intraclass-correlation list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `IntraclassCorrelationRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-intraclass-correlation.ts`, section `intraclass-correlation`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -458,6 +458,7 @@ export const WRAPPER_NAMES = new Set([
   "dffits",
   "hosmerLemeshow",
   "matthewsCorrelation",
+  "intraclassCorrelation",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -842,6 +843,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   dffits: ["DffitsSpec", "DffitsResult"],
   hosmerLemeshow: ["HosmerLemeshowSpec", "HosmerLemeshowResult"],
   matthewsCorrelation: ["MatthewsCorrelationSpec", "MatthewsCorrelationResult"],
+  intraclassCorrelation: ["IntraclassCorrelationSpec", "IntraclassCorrelationResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
