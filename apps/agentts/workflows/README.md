@@ -13273,6 +13273,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.395 mann-whitney trap (PM sequence 2026-12-24w slice 1)
+
+**What.** `mannWhitney({name?, op, groupA?, groupB?, alpha?, probe?})`
+durable named configure/query/status, exact Mann-Whitney U test (average ranks with tie correction, U statistic, normal z-score, p-value) over configured groupA+groupB+alpha (observations/u/zscore/pvalue/significant journaled, observations exact, bad groupA/groupB/alpha refused named) so an agent compares two outcome groups without assuming normality, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`mann-whitney-configured` / `mann-whitney-queried`
+/ `mann-whitney-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groupA: [1, 2, 3, 5], groupB: [4, 6, 7, 8, 9], alpha: 0.05 journaling
+observations:9.000000|u:1.000000|zscore:-2.204541|pvalue:0.027486|significant:1.000000
+and groupone=4; query probe 1 returns observations 9.000000 exact (bad
+groupA, groupB, alpha, bad probe refused; query before
+configure refused). Status reports the observations/groupone or empty. Config
+carries groupA/groupB/alpha/result/groupone= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts mann-whitney list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MannWhitneyRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-mann-whitney.ts`, section `mann-whitney`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

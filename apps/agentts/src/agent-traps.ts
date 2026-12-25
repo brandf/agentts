@@ -49362,3 +49362,188 @@ export function resolveLogRankTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolveMannWhitneyTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "MannWhitneyRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`mann-whitney trap ${trapId} for run ${runId} carries a non-object spec — mann-whitney is {name?, op, groupA?, groupB?, alpha?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "groupA", "groupB", "alpha", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `mann-whitney trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a mann-whitney trap (they would journal); nothing journaled`
+      : `mann-whitney trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`mann-whitney trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`mann-whitney trap ${trapId} name "${name}" is secret-named — name the mann-whitney, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`mann-whitney "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`mann-whitney "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "groupA, groupB, alpha"))) return w;
+    if (!(validNums(arg.groupA, -100000, 100000, 2, 64)))
+      return refuse(`mann-whitney "${name}" trap ${trapId} bad groupA — groupA is 2..64 numbers -100000..100000; nothing journaled`);
+    if (!(validNums(arg.groupB, -100000, 100000, 2, 64)))
+      return refuse(`mann-whitney "${name}" trap ${trapId} bad groupB — groupB is 2..64 numbers -100000..100000; nothing journaled`);
+    if (!(validNum(arg.alpha, 0.001, 0.5)))
+      return refuse(`mann-whitney "${name}" trap ${trapId} bad alpha — alpha is a number 0.001..0.5; nothing journaled`);
+
+    if (new Set([...(arg.groupA as number[]), ...(arg.groupB as number[])]).size < 2)
+      return refuse(`mann-whitney "${name}" trap ${trapId} bad groupA — groupA/groupB need at least 2 distinct values; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("groupA", "groupB", "alpha"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`mann-whitney "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("groupA", "groupB", "alpha", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["mann-whitney-configured", "mann-whitney-queried", "mann-whitney-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "mannWhitney", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`mann-whitney "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`mann-whitney "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const ranksOf = (vals: number[]): { ranks: number[]; ties: number[] } => {
+      const order = vals.map((_, i) => i).sort((x, y) => vals[x] - vals[y]);
+      const ranks = new Array(vals.length).fill(0) as number[];
+      const ties: number[] = [];
+      let i = 0;
+      while (i < vals.length) {
+        let j = i;
+        while (j + 1 < vals.length && vals[order[j + 1]] === vals[order[i]]) j++;
+        const avg = (i + j) / 2 + 1;
+        for (let k = i; k <= j; k++) ranks[order[k]] = avg;
+        if (j > i) ties.push(j - i + 1);
+        i = j + 1;
+      }
+      return { ranks, ties };
+    };
+
+    const lgamma = (x: number): number => {
+      const c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028,
+        771.32342877765313, -176.61502916214059, 12.507343278686905,
+        -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+      if (x < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * x)) - lgamma(1 - x);
+      x -= 1; let a = c[0]; const t = x + 7.5;
+      for (let i = 1; i < 9; i++) a += c[i] / (x + i);
+      return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a);
+    };
+    const gammaQ = (a: number, x: number): number => {
+      if (x === 0) return 1;
+      if (x < a + 1) {
+        let ap = a, sum = 1 / a, del = sum;
+        for (let i = 0; i < 1000; i++) { ap++; del *= x / ap; sum += del;
+          if (Math.abs(del) < Math.abs(sum) * 1e-15) break; }
+        return 1 - sum * Math.exp(-x + a * Math.log(x) - lgamma(a));
+      }
+      const tiny = 1e-300; let b = x + 1 - a, c = 1 / tiny, d = 1 / b, h = d;
+      for (let i = 1; i < 1000; i++) {
+        const an = -i * (i - a); b += 2; d = an * d + b;
+        if (Math.abs(d) < tiny) d = tiny;
+        c = b + an / c; if (Math.abs(c) < tiny) c = tiny;
+        d = 1 / d; const delta = d * c; h *= delta;
+        if (Math.abs(delta - 1) < 1e-15) break;
+      }
+      return Math.exp(-x + a * Math.log(x) - lgamma(a)) * h;
+    };
+    const chi2Sf = (x: number, k: number) => gammaQ(k / 2, x / 2);
+
+    const groupA = arg.groupA as number[]; const groupB = arg.groupB as number[];
+    const alpha = arg.alpha as number;
+    const vals = [...groupA, ...groupB];
+    const { ranks, ties } = ranksOf(vals);
+    const n1 = groupA.length; const n2 = groupB.length; const n = n1 + n2;
+    const rankSum = ranks.slice(0, n1).reduce((s, r) => s + r, 0);
+    const u1 = rankSum - n1 * (n1 + 1) / 2;
+    const u = Math.min(u1, n1 * n2 - u1);
+    const variance = n1 * n2 / 12 * ((n + 1) -
+      ties.reduce((s, t) => s + t ** 3 - t, 0) / (n * (n - 1)));
+    const zscore = (u1 - n1 * n2 / 2) / Math.sqrt(variance);
+    const pvalue = chi2Sf(zscore * zscore, 1);
+    const resultEncoded = `observations:${fmt(n)}|u:${fmt(u)}|zscore:${fmt(zscore)}|pvalue:${fmt(pvalue)}|significant:${fmt(pvalue < alpha ? 1 : 0)}`;
+    const extra = `groupone=${n1}`;
+    const configEntries = [`groupA=${(arg.groupA as number[]).join(",")}`, `groupB=${(arg.groupB as number[]).join(",")}`, `alpha=${arg.alpha}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 3;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "mann-whitney-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`mann-whitney "${name}" trap ${trapId} query before configure — configure groupA, groupB, alpha first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`mann-whitney "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "mann-whitney-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "mann-whitney-status";
+  }
+
+  writeTrapResult(host, "mannWhitney", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

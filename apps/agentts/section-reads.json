@@ -1543,6 +1543,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-manacher-palindrome.ts"
     ],
+    "mann-whitney": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-mann-whitney.ts"
+    ],
     "markov-chain": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-markov-chain.ts"
@@ -6355,6 +6359,18 @@
       "unresolved read arg: this.tickStatePath()"
     ],
     "manacher-palindrome": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "mann-whitney": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

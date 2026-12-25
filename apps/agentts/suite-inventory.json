@@ -3607,6 +3607,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "mann-whitney",
+   "file": "tests/test-mann-whitney.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "mann-whitney trap suite (PM sequence 2026-12-24w slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
