@@ -4822,6 +4822,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "brillouin-index",
+   "file": "tests/test-brillouin-index.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "brillouin-index trap suite (PM sequence 2026-12-25p slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
