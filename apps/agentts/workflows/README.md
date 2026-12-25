@@ -13091,6 +13091,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.388 kernel-ridge trap (PM sequence 2026-12-24v slice 1)
+
+**What.** `kernelRidge({name?, op, inputs?, targets?, lambda?, gamma?, queryX?, probe?})`
+durable named configure/query/status, exact RBF kernel ridge regression (dual solve by Gaussian elimination, query prediction, fitted RMSE, dual norm) over configured inputs+targets+lambda+gamma+queryX (observations/prediction/rmse/dualnorm journaled, observations exact, bad inputs/targets/lambda/gamma/queryX refused named) so an agent predicts an outcome at a query point from kernel-weighted training outcomes, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`kernel-ridge-configured` / `kernel-ridge-queried`
+/ `kernel-ridge-status`; a SIGKILL replay returns the stored result
+exactly once). Configure inputs: [0, 1, 2, 3, 4], targets: [1, 2, 2, 3, 5], lambda: 0.1, gamma: 0.5, queryX: 2.5 journaling
+observations:5.000000|prediction:2.224997|rmse:0.220766|dualnorm:4.936483
+and query=2.5; query probe 1 returns observations 5.000000 exact (bad
+inputs, targets, lambda, gamma, queryX, bad probe refused; query before
+configure refused). Status reports the observations/query or empty. Config
+carries inputs/targets/lambda/gamma/queryX/result/query= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts kernel-ridge list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `KernelRidgeRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-kernel-ridge.ts`, section `kernel-ridge`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

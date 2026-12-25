@@ -3544,6 +3544,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "kernel-ridge",
+   "file": "tests/test-kernel-ridge.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "kernel-ridge trap suite (PM sequence 2026-12-24v slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
