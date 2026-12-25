@@ -388,6 +388,7 @@ import {
   resolveKruskalWallisTrap,
   resolveFriedmanTestTrap,
   resolveMcnemarTestTrap,
+  resolveCochranQTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -15421,6 +15422,30 @@ export class Host {
       }));
   }
 
+  /** Queryable cochran-q (PM 2026-12-24u slice 5):
+   * journaled cochran-q-configured, cochran-q-queried, cochran-q-status records, optionally filtered by name. */
+  listCochranQ(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`cochran-q refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`cochran-q refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["cochran-q-configured", "cochran-q-queried", "cochran-q-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        cochranQStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -19979,6 +20004,11 @@ export class Host {
         // McNemar test trap (PM 2026-12-24u slice 4):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveMcnemarTestTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "cochranQ": {
+        // Cochran Q test trap (PM 2026-12-24u slice 5):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveCochranQTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

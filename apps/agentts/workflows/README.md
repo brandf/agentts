@@ -13013,6 +13013,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.385 cochran-q trap (PM sequence 2026-12-24u slice 5)
+
+**What.** `cochranQ({name?, op, blocks?, alpha?, probe?})`
+durable named configure/query/status, exact Cochran Q test (binary matched blocks, chi-square p-value) over configured blocks+alpha (blocks/statistic/degrees/pvalue/significant journaled, blocks exact, bad blocks/alpha refused named) so an agent compares binary outcomes across matched treatments, reproducibly with journaled statistic and p-value, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`cochran-q-configured` / `cochran-q-queried`
+/ `cochran-q-status`; a SIGKILL replay returns the stored result
+exactly once). Configure blocks: [[1, 1, 0], [1, 0, 0], [1, 1, 1], [0, 1, 0], [1, 1, 0], [0, 0, 1]], alpha: 0.05 journaling
+blocks:6.000000|statistic:1.600000|degrees:2.000000|pvalue:0.449329|significant:0.000000
+and treatments=3; query probe 1 returns blocks 6.000000 exact (bad
+blocks, alpha, bad probe refused; query before
+configure refused). Status reports the blocks/treatments or empty. Config
+carries blocks/alpha/result/treatments= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cochran-q list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CochranQRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cochran-q.ts`, section `cochran-q`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
