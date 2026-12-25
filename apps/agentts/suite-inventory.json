@@ -4534,6 +4534,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "fowlkes-mallows-index",
+   "file": "tests/test-fowlkes-mallows-index.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "fowlkes-mallows-index trap suite (PM sequence 2026-12-25k slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

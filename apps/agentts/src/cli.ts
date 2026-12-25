@@ -948,6 +948,7 @@ function usage(): never {
   agentts wasserstein-distance list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (wasserstein-distance trap, PM 2026-12-25k slice 3: list a run's journaled wasserstein-distance records — workflows wassersteinDistance({name?, op, firstsample?, secondsample?, probe?}) durable named configure/query/status, exact empirical 1-Wasserstein distance between two equal-size samples (mean absolute gap between matched order statistics, with the maximum gap and both means) over configured firstsample+secondsample (observations/wasserstein/maximumgap/firstmean/secondmean journaled, observations exact, bad firstsample/secondsample refused named) so an agent states the earth-mover cost of turning one sample distribution into the other, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts expected-calibration-error list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (expected-calibration-error trap, PM 2026-12-25k slice 4: list a run's journaled expected-calibration-error records — workflows expectedCalibrationError({name?, op, probabilities?, outcomes?, bins?, probe?}) durable named configure/query/status, exact expected calibration error for predicted probabilities (equal-width-bin weighted gap between mean probability and outcome rate, with the maximum bin gap and positive rate) over configured probabilities+outcomes+bins (observations/expectedcalibrationerror/maximumgap/bins/positiverate journaled, observations exact, bad probabilities/outcomes/bins refused named) so an agent states how far stated probabilities drift from observed frequencies, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts balanced-accuracy list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (balanced-accuracy trap, PM 2026-12-25k slice 5: list a run's journaled balanced-accuracy records — workflows balancedAccuracy({name?, op, truepositive?, falsepositive?, falsenegative?, truenegative?, probe?}) durable named configure/query/status, exact balanced accuracy for a classifier confusion table (mean of sensitivity and specificity, each stated, with prevalence and accuracy) over configured truepositive+falsepositive+falsenegative+truenegative (observations/balancedaccuracy/sensitivity/specificity/prevalence journaled, observations exact, bad truepositive/falsepositive/falsenegative/truenegative refused named) so an agent states classifier quality unskewed by class imbalance, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts fowlkes-mallows-index list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (fowlkes-mallows-index trap, PM 2026-12-25k slice 6: list a run's journaled fowlkes-mallows-index records — workflows fowlkesMallowsIndex({name?, op, firstlabels?, secondlabels?, probe?}) durable named configure/query/status, exact Fowlkes-Mallows index between two cluster labelings (geometric mean of pair precision and pair recall, each stated, with the true-pair count) over configured firstlabels+secondlabels (observations/fowlkesmallows/precision/recall/truepairs journaled, observations exact, bad firstlabels/secondlabels refused named) so an agent states cluster agreement as balanced pair overlap, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -22867,6 +22868,54 @@ async function cmdBalancedAccuracy(args: string[]): Promise<number> {
   }
 }
 
+/** Fowlkes-Mallows index list (PM 2026-12-25k slice 6):
+ * a run's journaled fowlkes-mallows-index records. Flag
+ * discipline matches lineage. */
+async function cmdFowlkesMallowsIndex(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`fowlkes-mallows-index refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listFowlkesMallowsIndex(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "fowlkes-mallows-index": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no fowlkes-mallows-index for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`fowlkes-mallows-index "${e.name}" ${e.op} ${e.fowlkesMallowsIndexStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -25984,6 +26033,8 @@ async function main(): Promise<number> {
         return await cmdExpectedCalibrationError(args);
       case "balanced-accuracy":
         return await cmdBalancedAccuracy(args);
+      case "fowlkes-mallows-index":
+        return await cmdFowlkesMallowsIndex(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

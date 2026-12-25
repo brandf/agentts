@@ -15951,6 +15951,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.498 fowlkes-mallows-index trap (PM sequence 2026-12-25k slice 6)
+
+**What.** `fowlkesMallowsIndex({name?, op, firstlabels?, secondlabels?, probe?})`
+durable named configure/query/status, exact Fowlkes-Mallows index between two cluster labelings (geometric mean of pair precision and pair recall, each stated, with the true-pair count) over configured firstlabels+secondlabels (observations/fowlkesmallows/precision/recall/truepairs journaled, observations exact, bad firstlabels/secondlabels refused named) so an agent states cluster agreement as balanced pair overlap, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`fowlkes-mallows-index-configured` / `fowlkes-mallows-index-queried`
+/ `fowlkes-mallows-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure firstlabels: [1, 1, 2, 2, 3, 3], secondlabels: [1, 1, 1, 2, 3, 3] journaling
+observations:6.000000|fowlkesmallows:0.577350|precision:0.500000|recall:0.666667|truepairs:2.000000
+and discordantpairs=3.000000; query probe 1 returns observations 6.000000 exact (bad
+firstlabels, secondlabels, bad probe refused; query before
+configure refused). Status reports the observations/discordantpairs or empty. Config
+carries firstlabels/secondlabels/result/discordantpairs= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts fowlkes-mallows-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `FowlkesMallowsIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-fowlkes-mallows-index.ts`, section `fowlkes-mallows-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
