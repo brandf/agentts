@@ -2153,6 +2153,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-ucb-bandit.ts"
     ],
+    "umap": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-umap.ts"
+    ],
     "union-find": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-union-find.ts"
@@ -8030,6 +8034,18 @@
       "unresolved path segments: queue.json"
     ],
     "ucb-bandit": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "umap": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

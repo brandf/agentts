@@ -12403,6 +12403,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.361 umap trap (PM sequence 2026-12-24r slice 2)
+
+**What.** `umap({name?, op, points?, neighbors?, epochs?, seed?, probe?})`
+durable named configure/query/status, exact UMAP-style fuzzy simplicial set + deterministic seeded gradient embedding over configured points+neighbors+epochs+seed (neighbors/loss/embedding journaled, neighbors exact, bad points/neighbors/epochs/seed refused named) so an agent embeds manifold structure preserving local neighborhoods, reproducibly from a seed, with journaled cross-entropy loss and embedding, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`umap-configured` / `umap-queried`
+/ `umap-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 8 points, neighbors 3, epochs 200, seed 42 journaling
+neighbors:3.000000|loss:0.307852|embedding:0.223597,1.534808,0.167985,1.615590,-0.047744,1.248182,0.593525,1.688515,0.103564,-1.597741,-1.433929,-0.351599,0.332960,-1.753819,-0.019956,-1.521000
+and samples 8; query probe 1 returns neighbors 3.000000 exact (bad
+points, bad neighbors, bad epochs, bad seed, bad probe refused; query before
+configure refused). Status reports the neighbors/samples or empty. Config
+carries points/neighbors/epochs/seed/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts umap list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `UmapRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-umap.ts`, section `umap`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

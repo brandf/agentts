@@ -43094,3 +43094,206 @@ export function resolveTSneTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- umap
+/** One umap trap (2026-12-24r slice 2)
+ * — see agentts.ts umap(). Journal-derived per
+ * name per run (umap-configured, umap-queried, umap-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveUmapTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "UmapRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`umap trap ${trapId} for run ${runId} carries a non-object spec — umap is {name?, op, points?, neighbors?, epochs?, seed?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "points", "neighbors", "epochs", "seed", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `umap trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a umap trap (they would journal); nothing journaled`
+      : `umap trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`umap trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`umap trap ${trapId} name "${name}" is secret-named — name the umap, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`umap "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`umap "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "points, neighbors, epochs, seed"))) return w;
+    if (!Array.isArray(arg.points) || arg.points.length < 4 || arg.points.length > 64 ||
+        !arg.points.every((r: any) => validNums(r, -1000000, 1000000, 2, 8)) ||
+        !arg.points.every((r: number[]) => r.length === arg.points[0].length))
+      return refuse(`umap "${name}" trap ${trapId} bad points — points is 4..64 equal-length finite rows of length 2..8; nothing journaled`);
+    if (!validInt(arg.neighbors, 2, 63) || (Array.isArray(arg.points) && arg.neighbors > arg.points.length - 1))
+      return refuse(`umap "${name}" trap ${trapId} bad neighbors — neighbors is an integer 2..points-1; nothing journaled`);
+    if (!validInt(arg.epochs, 1, 2000))
+      return refuse(`umap "${name}" trap ${trapId} bad epochs — epochs is an integer 1..2000; nothing journaled`);
+    if (!validInt(arg.seed, 0, 2147483647))
+      return refuse(`umap "${name}" trap ${trapId} bad seed — seed is an integer 0..2147483647; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("points", "neighbors", "epochs", "seed"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`umap "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("points", "neighbors", "epochs", "seed", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["umap-configured", "umap-queried", "umap-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "umap", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`umap "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`umap "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    let rngState = (arg.seed as number) >>> 0;
+    const rand = () => {
+      rngState = (rngState + 0x6d2b79f5) >>> 0;
+      let t = rngState;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const points = arg.points as number[][];
+    const neighbors = arg.neighbors as number;
+    const epochs = arg.epochs as number;
+    const n = points.length;
+    const D: number[][] = points.map((p) => points.map((q) =>
+      Math.sqrt(p.reduce((a, v, k) => a + (v - q[k]) * (v - q[k]), 0))));
+    const A: number[][] = Array.from({ length: n }, () => new Array<number>(n).fill(0));
+    for (let i = 0; i < n; i++) {
+      const order = [...Array(n).keys()].filter((j) => j !== i)
+        .sort((x, y) => D[i][x] - D[i][y] || x - y);
+      const knn = order.slice(0, neighbors);
+      const positive = knn.map((j) => D[i][j]).filter((d) => d > 0);
+      const rho = positive.length ? Math.min(...positive) : 0;
+      let lo = 0; let hi = Infinity; let sigma = 1;
+      for (let iter = 0; iter < 50; iter++) {
+        const s = knn.reduce((a, j) => a + Math.exp(-Math.max(D[i][j] - rho, 0) / sigma), 0);
+        if (Math.abs(s - Math.log2(neighbors)) < 1e-5) break;
+        if (s > Math.log2(neighbors)) { hi = sigma; sigma = (lo + hi) / 2; }
+        else { lo = sigma; sigma = hi === Infinity ? sigma * 2 : (lo + hi) / 2; }
+      }
+      for (const j of knn) A[i][j] = Math.exp(-Math.max(D[i][j] - rho, 0) / sigma);
+    }
+    const Pm: number[][] = A.map((r, i) => r.map((v, j) => v + A[j][i] - v * A[j][i]));
+    const Y: number[][] = Array.from({ length: n }, () =>
+      [(rand() - 0.5) * 2, (rand() - 0.5) * 2]);
+    const a = 1.577; const b = 0.895;
+    for (let epoch = 0; epoch < epochs; epoch++) {
+      const lr = 1 - epoch / epochs;
+      const grad: number[][] = Array.from({ length: n }, () => [0, 0]);
+      for (let i = 0; i < n; i++) {
+        for (let j = 0; j < n; j++) {
+          if (i === j) continue;
+          const d2 = (Y[i][0] - Y[j][0]) * (Y[i][0] - Y[j][0]) +
+            (Y[i][1] - Y[j][1]) * (Y[i][1] - Y[j][1]) + 1e-12;
+          const coeff = -2 * a * b * Math.pow(d2, b - 1) * Pm[i][j] / (1 + a * Math.pow(d2, b)) +
+            2 * b * (1 - Pm[i][j]) / ((0.001 + d2) * (1 + a * Math.pow(d2, b)));
+          grad[i][0] += coeff * (Y[i][0] - Y[j][0]);
+          grad[i][1] += coeff * (Y[i][1] - Y[j][1]);
+        }
+      }
+      for (let i = 0; i < n; i++) for (let k = 0; k < 2; k++) {
+        const step = Math.max(-4, Math.min(4, lr * grad[i][k] / n));
+        Y[i][k] += step;
+      }
+    }
+    let loss = 0;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      if (i === j) continue;
+      const d2 = (Y[i][0] - Y[j][0]) * (Y[i][0] - Y[j][0]) +
+        (Y[i][1] - Y[j][1]) * (Y[i][1] - Y[j][1]) + 1e-12;
+      const q = Math.min(Math.max(1 / (1 + a * Math.pow(d2, b)), 1e-12), 1 - 1e-12);
+      loss += -(Pm[i][j] * Math.log(q) + (1 - Pm[i][j]) * Math.log(1 - q));
+    }
+    loss /= n * (n - 1);
+    const resultEncoded = `neighbors:${fmt(neighbors)}|loss:${fmt(loss)}|embedding:${Y.flat().map(fmt).join(",")}`;
+    const extra = `samples=${points.length}`;
+    const configEntries = [`points=${encodeMatrix(arg.points)}`, `neighbors=${arg.neighbors}`, `epochs=${arg.epochs}`, `seed=${arg.seed}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 4;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "umap-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`umap "${name}" trap ${trapId} query before configure — configure points, neighbors, epochs, seed first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`umap "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "umap-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "umap-status";
+  }
+
+  writeTrapResult(host, "umap", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
