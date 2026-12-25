@@ -12909,6 +12909,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.381 student-t-test trap (PM sequence 2026-12-24u slice 1)
+
+**What.** `studentTTest({name?, op, first?, second?, alpha?, probe?})`
+durable named configure/query/status, exact pooled two-sample Student t-test (t statistic, degrees of freedom, mean difference, incomplete-beta p-value) over configured first+second+alpha (observations/statistic/degrees/difference/pvalue/significant journaled, observations exact, bad first/second/alpha refused named) so an agent tests whether two strategy outcome means differ, reproducibly with journaled statistic and p-value, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`student-t-test-configured` / `student-t-test-queried`
+/ `student-t-test-status`; a SIGKILL replay returns the stored result
+exactly once). Configure first: [2, 4, 4, 6, 8], second: [1, 2, 3, 4, 5], alpha: 0.05 journaling
+observations:10.000000|statistic:1.450481|degrees:8.000000|difference:1.800000|pvalue:0.184974|significant:0.000000
+and groups=2; query probe 1 returns observations 10.000000 exact (bad
+first, second, alpha, bad probe refused; query before
+configure refused). Status reports the observations/groups or empty. Config
+carries first/second/alpha/result/groups= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts student-t-test list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `StudentTTestRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-student-t-test.ts`, section `student-t-test`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
