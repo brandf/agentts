@@ -4048,6 +4048,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "welch-t-test",
+   "file": "tests/test-welch-t-test.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "welch-t-test trap suite (PM sequence 2026-12-25d slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

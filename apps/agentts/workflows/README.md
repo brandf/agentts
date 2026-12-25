@@ -14547,6 +14547,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.444 welch-t-test trap (PM sequence 2026-12-25d slice 1)
+
+**What.** `welchTTest({name?, op, mean1?, mean2?, variance1?, variance2?, size1?, size2?, probe?})`
+durable named configure/query/status, exact Welch two-sample t-test (mean difference over root variance-over-size sum, Welch-Satterthwaite degrees of freedom) over configured mean1+mean2+variance1+variance2+size1+size2 (observations/tstatistic/df/difference/standarderror journaled, observations exact, bad mean1/mean2/variance1/variance2/size1/size2 refused named) so an agent compares two group means without assuming equal variances, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`welch-t-test-configured` / `welch-t-test-queried`
+/ `welch-t-test-status`; a SIGKILL replay returns the stored result
+exactly once). Configure mean1: 10, mean2: 8, variance1: 4, variance2: 9, size1: 12, size2: 15 journaling
+observations:27.000000|tstatistic:2.070197|df:24.322321|difference:2.000000|standarderror:0.966092
+and groups=2; query probe 1 returns observations 27.000000 exact (bad
+mean1, mean2, variance1, variance2, size1, size2, bad probe refused; query before
+configure refused). Status reports the observations/groups or empty. Config
+carries mean1/mean2/variance1/variance2/size1/size2/result/groups= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts welch-t-test list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `WelchTTestRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-welch-t-test.ts`, section `welch-t-test`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
