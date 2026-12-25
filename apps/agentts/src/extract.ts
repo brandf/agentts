@@ -518,6 +518,7 @@ export const WRAPPER_NAMES = new Set([
   "fowlkesMallowsIndex",
   "daviesBouldinIndex",
   "calinskiHarabaszIndex",
+  "dunnIndex",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -962,6 +963,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   fowlkesMallowsIndex: ["FowlkesMallowsIndexSpec", "FowlkesMallowsIndexResult"],
   daviesBouldinIndex: ["DaviesBouldinIndexSpec", "DaviesBouldinIndexResult"],
   calinskiHarabaszIndex: ["CalinskiHarabaszIndexSpec", "CalinskiHarabaszIndexResult"],
+  dunnIndex: ["DunnIndexSpec", "DunnIndexResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

@@ -4561,6 +4561,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "dunn-index",
+   "file": "tests/test-dunn-index.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "dunn-index trap suite (PM sequence 2026-12-25l slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
