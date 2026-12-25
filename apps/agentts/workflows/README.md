@@ -17459,6 +17459,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.556 rarefaction-richness trap (sequence 2026-12-25t slice 1)
+
+**What.** `rarefactionRichness({name?, op, counts?, subsample?, probe?})`
+durable named configure/query/status, exact Hurlbert rarefaction richness for species counts (expected species in a subsample drawn without replacement, sum over species of one minus the chance the species is missed, with the richness and subsample size) over configured counts+subsample (observations/rarefaction/richness/subsample journaled, observations exact, bad counts/subsample refused named) so an agent states expected richness at a smaller sampling effort below the observed count, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`rarefaction-richness-configured` / `rarefaction-richness-queried`
+/ `rarefaction-richness-status`; a SIGKILL replay returns the stored result
+exactly once). Configure counts: [10, 20, 30, 40], subsample: 10 journaling
+observations:100.000000|rarefaction:3.547135|richness:4.000000|subsample:10.000000
+and missing=0.452865; query probe 1 returns observations 100.000000 exact (bad
+counts, subsample, bad probe refused; query before
+configure refused). Status reports the observations/missing or empty. Config
+carries counts/subsample/result/missing= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts rarefaction-richness list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RarefactionRichnessRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-rarefaction-richness.ts`, section `rarefaction-richness`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
