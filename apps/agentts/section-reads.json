@@ -1763,6 +1763,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-observation.ts"
     ],
+    "omega-squared": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-omega-squared.ts"
+    ],
     "one-way-anova": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-one-way-anova.ts"
@@ -7090,6 +7094,18 @@
       "unresolved path segments: queue.json"
     ],
     "observation": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "omega-squared": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

@@ -13689,6 +13689,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.411 omega-squared trap (PM sequence 2026-12-24y slice 3)
+
+**What.** `omegaSquared({name?, op, groups?, probe?})`
+durable named configure/query/status, exact omega-squared ANOVA effect size (between-group sum of squares corrected by within-group mean square) over configured groups (observations/omega/ssbetween/sswithin/mswithin journaled, observations exact, bad groups refused named) so an agent sizes how much variance group membership explains without eta-squared inflation, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`omega-squared-configured` / `omega-squared-queried`
+/ `omega-squared-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groups: [[2, 4, 4, 6], [5, 7, 7, 9], [8, 10, 10, 12]] journaling
+observations:12.000000|omega:0.675676|ssbetween:72.000000|sswithin:24.000000|mswithin:2.666667
+and groups=3; query probe 1 returns observations 12.000000 exact (bad
+groups, bad probe refused; query before
+configure refused). Status reports the observations/groups or empty. Config
+carries groups/result/groups= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts omega-squared list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `OmegaSquaredRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-omega-squared.ts`, section `omega-squared`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
