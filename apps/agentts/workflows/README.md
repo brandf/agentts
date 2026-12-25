@@ -13221,6 +13221,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.393 nelson-aalen trap (PM sequence 2026-12-24v slice 6)
+
+**What.** `nelsonAalen({name?, op, times?, events?, probe?})`
+durable named configure/query/status, exact Nelson-Aalen cumulative hazard estimator (hazard, survival, variance over event times) over configured times+events (observations/events/hazard/survival/variance journaled, observations exact, bad times/events refused named) so an agent estimates cumulative failure hazard from censored lifetimes, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`nelson-aalen-configured` / `nelson-aalen-queried`
+/ `nelson-aalen-status`; a SIGKILL replay returns the stored result
+exactly once). Configure times: [1, 2, 2, 3, 4, 5], events: [1, 1, 0, 1, 0, 1] journaling
+observations:6.000000|events:4.000000|hazard:1.700000|survival:0.182684|variance:1.178889
+and distinct=5; query probe 1 returns observations 6.000000 exact (bad
+times, events, bad probe refused; query before
+configure refused). Status reports the observations/distinct or empty. Config
+carries times/events/result/distinct= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts nelson-aalen list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `NelsonAalenRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-nelson-aalen.ts`, section `nelson-aalen`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
