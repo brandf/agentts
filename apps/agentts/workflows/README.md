@@ -11858,6 +11858,35 @@ adapter behaves identically.
 SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
 
 
+### 1.341 chi-squared-test trap (PM sequence 2026-12-24o slice 3)
+
+**What.** `chiSquaredTest({name?, op, observed?, expected?, probe?})` durable
+named configure/query/status, exact chi-squared goodness-of-fit over
+configured observed+expected (chi2/df/maxcell journaled, chi2 exact, bad
+observed/expected refused named) so an agent tests whether outcome or
+category counts match a claimed distribution exactly, reconfigure /
+query-before-configure refused named per name per run, host-owned and
+journaled (`chi-squared-test-configured` / `chi-squared-test-queried` /
+`chi-squared-test-status`; a SIGKILL replay returns the stored result
+exactly once). Configure observed 18,22,15,25,20 and expected
+20,20,20,20,20 journaling chi2:2.900000|df:4.000000|maxcell:1.250000 and
+cells 5; query probe 1 returns chi2 2.900000 exact (bad observed, bad
+expected, bad probe refused; query before configure refused). Status
+reports the chi2/cells or empty. Config carries
+observed/expected/result/cells= entries, query history carries
+query=probeP:label:value entries. Result: `{name, op, status, key,
+value, items, total, count, changed, config, computations}`. Queryable
+with `agentts chi-squared-test list <runId> [--name NAME] [--json]`;
+timeline plain words. Bad op/fields, the named refusals above, fields on
+the wrong op, secret-named name/field, unknown fields, and direct-trap
+garbage refuse named `ChiSquaredTestRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-chi-squared-test.ts`, section `chi-squared-test`:
+exact, refused named, hostile + direct refusals, SIGKILL cross-shift
+exactly-once, mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
