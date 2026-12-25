@@ -3283,6 +3283,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "truncated-svd",
+   "file": "tests/test-truncated-svd.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "truncated-svd trap suite (PM sequence 2026-12-24q slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
