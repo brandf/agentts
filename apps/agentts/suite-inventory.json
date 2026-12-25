@@ -4768,6 +4768,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "menhinick-index",
+   "file": "tests/test-menhinick-index.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "menhinick-index trap suite (PM sequence 2026-12-25o slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

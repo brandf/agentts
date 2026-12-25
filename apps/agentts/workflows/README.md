@@ -16627,6 +16627,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.524 menhinick-index trap (PM sequence 2026-12-25o slice 4)
+
+**What.** `menhinickIndex({name?, op, counts?, probe?})`
+durable named configure/query/status, exact Menhinick richness index for species counts (richness over the square root of the total count, with the richness and square root total) over configured counts (observations/menhinick/richness/sqrttotal journaled, observations exact, bad counts refused named) so an agent states species richness scaled by root sample size, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`menhinick-index-configured` / `menhinick-index-queried`
+/ `menhinick-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure counts: [5, 15, 25, 35, 20] journaling
+observations:100.000000|menhinick:0.500000|richness:5.000000|sqrttotal:10.000000
+and meancount=20.000000; query probe 1 returns observations 100.000000 exact (bad
+counts, bad probe refused; query before
+configure refused). Status reports the observations/meancount or empty. Config
+carries counts/result/meancount= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts menhinick-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MenhinickIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-menhinick-index.ts`, section `menhinick-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
