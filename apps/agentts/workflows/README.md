@@ -17251,6 +17251,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.548 whittaker-beta trap (PM sequence 2026-12-25r slice 7)
+
+**What.** `whittakerBeta({name?, op, groupA?, groupB?, probe?})`
+durable named configure/query/status, exact Whittaker beta diversity for two species count samples (gamma richness over mean alpha richness minus one, with the gamma and alpha richness) over configured groupA+groupB (observations/whittaker/gamma/alpha journaled, observations exact, bad groupA/groupB refused named) so an agent states compositional turnover between two communities above zero, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`whittaker-beta-configured` / `whittaker-beta-queried`
+/ `whittaker-beta-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groupA: [10, 20, 30, 0], groupB: [40, 30, 0, 10] journaling
+observations:140.000000|whittaker:0.333333|gamma:4.000000|alpha:3.000000
+and richnessa=3.000000; query probe 1 returns observations 140.000000 exact (bad
+groupA, groupB, bad probe refused; query before
+configure refused). Status reports the observations/richnessa or empty. Config
+carries groupA/groupB/result/richnessa= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts whittaker-beta list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `WhittakerBetaRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-whittaker-beta.ts`, section `whittaker-beta`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

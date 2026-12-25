@@ -683,6 +683,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-bulla-evenness.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-sorensen-index.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-renkonen-index.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-whittaker-beta.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],
