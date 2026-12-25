@@ -482,6 +482,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-spectral-clustering.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-mean-shift.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-affinity-propagation.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-gaussian-process.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

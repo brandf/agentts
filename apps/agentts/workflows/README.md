@@ -12039,6 +12039,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.347 gaussian-process trap (PM sequence 2026-12-24p slice 2)
+
+**What.** `gaussianProcess({name?, op, xs?, ys?, targets?, lengthScale?, noise?, probe?})`
+durable named configure/query/status, exact Gaussian-process regression (RBF kernel, Cholesky solve) over configured xs+ys+targets+lengthScale+noise (mean/variance/targets journaled, mean exact, bad xs/ys/targets/lengthScale/noise refused named) so an agent predicts metric values at new inputs with calibrated uncertainty, reproducibly with journaled means and variances,
+reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`gaussian-process-configured` / `gaussian-process-queried`
+/ `gaussian-process-status`; a SIGKILL replay returns the stored result
+exactly once). Configure xs 0,1,2,3, ys 0,1,0.5,1.5, targets 0.5,1.5,2.5, lengthScale 1, noise 0.01 journaling
+mean:0.693251,0.723074,0.870984|variance:0.022730,0.017485,0.022730|targets:3.000000
+and samples 4; query probe 1 returns mean 0.693251 exact (bad
+xs, bad ys, bad targets, bad lengthScale, bad noise, bad probe refused; query before
+configure refused). Status reports the mean/samples or empty. Config
+carries xs/ys/targets/lengthScale/noise/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts gaussian-process list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `GaussianProcessRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-gaussian-process.ts`, section `gaussian-process`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
