@@ -13793,6 +13793,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.415 cliffs-delta trap (PM sequence 2026-12-24y slice 7)
+
+**What.** `cliffsDelta({name?, op, groupA?, groupB?, probe?})`
+durable named configure/query/status, exact Cliff delta ordinal dominance (share of cross-group pairs where groupB exceeds groupA minus the reverse) over configured groupA+groupB (observations/effect/greater/less/ties journaled, observations exact, bad groupA/groupB refused named) so an agent sizes ordinal group dominance without distributional assumptions, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`cliffs-delta-configured` / `cliffs-delta-queried`
+/ `cliffs-delta-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groupA: [1, 4, 6, 8], groupB: [5, 7, 9, 10, 12] journaling
+observations:9.000000|effect:0.700000|greater:17.000000|less:3.000000|ties:0.000000
+and pairs=20; query probe 1 returns observations 9.000000 exact (bad
+groupA, groupB, bad probe refused; query before
+configure refused). Status reports the observations/pairs or empty. Config
+carries groupA/groupB/result/pairs= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cliffs-delta list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CliffsDeltaRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cliffs-delta.ts`, section `cliffs-delta`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
