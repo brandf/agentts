@@ -597,6 +597,7 @@ import {
   resolveLogisticPopulationGrowthTrap,
   resolveMichaelisMentenKineticsTrap,
   resolveAlveolarGasEquationTrap,
+  resolveHendersonHasselbalchEquationTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -20646,6 +20647,30 @@ export class Host {
       }));
   }
 
+  /** Queryable henderson-hasselbalch-equation (sequence 2026-12-25y slice 4):
+   * journaled henderson-hasselbalch-equation-configured, henderson-hasselbalch-equation-queried, henderson-hasselbalch-equation-status records, optionally filtered by name. */
+  listHendersonHasselbalchEquation(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`henderson-hasselbalch-equation refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`henderson-hasselbalch-equation refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["henderson-hasselbalch-equation-configured", "henderson-hasselbalch-equation-queried", "henderson-hasselbalch-equation-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        hendersonHasselbalchEquationStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -26249,6 +26274,11 @@ export class Host {
         // Alveolar gas equation trap (sequence 2026-12-25y slice 3):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveAlveolarGasEquationTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "hendersonHasselbalchEquation": {
+        // Henderson-Hasselbalch equation trap (sequence 2026-12-25y slice 4):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveHendersonHasselbalchEquationTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

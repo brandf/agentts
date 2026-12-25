@@ -18423,6 +18423,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.594 henderson-hasselbalch-equation trap (sequence 2026-12-25y slice 4)
+
+**What.** `hendersonHasselbalchEquation({name?, op, buffer?, probe?})`
+durable named configure/query/status, exact Henderson-Hasselbalch equation for buffer parameters (pKa plus base-ten log of conjugate base over weak acid, with the ratio and log ratio) over configured buffer (ph/ratio/logratio/total journaled, ph exact, bad buffer refused named) so an agent states pH above the pKa, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`henderson-hasselbalch-equation-configured` / `henderson-hasselbalch-equation-queried`
+/ `henderson-hasselbalch-equation-status`; a SIGKILL replay returns the stored result
+exactly once). Configure buffer: [6.1, 24, 1.2] journaling
+ph:7.401030|ratio:20.000000|logratio:1.301030|total:25.200000
+and basefraction=0.952381; query probe 1 returns ph 7.401030 exact (bad
+buffer, bad probe refused; query before
+configure refused). Status reports the ph/basefraction or
+empty. Config carries buffer/result/basefraction= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts henderson-hasselbalch-equation list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HendersonHasselbalchEquationRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-henderson-hasselbalch-equation.ts`, section `henderson-hasselbalch-equation`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

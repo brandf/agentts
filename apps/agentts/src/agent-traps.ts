@@ -77324,3 +77324,130 @@ export function resolveAlveolarGasEquationTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolveHendersonHasselbalchEquationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "HendersonHasselbalchEquationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`henderson-hasselbalch-equation trap ${trapId} for run ${runId} carries a non-object spec — henderson-hasselbalch-equation is {name?, op, buffer?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "buffer", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `henderson-hasselbalch-equation trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a henderson-hasselbalch-equation trap (they would journal); nothing journaled`
+      : `henderson-hasselbalch-equation trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`henderson-hasselbalch-equation trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`henderson-hasselbalch-equation trap ${trapId} name "${name}" is secret-named — name the henderson-hasselbalch-equation, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`henderson-hasselbalch-equation "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`henderson-hasselbalch-equation "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "buffer"))) return w;
+    if (!(validNums(arg.buffer, 0, 100000, 2, 256)))
+      return refuse(`henderson-hasselbalch-equation "${name}" trap ${trapId} bad buffer — buffer is 2..256 numbers 0..100000; nothing journaled`);
+
+    const v = arg.buffer as number[];
+    if (v.length !== 3 || v[0] <= 0 || v[0] > 14 || v[2] <= 0 || v[1] <= v[2])
+      return refuse(`henderson-hasselbalch-equation "${name}" trap ${trapId} bad buffer — buffer must hold a pKa above zero at most fourteen and conjugate base above a positive weak acid so pH is above the pKa; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("buffer"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`henderson-hasselbalch-equation "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("buffer", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["henderson-hasselbalch-equation-configured", "henderson-hasselbalch-equation-queried", "henderson-hasselbalch-equation-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "hendersonHasselbalchEquation", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`henderson-hasselbalch-equation "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`henderson-hasselbalch-equation "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const [pKa, conjugateBase, weakAcid] = arg.buffer as number[];
+    const ph = pKa + Math.log10(conjugateBase / weakAcid);
+    const resultEncoded = `ph:${fmt(ph)}|ratio:${fmt(conjugateBase / weakAcid)}|logratio:${fmt(Math.log10(conjugateBase / weakAcid))}|total:${fmt(conjugateBase + weakAcid)}`;
+    const extra = `basefraction=${fmt(conjugateBase / (conjugateBase + weakAcid))}`;
+    const configEntries = [`buffer=${(arg.buffer as number[]).join(",")}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 1;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "henderson-hasselbalch-equation-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`henderson-hasselbalch-equation "${name}" trap ${trapId} query before configure — configure buffer first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`henderson-hasselbalch-equation "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "henderson-hasselbalch-equation-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "henderson-hasselbalch-equation-status";
+  }
+
+  writeTrapResult(host, "hendersonHasselbalchEquation", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
