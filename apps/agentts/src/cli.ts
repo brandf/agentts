@@ -880,6 +880,7 @@ function usage(): never {
   agentts aicc list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (aicc trap, PM 2026-12-25a slice 5: list a run's journaled aicc records — workflows aicc({name?, op, loglikelihood?, observations?, parameters?, probe?}) durable named configure/query/status, exact corrected AIC AICc (AIC plus small-sample correction 2k(k+1) over n-k-1) over configured loglikelihood+observations+parameters (observations/aicc/aic/correction/parameters journaled, observations exact, bad loglikelihood/observations/parameters refused named) so an agent compares models fairly on small samples, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts mallows-cp list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (mallows-cp trap, PM 2026-12-25a slice 6: list a run's journaled mallows-cp records — workflows mallowsCp({name?, op, rss?, variance?, observations?, parameters?, probe?}) durable named configure/query/status, exact Mallows Cp (residual sum of squares over error variance minus observations plus twice parameters) over configured rss+variance+observations+parameters (observations/cp/rss/variance/parameters journaled, observations exact, bad rss/variance/observations/parameters refused named) so an agent picks a regression subset balancing fit and size, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts cooks-distance list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (cooks-distance trap, PM 2026-12-25a slice 7: list a run's journaled cooks-distance records — workflows cooksDistance({name?, op, residuals?, leverages?, parameters?, mse?, probe?}) durable named configure/query/status, exact Cook distance influence (squared residual over parameters times mse, scaled by leverage over one minus leverage squared, max/mean against 4/n threshold) over configured residuals+leverages+parameters+mse (observations/maxdistance/meandistance/threshold/influential journaled, observations exact, bad residuals/leverages/parameters/mse refused named) so an agent flags points that sway a regression fit, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts variance-inflation list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (variance-inflation trap, PM 2026-12-25b slice 1: list a run's journaled variance-inflation records — workflows varianceInflation({name?, op, rsquared?, probe?}) durable named configure/query/status, exact variance inflation factor VIF (one over one minus R-squared per predictor, max/mean with minimum tolerance and count above 10) over configured rsquared (observations/maxvif/meanvif/mintolerance/flagged journaled, observations exact, bad rsquared refused named) so an agent flags multicollinear predictors inflating coefficient variance, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -19535,6 +19536,54 @@ async function cmdCooksDistance(args: string[]): Promise<number> {
   }
 }
 
+/** Variance inflation factor list (PM 2026-12-25b slice 1):
+ * a run's journaled variance-inflation records. Flag
+ * discipline matches lineage. */
+async function cmdVarianceInflation(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`variance-inflation refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listVarianceInflation(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "variance-inflation": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no variance-inflation for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`variance-inflation "${e.name}" ${e.op} ${e.varianceInflationStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -22516,6 +22565,8 @@ async function main(): Promise<number> {
         return await cmdMallowsCp(args);
       case "cooks-distance":
         return await cmdCooksDistance(args);
+      case "variance-inflation":
+        return await cmdVarianceInflation(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

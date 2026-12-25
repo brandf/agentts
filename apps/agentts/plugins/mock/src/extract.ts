@@ -447,6 +447,7 @@ export const WRAPPER_NAMES = new Set([
   "aicc",
   "mallowsCp",
   "cooksDistance",
+  "varianceInflation",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -820,6 +821,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   aicc: ["AiccSpec", "AiccResult"],
   mallowsCp: ["MallowsCpSpec", "MallowsCpResult"],
   cooksDistance: ["CooksDistanceSpec", "CooksDistanceResult"],
+  varianceInflation: ["VarianceInflationSpec", "VarianceInflationResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
