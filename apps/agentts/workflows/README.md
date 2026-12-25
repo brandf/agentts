@@ -12169,6 +12169,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.352 fuzzy-c-means trap (PM sequence 2026-12-24p slice 7)
+
+**What.** `fuzzyCMeans({name?, op, points?, clusters?, fuzzifier?, iterations?, probe?})`
+durable named configure/query/status, exact fuzzy c-means over configured points+clusters+fuzzifier+iterations (clusters/centers/objective journaled, clusters exact, bad points/clusters/fuzzifier/iterations refused named) so an agent soft-clusters scores or embeddings with graded membership, reproducibly with journaled centers and objective,
+reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`fuzzy-c-means-configured` / `fuzzy-c-means-queried`
+/ `fuzzy-c-means-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 8 points (two blobs near 0,0 and 5,5), clusters 2, fuzzifier 2, iterations 100 journaling
+clusters:2.000000|centers:0.050015,0.025004,5.025009,5.050010|objective:0.274742
+and samples 8; query probe 1 returns clusters 2.000000 exact (bad
+points, bad clusters, bad fuzzifier, bad iterations, bad probe refused; query before
+configure refused). Status reports the clusters/samples or empty. Config
+carries points/clusters/fuzzifier/iterations/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts fuzzy-c-means list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `FuzzyCMeansRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-fuzzy-c-means.ts`, section `fuzzy-c-means`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
