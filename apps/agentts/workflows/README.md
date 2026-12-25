@@ -16497,6 +16497,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.519 berger-parker-index trap (PM sequence 2026-12-25n slice 6)
+
+**What.** `bergerParkerIndex({name?, op, counts?, probe?})`
+durable named configure/query/status, exact Berger-Parker dominance index for species counts (largest count over the total count, with the maximum count and richness) over configured counts (observations/bergerparker/maximumcount/richness journaled, observations exact, bad counts refused named) so an agent states the share held by the single dominant species, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`berger-parker-index-configured` / `berger-parker-index-queried`
+/ `berger-parker-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure counts: [12, 8, 30, 44] journaling
+observations:94.000000|bergerparker:0.468085|maximumcount:44.000000|richness:4.000000
+and reciprocal=2.136364; query probe 1 returns observations 94.000000 exact (bad
+counts, bad probe refused; query before
+configure refused). Status reports the observations/reciprocal or empty. Config
+carries counts/result/reciprocal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts berger-parker-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BergerParkerIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-berger-parker-index.ts`, section `berger-parker-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

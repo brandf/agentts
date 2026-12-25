@@ -4723,6 +4723,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "berger-parker-index",
+   "file": "tests/test-berger-parker-index.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "berger-parker-index trap suite (PM sequence 2026-12-25n slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
