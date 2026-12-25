@@ -4300,6 +4300,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "clopper-pearson",
+   "file": "tests/test-clopper-pearson.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "clopper-pearson trap suite (PM sequence 2026-12-25h slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

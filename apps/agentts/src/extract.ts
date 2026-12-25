@@ -489,6 +489,7 @@ export const WRAPPER_NAMES = new Set([
   "dersimonianLaird",
   "wilsonInterval",
   "decisionCurve",
+  "clopperPearson",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -904,6 +905,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   dersimonianLaird: ["DersimonianLairdSpec", "DersimonianLairdResult"],
   wilsonInterval: ["WilsonIntervalSpec", "WilsonIntervalResult"],
   decisionCurve: ["DecisionCurveSpec", "DecisionCurveResult"],
+  clopperPearson: ["ClopperPearsonSpec", "ClopperPearsonResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

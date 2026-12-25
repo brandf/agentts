@@ -15275,6 +15275,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.472 clopper-pearson trap (PM sequence 2026-12-25h slice 1)
+
+**What.** `clopperPearson({name?, op, successes?, trials?, alpha?, probe?})`
+durable named configure/query/status, exact Clopper-Pearson interval for a binomial proportion (beta-quantile bounds at the configured alpha, with the observed proportion and width) over configured successes+trials+alpha (observations/lower/upper/proportion/width journaled, observations exact, bad successes/trials/alpha refused named) so an agent reports a guaranteed-coverage proportion interval, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`clopper-pearson-configured` / `clopper-pearson-queried`
+/ `clopper-pearson-status`; a SIGKILL replay returns the stored result
+exactly once). Configure successes: 60, trials: 100, alpha: 0.05 journaling
+observations:100.000000|lower:0.497209|upper:0.696705|proportion:0.600000|width:0.199496
+and midpoint=0.596957; query probe 1 returns observations 100.000000 exact (bad
+successes, trials, alpha, bad probe refused; query before
+configure refused). Status reports the observations/midpoint or empty. Config
+carries successes/trials/alpha/result/midpoint= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts clopper-pearson list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ClopperPearsonRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-clopper-pearson.ts`, section `clopper-pearson`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
