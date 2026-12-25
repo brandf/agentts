@@ -3031,6 +3031,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "cusum-changepoint",
+   "file": "tests/test-cusum-changepoint.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "cusum-changepoint trap suite (PM sequence 2026-12-24m slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

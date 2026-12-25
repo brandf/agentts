@@ -11563,6 +11563,35 @@ refusals, SIGKILL cross-shift exactly-once, mock leg; CLI
 cross-process).
 
 
+### 1.331 cusum-changepoint trap (PM sequence 2026-12-24m slice 7)
+
+**What.** `cusumChangepoint({name?, op, series?, target?, drift?,
+threshold?, probe?})` durable named configure/query/status, exact CUSUM
+changepoint detection over configured series+target+drift+threshold
+(alarm journaled, alarm exact, bad series/target/drift/threshold refused
+named) so an agent detects regime shifts in metrics exactly, reconfigure
+/ query-before-configure refused named per name per run, host-owned and
+journaled (`cusum-changepoint-configured` / `cusum-changepoint-queried`
+/ `cusum-changepoint-status`; a SIGKILL replay returns the stored result
+exactly once). Configure series 0,0,0,2,2,2,2, target 0, drift 0.5,
+threshold 3 journaling alarm:6.000000|plus:6.000000|minus:0.000000 and
+samples 7; query probe 1 returns alarm 6.000000 exact (bad series, bad
+target, bad drift, bad threshold, bad probe refused; query before
+configure refused). Status reports the alarm/samples or empty. Config
+carries series=/target=/drift=/threshold=/result=/samples= entries,
+query history carries query=probeP:label:value entries. Result: `{name,
+op, status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cusum-changepoint list <runId>
+[--name NAME] [--json]`; timeline plain words. Bad op/fields, the named
+refusals above, fields on the wrong op, secret-named name/field, unknown
+fields, and direct-trap garbage refuse named `CusumChangepointRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cusum-changepoint.ts`, section
+`cusum-changepoint`: exact, refused named, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
