@@ -434,6 +434,7 @@ export const WRAPPER_NAMES = new Set([
   "phiCoefficient",
   "cliffsDelta",
   "partialEtaSquared",
+  "rankBiserial",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -794,6 +795,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   phiCoefficient: ["PhiCoefficientSpec", "PhiCoefficientResult"],
   cliffsDelta: ["CliffsDeltaSpec", "CliffsDeltaResult"],
   partialEtaSquared: ["PartialEtaSquaredSpec", "PartialEtaSquaredResult"],
+  rankBiserial: ["RankBiserialSpec", "RankBiserialResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

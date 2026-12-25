@@ -3805,6 +3805,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "rank-biserial",
+   "file": "tests/test-rank-biserial.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "rank-biserial trap suite (PM sequence 2026-12-24z slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
