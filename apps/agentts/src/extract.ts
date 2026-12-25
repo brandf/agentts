@@ -607,6 +607,7 @@ export const WRAPPER_NAMES = new Set([
   "kimuraFixationProbability",
   "coalescentAncestorTime",
   "nernstPotential",
+  "q10TemperatureCoefficient",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1140,6 +1141,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   kimuraFixationProbability: ["KimuraFixationProbabilitySpec", "KimuraFixationProbabilityResult"],
   coalescentAncestorTime: ["CoalescentAncestorTimeSpec", "CoalescentAncestorTimeResult"],
   nernstPotential: ["NernstPotentialSpec", "NernstPotentialResult"],
+  q10TemperatureCoefficient: ["Q10TemperatureCoefficientSpec", "Q10TemperatureCoefficientResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

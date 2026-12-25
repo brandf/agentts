@@ -2424,6 +2424,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-q-learning.ts"
     ],
+    "q10-temperature-coefficient": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-q10-temperature-coefficient.ts"
+    ],
     "qr-decomposition": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-qr-decomposition.ts"
@@ -9783,6 +9787,18 @@
       "unresolved read arg: this.tickStatePath()"
     ],
     "q-learning": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "q10-temperature-coefficient": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

@@ -18323,6 +18323,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.590 q10-temperature-coefficient trap (sequence 2026-12-25x slice 7)
+
+**What.** `q10TemperatureCoefficient({name?, op, thermal?, probe?})`
+durable named configure/query/status, exact Q10 temperature coefficient for thermal parameters (rate ratio to the ten over temperature span power, with the ratio, span, and per-degree factor) over configured thermal (q10/ratio/span/perdegree journaled, q10 exact, bad thermal refused named) so an agent states thermal sensitivity above one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`q10-temperature-coefficient-configured` / `q10-temperature-coefficient-queried`
+/ `q10-temperature-coefficient-status`; a SIGKILL replay returns the stored result
+exactly once). Configure thermal: [10, 10, 40, 30] journaling
+q10:2.000000|ratio:4.000000|span:20.000000|perdegree:1.071773
+and doubling=10.000000; query probe 1 returns q10 2.000000 exact (bad
+thermal, bad probe refused; query before
+configure refused). Status reports the q10/doubling or
+empty. Config carries thermal/result/doubling= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts q10-temperature-coefficient list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `Q10TemperatureCoefficientRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-q10-temperature-coefficient.ts`, section `q10-temperature-coefficient`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

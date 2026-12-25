@@ -1040,6 +1040,7 @@ function usage(): never {
   agentts kimura-fixation-probability list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (kimura-fixation-probability trap, sequence 2026-12-25x slice 4: list a run's journaled kimura-fixation-probability records — workflows kimuraFixationProbability({name?, op, selection?, probe?}) durable named configure/query/status, exact Kimura fixation probability for selection parameters (one minus exponential of negative twice the coefficient over one minus exponential of negative four times effective size times coefficient, with the neutral probability and scaled selection) over configured selection (fixation/neutral/scaled/ratio journaled, fixation exact, bad selection refused named) so an agent states beneficial fixation chance above the neutral chance, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts coalescent-ancestor-time list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (coalescent-ancestor-time trap, sequence 2026-12-25x slice 5: list a run's journaled coalescent-ancestor-time records — workflows coalescentAncestorTime({name?, op, sample?, probe?}) durable named configure/query/status, exact coalescent ancestor time for sample parameters (twice the effective size times one minus one over sample size, with the pairwise time and fraction attained) over configured sample (ancestor/pairwise/fraction/samples journaled, ancestor exact, bad sample refused named) so an agent states expected generations to the common ancestor below the pairwise time, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts nernst-potential list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (nernst-potential trap, sequence 2026-12-25x slice 6: list a run's journaled nernst-potential records — workflows nernstPotential({name?, op, gradient?, probe?}) durable named configure/query/status, exact Nernst potential for gradient parameters (gas constant times kelvin over valence times Faraday constant, times natural log of outside over inside concentration, in millivolts, with the ratio and thermal voltage) over configured gradient (potential/ratio/thermal/valence journaled, potential exact, bad gradient refused named) so an agent states equilibrium potential above zero, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts q10-temperature-coefficient list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (q10-temperature-coefficient trap, sequence 2026-12-25x slice 7: list a run's journaled q10-temperature-coefficient records — workflows q10TemperatureCoefficient({name?, op, thermal?, probe?}) durable named configure/query/status, exact Q10 temperature coefficient for thermal parameters (rate ratio to the ten over temperature span power, with the ratio, span, and per-degree factor) over configured thermal (q10/ratio/span/perdegree journaled, q10 exact, bad thermal refused named) so an agent states thermal sensitivity above one, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -27375,6 +27376,54 @@ async function cmdNernstPotential(args: string[]): Promise<number> {
   }
 }
 
+/** Q10 temperature coefficient list (sequence 2026-12-25x slice 7):
+ * a run's journaled q10-temperature-coefficient records. Flag
+ * discipline matches lineage. */
+async function cmdQ10TemperatureCoefficient(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`q10-temperature-coefficient refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listQ10TemperatureCoefficient(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "q10-temperature-coefficient": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no q10-temperature-coefficient for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`q10-temperature-coefficient "${e.name}" ${e.op} ${e.q10TemperatureCoefficientStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -30676,6 +30725,8 @@ async function main(): Promise<number> {
         return await cmdCoalescentAncestorTime(args);
       case "nernst-potential":
         return await cmdNernstPotential(args);
+      case "q10-temperature-coefficient":
+        return await cmdQ10TemperatureCoefficient(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

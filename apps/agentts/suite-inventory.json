@@ -5362,6 +5362,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "q10-temperature-coefficient",
+   "file": "tests/test-q10-temperature-coefficient.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "q10-temperature-coefficient trap suite (sequence 2026-12-25x slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -593,6 +593,7 @@ import {
   resolveKimuraFixationProbabilityTrap,
   resolveCoalescentAncestorTimeTrap,
   resolveNernstPotentialTrap,
+  resolveQ10TemperatureCoefficientTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -20546,6 +20547,30 @@ export class Host {
       }));
   }
 
+  /** Queryable q10-temperature-coefficient (sequence 2026-12-25x slice 7):
+   * journaled q10-temperature-coefficient-configured, q10-temperature-coefficient-queried, q10-temperature-coefficient-status records, optionally filtered by name. */
+  listQ10TemperatureCoefficient(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`q10-temperature-coefficient refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`q10-temperature-coefficient refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["q10-temperature-coefficient-configured", "q10-temperature-coefficient-queried", "q10-temperature-coefficient-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        q10TemperatureCoefficientStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -26129,6 +26154,11 @@ export class Host {
         // Nernst potential trap (sequence 2026-12-25x slice 6):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveNernstPotentialTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "q10TemperatureCoefficient": {
+        // Q10 temperature coefficient trap (sequence 2026-12-25x slice 7):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveQ10TemperatureCoefficientTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
