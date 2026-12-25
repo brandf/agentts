@@ -1548,6 +1548,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-kruskal-wallis.ts"
     ],
+    "kulczynski-similarity": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-kulczynski-similarity.ts"
+    ],
     "kullback-leibler-divergence": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-kullback-leibler-divergence.ts"
@@ -7339,6 +7343,18 @@
       "unresolved path segments: queue.json"
     ],
     "kruskal-wallis": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "kulczynski-similarity": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

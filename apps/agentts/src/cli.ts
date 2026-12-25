@@ -963,6 +963,7 @@ function usage(): never {
   agentts overlap-coefficient list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (overlap-coefficient trap, PM 2026-12-25m slice 4: list a run's journaled overlap-coefficient records — workflows overlapCoefficient({name?, op, firstset?, secondset?, probe?}) durable named configure/query/status, exact overlap coefficient between two integer sets (the intersection over the smaller size, with the intersection and both sizes) over configured firstset+secondset (observations/overlap/intersection/firstsize/secondsize journaled, observations exact, bad firstset/secondset refused named) so an agent states how much of the smaller set the larger one covers, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts tversky-index list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (tversky-index trap, PM 2026-12-25m slice 5: list a run's journaled tversky-index records — workflows tverskyIndex({name?, op, firstset?, secondset?, alpha?, beta?, probe?}) durable named configure/query/status, exact Tversky index between two integer sets (the intersection over itself plus alpha-weighted first-only and beta-weighted second-only members, with the intersection and both exclusive counts) over configured firstset+secondset+alpha+beta (observations/tversky/intersection/firstonly/secondonly journaled, observations exact, bad firstset/secondset/alpha/beta refused named) so an agent states asymmetric set similarity penalizing the two miss directions differently, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts ochiai-coefficient list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (ochiai-coefficient trap, PM 2026-12-25m slice 6: list a run's journaled ochiai-coefficient records — workflows ochiaiCoefficient({name?, op, firstset?, secondset?, probe?}) durable named configure/query/status, exact Ochiai coefficient between two integer sets (the intersection over the geometric mean of the sizes, with the intersection and both sizes) over configured firstset+secondset (observations/ochiai/intersection/firstsize/secondsize journaled, observations exact, bad firstset/secondset refused named) so an agent states binary cosine similarity between two sets, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts kulczynski-similarity list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (kulczynski-similarity trap, PM 2026-12-25m slice 7: list a run's journaled kulczynski-similarity records — workflows kulczynskiSimilarity({name?, op, firstset?, secondset?, probe?}) durable named configure/query/status, exact Kulczynski similarity between two integer sets (the mean of the intersection over each size, with the intersection and both sizes) over configured firstset+secondset (observations/kulczynski/intersection/firstsize/secondsize journaled, observations exact, bad firstset/secondset refused named) so an agent states average two-way set coverage, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -23602,6 +23603,54 @@ async function cmdOchiaiCoefficient(args: string[]): Promise<number> {
   }
 }
 
+/** Kulczynski similarity list (PM 2026-12-25m slice 7):
+ * a run's journaled kulczynski-similarity records. Flag
+ * discipline matches lineage. */
+async function cmdKulczynskiSimilarity(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`kulczynski-similarity refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listKulczynskiSimilarity(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "kulczynski-similarity": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no kulczynski-similarity for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`kulczynski-similarity "${e.name}" ${e.op} ${e.kulczynskiSimilarityStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -26749,6 +26798,8 @@ async function main(): Promise<number> {
         return await cmdTverskyIndex(args);
       case "ochiai-coefficient":
         return await cmdOchiaiCoefficient(args);
+      case "kulczynski-similarity":
+        return await cmdKulczynskiSimilarity(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
