@@ -18223,6 +18223,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.586 von-bertalanffy-growth trap (sequence 2026-12-25x slice 3)
+
+**What.** `vonBertalanffyGrowth({name?, op, growth?, probe?})`
+durable named configure/query/status, exact von Bertalanffy growth length for growth parameters (asymptotic length times one minus the exponential of negative coefficient times age, with remaining growth and fraction attained) over configured growth (length/remaining/fraction/rate journaled, length exact, bad growth refused named) so an agent states length at age below the asymptote, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`von-bertalanffy-growth-configured` / `von-bertalanffy-growth-queried`
+/ `von-bertalanffy-growth-status`; a SIGKILL replay returns the stored result
+exactly once). Configure growth: [100, 0.2, 5] journaling
+length:63.212056|remaining:36.787944|fraction:0.632121|rate:7.357589
+and exponent=-1.000000; query probe 1 returns length 63.212056 exact (bad
+growth, bad probe refused; query before
+configure refused). Status reports the length/exponent or
+empty. Config carries growth/result/exponent= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts von-bertalanffy-growth list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `VonBertalanffyGrowthRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-von-bertalanffy-growth.ts`, section `von-bertalanffy-growth`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

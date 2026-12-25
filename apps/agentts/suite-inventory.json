@@ -5326,6 +5326,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "von-bertalanffy-growth",
+   "file": "tests/test-von-bertalanffy-growth.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "von-bertalanffy-growth trap suite (sequence 2026-12-25x slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

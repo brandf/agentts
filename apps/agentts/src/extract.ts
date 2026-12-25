@@ -603,6 +603,7 @@ export const WRAPPER_NAMES = new Set([
   "fstFixationIndex",
   "bevertonHoltRecruitment",
   "hollingFunctionalResponse",
+  "vonBertalanffyGrowth",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1132,6 +1133,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   fstFixationIndex: ["FstFixationIndexSpec", "FstFixationIndexResult"],
   bevertonHoltRecruitment: ["BevertonHoltRecruitmentSpec", "BevertonHoltRecruitmentResult"],
   hollingFunctionalResponse: ["HollingFunctionalResponseSpec", "HollingFunctionalResponseResult"],
+  vonBertalanffyGrowth: ["VonBertalanffyGrowthSpec", "VonBertalanffyGrowthResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
