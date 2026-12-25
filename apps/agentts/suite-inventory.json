@@ -3904,6 +3904,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "mallows-cp",
+   "file": "tests/test-mallows-cp.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "mallows-cp trap suite (PM sequence 2026-12-25a slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

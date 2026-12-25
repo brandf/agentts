@@ -14131,6 +14131,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.428 mallows-cp trap (PM sequence 2026-12-25a slice 6)
+
+**What.** `mallowsCp({name?, op, rss?, variance?, observations?, parameters?, probe?})`
+durable named configure/query/status, exact Mallows Cp (residual sum of squares over error variance minus observations plus twice parameters) over configured rss+variance+observations+parameters (observations/cp/rss/variance/parameters journaled, observations exact, bad rss/variance/observations/parameters refused named) so an agent picks a regression subset balancing fit and size, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`mallows-cp-configured` / `mallows-cp-queried`
+/ `mallows-cp-status`; a SIGKILL replay returns the stored result
+exactly once). Configure rss: 80, variance: 4, observations: 20, parameters: 3 journaling
+observations:20.000000|cp:6.000000|rss:80.000000|variance:4.000000|parameters:3.000000
+and df=17; query probe 1 returns observations 20.000000 exact (bad
+rss, variance, observations, parameters, bad probe refused; query before
+configure refused). Status reports the observations/df or empty. Config
+carries rss/variance/observations/parameters/result/df= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts mallows-cp list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MallowsCpRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-mallows-cp.ts`, section `mallows-cp`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

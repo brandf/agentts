@@ -54152,3 +54152,137 @@ export function resolveAiccTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolveMallowsCpTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "MallowsCpRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`mallows-cp trap ${trapId} for run ${runId} carries a non-object spec — mallows-cp is {name?, op, rss?, variance?, observations?, parameters?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "rss", "variance", "observations", "parameters", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `mallows-cp trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a mallows-cp trap (they would journal); nothing journaled`
+      : `mallows-cp trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`mallows-cp trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`mallows-cp trap ${trapId} name "${name}" is secret-named — name the mallows-cp, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`mallows-cp "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`mallows-cp "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "rss, variance, observations, parameters"))) return w;
+    if (!(validNum(arg.rss, 0.000001, 1000000)))
+      return refuse(`mallows-cp "${name}" trap ${trapId} bad rss — rss is a number 0.000001..1000000; nothing journaled`);
+    if (!(validNum(arg.variance, 0.000001, 1000000)))
+      return refuse(`mallows-cp "${name}" trap ${trapId} bad variance — variance is a number 0.000001..1000000; nothing journaled`);
+    if (!(validInt(arg.observations, 4, 100000)))
+      return refuse(`mallows-cp "${name}" trap ${trapId} bad observations — observations is an integer 4..100000; nothing journaled`);
+    if (!(validInt(arg.parameters, 1, 1000)))
+      return refuse(`mallows-cp "${name}" trap ${trapId} bad parameters — parameters is an integer 1..1000; nothing journaled`);
+
+    if ((arg.parameters as number) >= (arg.observations as number))
+      return refuse(`mallows-cp "${"${name}"}" trap ${"${trapId}"} bad parameters — parameters must be below observations; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("rss", "variance", "observations", "parameters"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`mallows-cp "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("rss", "variance", "observations", "parameters", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["mallows-cp-configured", "mallows-cp-queried", "mallows-cp-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "mallowsCp", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`mallows-cp "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`mallows-cp "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const rss = arg.rss as number; const variance = arg.variance as number;
+    const n = arg.observations as number; const parameters = arg.parameters as number;
+    const df = n - parameters;
+    const cp = rss / variance - n + 2 * parameters;
+    const resultEncoded = `observations:${fmt(n)}|cp:${fmt(cp)}|rss:${fmt(rss)}|variance:${fmt(variance)}|parameters:${fmt(parameters)}`;
+    const extra = `df=${df}`;
+    const configEntries = [`rss=${arg.rss}`, `variance=${arg.variance}`, `observations=${arg.observations}`, `parameters=${arg.parameters}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 4;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "mallows-cp-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`mallows-cp "${name}" trap ${trapId} query before configure — configure rss, variance, observations, parameters first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`mallows-cp "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "mallows-cp-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "mallows-cp-status";
+  }
+
+  writeTrapResult(host, "mallowsCp", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
