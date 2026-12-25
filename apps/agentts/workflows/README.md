@@ -16549,6 +16549,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.521 theil-index trap (PM sequence 2026-12-25o slice 1)
+
+**What.** `theilIndex({name?, op, incomes?, probe?})`
+durable named configure/query/status, exact Theil inequality index for incomes (mean of each income over the mean times the log of that ratio, natural log, with the mean and total income) over configured incomes (observations/theil/meanincome/totalincome journaled, observations exact, bad incomes refused named) so an agent states entropy-based income inequality decomposable by group, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`theil-index-configured` / `theil-index-queried`
+/ `theil-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure incomes: [10, 20, 40, 80] journaling
+observations:4.000000|theil:0.249378|meanincome:37.500000|totalincome:150.000000
+and maxshare=0.533333; query probe 1 returns observations 4.000000 exact (bad
+incomes, bad probe refused; query before
+configure refused). Status reports the observations/maxshare or empty. Config
+carries incomes/result/maxshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts theil-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `TheilIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-theil-index.ts`, section `theil-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
