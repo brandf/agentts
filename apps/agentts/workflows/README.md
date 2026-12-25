@@ -17745,6 +17745,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.567 watterson-theta trap (sequence 2026-12-25u slice 5)
+
+**What.** `wattersonTheta({name?, op, segregating?, samplesize?, length?, probe?})`
+durable named configure/query/status, exact Watterson theta for segregating sites in a sequence sample (segregating sites over the harmonic sample-size factor and sequence length, with the segregating count and harmonic factor) over configured segregating+samplesize+length (observations/theta/segregating/harmonic journaled, observations exact, bad segregating/samplesize/length refused named) so an agent states per-site population mutation rate strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`watterson-theta-configured` / `watterson-theta-queried`
+/ `watterson-theta-status`; a SIGKILL replay returns the stored result
+exactly once). Configure segregating: 18, samplesize: 20, length: 1000 journaling
+observations:20.000000|theta:0.005074|segregating:18.000000|harmonic:3.547740
+and thetasequence=5.073653; query probe 1 returns observations 20.000000 exact (bad
+segregating, samplesize, length, bad probe refused; query before
+configure refused). Status reports the observations/thetasequence or empty. Config
+carries segregating/samplesize/length/result/thetasequence= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts watterson-theta list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `WattersonThetaRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-watterson-theta.ts`, section `watterson-theta`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

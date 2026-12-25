@@ -584,6 +584,7 @@ export const WRAPPER_NAMES = new Set([
   "piankaOverlap",
   "morisitaHornSimilarity",
   "inbreedingCoefficient",
+  "wattersonTheta",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1094,6 +1095,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   piankaOverlap: ["PiankaOverlapSpec", "PiankaOverlapResult"],
   morisitaHornSimilarity: ["MorisitaHornSimilaritySpec", "MorisitaHornSimilarityResult"],
   inbreedingCoefficient: ["InbreedingCoefficientSpec", "InbreedingCoefficientResult"],
+  wattersonTheta: ["WattersonThetaSpec", "WattersonThetaResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

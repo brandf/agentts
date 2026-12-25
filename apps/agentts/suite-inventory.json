@@ -5155,6 +5155,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "watterson-theta",
+   "file": "tests/test-watterson-theta.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "watterson-theta trap suite (sequence 2026-12-25u slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

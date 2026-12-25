@@ -73817,3 +73817,140 @@ export function resolveInbreedingCoefficientTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolveWattersonThetaTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "WattersonThetaRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`watterson-theta trap ${trapId} for run ${runId} carries a non-object spec — watterson-theta is {name?, op, segregating?, samplesize?, length?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "segregating", "samplesize", "length", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `watterson-theta trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a watterson-theta trap (they would journal); nothing journaled`
+      : `watterson-theta trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`watterson-theta trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`watterson-theta trap ${trapId} name "${name}" is secret-named — name the watterson-theta, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`watterson-theta "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`watterson-theta "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "segregating, samplesize, length"))) return w;
+    if (!(validInt(arg.segregating, 1, 100000)))
+      return refuse(`watterson-theta "${name}" trap ${trapId} bad segregating — segregating is an integer 1..100000; nothing journaled`);
+    if (!(validInt(arg.samplesize, 1, 100000)))
+      return refuse(`watterson-theta "${name}" trap ${trapId} bad samplesize — samplesize is an integer 1..100000; nothing journaled`);
+    if (!(validInt(arg.length, 1, 100000000)))
+      return refuse(`watterson-theta "${name}" trap ${trapId} bad length — length is an integer 1..100000000; nothing journaled`);
+
+    if ((arg.samplesize as number) < 3 ||
+        (arg.length as number) <= (arg.segregating as number))
+      return refuse(`watterson-theta "${"${name}"}" trap ${"${trapId}"} bad segregating — samplesize must be at least three and length must exceed segregating sites so per-site theta is strictly between zero and one; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("segregating", "samplesize", "length"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`watterson-theta "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("segregating", "samplesize", "length", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["watterson-theta-configured", "watterson-theta-queried", "watterson-theta-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "wattersonTheta", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`watterson-theta "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`watterson-theta "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const segregating = arg.segregating as number;
+    const samplesize = arg.samplesize as number;
+    const length = arg.length as number;
+    const count = samplesize;
+    let harmonic = 0;
+    for (let i = 1; i < samplesize; i++) harmonic += 1 / i;
+    const thetasequence = segregating / harmonic;
+    const theta = thetasequence / length;
+    const resultEncoded = `observations:${fmt(count)}|theta:${fmt(theta)}|segregating:${fmt(segregating)}|harmonic:${fmt(harmonic)}`;
+    const extra = `thetasequence=${fmt(thetasequence)}`;
+    const configEntries = [`segregating=${arg.segregating}`, `samplesize=${arg.samplesize}`, `length=${arg.length}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 3;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "watterson-theta-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`watterson-theta "${name}" trap ${trapId} query before configure — configure segregating, samplesize, length first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`watterson-theta "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "watterson-theta-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "watterson-theta-status";
+  }
+
+  writeTrapResult(host, "wattersonTheta", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
