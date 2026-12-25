@@ -16081,6 +16081,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.503 completeness-score trap (PM sequence 2026-12-25l slice 4)
+
+**What.** `completenessScore({name?, op, firstlabels?, secondlabels?, probe?})`
+durable named configure/query/status, exact completeness score between true and predicted cluster labelings (one minus the conditional entropy of the predicted labels given the true labels over the predicted entropy, natural log, with both entropies and the predicted cluster count) over configured firstlabels+secondlabels (observations/completeness/conditionalentropy/predictedentropy/clusters journaled, observations exact, bad firstlabels/secondlabels refused named) so an agent states whether each true class lands in a single predicted cluster, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`completeness-score-configured` / `completeness-score-queried`
+/ `completeness-score-status`; a SIGKILL replay returns the stored result
+exactly once). Configure firstlabels: [1, 1, 2, 2, 3, 3], secondlabels: [1, 1, 1, 2, 3, 3] journaling
+observations:6.000000|completeness:0.771556|conditionalentropy:0.231049|predictedentropy:1.011404|clusters:3.000000
+and trueclusters=3.000000; query probe 1 returns observations 6.000000 exact (bad
+firstlabels, secondlabels, bad probe refused; query before
+configure refused). Status reports the observations/trueclusters or empty. Config
+carries firstlabels/secondlabels/result/trueclusters= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts completeness-score list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CompletenessScoreRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-completeness-score.ts`, section `completeness-score`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

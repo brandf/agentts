@@ -64904,3 +64904,162 @@ export function resolveHomogeneityScoreTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolveCompletenessScoreTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "CompletenessScoreRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`completeness-score trap ${trapId} for run ${runId} carries a non-object spec — completeness-score is {name?, op, firstlabels?, secondlabels?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "firstlabels", "secondlabels", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `completeness-score trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a completeness-score trap (they would journal); nothing journaled`
+      : `completeness-score trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`completeness-score trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`completeness-score trap ${trapId} name "${name}" is secret-named — name the completeness-score, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`completeness-score "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`completeness-score "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "firstlabels, secondlabels"))) return w;
+    if (!(validNums(arg.firstlabels, 0, 1000, 3, 256)))
+      return refuse(`completeness-score "${name}" trap ${trapId} bad firstlabels — firstlabels is 3..256 numbers 0..1000; nothing journaled`);
+    if (!(validNums(arg.secondlabels, 0, 1000, 3, 256)))
+      return refuse(`completeness-score "${name}" trap ${trapId} bad secondlabels — secondlabels is 3..256 numbers 0..1000; nothing journaled`);
+
+    const crossTrue = [...new Set(arg.firstlabels as number[])];
+    const crossSplit = crossTrue.some((c) => new Set(
+      (arg.secondlabels as number[]).filter((_, i) => (arg.firstlabels as number[])[i] === c)).size > 1);
+    const crossContained = crossTrue.some((c) => new Set(
+      (arg.secondlabels as number[]).filter((_, i) => (arg.firstlabels as number[])[i] === c)).size === 1);
+    if ((arg.firstlabels as number[]).length !== (arg.secondlabels as number[]).length ||
+        [...(arg.firstlabels as number[]), ...(arg.secondlabels as number[])]
+          .some((v) => !Number.isInteger(v)) ||
+        new Set(arg.firstlabels as number[]).size < 2 ||
+        new Set(arg.secondlabels as number[]).size < 2 ||
+        new Set(arg.firstlabels as number[]).size >= (arg.firstlabels as number[]).length ||
+        new Set(arg.secondlabels as number[]).size >= (arg.secondlabels as number[]).length ||
+        !crossSplit || !crossContained)
+      return refuse(`completeness-score "${"${name}"}" trap ${"${trapId}"} bad firstlabels — firstlabels/secondlabels must match in length, be integer codes, each hold between two and n-1 clusters, and some true class split across predicted clusters while another stays contained so completeness is interior; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("firstlabels", "secondlabels"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`completeness-score "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("firstlabels", "secondlabels", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["completeness-score-configured", "completeness-score-queried", "completeness-score-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "completenessScore", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`completeness-score "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`completeness-score "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const firstlabels = arg.firstlabels as number[];
+    const secondlabels = arg.secondlabels as number[];
+    const count = firstlabels.length;
+    const contingency = new Map<string, number>();
+    const firstCounts = new Map<number, number>();
+    const secondCounts = new Map<number, number>();
+    firstlabels.forEach((first, i) => {
+      const key = `${first},${secondlabels[i]}`;
+      contingency.set(key, (contingency.get(key) ?? 0) + 1);
+      firstCounts.set(first, (firstCounts.get(first) ?? 0) + 1);
+      secondCounts.set(secondlabels[i], (secondCounts.get(secondlabels[i]) ?? 0) + 1);
+    });
+    const entropyOf = (counts: Iterable<number>) => [...counts].reduce(
+      (s, v) => s - (v / count) * Math.log(v / count), 0);
+    const trueentropy = entropyOf(firstCounts.values());
+    const predictedentropy = entropyOf(secondCounts.values());
+    const jointentropy = entropyOf(contingency.values());
+    const conditionalentropy = jointentropy - trueentropy;
+    const completeness = 1 - conditionalentropy / predictedentropy;
+    const clusters = secondCounts.size;
+    const trueclusters = firstCounts.size;
+    const resultEncoded = `observations:${fmt(count)}|completeness:${fmt(completeness)}|conditionalentropy:${fmt(conditionalentropy)}|predictedentropy:${fmt(predictedentropy)}|clusters:${fmt(clusters)}`;
+    const extra = `trueclusters=${fmt(trueclusters)}`;
+    const configEntries = [`firstlabels=${(arg.firstlabels as number[]).join(",")}`, `secondlabels=${(arg.secondlabels as number[]).join(",")}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 2;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "completeness-score-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`completeness-score "${name}" trap ${trapId} query before configure — configure firstlabels, secondlabels first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`completeness-score "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "completeness-score-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "completeness-score-status";
+  }
+
+  writeTrapResult(host, "completenessScore", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
