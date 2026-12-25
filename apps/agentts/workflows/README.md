@@ -17147,6 +17147,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.544 smith-wilson-evenness trap (PM sequence 2026-12-25r slice 3)
+
+**What.** `smithWilsonEvenness({name?, op, counts?, probe?})`
+durable named configure/query/status, exact Smith-Wilson evenness for species counts (one minus two over pi times arctangent of the population variance of log proportions, with the richness and log variance) over configured counts (observations/smithwilson/richness/logvariance journaled, observations exact, bad counts refused named) so an agent states evenness from log abundance spread independent of richness, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`smith-wilson-evenness-configured` / `smith-wilson-evenness-queried`
+/ `smith-wilson-evenness-status`; a SIGKILL replay returns the stored result
+exactly once). Configure counts: [10, 20, 30, 40] journaling
+observations:100.000000|smithwilson:0.831492|richness:4.000000|logvariance:0.271052
+and meanlog=-1.508072; query probe 1 returns observations 100.000000 exact (bad
+counts, bad probe refused; query before
+configure refused). Status reports the observations/meanlog or empty. Config
+carries counts/result/meanlog= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts smith-wilson-evenness list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SmithWilsonEvennessRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-smith-wilson-evenness.ts`, section `smith-wilson-evenness`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
