@@ -13741,6 +13741,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.413 cramers-v trap (PM sequence 2026-12-24y slice 5)
+
+**What.** `cramersV({name?, op, table?, probe?})`
+durable named configure/query/status, exact Cramer V association (chi-square scaled by sample size and smaller table dimension) over configured table (observations/effect/chisquare/rows/cols journaled, observations exact, bad table refused named) so an agent sizes categorical association on a 0-to-1 scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`cramers-v-configured` / `cramers-v-queried`
+/ `cramers-v-status`; a SIGKILL replay returns the stored result
+exactly once). Configure table: [[10, 5, 5], [3, 12, 5]] journaling
+observations:40.000000|effect:0.407786|chisquare:6.651584|rows:2.000000|cols:3.000000
+and df=2; query probe 1 returns observations 40.000000 exact (bad
+table, bad probe refused; query before
+configure refused). Status reports the observations/df or empty. Config
+carries table/result/df= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cramers-v list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CramersVRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cramers-v.ts`, section `cramers-v`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

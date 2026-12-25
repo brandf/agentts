@@ -837,6 +837,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-cox-proportional-hazards.ts"
     ],
+    "cramers-v": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-cramers-v.ts"
+    ],
     "crc32": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-crc32.ts"
@@ -4817,6 +4821,18 @@
       "unresolved path segments: queue.json"
     ],
     "cox-proportional-hazards": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "cramers-v": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
