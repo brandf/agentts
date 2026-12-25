@@ -3076,6 +3076,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "kendall-tau",
+   "file": "tests/test-kendall-tau.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "kendall-tau trap suite (PM sequence 2026-12-24n slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

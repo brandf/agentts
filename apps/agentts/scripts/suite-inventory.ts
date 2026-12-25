@@ -471,6 +471,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-benjamini-hochberg.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-betweenness-centrality.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-gaussian-mixture.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-kendall-tau.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

@@ -11713,6 +11713,34 @@ adapter behaves identically.
 SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
 
 
+### 1.336 kendall-tau trap (PM sequence 2026-12-24n slice 5)
+
+**What.** `kendallTau({name?, op, xs?, ys?, probe?})` durable named
+configure/query/status, exact Kendall tau-b rank correlation over
+configured xs+ys (tau/concordant/discordant journaled, tau exact, bad
+xs/ys refused named) so an agent compares judge or retrieval rankings
+exactly with ties handled, reconfigure / query-before-configure refused
+named per name per run, host-owned and journaled
+(`kendall-tau-configured` / `kendall-tau-queried` /
+`kendall-tau-status`; a SIGKILL replay returns the stored result exactly
+once). Configure xs 1,2,3,4,5, ys 1,3,2,5,4 journaling
+tau:0.600000|concordant:8.000000|discordant:2.000000 and pairs 10; query
+probe 1 returns tau 0.600000 exact (bad xs, bad ys, bad probe refused;
+query before configure refused). Status reports the tau/pairs or empty.
+Config carries xs/ys/result/pairs= entries, query history carries
+query=probeP:label:value entries. Result: `{name, op, status, key,
+value, items, total, count, changed, config, computations}`. Queryable
+with `agentts kendall-tau list <runId> [--name NAME] [--json]`; timeline
+plain words. Bad op/fields, the named refusals above, fields on the
+wrong op, secret-named name/field, unknown fields, and direct-trap
+garbage refuse named `KendallTauRefusal`. Host-owned: the mock adapter
+behaves identically.
+
+**State.** Tested (`tests/test-kendall-tau.ts`, section
+`kendall-tau`: exact, refused named, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
