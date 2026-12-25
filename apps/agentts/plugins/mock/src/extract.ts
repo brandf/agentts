@@ -590,6 +590,7 @@ export const WRAPPER_NAMES = new Set([
   "narrowSenseHeritability",
   "effectivePopulationSize",
   "tajimaD",
+  "haldaneMapping",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1106,6 +1107,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   narrowSenseHeritability: ["NarrowSenseHeritabilitySpec", "NarrowSenseHeritabilityResult"],
   effectivePopulationSize: ["EffectivePopulationSizeSpec", "EffectivePopulationSizeResult"],
   tajimaD: ["TajimaDSpec", "TajimaDResult"],
+  haldaneMapping: ["HaldaneMappingSpec", "HaldaneMappingResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

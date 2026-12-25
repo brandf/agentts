@@ -17898,6 +17898,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.573 haldane-mapping trap (sequence 2026-12-25v slice 4)
+
+**What.** `haldaneMapping({name?, op, gametes?, probe?})`
+durable named configure/query/status, exact Haldane mapping distance for gamete counts (negative fifty natural log of one minus twice the recombination fraction, in centimorgans, with the fraction and nonrecombinant count) over configured gametes (observations/distance/fraction/nonrecombinant journaled, observations exact, bad gametes refused named) so an agent states map distance above zero, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`haldane-mapping-configured` / `haldane-mapping-queried`
+/ `haldane-mapping-status`; a SIGKILL replay returns the stored result
+exactly once). Configure gametes: [10, 90] journaling
+observations:100.000000|distance:11.157178|fraction:0.100000|nonrecombinant:90.000000
+and nonshare=0.900000; query probe 1 returns observations 100.000000 exact (bad
+gametes, bad probe refused; query before
+configure refused). Status reports the observations/nonshare or
+empty. Config carries gametes/result/nonshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts haldane-mapping list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HaldaneMappingRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-haldane-mapping.ts`, section `haldane-mapping`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -1023,6 +1023,7 @@ function usage(): never {
   agentts narrow-sense-heritability list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (narrow-sense-heritability trap, sequence 2026-12-25v slice 1: list a run's journaled narrow-sense-heritability records — workflows narrowSenseHeritability({name?, op, variances?, probe?}) durable named configure/query/status, exact narrow-sense heritability for variance components (additive variance over total phenotypic variance, with broad-sense heritability and the environmental share) over configured variances (observations/narrow/broad/environmental journaled, observations exact, bad variances refused named) so an agent states the heritable share of trait variance strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts effective-population-size list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (effective-population-size trap, sequence 2026-12-25v slice 2: list a run's journaled effective-population-size records — workflows effectivePopulationSize({name?, op, breeders?, probe?}) durable named configure/query/status, exact effective population size for breeding sex counts (four times the male-female product over their sum, with the effective-to-census ratio and male share) over configured breeders (observations/effective/ratio/maleshare journaled, observations exact, bad breeders refused named) so an agent states drift-effective size below the census count, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts tajima-d list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (tajima-d trap, sequence 2026-12-25v slice 3: list a run's journaled tajima-d records — workflows tajimaD({name?, op, summary?, probe?}) durable named configure/query/status, exact Tajima D for a sequence sample summary (pairwise differences minus Watterson theta over its standard deviation, with theta and the pairwise count) over configured summary (observations/tajimad/thetaw/pairwise journaled, observations exact, bad summary refused named) so an agent states the neutrality departure above zero, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts haldane-mapping list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (haldane-mapping trap, sequence 2026-12-25v slice 4: list a run's journaled haldane-mapping records — workflows haldaneMapping({name?, op, gametes?, probe?}) durable named configure/query/status, exact Haldane mapping distance for gamete counts (negative fifty natural log of one minus twice the recombination fraction, in centimorgans, with the fraction and nonrecombinant count) over configured gametes (observations/distance/fraction/nonrecombinant journaled, observations exact, bad gametes refused named) so an agent states map distance above zero, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -26542,6 +26543,54 @@ async function cmdTajimaD(args: string[]): Promise<number> {
   }
 }
 
+/** Haldane mapping list (sequence 2026-12-25v slice 4):
+ * a run's journaled haldane-mapping records. Flag
+ * discipline matches lineage. */
+async function cmdHaldaneMapping(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`haldane-mapping refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listHaldaneMapping(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "haldane-mapping": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no haldane-mapping for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`haldane-mapping "${e.name}" ${e.op} ${e.haldaneMappingStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -29809,6 +29858,8 @@ async function main(): Promise<number> {
         return await cmdEffectivePopulationSize(args);
       case "tajima-d":
         return await cmdTajimaD(args);
+      case "haldane-mapping":
+        return await cmdHaldaneMapping(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
