@@ -14573,6 +14573,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.445 sidak-correction trap (PM sequence 2026-12-25d slice 2)
+
+**What.** `sidakCorrection({name?, op, pvalues?, alpha?, probe?})`
+durable named configure/query/status, exact Sidak correction (adjusted p-values one minus one-minus-p to the tests power, per-test alpha one minus one-minus-alpha to the reciprocal-tests power) over configured pvalues+alpha (observations/rejected/minadjusted/maxadjusted/peralpha journaled, observations exact, bad pvalues/alpha refused named) so an agent controls family-wise error for independent tests slightly sharper than Bonferroni, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`sidak-correction-configured` / `sidak-correction-queried`
+/ `sidak-correction-status`; a SIGKILL replay returns the stored result
+exactly once). Configure pvalues: [0.01, 0.04, 0.03, 0.005], alpha: 0.05 journaling
+observations:4.000000|rejected:2.000000|minadjusted:0.019850|maxadjusted:0.150653|peralpha:0.012741
+and tests=4; query probe 1 returns observations 4.000000 exact (bad
+pvalues, alpha, bad probe refused; query before
+configure refused). Status reports the observations/tests or empty. Config
+carries pvalues/alpha/result/tests= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts sidak-correction list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SidakCorrectionRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-sidak-correction.ts`, section `sidak-correction`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

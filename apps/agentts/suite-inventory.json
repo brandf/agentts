@@ -4057,6 +4057,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "sidak-correction",
+   "file": "tests/test-sidak-correction.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "sidak-correction trap suite (PM sequence 2026-12-25d slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
