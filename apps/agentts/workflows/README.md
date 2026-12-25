@@ -14963,6 +14963,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.460 cochran-armitage trap (PM sequence 2026-12-25f slice 3)
+
+**What.** `cochranArmitage({name?, op, scores?, events?, totals?, probe?})`
+durable named configure/query/status, exact Cochran-Armitage trend test (score-weighted event deviations over the pooled-proportion variance as z, its square as chi-square) over configured scores+events+totals (observations/zstatistic/chisquare/proportion/trend journaled, observations exact, bad scores/events/totals refused named) so an agent tests for a linear trend in proportions across ordered groups, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`cochran-armitage-configured` / `cochran-armitage-queried`
+/ `cochran-armitage-status`; a SIGKILL replay returns the stored result
+exactly once). Configure scores: [0, 1, 2], events: [5, 12, 20], totals: [50, 50, 50] journaling
+observations:150.000000|zstatistic:3.479705|chisquare:12.108347|proportion:0.246667|trend:15.000000
+and variance=18.582222; query probe 1 returns observations 150.000000 exact (bad
+scores, events, totals, bad probe refused; query before
+configure refused). Status reports the observations/variance or empty. Config
+carries scores/events/totals/result/variance= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cochran-armitage list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CochranArmitageRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cochran-armitage.ts`, section `cochran-armitage`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
