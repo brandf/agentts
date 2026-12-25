@@ -17407,6 +17407,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.554 jackknife-richness trap (PM sequence 2026-12-25s slice 6)
+
+**What.** `jackknifeRichness({name?, op, counts?, probe?})`
+durable named configure/query/status, exact first-order jackknife richness for species counts (observed richness plus singleton species times N minus one over N, with the richness and singleton count) over configured counts (observations/jackknife/richness/singletons journaled, observations exact, bad counts refused named) so an agent states estimated total richness above the observed count, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`jackknife-richness-configured` / `jackknife-richness-queried`
+/ `jackknife-richness-status`; a SIGKILL replay returns the stored result
+exactly once). Configure counts: [1, 1, 2, 10, 20, 30] journaling
+observations:64.000000|jackknife:7.968750|richness:6.000000|singletons:2.000000
+and correction=1.968750; query probe 1 returns observations 64.000000 exact (bad
+counts, bad probe refused; query before
+configure refused). Status reports the observations/correction or empty. Config
+carries counts/result/correction= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts jackknife-richness list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `JackknifeRichnessRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-jackknife-richness.ts`, section `jackknife-richness`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
