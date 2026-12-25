@@ -4003,6 +4003,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "hosmer-lemeshow",
+   "file": "tests/test-hosmer-lemeshow.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "hosmer-lemeshow trap suite (PM sequence 2026-12-25c slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

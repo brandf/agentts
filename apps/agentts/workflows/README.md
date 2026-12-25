@@ -14417,6 +14417,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.439 hosmer-lemeshow trap (PM sequence 2026-12-25c slice 3)
+
+**What.** `hosmerLemeshow({name?, op, sizes?, observed?, expected?, probe?})`
+durable named configure/query/status, exact Hosmer-Lemeshow grouped calibration statistic (observed minus expected events squared over expected times one minus expected over group size, summed over groups, df groups minus two) over configured sizes+observed+expected (observations/statistic/df/observed/expected journaled, observations exact, bad sizes/observed/expected refused named) so an agent checks whether predicted probabilities match observed event rates by risk group, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`hosmer-lemeshow-configured` / `hosmer-lemeshow-queried`
+/ `hosmer-lemeshow-status`; a SIGKILL replay returns the stored result
+exactly once). Configure sizes: [10, 10, 10, 10], observed: [1, 3, 6, 9], expected: [1.2, 3.5, 5.8, 8.5] journaling
+observations:40.000000|statistic:0.360268|df:2.000000|observed:19.000000|expected:19.000000
+and groups=4; query probe 1 returns observations 40.000000 exact (bad
+sizes, observed, expected, bad probe refused; query before
+configure refused). Status reports the observations/groups or empty. Config
+carries sizes/observed/expected/result/groups= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts hosmer-lemeshow list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HosmerLemeshowRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-hosmer-lemeshow.ts`, section `hosmer-lemeshow`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

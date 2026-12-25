@@ -1245,6 +1245,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-holm-bonferroni.ts"
     ],
+    "hosmer-lemeshow": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-hosmer-lemeshow.ts"
+    ],
     "host": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/fixtures/judge-fix-loop-input.json",
@@ -6126,6 +6130,18 @@
       "unresolved path segments: queue.json"
     ],
     "holm-bonferroni": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "hosmer-lemeshow": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

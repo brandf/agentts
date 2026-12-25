@@ -55685,3 +55685,144 @@ export function resolveDffitsTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolveHosmerLemeshowTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "HosmerLemeshowRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`hosmer-lemeshow trap ${trapId} for run ${runId} carries a non-object spec — hosmer-lemeshow is {name?, op, sizes?, observed?, expected?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "sizes", "observed", "expected", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `hosmer-lemeshow trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a hosmer-lemeshow trap (they would journal); nothing journaled`
+      : `hosmer-lemeshow trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`hosmer-lemeshow trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`hosmer-lemeshow trap ${trapId} name "${name}" is secret-named — name the hosmer-lemeshow, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`hosmer-lemeshow "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`hosmer-lemeshow "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "sizes, observed, expected"))) return w;
+    if (!(validNums(arg.sizes, 1, 100000, 3, 64)))
+      return refuse(`hosmer-lemeshow "${name}" trap ${trapId} bad sizes — sizes is 3..64 numbers 1..100000; nothing journaled`);
+    if (!(validNums(arg.observed, 0, 100000, 3, 64)))
+      return refuse(`hosmer-lemeshow "${name}" trap ${trapId} bad observed — observed is 3..64 numbers 0..100000; nothing journaled`);
+    if (!(validNums(arg.expected, 0, 100000, 3, 64)))
+      return refuse(`hosmer-lemeshow "${name}" trap ${trapId} bad expected — expected is 3..64 numbers 0..100000; nothing journaled`);
+
+    if ((arg.sizes as number[]).length !== (arg.observed as number[]).length ||
+        (arg.sizes as number[]).length !== (arg.expected as number[]).length ||
+        (arg.sizes as number[]).some((s, i) => !Number.isInteger(s) ||
+          !Number.isInteger((arg.observed as number[])[i]) ||
+          (arg.observed as number[])[i] > s ||
+          (arg.expected as number[])[i] <= 0 || (arg.expected as number[])[i] >= s))
+      return refuse(`hosmer-lemeshow "${"${name}"}" trap ${"${trapId}"} bad expected — sizes/observed/expected must match in length, sizes and observed integer counts with observed within size, expected strictly inside each group; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("sizes", "observed", "expected"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`hosmer-lemeshow "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("sizes", "observed", "expected", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["hosmer-lemeshow-configured", "hosmer-lemeshow-queried", "hosmer-lemeshow-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "hosmerLemeshow", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`hosmer-lemeshow "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`hosmer-lemeshow "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const sizes = arg.sizes as number[]; const observed = arg.observed as number[];
+    const expected = arg.expected as number[]; const groups = sizes.length;
+    const totalSize = sizes.reduce((s, x) => s + x, 0);
+    const statistic = sizes.reduce((s, size, i) => s +
+      (observed[i] - expected[i]) ** 2 / (expected[i] * (1 - expected[i] / size)), 0);
+    const df = groups - 2;
+    const totalObserved = observed.reduce((s, x) => s + x, 0);
+    const totalExpected = expected.reduce((s, x) => s + x, 0);
+    const resultEncoded = `observations:${fmt(totalSize)}|statistic:${fmt(statistic)}|df:${fmt(df)}|observed:${fmt(totalObserved)}|expected:${fmt(totalExpected)}`;
+    const extra = `groups=${groups}`;
+    const configEntries = [`sizes=${(arg.sizes as number[]).join(",")}`, `observed=${(arg.observed as number[]).join(",")}`, `expected=${(arg.expected as number[]).join(",")}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 3;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "hosmer-lemeshow-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`hosmer-lemeshow "${name}" trap ${trapId} query before configure — configure sizes, observed, expected first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`hosmer-lemeshow "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "hosmer-lemeshow-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "hosmer-lemeshow-status";
+  }
+
+  writeTrapResult(host, "hosmerLemeshow", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
