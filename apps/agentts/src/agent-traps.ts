@@ -46604,9 +46604,9 @@ export function resolveLabelPropagationTrap(
       const sum = row.reduce((s, x) => s + x, 0);
       return row.map((x, j) => (sum > 0 ? x / sum : (i === j ? 1 : 0)));
     });
-    const seedLabels = labels.map((l) =>
+    const seedLabels: number[][] = labels.map((l) =>
       classes.map((cl) => (l === cl ? 1 : 0)));
-    let soft = seedLabels.map((row) => [...row]);
+    let soft: number[][] = seedLabels.map((row) => [...row]);
     for (let iter = 0; iter < iterations; iter++) {
       soft = soft.map((_, i) => Array.from({ length: classCount }, (_, j) =>
         alpha * transition[i].reduce((s, x, k) => s + x * soft[k][j], 0) +
