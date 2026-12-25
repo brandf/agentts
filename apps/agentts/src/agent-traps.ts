@@ -44111,3 +44111,199 @@ export function resolveElasticNetTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- cox-proportional-hazards
+/** One cox-proportional-hazards trap (2026-12-24r slice 7)
+ * — see agentts.ts coxProportionalHazards(). Journal-derived per
+ * name per run (cox-proportional-hazards-configured, cox-proportional-hazards-queried, cox-proportional-hazards-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveCoxProportionalHazardsTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "CoxProportionalHazardsRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`cox-proportional-hazards trap ${trapId} for run ${runId} carries a non-object spec — coxProportionalHazards is {name?, op, times?, events?, covariates?, iterations?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "times", "events", "covariates", "iterations", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `cox-proportional-hazards trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a cox-proportional-hazards trap (they would journal); nothing journaled`
+      : `cox-proportional-hazards trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`cox-proportional-hazards trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`cox-proportional-hazards trap ${trapId} name "${name}" is secret-named — name the cox-proportional-hazards, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`cox-proportional-hazards "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`cox-proportional-hazards "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "times, events, covariates, iterations"))) return w;
+    if (!validNums(arg.times, 0, 1000000, 4, 64) || !arg.times.every((x: number) => x > 0))
+      return refuse(`cox-proportional-hazards "${name}" trap ${trapId} bad times — times are 4..64 finite positive numbers; nothing journaled`);
+    if (!Array.isArray(arg.events) || !arg.events.every((x: any) => validInt(x, 0, 1)) ||
+        (Array.isArray(arg.times) && arg.events.length !== arg.times.length) ||
+        !arg.events.some((x: number) => x === 1))
+      return refuse(`cox-proportional-hazards "${name}" trap ${trapId} bad events — events are 0/1, one per time, at least one event; nothing journaled`);
+    if (!Array.isArray(arg.covariates) ||
+        !arg.covariates.every((r: any) => validNums(r, -1000000, 1000000, 1, 8)) ||
+        !arg.covariates.every((r: number[]) => r.length === arg.covariates[0].length) ||
+        (Array.isArray(arg.times) && arg.covariates.length !== arg.times.length))
+      return refuse(`cox-proportional-hazards "${name}" trap ${trapId} bad covariates — covariates are equal-length finite rows of length 1..8, one per time; nothing journaled`);
+    if (!validInt(arg.iterations, 1, 1000))
+      return refuse(`cox-proportional-hazards "${name}" trap ${trapId} bad iterations — iterations is an integer 1..1000; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("times", "events", "covariates", "iterations"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`cox-proportional-hazards "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("times", "events", "covariates", "iterations", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["cox-proportional-hazards-configured", "cox-proportional-hazards-queried", "cox-proportional-hazards-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "cox-proportional-hazards", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`cox-proportional-hazards "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`cox-proportional-hazards "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const times = arg.times as number[];
+    const events = arg.events as number[];
+    const covariates = arg.covariates as number[][];
+    const iterations = arg.iterations as number;
+    const n = times.length;
+    const dim = covariates[0].length;
+    let beta = new Array<number>(dim).fill(0);
+    const loglikGradHess = (betaIn: number[]) => {
+      let ll = 0;
+      const g = new Array<number>(dim).fill(0);
+      const H: number[][] = Array.from({ length: dim }, () => new Array<number>(dim).fill(0));
+      for (let i = 0; i < n; i++) {
+        if (events[i] !== 1) continue;
+        const risk = [...Array(n).keys()].filter((j) => times[j] >= times[i]);
+        const xb = risk.map((j) => covariates[j].reduce((a, v, k) => a + v * betaIn[k], 0));
+        const mx = Math.max(...xb);
+        const ex = xb.map((v) => Math.exp(v - mx));
+        const s0 = ex.reduce((a, v) => a + v, 0);
+        ll += covariates[i].reduce((a, v, k) => a + v * betaIn[k], 0) - (mx + Math.log(s0));
+        const mean = [...Array(dim).keys()].map((k) =>
+          risk.reduce((a, j, r) => a + ex[r] * covariates[j][k], 0) / s0);
+        for (let a = 0; a < dim; a++) {
+          g[a] += covariates[i][a] - mean[a];
+          for (let b = 0; b < dim; b++) {
+            const cov = risk.reduce((acc, j, r) =>
+              acc + ex[r] * covariates[j][a] * covariates[j][b], 0) / s0 - mean[a] * mean[b];
+            H[a][b] -= cov;
+          }
+        }
+      }
+      return { ll, g, H };
+    };
+    for (let it = 0; it < iterations; it++) {
+      const { g, H } = loglikGradHess(beta);
+      const A = H.map((row, a) => [...row, -g[a]]);
+      for (let col = 0; col < dim; col++) {
+        let piv = col;
+        for (let r = col + 1; r < dim; r++) if (Math.abs(A[r][col]) > Math.abs(A[piv][col])) piv = r;
+        const tmp = A[col]; A[col] = A[piv]; A[piv] = tmp;
+        for (let r = 0; r < dim; r++) {
+          if (r !== col) {
+            const f = A[r][col] / A[col][col];
+            for (let c = col; c < dim + 1; c++) A[r][c] -= f * A[col][c];
+          }
+        }
+      }
+      const step = [...Array(dim).keys()].map((a) => A[a][dim] / A[a][a]);
+      beta = beta.map((v, k) => v + step[k]);
+      if (Math.max(...step.map((s) => Math.abs(s))) < 1e-10) break;
+    }
+    const { ll } = loglikGradHess(beta);
+    const hazard = beta.map((v) => Math.exp(v));
+    const resultEncoded = `subjects:${fmt(n)}|coefficients:${beta.map(fmt).join(",")}|hazard:${hazard.map(fmt).join(",")}|loglik:${fmt(ll)}`;
+    const extra = `samples=${times.length}`;
+    const configEntries = [`times=${(arg.times as number[]).join(",")}`, `events=${(arg.events as number[]).join(",")}`, `covariates=${encodeMatrix(arg.covariates)}`, `iterations=${arg.iterations}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 4;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "cox-proportional-hazards-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`cox-proportional-hazards "${name}" trap ${trapId} query before configure — configure times, events, covariates, iterations first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`cox-proportional-hazards "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "cox-proportional-hazards-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "cox-proportional-hazards-status";
+  }
+
+  writeTrapResult(host, "cox-proportional-hazards", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

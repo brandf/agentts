@@ -816,6 +816,7 @@ function usage(): never {
   agentts independent-component-analysis list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (independent-component-analysis trap, PM 2026-12-24r slice 4: list a run's journaled independent-component-analysis records — workflows independentComponentAnalysis({name?, op, matrix?, components?, iterations?, probe?}) durable named configure/query/status, exact FastICA (whitening, tanh contrast, symmetric decorrelation) over configured matrix+components+iterations (components/contrast/sources journaled, components exact, bad matrix/components/iterations refused named) so an agent separates mixed signal sources into independent components, reproducibly with journaled contrast and source signals, reconfigure / query-before-configure refused named)
   agentts linear-discriminant-analysis list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (linear-discriminant-analysis trap, PM 2026-12-24r slice 5: list a run's journaled linear-discriminant-analysis records — workflows linearDiscriminantAnalysis({name?, op, points?, labels?, dimensions?, probe?}) durable named configure/query/status, exact Fisher linear discriminant analysis (within/between scatter, generalized eigendecomposition) over configured points+labels+dimensions (dimensions/eigenvalues/projection journaled, dimensions exact, bad points/labels/dimensions refused named) so an agent projects labeled outcomes onto maximally separating axes, reproducibly with journaled eigenvalues and projection, reconfigure / query-before-configure refused named)
   agentts elastic-net list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (elastic-net trap, PM 2026-12-24r slice 6: list a run's journaled elastic-net records — workflows elasticNet({name?, op, matrix?, targets?, lambda?, alpha?, iterations?, probe?}) durable named configure/query/status, exact elastic-net coordinate descent over configured matrix+targets+lambda+alpha+iterations (lambda/weights/error journaled, lambda exact, bad matrix/targets/lambda/alpha/iterations refused named) so an agent fits sparse-stable regression weights, reproducibly with journaled weights and root-mean-square error, reconfigure / query-before-configure refused named)
+  agentts cox-proportional-hazards list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (cox-proportional-hazards trap, PM 2026-12-24r slice 7: list a run's journaled cox-proportional-hazards records — workflows coxProportionalHazards({name?, op, times?, events?, covariates?, iterations?, probe?}) durable named configure/query/status, exact Cox proportional-hazards partial-likelihood Newton fit over configured times+events+covariates+iterations (subjects/coefficients/hazard/loglik journaled, subjects exact, bad times/events/covariates/iterations refused named) so an agent estimates hazard ratios for time-to-failure outcomes, reproducibly with journaled coefficients, hazard ratios and log partial likelihood, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -16399,6 +16400,54 @@ async function cmdElasticNet(args: string[]): Promise<number> {
   }
 }
 
+/** CoxProportionalHazards list (PM 2026-12-24r slice 7):
+ * a run's journaled cox-proportional-hazards records. Flag
+ * discipline matches lineage. */
+async function cmdCoxProportionalHazards(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`cox-proportional-hazards refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listCoxProportionalHazards(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "cox-proportional-hazards": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no cox-proportional-hazards for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`cox-proportional-hazards "${e.name}" ${e.op} ${e.coxProportionalHazardsStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -19252,6 +19301,8 @@ async function main(): Promise<number> {
         return await cmdLinearDiscriminantAnalysis(args);
       case "elastic-net":
         return await cmdElasticNet(args);
+      case "cox-proportional-hazards":
+        return await cmdCoxProportionalHazards(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

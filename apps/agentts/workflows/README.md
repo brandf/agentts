@@ -12533,6 +12533,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.366 cox-proportional-hazards trap (PM sequence 2026-12-24r slice 7)
+
+**What.** `coxProportionalHazards({name?, op, times?, events?, covariates?, iterations?, probe?})`
+durable named configure/query/status, exact Cox proportional-hazards partial-likelihood Newton fit over configured times+events+covariates+iterations (subjects/coefficients/hazard/loglik journaled, subjects exact, bad times/events/covariates/iterations refused named) so an agent estimates hazard ratios for time-to-failure outcomes, reproducibly with journaled coefficients, hazard ratios and log partial likelihood, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`cox-proportional-hazards-configured` / `cox-proportional-hazards-queried`
+/ `cox-proportional-hazards-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 8 subjects, times/events/covariates as in the workflow, iterations 50 journaling
+subjects:8.000000|coefficients:1.592997,3.629933|hazard:4.918470,37.710283|loglik:-5.202173
+and samples 8; query probe 1 returns subjects 8.000000 exact (bad
+times, bad events, bad covariates, bad iterations, bad probe refused; query before
+configure refused). Status reports the subjects/samples or empty. Config
+carries times/events/covariates/iterations/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cox-proportional-hazards list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CoxProportionalHazardsRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cox-proportional-hazards.ts`, section `cox-proportional-hazards`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
