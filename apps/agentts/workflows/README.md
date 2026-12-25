@@ -17095,6 +17095,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.542 buzas-evenness trap (PM sequence 2026-12-25r slice 1)
+
+**What.** `buzasEvenness({name?, op, counts?, probe?})`
+durable named configure/query/status, exact Buzas-Gibson evenness for species counts (exponential Shannon diversity over richness, with the richness and Shannon index) over configured counts (observations/buzas/richness/shannon journaled, observations exact, bad counts refused named) so an agent states effective species evenness below the uniform maximum, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`buzas-evenness-configured` / `buzas-evenness-queried`
+/ `buzas-evenness-status`; a SIGKILL replay returns the stored result
+exactly once). Configure counts: [10, 20, 30, 40] journaling
+observations:100.000000|buzas:0.899029|richness:4.000000|shannon:1.279854
+and effective=3.596115; query probe 1 returns observations 100.000000 exact (bad
+counts, bad probe refused; query before
+configure refused). Status reports the observations/effective or empty. Config
+carries counts/result/effective= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts buzas-evenness list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BuzasEvennessRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-buzas-evenness.ts`, section `buzas-evenness`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
