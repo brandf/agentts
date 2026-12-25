@@ -13143,6 +13143,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.390 theil-sen trap (PM sequence 2026-12-24v slice 3)
+
+**What.** `theilSen({name?, op, inputs?, targets?, probe?})`
+durable named configure/query/status, exact Theil-Sen robust line fit (median pairwise slope, median intercept, RMSE) over configured inputs+targets (observations/slope/intercept/rmse journaled, observations exact, bad inputs/targets refused named) so an agent estimates a robust trend slope that single outlier outcomes cannot move, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`theil-sen-configured` / `theil-sen-queried`
+/ `theil-sen-status`; a SIGKILL replay returns the stored result
+exactly once). Configure inputs: [0, 1, 2, 3, 4, 5], targets: [1, 3, 4, 7, 9, 20] journaling
+observations:6.000000|slope:2.000000|intercept:1.000000|rmse:3.696846
+and pairs=15; query probe 1 returns observations 6.000000 exact (bad
+inputs, targets, bad probe refused; query before
+configure refused). Status reports the observations/pairs or empty. Config
+carries inputs/targets/result/pairs= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts theil-sen list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `TheilSenRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-theil-sen.ts`, section `theil-sen`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
