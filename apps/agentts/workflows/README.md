@@ -13923,6 +13923,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.420 yule-q trap (PM sequence 2026-12-24z slice 5)
+
+**What.** `yuleQ({name?, op, table?, probe?})`
+durable named configure/query/status, exact Yule Q association (diagonal minus off-diagonal products over their sum, odds ratio) over configured table (observations/effect/ad/bc/oddsratio journaled, observations exact, bad table refused named) so an agent sizes 2x2 association on a -1..1 scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`yule-q-configured` / `yule-q-queried`
+/ `yule-q-status`; a SIGKILL replay returns the stored result
+exactly once). Configure table: [[10, 5], [3, 12]] journaling
+observations:30.000000|effect:0.777778|ad:120.000000|bc:15.000000|oddsratio:8.000000
+and cells=4; query probe 1 returns observations 30.000000 exact (bad
+table, bad probe refused; query before
+configure refused). Status reports the observations/cells or empty. Config
+carries table/result/cells= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts yule-q list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `YuleQRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-yule-q.ts`, section `yule-q`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
