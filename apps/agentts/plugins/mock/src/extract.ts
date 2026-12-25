@@ -393,6 +393,7 @@ export const WRAPPER_NAMES = new Set([
   "word2vec",
   "fisherExact",
   "oneWayAnova",
+  "quadraticDiscriminantAnalysis",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -712,6 +713,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   word2vec: ["Word2vecSpec", "Word2vecResult"],
   fisherExact: ["FisherExactSpec", "FisherExactResult"],
   oneWayAnova: ["OneWayAnovaSpec", "OneWayAnovaResult"],
+  quadraticDiscriminantAnalysis: ["QuadraticDiscriminantAnalysisSpec", "QuadraticDiscriminantAnalysisResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

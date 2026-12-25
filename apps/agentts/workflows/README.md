@@ -12788,6 +12788,30 @@ mock adapter behaves identically.
 named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
+### 1.376 quadratic-discriminant-analysis trap (PM sequence 2026-12-24t slice 3)
+
+**What.** `quadraticDiscriminantAnalysis({name?, op, points?, labels?, target?, regularization?, probe?})`
+durable named configure/query/status, exact quadratic discriminant analysis (per-class Gaussian covariance, log-determinant and Mahalanobis scores) over configured points+labels+target+regularization (classes/predicted/margin/score journaled, classes exact, bad points/labels/target/regularization refused named) so an agent classifies a target with class-specific covariance, reproducibly with journaled predicted label, margin and score, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`quadratic-discriminant-analysis-configured` / `quadratic-discriminant-analysis-queried`
+/ `quadratic-discriminant-analysis-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 10 points as in the workflow, labels [0, 0, 0, 0, 0, 1, 1, 1, 1, 1], target [1, 2], regularization 0.1 journaling
+classes:2.000000|predicted:0.000000|margin:26.666667|score:-3.655841
+and samples=10; query probe 1 returns classes 2.000000 exact (bad
+points, labels, target, regularization, bad probe refused; query before
+configure refused). Status reports the classes/samples or empty. Config
+carries points/labels/target/regularization/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts quadratic-discriminant-analysis list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `QuadraticDiscriminantAnalysisRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-quadratic-discriminant-analysis.ts`, section `quadratic-discriminant-analysis`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
 
 ## 2. Versioning and pinning
 

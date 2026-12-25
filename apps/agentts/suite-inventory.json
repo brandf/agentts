@@ -3436,6 +3436,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "quadratic-discriminant-analysis",
+   "file": "tests/test-quadratic-discriminant-analysis.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "quadratic-discriminant-analysis trap suite (PM sequence 2026-12-24t slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
