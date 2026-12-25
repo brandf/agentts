@@ -18048,6 +18048,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.579 genetic-drift-variance trap (sequence 2026-12-25w slice 3)
+
+**What.** `geneticDriftVariance({name?, op, drift?, probe?})`
+durable named configure/query/status, exact genetic drift variance for an allele frequency and effective size (frequency times one minus frequency over twice the effective size, with the standard deviation and heterozygosity) over configured drift (variance/deviation/heterozygosity/effective journaled, variance exact, bad drift refused named) so an agent states one-generation drift spread above zero, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`genetic-drift-variance-configured` / `genetic-drift-variance-queried`
+/ `genetic-drift-variance-status`; a SIGKILL replay returns the stored result
+exactly once). Configure drift: [0.3, 50] journaling
+variance:0.002100|deviation:0.045826|heterozygosity:0.420000|effective:50.000000
+and fixation=0.300000; query probe 1 returns variance 0.002100 exact (bad
+drift, bad probe refused; query before
+configure refused). Status reports the variance/fixation or
+empty. Config carries drift/result/fixation= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts genetic-drift-variance list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `GeneticDriftVarianceRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-genetic-drift-variance.ts`, section `genetic-drift-variance`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

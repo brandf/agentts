@@ -582,6 +582,7 @@ import {
   resolveLotkaVolterraTrap,
   resolveKosambiMappingTrap,
   resolveMutationSelectionBalanceTrap,
+  resolveGeneticDriftVarianceTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -20271,6 +20272,30 @@ export class Host {
       }));
   }
 
+  /** Queryable genetic-drift-variance (sequence 2026-12-25w slice 3):
+   * journaled genetic-drift-variance-configured, genetic-drift-variance-queried, genetic-drift-variance-status records, optionally filtered by name. */
+  listGeneticDriftVariance(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`genetic-drift-variance refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`genetic-drift-variance refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["genetic-drift-variance-configured", "genetic-drift-variance-queried", "genetic-drift-variance-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        geneticDriftVarianceStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -25799,6 +25824,11 @@ export class Host {
         // Mutation-selection balance trap (sequence 2026-12-25w slice 2):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveMutationSelectionBalanceTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "geneticDriftVariance": {
+        // Genetic drift variance trap (sequence 2026-12-25w slice 3):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveGeneticDriftVarianceTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

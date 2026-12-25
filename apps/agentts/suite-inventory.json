@@ -5263,6 +5263,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "genetic-drift-variance",
+   "file": "tests/test-genetic-drift-variance.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "genetic-drift-variance trap suite (sequence 2026-12-25w slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
