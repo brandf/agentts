@@ -606,6 +606,7 @@ import {
   resolveGordonGrowthModelTrap,
   resolveCapitalAssetPricingModelTrap,
   resolveMacaulayDurationTrap,
+  resolveLittleLawQueueTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -20871,6 +20872,30 @@ export class Host {
       }));
   }
 
+  /** Queryable little-law-queue (sequence 2026-12-25z slice 6):
+   * journaled little-law-queue-configured, little-law-queue-queried, little-law-queue-status records, optionally filtered by name. */
+  listLittleLawQueue(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`little-law-queue refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`little-law-queue refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["little-law-queue-configured", "little-law-queue-queried", "little-law-queue-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        littleLawQueueStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -26519,6 +26544,11 @@ export class Host {
         // Macaulay duration trap (sequence 2026-12-25z slice 5):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveMacaulayDurationTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "littleLawQueue": {
+        // Little law queue trap (sequence 2026-12-25z slice 6):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveLittleLawQueueTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

@@ -5479,6 +5479,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "little-law-queue",
+   "file": "tests/test-little-law-queue.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "little-law-queue trap suite (sequence 2026-12-25z slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

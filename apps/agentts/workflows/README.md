@@ -18648,6 +18648,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.603 little-law-queue trap (sequence 2026-12-25z slice 6)
+
+**What.** `littleLawQueue({name?, op, queue?, probe?})`
+durable named configure/query/status, exact Little law queue for queue parameters (arrival rate times sojourn time, with utilization against service rate and capacity margin) over configured queue (occupancy/sojourn/utilization/margin journaled, occupancy exact, bad queue refused named) so an agent states mean occupancy above one below full utilization, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`little-law-queue-configured` / `little-law-queue-queried`
+/ `little-law-queue-status`; a SIGKILL replay returns the stored result
+exactly once). Configure queue: [10, 0.5, 12] journaling
+occupancy:5.000000|sojourn:0.500000|utilization:0.833333|margin:2.000000
+and servicetime=0.083333; query probe 1 returns occupancy 5.000000 exact (bad
+queue, bad probe refused; query before
+configure refused). Status reports the occupancy/servicetime or
+empty. Config carries queue/result/servicetime= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts little-law-queue list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LittleLawQueueRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-little-law-queue.ts`, section `little-law-queue`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
