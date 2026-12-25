@@ -18348,6 +18348,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.591 logistic-population-growth trap (sequence 2026-12-25y slice 1)
+
+**What.** `logisticPopulationGrowth({name?, op, population?, probe?})`
+durable named configure/query/status, exact logistic population growth for population parameters (carrying capacity over one plus capacity-minus-initial over initial times exponential of negative rate times time, with fraction of capacity and remaining room) over configured population (population/fraction/remaining/rate journaled, population exact, bad population refused named) so an agent states population at time above the initial count below capacity, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`logistic-population-growth-configured` / `logistic-population-growth-queried`
+/ `logistic-population-growth-status`; a SIGKILL replay returns the stored result
+exactly once). Configure population: [1000, 100, 0.2, 10] journaling
+population:450.853060|fraction:0.450853|remaining:549.146940|rate:49.516916
+and exponent=-2.000000; query probe 1 returns population 450.853060 exact (bad
+population, bad probe refused; query before
+configure refused). Status reports the population/exponent or
+empty. Config carries population/result/exponent= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts logistic-population-growth list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LogisticPopulationGrowthRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-logistic-population-growth.ts`, section `logistic-population-growth`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
