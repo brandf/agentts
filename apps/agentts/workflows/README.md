@@ -11829,6 +11829,35 @@ adapter behaves identically.
 SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
 
 
+### 1.340 wilcoxon-signed-rank trap (PM sequence 2026-12-24o slice 2)
+
+**What.** `wilcoxonSignedRank({name?, op, before?, after?, probe?})` durable named
+configure/query/status, exact Wilcoxon signed-rank test over configured
+before+after (wplus/wminus/w journaled, w exact, bad before/after
+refused named) so an agent tests paired eval improvements exactly
+without normality assumptions, reconfigure / query-before-configure
+refused named per name per run, host-owned and journaled
+(`wilcoxon-signed-rank-configured` / `wilcoxon-signed-rank-queried` /
+`wilcoxon-signed-rank-status`; a SIGKILL replay returns the stored
+result exactly once). Configure before 5,7,6,8,5,9,7,6 and after
+7,7,9,8,8,12,6,10 journaling wplus:20.000000|wminus:1.000000|w:1.000000
+and ranked 6; query probe 1 returns wplus 20.000000 exact (bad before,
+bad after, bad probe refused; query before configure refused). Status
+reports the wplus/ranked or empty. Config carries
+before/after/result/ranked= entries, query history carries
+query=probeP:label:value entries. Result: `{name, op, status, key,
+value, items, total, count, changed, config, computations}`. Queryable
+with `agentts wilcoxon-signed-rank list <runId> [--name NAME] [--json]`;
+timeline plain words. Bad op/fields, the named refusals above, fields on
+the wrong op, secret-named name/field, unknown fields, and direct-trap
+garbage refuse named `WilcoxonSignedRankRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-wilcoxon-signed-rank.ts`, section
+`wilcoxon-signed-rank`: exact, refused named, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

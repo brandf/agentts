@@ -39021,3 +39021,156 @@ export function resolveSpearmanCorrelationTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- wilcoxon-signed-rank
+/** One wilcoxon-signed-rank trap (2026-12-24o slice 2)
+ * — see agentts.ts wilcoxonSignedRank(). Journal-derived per
+ * name per run (wilcoxon-signed-rank-configured, wilcoxon-signed-rank-queried, wilcoxon-signed-rank-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveWilcoxonSignedRankTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "WilcoxonSignedRankRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`wilcoxon-signed-rank trap ${trapId} for run ${runId} carries a non-object spec — wilcoxonSignedRank is {name?, op, before?, after?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "before", "after", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `wilcoxon-signed-rank trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a wilcoxon-signed-rank trap (they would journal); nothing journaled`
+      : `wilcoxon-signed-rank trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`wilcoxon-signed-rank trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`wilcoxon-signed-rank trap ${trapId} name "${name}" is secret-named — name the wilcoxon-signed-rank, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`wilcoxon-signed-rank "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`wilcoxon-signed-rank "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "before, after"))) return w;
+    if (!validNums(arg.before, -1000000, 1000000, 2, 64))
+      return refuse(`wilcoxon-signed-rank "${name}" trap ${trapId} bad before — before is 2..64 finite numbers; nothing journaled`);
+    if (!validNums(arg.after, -1000000, 1000000, 2, 64) ||
+        arg.after.length !== arg.before.length ||
+        !arg.after.some((a: number, i: number) => a !== arg.before[i]))
+      return refuse(`wilcoxon-signed-rank "${name}" trap ${trapId} bad after — after is finite numbers matching before length with at least one nonzero difference; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("before", "after"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`wilcoxon-signed-rank "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("before", "after", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["wilcoxon-signed-rank-configured", "wilcoxon-signed-rank-queried", "wilcoxon-signed-rank-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "wilcoxon-signed-rank", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`wilcoxon-signed-rank "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`wilcoxon-signed-rank "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const before = arg.before as number[]; const after = arg.after as number[];
+    const diffs = after.map((a, i) => a - before[i]).filter((d) => d !== 0);
+    const absDiffs = diffs.map((d) => Math.abs(d));
+    const order = absDiffs.map((_, i) => i)
+      .sort((a, b) => absDiffs[a] - absDiffs[b] || a - b);
+    const ranks = new Array<number>(diffs.length).fill(0);
+    let i = 0;
+    while (i < diffs.length) {
+      let j = i;
+      while (j + 1 < diffs.length && absDiffs[order[j + 1]] === absDiffs[order[i]]) j++;
+      const r = (i + j) / 2 + 1;
+      for (let k = i; k <= j; k++) ranks[order[k]] = r;
+      i = j + 1;
+    }
+    let wplus = 0; let wminus = 0;
+    diffs.forEach((d, k) => { if (d > 0) wplus += ranks[k]; else wminus += ranks[k]; });
+    const resultEncoded = `wplus:${fmt(wplus)}|wminus:${fmt(wminus)}|w:${fmt(Math.min(wplus, wminus))}`;
+    const extra = `ranked=${diffs.length}`;
+    const configEntries = [`before=${before.join(",")}`, `after=${after.join(",")}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 3;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "wilcoxon-signed-rank-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`wilcoxon-signed-rank "${name}" trap ${trapId} query before configure — configure before, after first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`wilcoxon-signed-rank "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "wilcoxon-signed-rank-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "wilcoxon-signed-rank-status";
+  }
+
+  writeTrapResult(host, "wilcoxon-signed-rank", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

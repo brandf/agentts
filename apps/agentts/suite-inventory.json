@@ -3112,6 +3112,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "wilcoxon-signed-rank",
+   "file": "tests/test-wilcoxon-signed-rank.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "wilcoxon-signed-rank trap suite (PM sequence 2026-12-24o slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
