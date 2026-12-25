@@ -39508,3 +39508,196 @@ export function resolveParticleSwarmTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- nelder-mead
+/** One nelder-mead trap (2026-12-24o slice 5)
+ * — see agentts.ts nelderMead(). Journal-derived per
+ * name per run (nelder-mead-configured, nelder-mead-queried, nelder-mead-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveNelderMeadTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "NelderMeadRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`nelder-mead trap ${trapId} for run ${runId} carries a non-object spec — nelderMead is {name?, op, start?, step?, coefficients?, iterations?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "start", "step", "coefficients", "iterations", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `nelder-mead trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a nelder-mead trap (they would journal); nothing journaled`
+      : `nelder-mead trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`nelder-mead trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`nelder-mead trap ${trapId} name "${name}" is secret-named — name the nelder-mead, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`nelder-mead "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`nelder-mead "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "start, step, coefficients, iterations"))) return w;
+    if (!validNums(arg.start, -1000000, 1000000, 2, 8))
+      return refuse(`nelder-mead "${name}" trap ${trapId} bad start — start is 2..8 finite numbers; nothing journaled`);
+    if (!validNum(arg.step, 0, 1000000) || arg.step <= 0)
+      return refuse(`nelder-mead "${name}" trap ${trapId} bad step — step is a positive finite number; nothing journaled`);
+    if (!validNums(arg.coefficients, 0, 4, 4, 4) ||
+        !arg.coefficients.every((c: number) => c > 0))
+      return refuse(`nelder-mead "${name}" trap ${trapId} bad coefficients — coefficients is [reflect, expand, contract, shrink], each in (0, 4]; nothing journaled`);
+    if (!validInt(arg.iterations, 1, 500))
+      return refuse(`nelder-mead "${name}" trap ${trapId} bad iterations — iterations is an integer 1..500; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("start", "step", "coefficients", "iterations"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`nelder-mead "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("start", "step", "coefficients", "iterations", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["nelder-mead-configured", "nelder-mead-queried", "nelder-mead-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "nelder-mead", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`nelder-mead "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`nelder-mead "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const start = arg.start as number[]; const step = arg.step as number;
+    const coefficients = arg.coefficients as number[];
+    const iterations = arg.iterations as number;
+    const dim = start.length;
+    const [alpha, gamma, rhoC, sigma] = coefficients;
+    const rosen = (x: number[]) => {
+      let total = 0;
+      for (let i = 0; i + 1 < dim; i++)
+        total += 100 * (x[i + 1] - x[i] * x[i]) * (x[i + 1] - x[i] * x[i]) +
+          (1 - x[i]) * (1 - x[i]);
+      return total;
+    };
+    let simplex: number[][] = [[...start]];
+    for (let d = 0; d < dim; d++) {
+      const p = [...start]; p[d] += step; simplex.push(p);
+    }
+    let vals = simplex.map(rosen);
+    let evaluations = simplex.length;
+    const byVal = (a: number, b: number) =>
+      vals[a] < vals[b] ? -1 : vals[a] > vals[b] ? 1 : a - b;
+    for (let it = 0; it < iterations; it++) {
+      const order = simplex.map((_, i) => i).sort(byVal);
+      simplex = order.map((i) => simplex[i]); vals = order.map((i) => vals[i]);
+      const centroid = new Array<number>(dim).fill(0);
+      for (let i = 0; i < dim; i++)
+        for (let d = 0; d < dim; d++) centroid[d] += simplex[i][d];
+      for (let d = 0; d < dim; d++) centroid[d] /= dim;
+      const worst = simplex[dim];
+      const xr = centroid.map((c, d) => c + alpha * (c - worst[d]));
+      const fr = rosen(xr); evaluations++;
+      if (fr < vals[0]) {
+        const xe = centroid.map((c, d) => c + gamma * (xr[d] - c));
+        const fe = rosen(xe); evaluations++;
+        if (fe < fr) { simplex[dim] = xe; vals[dim] = fe; }
+        else { simplex[dim] = xr; vals[dim] = fr; }
+      } else if (fr < vals[dim - 1]) {
+        simplex[dim] = xr; vals[dim] = fr;
+      } else {
+        const xc = fr < vals[dim]
+          ? centroid.map((c, d) => c + rhoC * (xr[d] - c))
+          : centroid.map((c, d) => c + rhoC * (worst[d] - c));
+        const fc = rosen(xc); evaluations++;
+        if (fc < Math.min(fr, vals[dim])) { simplex[dim] = xc; vals[dim] = fc; }
+        else {
+          for (let i = 1; i <= dim; i++) {
+            simplex[i] = simplex[0].map((b, d) => b + sigma * (simplex[i][d] - b));
+            vals[i] = rosen(simplex[i]); evaluations++;
+          }
+        }
+      }
+    }
+    const bestIndex = simplex.map((_, i) => i).sort(byVal)[0];
+    const resultEncoded = `best:${fmt(vals[bestIndex])}|point:${simplex[bestIndex].map(fmt).join(",")}|evaluations:${fmt(evaluations)}`;
+    const extra = `dimensions=${dim}`;
+    const configEntries = [`start=${start.join(",")}`, `step=${step}`,
+      `coefficients=${coefficients.join(",")}`, `iterations=${iterations}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 3;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "nelder-mead-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`nelder-mead "${name}" trap ${trapId} query before configure — configure start, step, coefficients, iterations first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`nelder-mead "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "nelder-mead-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "nelder-mead-status";
+  }
+
+  writeTrapResult(host, "nelder-mead", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

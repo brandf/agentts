@@ -793,6 +793,7 @@ function usage(): never {
   agentts wilcoxon-signed-rank list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (wilcoxon-signed-rank trap, PM 2026-12-24o slice 2: list a run's journaled wilcoxon-signed-rank records — workflows wilcoxonSignedRank({name?, op, before?, after?, probe?}) durable named configure/query/status, exact Wilcoxon signed-rank test over configured before+after (wplus/wminus/w journaled, w exact, bad before/after refused named) so an agent tests paired eval improvements exactly without normality assumptions, reconfigure / query-before-configure refused named)
   agentts chi-squared-test list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (chi-squared-test trap, PM 2026-12-24o slice 3: list a run's journaled chi-squared-test records — workflows chiSquaredTest({name?, op, observed?, expected?, probe?}) durable named configure/query/status, exact chi-squared goodness-of-fit over configured observed+expected (chi2/df/maxcell journaled, chi2 exact, bad observed/expected refused named) so an agent tests whether outcome or category counts match a claimed distribution exactly, reconfigure / query-before-configure refused named)
   agentts particle-swarm list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (particle-swarm trap, PM 2026-12-24o slice 4: list a run's journaled particle-swarm records — workflows particleSwarm({name?, op, bounds?, coefficients?, seed?, particles?, iterations?, probe?}) durable named configure/query/status, exact seeded particle-swarm optimization of the sphere objective over configured bounds+coefficients+seed+particles+iterations (best/position/evaluations journaled, best exact, bad bounds/coefficients/seed/particles/iterations refused named) so an agent searches continuous spaces reproducibly with a journaled best, reconfigure / query-before-configure refused named)
+  agentts nelder-mead list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (nelder-mead trap, PM 2026-12-24o slice 5: list a run's journaled nelder-mead records — workflows nelderMead({name?, op, start?, step?, coefficients?, iterations?, probe?}) durable named configure/query/status, exact Nelder-Mead simplex minimization of the Rosenbrock objective over configured start+step+coefficients+iterations (best/point/evaluations journaled, best exact, bad start/step/coefficients/iterations refused named) so an agent optimizes derivative-free objectives reproducibly with a journaled best, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -15269,6 +15270,55 @@ async function cmdParticleSwarm(args: string[]): Promise<number> {
   }
 }
 
+
+/** NelderMead list (PM 2026-12-24o slice 5):
+ * a run's journaled nelder-mead records. Flag
+ * discipline matches lineage. */
+async function cmdNelderMead(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`nelder-mead refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listNelderMead(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "nelder-mead": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no nelder-mead for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`nelder-mead "${e.name}" ${e.op} ${e.nelderMeadStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -18076,6 +18126,8 @@ async function main(): Promise<number> {
         return await cmdChiSquaredTest(args);
       case "particle-swarm":
         return await cmdParticleSwarm(args);
+      case "nelder-mead":
+        return await cmdNelderMead(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

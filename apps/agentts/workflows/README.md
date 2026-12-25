@@ -11921,6 +11921,37 @@ refused named, hostile + direct refusals, SIGKILL cross-shift
 exactly-once, mock leg; CLI cross-process).
 
 
+### 1.343 nelder-mead trap (PM sequence 2026-12-24o slice 5)
+
+**What.** `nelderMead({name?, op, start?, step?, coefficients?, iterations?,
+probe?})` durable named configure/query/status, exact Nelder-Mead
+simplex minimization of the Rosenbrock objective over configured
+start+step+coefficients+iterations (best/point/evaluations journaled,
+best exact, bad start/step/coefficients/iterations refused named) so an
+agent optimizes derivative-free objectives reproducibly with a journaled
+best, reconfigure / query-before-configure refused named per name per
+run, host-owned and journaled (`nelder-mead-configured` /
+`nelder-mead-queried` / `nelder-mead-status`; a SIGKILL replay returns
+the stored result exactly once). Configure start -1,1, step 0.5,
+coefficients 1,2,0.5,0.5, iterations 40 journaling
+best:0.362359|point:0.445361,0.174951|evaluations:74.000000 and
+dimensions 2; query probe 1 returns best 0.362359 exact (bad start, bad
+step, bad coefficients, bad iterations, bad probe refused; query before
+configure refused). Status reports the best/dimensions or empty. Config
+carries start/step/coefficients/iterations/result/dimensions= entries,
+query history carries query=probeP:label:value entries. Result: `{name,
+op, status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts nelder-mead list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `NelderMeadRefusal`. Host-owned:
+the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-nelder-mead.ts`, section `nelder-mead`: exact,
+refused named, hostile + direct refusals, SIGKILL cross-shift
+exactly-once, mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

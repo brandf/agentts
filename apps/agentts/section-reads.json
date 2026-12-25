@@ -1551,6 +1551,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-needleman-wunsch.ts"
     ],
+    "nelder-mead": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-nelder-mead.ts"
+    ],
     "newton-raphson": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-newton-raphson.ts"
@@ -6182,6 +6186,18 @@
       "unresolved path segments: queue.json"
     ],
     "needleman-wunsch": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "nelder-mead": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

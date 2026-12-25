@@ -3139,6 +3139,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "nelder-mead",
+   "file": "tests/test-nelder-mead.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "nelder-mead trap suite (PM sequence 2026-12-24o slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
