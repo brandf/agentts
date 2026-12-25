@@ -5065,6 +5065,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "bootstrap-richness",
+   "file": "tests/test-bootstrap-richness.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "bootstrap-richness trap suite (sequence 2026-12-25t slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

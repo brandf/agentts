@@ -574,6 +574,7 @@ export const WRAPPER_NAMES = new Set([
   "jackknifeRichness",
   "aceRichness",
   "rarefactionRichness",
+  "bootstrapRichness",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1074,6 +1075,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   jackknifeRichness: ["JackknifeRichnessSpec", "JackknifeRichnessResult"],
   aceRichness: ["AceRichnessSpec", "AceRichnessResult"],
   rarefactionRichness: ["RarefactionRichnessSpec", "RarefactionRichnessResult"],
+  bootstrapRichness: ["BootstrapRichnessSpec", "BootstrapRichnessResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

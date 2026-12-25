@@ -17485,6 +17485,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.557 bootstrap-richness trap (sequence 2026-12-25t slice 2)
+
+**What.** `bootstrapRichness({name?, op, counts?, probe?})`
+durable named configure/query/status, exact bootstrap richness for species counts (observed richness plus the sum over species of one minus relative abundance raised to the total individuals, with the richness and singleton count) over configured counts (observations/bootstrap/richness/singletons journaled, observations exact, bad counts refused named) so an agent states estimated total richness above the observed count, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`bootstrap-richness-configured` / `bootstrap-richness-queried`
+/ `bootstrap-richness-status`; a SIGKILL replay returns the stored result
+exactly once). Configure counts: [1, 1, 2, 10, 20, 30] journaling
+observations:64.000000|bootstrap:6.861076|richness:6.000000|singletons:2.000000
+and unseen=0.861076; query probe 1 returns observations 64.000000 exact (bad
+counts, bad probe refused; query before
+configure refused). Status reports the observations/unseen or empty. Config
+carries counts/result/unseen= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts bootstrap-richness list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BootstrapRichnessRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-bootstrap-richness.ts`, section `bootstrap-richness`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
