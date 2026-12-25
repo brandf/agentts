@@ -4993,6 +4993,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "jaccard-similarity",
+   "file": "tests/test-jaccard-similarity.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "jaccard-similarity trap suite (PM sequence 2026-12-25s slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -17277,6 +17277,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.549 jaccard-similarity trap (PM sequence 2026-12-25s slice 1)
+
+**What.** `jaccardSimilarity({name?, op, groupA?, groupB?, probe?})`
+durable named configure/query/status, exact Jaccard similarity for two species count samples (shared present species over union present species, with the shared and union richness) over configured groupA+groupB (observations/jaccard/shared/union journaled, observations exact, bad groupA/groupB refused named) so an agent states presence overlap between two communities strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`jaccard-similarity-configured` / `jaccard-similarity-queried`
+/ `jaccard-similarity-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groupA: [10, 20, 30, 0], groupB: [40, 30, 0, 10] journaling
+observations:140.000000|jaccard:0.500000|shared:2.000000|union:4.000000
+and richnessa=3.000000; query probe 1 returns observations 140.000000 exact (bad
+groupA, groupB, bad probe refused; query before
+configure refused). Status reports the observations/richnessa or empty. Config
+carries groupA/groupB/result/richnessa= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts jaccard-similarity list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `JaccardSimilarityRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-jaccard-similarity.ts`, section `jaccard-similarity`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
