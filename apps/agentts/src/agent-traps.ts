@@ -50501,3 +50501,170 @@ export function resolveHodgesLehmannTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolveBartlettTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BartlettRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`bartlett trap ${trapId} for run ${runId} carries a non-object spec — bartlett is {name?, op, groups?, alpha?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "groups", "alpha", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `bartlett trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a bartlett trap (they would journal); nothing journaled`
+      : `bartlett trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`bartlett trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`bartlett trap ${trapId} name "${name}" is secret-named — name the bartlett, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`bartlett "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`bartlett "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "groups, alpha"))) return w;
+    if (!(validRect(arg.groups, -100000, 100000, 2, 16, 2, 64)))
+      return refuse(`bartlett "${name}" trap ${trapId} bad groups — groups is 2..16 rows of 2..64 numbers -100000..100000; nothing journaled`);
+    if (!(validNum(arg.alpha, 0.001, 0.5)))
+      return refuse(`bartlett "${name}" trap ${trapId} bad alpha — alpha is a number 0.001..0.5; nothing journaled`);
+
+    if ((arg.groups as number[][]).some((g) => g.every((x) => x === g[0])))
+      return refuse(`bartlett "${"${name}"}" trap ${"${trapId}"} bad groups — every group needs within-group variation; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("groups", "alpha"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`bartlett "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("groups", "alpha", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["bartlett-configured", "bartlett-queried", "bartlett-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "bartlett", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`bartlett "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`bartlett "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const lgamma = (x: number): number => {
+      const c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028,
+        771.32342877765313, -176.61502916214059, 12.507343278686905,
+        -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+      if (x < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * x)) - lgamma(1 - x);
+      x -= 1; let a = c[0]; const t = x + 7.5;
+      for (let i = 1; i < 9; i++) a += c[i] / (x + i);
+      return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a);
+    };
+    const gammaQ = (a: number, x: number): number => {
+      if (x === 0) return 1;
+      if (x < a + 1) {
+        let ap = a, sum = 1 / a, del = sum;
+        for (let i = 0; i < 1000; i++) { ap++; del *= x / ap; sum += del;
+          if (Math.abs(del) < Math.abs(sum) * 1e-15) break; }
+        return 1 - sum * Math.exp(-x + a * Math.log(x) - lgamma(a));
+      }
+      const tiny = 1e-300; let b = x + 1 - a, c = 1 / tiny, d = 1 / b, h = d;
+      for (let i = 1; i < 1000; i++) {
+        const an = -i * (i - a); b += 2; d = an * d + b;
+        if (Math.abs(d) < tiny) d = tiny;
+        c = b + an / c; if (Math.abs(c) < tiny) c = tiny;
+        d = 1 / d; const delta = d * c; h *= delta;
+        if (Math.abs(delta - 1) < 1e-15) break;
+      }
+      return Math.exp(-x + a * Math.log(x) - lgamma(a)) * h;
+    };
+    const chi2Sf = (x: number, k: number) => gammaQ(k / 2, x / 2);
+    const groups = arg.groups as number[][]; const alpha = arg.alpha as number;
+    const meanOf = (v: number[]) => v.reduce((s, x) => s + x, 0) / v.length;
+    const varOf = (v: number[]) => { const m = meanOf(v);
+      return v.reduce((s, x) => s + (x - m) ** 2, 0) / (v.length - 1); };
+    const k = groups.length;
+    const n = groups.reduce((s, g) => s + g.length, 0);
+    const vars = groups.map(varOf);
+    const pooled = groups.reduce((s, g, i) => s + (g.length - 1) * vars[i], 0) / (n - k);
+    const corr = 1 + (1 / (3 * (k - 1))) *
+      (groups.reduce((s, g) => s + 1 / (g.length - 1), 0) - 1 / (n - k));
+    const statistic = ((n - k) * Math.log(pooled) -
+      groups.reduce((s, g, i) => s + (g.length - 1) * Math.log(vars[i]), 0)) / corr;
+    const pvalue = chi2Sf(statistic, k - 1);
+    const resultEncoded = `groups:${fmt(k)}|observations:${fmt(n)}|statistic:${fmt(statistic)}|pvalue:${fmt(pvalue)}|significant:${fmt(pvalue < alpha ? 1 : 0)}`;
+    const extra = `df=${k - 1}`;
+    const configEntries = [`groups=${encodeMatrix(arg.groups)}`, `alpha=${arg.alpha}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 2;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "bartlett-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`bartlett "${name}" trap ${trapId} query before configure — configure groups, alpha first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`bartlett "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "bartlett-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "bartlett-status";
+  }
+
+  writeTrapResult(host, "bartlett", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

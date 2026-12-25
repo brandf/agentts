@@ -852,6 +852,7 @@ function usage(): never {
   agentts ljung-box list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (ljung-box trap, PM 2026-12-24w slice 5: list a run's journaled ljung-box records — workflows ljungBox({name?, op, values?, lags?, alpha?, probe?}) durable named configure/query/status, exact Ljung-Box portmanteau test (autocorrelations to the configured lag, Q statistic, chi-square p-value) over configured values+lags+alpha (observations/statistic/pvalue/significant journaled, observations exact, bad values/lags/alpha refused named) so an agent checks whether a series still carries autocorrelation at any lag, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts breusch-pagan list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (breusch-pagan trap, PM 2026-12-24w slice 6: list a run's journaled breusch-pagan records — workflows breuschPagan({name?, op, inputs?, targets?, alpha?, probe?}) durable named configure/query/status, exact Breusch-Pagan heteroscedasticity test (OLS residuals, auxiliary squared-residual regression, LM statistic, chi-square p-value) over configured inputs+targets+alpha (observations/statistic/rsquared/pvalue/significant journaled, observations exact, bad inputs/targets/alpha refused named) so an agent checks whether model residual variance grows with the input, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts hodges-lehmann list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (hodges-lehmann trap, PM 2026-12-24w slice 7: list a run's journaled hodges-lehmann records — workflows hodgesLehmann({name?, op, groupA?, groupB?, probe?}) durable named configure/query/status, exact Hodges-Lehmann shift estimator (median of all pairwise group differences, group medians) over configured groupA+groupB (observations/estimate/pairs/mediana/medianb journaled, observations exact, bad groupA/groupB refused named) so an agent estimates the typical shift between two outcome groups robustly, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts bartlett list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (bartlett trap, PM 2026-12-24x slice 1: list a run's journaled bartlett records — workflows bartlett({name?, op, groups?, alpha?, probe?}) durable named configure/query/status, exact Bartlett homogeneity-of-variance test (pooled log-variance statistic, chi-square p-value) over configured groups+alpha (groups/observations/statistic/pvalue/significant journaled, groups exact, bad groups/alpha refused named) so an agent checks whether outcome variance is equal across groups under normality, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -18163,6 +18164,54 @@ async function cmdHodgesLehmann(args: string[]): Promise<number> {
   }
 }
 
+/** Bartlett homogeneity-of-variance test list (PM 2026-12-24x slice 1):
+ * a run's journaled bartlett records. Flag
+ * discipline matches lineage. */
+async function cmdBartlett(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`bartlett refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listBartlett(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "bartlett": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no bartlett for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`bartlett "${e.name}" ${e.op} ${e.bartlettStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -21088,6 +21137,8 @@ async function main(): Promise<number> {
         return await cmdBreuschPagan(args);
       case "hodges-lehmann":
         return await cmdHodgesLehmann(args);
+      case "bartlett":
+        return await cmdBartlett(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
