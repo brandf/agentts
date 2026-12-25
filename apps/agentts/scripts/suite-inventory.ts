@@ -463,6 +463,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-isotonic-regression.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-nash-equilibrium.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-kaplan-meier.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-cubic-spline.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

@@ -11475,6 +11475,34 @@ exact, refused named, hostile + direct refusals, SIGKILL cross-shift
 exactly-once, mock leg; CLI cross-process).
 
 
+### 1.328 cubic-spline trap (PM sequence 2026-12-24m slice 4)
+
+**What.** `cubicSpline({name?, op, xs?, ys?, points?, probe?})` durable
+named configure/query/status, exact natural cubic spline interpolation
+over configured xs+ys+points (interpolated values journaled, values
+exact, bad xs/ys/points refused named) so an agent interpolates smooth
+curves reproducibly, reconfigure / query-before-configure refused named
+per name per run, host-owned and journaled (`cubic-spline-configured` /
+`cubic-spline-queried` / `cubic-spline-status`; a SIGKILL replay returns
+the stored result exactly once). Configure xs 0,1,2,3, ys 0,1,0,1,
+points 0.5,1.5,2.5 journaling values
+point1:0.750000|point2:0.500000|point3:0.250000 and knots 4; query probe
+1 returns point1 0.750000 exact (bad xs, bad ys, bad points, bad probe
+refused; query before configure refused). Status reports the
+values/knots or empty. Config carries xs=/ys=/points=/result=/knots=
+entries, query history carries query=probeP:pointI:value entries.
+Result: `{name, op, status, key, value, items, total, count, changed,
+config, computations}`. Queryable with `agentts cubic-spline list
+<runId> [--name NAME] [--json]`; timeline plain words. Bad op/fields,
+the named refusals above, fields on the wrong op, secret-named
+name/field, unknown fields, and direct-trap garbage refuse named
+`CubicSplineRefusal`. Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cubic-spline.ts`, section `cubic-spline`:
+exact, refused named, hostile + direct refusals, SIGKILL cross-shift
+exactly-once, mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
