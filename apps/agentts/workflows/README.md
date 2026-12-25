@@ -12091,6 +12091,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.349 hdbscan trap (PM sequence 2026-12-24p slice 4)
+
+**What.** `hdbscan({name?, op, points?, minClusterSize?, minSamples?, probe?})`
+durable named configure/query/status, exact HDBSCAN (mutual reachability, MST, condensed tree, stability selection) over configured points+minClusterSize+minSamples (clusters/labels/noise journaled, clusters exact, bad points/minClusterSize/minSamples refused named) so an agent finds variable-density clusters in scores or embeddings and labels noise points, reproducibly with journaled labels,
+reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`hdbscan-configured` / `hdbscan-queried`
+/ `hdbscan-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 9 points (two blobs near 0,0 and 3,3 plus noise at 10,10), minClusterSize 3, minSamples 2 journaling
+clusters:2.000000|labels:0.000000,0.000000,0.000000,0.000000,1.000000,1.000000,1.000000,1.000000,-1.000000|noise:1.000000
+and samples 9; query probe 1 returns clusters 2.000000 exact (bad
+points, bad minClusterSize, bad minSamples, bad probe refused; query before
+configure refused). Status reports the clusters/samples or empty. Config
+carries points/minClusterSize/minSamples/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts hdbscan list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HdbscanRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-hdbscan.ts`, section `hdbscan`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -40589,3 +40589,259 @@ export function resolveBirchClusteringTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- hdbscan
+/** One hdbscan trap (2026-12-24p slice 4)
+ * — see agentts.ts hdbscan(). Journal-derived per
+ * name per run (hdbscan-configured, hdbscan-queried, hdbscan-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveHdbscanTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "HdbscanRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`hdbscan trap ${trapId} for run ${runId} carries a non-object spec — hdbscan is {name?, op, points?, minClusterSize?, minSamples?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "points", "minClusterSize", "minSamples", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `hdbscan trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a hdbscan trap (they would journal); nothing journaled`
+      : `hdbscan trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`hdbscan trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`hdbscan trap ${trapId} name "${name}" is secret-named — name the hdbscan, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`hdbscan "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`hdbscan "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "points, minClusterSize, minSamples"))) return w;
+    if (!Array.isArray(arg.points) || arg.points.length < 2 || arg.points.length > 64 ||
+        !arg.points.every((r: any) => validNums(r, -1000000, 1000000, 1, 8)) ||
+        !arg.points.every((r: number[]) => r.length === arg.points[0].length))
+      return refuse(`hdbscan "${name}" trap ${trapId} bad points — points is 2..64 equal-length finite vectors of dimension 1..8; nothing journaled`);
+    if (!validInt(arg.minClusterSize, 2, 64) || arg.minClusterSize > arg.points.length)
+      return refuse(`hdbscan "${name}" trap ${trapId} bad minClusterSize — minClusterSize is an integer 2..points.length; nothing journaled`);
+    if (!validInt(arg.minSamples, 1, 64) || arg.minSamples > arg.points.length)
+      return refuse(`hdbscan "${name}" trap ${trapId} bad minSamples — minSamples is an integer 1..points.length; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("points", "minClusterSize", "minSamples"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`hdbscan "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("points", "minClusterSize", "minSamples", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["hdbscan-configured", "hdbscan-queried", "hdbscan-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "hdbscan", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`hdbscan "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`hdbscan "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const points = arg.points as number[][];
+    const minClusterSize = arg.minClusterSize as number;
+    const minSamples = arg.minSamples as number;
+    const n = points.length;
+    const dim = points[0].length;
+    const dist = (a: number[], b: number[]) => {
+      let d2 = 0;
+      for (let d = 0; d < dim; d++) d2 += (a[d] - b[d]) * (a[d] - b[d]);
+      return Math.sqrt(d2);
+    };
+    const D: number[][] = points.map((p) => points.map((q) => dist(p, q)));
+    const core = points.map((_, i) => {
+      if (minSamples <= 1) return 0;
+      const ds = D[i].filter((_, j) => j !== i).sort((x, y) => x - y);
+      return ds[minSamples - 2];
+    });
+    const mr: number[][] = points.map((_, i) => points.map((_, j) =>
+      Math.max(core[i], core[j], D[i][j])));
+    const inTree = new Array<boolean>(n).fill(false);
+    inTree[0] = true;
+    const edges: { w: number; i: number; j: number }[] = [];
+    for (let e = 0; e < n - 1; e++) {
+      let best: { w: number; i: number; j: number } | null = null;
+      for (let i = 0; i < n; i++) {
+        if (!inTree[i]) continue;
+        for (let j = 0; j < n; j++) {
+          if (inTree[j]) continue;
+          if (!best || mr[i][j] < best.w) best = { w: mr[i][j], i, j };
+        }
+      }
+      edges.push(best!);
+      inTree[best!.j] = true;
+    }
+    const parent = [...Array(n).keys()];
+    const members = new Map<number, number[]>(parent.map((i) => [i, [i]]));
+    const find = (x: number): number => {
+      while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+      return x;
+    };
+    const merges: { w: number; a: number[]; b: number[] }[] = [];
+    for (const e of [...edges].sort((x, y) => x.w - y.w)) {
+      const ri = find(e.i);
+      const rj = find(e.j);
+      if (ri === rj) continue;
+      merges.push({ w: e.w, a: [...members.get(ri)!], b: [...members.get(rj)!] });
+      parent[rj] = ri;
+      members.set(ri, [...members.get(ri)!, ...members.get(rj)!]);
+    }
+    interface HCluster { points: Set<number>; birth: number; children: number[]; stability: number; parent: number }
+    const clusters: HCluster[] = [];
+    const newCluster = (pts: number[], birth: number, par: number) => {
+      clusters.push({ points: new Set(pts), birth, children: [], stability: 0, parent: par });
+      return clusters.length - 1;
+    };
+    const root = newCluster([...Array(n).keys()], 0, -1);
+    const active = new Array<number>(n).fill(root);
+    const exitCluster = new Array<number>(n).fill(-1);
+    for (const merge of [...merges].reverse()) {
+      const lam = merge.w > 0 ? 1 / merge.w : 1e12;
+      const cid = active[merge.a[0]];
+      if (cid === -1) continue;
+      const cl = clusters[cid];
+      const aBig = merge.a.length >= minClusterSize;
+      const bBig = merge.b.length >= minClusterSize;
+      if (aBig && bBig) {
+        for (const p of cl.points) cl.stability += lam - cl.birth;
+        const ca = newCluster(merge.a, lam, cid);
+        const cb = newCluster(merge.b, lam, cid);
+        cl.children = [ca, cb];
+        for (const p of merge.a) active[p] = ca;
+        for (const p of merge.b) active[p] = cb;
+      } else if (aBig || bBig) {
+        const keep = aBig ? merge.a : merge.b;
+        const drop = aBig ? merge.b : merge.a;
+        for (const p of drop) {
+          if (cl.points.has(p)) { cl.stability += lam - cl.birth; cl.points.delete(p); }
+          active[p] = -1;
+          exitCluster[p] = cid;
+        }
+        for (const p of keep) active[p] = cid;
+      } else {
+        for (const p of [...merge.a, ...merge.b]) {
+          if (cl.points.has(p)) { cl.stability += lam - cl.birth; cl.points.delete(p); }
+          active[p] = -1;
+          exitCluster[p] = cid;
+        }
+      }
+    }
+    const select = (cid: number): { stability: number; chosen: number[] } => {
+      const cl = clusters[cid];
+      if (!cl.children.length) return { stability: cl.stability, chosen: [cid] };
+      let childStability = 0;
+      let childChosen: number[] = [];
+      for (const c of cl.children) {
+        const s = select(c);
+        childStability += s.stability;
+        childChosen = [...childChosen, ...s.chosen];
+      }
+      if (cid !== root && cl.stability >= childStability) {
+        return { stability: cl.stability, chosen: [cid] };
+      }
+      return { stability: childStability, chosen: childChosen };
+    };
+    const chosen = select(root).chosen;
+    for (let p = 0; p < n; p++) if (exitCluster[p] === -1) exitCluster[p] = active[p];
+    const labels = [...Array(n).keys()].map((p) => {
+      let c = exitCluster[p];
+      while (c !== -1) {
+        const idx = chosen.indexOf(c);
+        if (idx >= 0) return idx;
+        c = clusters[c].parent;
+      }
+      return -1;
+    });
+    const noiseCount = labels.filter((l) => l === -1).length;
+    const resultEncoded = `clusters:${fmt(chosen.length)}|labels:${labels.map(fmt).join(",")}|noise:${fmt(noiseCount)}`;
+    const extra = `samples=${points.length}`;
+    const configEntries = [`points=${encodeMatrix(points)}`,
+      `minClusterSize=${minClusterSize}`,
+      `minSamples=${minSamples}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 3;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "hdbscan-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`hdbscan "${name}" trap ${trapId} query before configure — configure points, minClusterSize, minSamples first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`hdbscan "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "hdbscan-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "hdbscan-status";
+  }
+
+  writeTrapResult(host, "hdbscan", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
