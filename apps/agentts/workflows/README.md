@@ -15847,6 +15847,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.494 jensen-shannon-divergence trap (PM sequence 2026-12-25k slice 2)
+
+**What.** `jensenShannonDivergence({name?, op, firstdistribution?, seconddistribution?, probe?})`
+durable named configure/query/status, exact Jensen-Shannon divergence between two distributions (mean KL divergence to the mixture distribution, natural log, with its square-root distance and both entropies) over configured firstdistribution+seconddistribution (observations/jensenshannon/distance/firstentropy/secondentropy journaled, observations exact, bad firstdistribution/seconddistribution refused named) so an agent states symmetric distribution distance on a bounded scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`jensen-shannon-divergence-configured` / `jensen-shannon-divergence-queried`
+/ `jensen-shannon-divergence-status`; a SIGKILL replay returns the stored result
+exactly once). Configure firstdistribution: [0.5, 0.25, 0.25], seconddistribution: [0.25, 0.5, 0.25] journaling
+observations:3.000000|jensenshannon:0.042475|distance:0.206094|firstentropy:1.039721|secondentropy:1.039721
+and mixtureentropy=1.082196; query probe 1 returns observations 3.000000 exact (bad
+firstdistribution, seconddistribution, bad probe refused; query before
+configure refused). Status reports the observations/mixtureentropy or empty. Config
+carries firstdistribution/seconddistribution/result/mixtureentropy= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts jensen-shannon-divergence list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `JensenShannonDivergenceRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-jensen-shannon-divergence.ts`, section `jensen-shannon-divergence`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

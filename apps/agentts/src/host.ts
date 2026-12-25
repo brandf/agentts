@@ -497,6 +497,7 @@ import {
   resolveAdjustedRandIndexTrap,
   resolveNormalizedMutualInformationTrap,
   resolveSilhouetteScoreTrap,
+  resolveJensenShannonDivergenceTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -18146,6 +18147,30 @@ export class Host {
       }));
   }
 
+  /** Queryable jensen-shannon-divergence (PM 2026-12-25k slice 2):
+   * journaled jensen-shannon-divergence-configured, jensen-shannon-divergence-queried, jensen-shannon-divergence-status records, optionally filtered by name. */
+  listJensenShannonDivergence(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`jensen-shannon-divergence refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`jensen-shannon-divergence refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["jensen-shannon-divergence-configured", "jensen-shannon-divergence-queried", "jensen-shannon-divergence-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        jensenShannonDivergenceStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -23249,6 +23274,11 @@ export class Host {
         // Silhouette score trap (PM 2026-12-25k slice 1):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveSilhouetteScoreTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "jensenShannonDivergence": {
+        // Jensen-Shannon divergence trap (PM 2026-12-25k slice 2):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveJensenShannonDivergenceTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

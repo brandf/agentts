@@ -4498,6 +4498,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "jensen-shannon-divergence",
+   "file": "tests/test-jensen-shannon-divergence.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "jensen-shannon-divergence trap suite (PM sequence 2026-12-25k slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

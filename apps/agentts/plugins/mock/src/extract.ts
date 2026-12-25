@@ -511,6 +511,7 @@ export const WRAPPER_NAMES = new Set([
   "adjustedRandIndex",
   "normalizedMutualInformation",
   "silhouetteScore",
+  "jensenShannonDivergence",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -948,6 +949,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   adjustedRandIndex: ["AdjustedRandIndexSpec", "AdjustedRandIndexResult"],
   normalizedMutualInformation: ["NormalizedMutualInformationSpec", "NormalizedMutualInformationResult"],
   silhouetteScore: ["SilhouetteScoreSpec", "SilhouetteScoreResult"],
+  jensenShannonDivergence: ["JensenShannonDivergenceSpec", "JensenShannonDivergenceResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
