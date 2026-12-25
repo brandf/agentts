@@ -457,6 +457,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-newton-raphson.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-shapley-value.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-critical-path-method.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-bin-packing.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

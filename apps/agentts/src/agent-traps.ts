@@ -36252,3 +36252,146 @@ export function resolveCriticalPathMethodTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- bin-packing
+/** One bin-packing trap (2026-12-24l slice 5)
+ * — see agentts.ts binPacking(). Journal-derived per
+ * name per run (bin-packing-configured, bin-packing-queried, bin-packing-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveBinPackingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BinPackingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`bin-packing trap ${trapId} for run ${runId} carries a non-object spec — binPacking is {name?, op, items?, capacity?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "items", "capacity", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `bin-packing trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a bin-packing trap (they would journal); nothing journaled`
+      : `bin-packing trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`bin-packing trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`bin-packing trap ${trapId} name "${name}" is secret-named — name the bin-packing, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`bin-packing "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`bin-packing "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "items/capacity"))) return w;
+    if (!validNums(arg.items, 0, 1000000, 1, 64) || !arg.items.every((x: number) => x > 0))
+      return refuse(`bin-packing "${name}" trap ${trapId} bad items — items are 1..64 finite (0, 1000000] numbers; nothing journaled`);
+    if (!validNum(arg.capacity, 0, 1000000) || arg.capacity === 0)
+      return refuse(`bin-packing "${name}" trap ${trapId} bad capacity — capacity is a finite (0, 1000000] number; nothing journaled`);
+    if (!arg.items.every((x: number) => x <= arg.capacity))
+      return refuse(`bin-packing "${name}" trap ${trapId} bad items — every item must fit the capacity ${arg.capacity}; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("items", "capacity"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`bin-packing "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("items", "capacity", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["bin-packing-configured", "bin-packing-queried", "bin-packing-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "bin-packing", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`bin-packing "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`bin-packing "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const items = arg.items as number[]; const capacity = arg.capacity as number;
+    const bins: number[][] = []; const loads: number[] = [];
+    for (const item of [...items].sort((a, b) => b - a)) {
+      const idx = loads.findIndex((load) => load + item <= capacity);
+      if (idx === -1) { bins.push([item]); loads.push(item); }
+      else { bins[idx].push(item); loads[idx] += item; }
+    }
+    const resultEncoded = bins.map((b, i) => `bin${i + 1}:${b.join(",")}`).join("|");
+    const extra = `bins=${bins.length}`;
+    const configEntries = [`items=${items.join(",")}`, `capacity=${capacity}`];
+    const firstValue = bins[0][0]; const totalEntries = bins.length;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "bin-packing-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`bin-packing "${name}" trap ${trapId} query before configure — configure items/capacity first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`bin-packing "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "bin-packing-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "bin-packing-status";
+  }
+
+  writeTrapResult(host, "bin-packing", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

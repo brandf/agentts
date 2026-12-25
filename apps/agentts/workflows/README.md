@@ -11318,6 +11318,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.322 bin-packing trap (PM sequence 2026-12-24l slice 5)
+
+**What.** `binPacking({name?, op, items?, capacity?, probe?})`
+durable named configure/query/status, exact first-fit-decreasing bin packing over configured items+capacity (bins journaled, bins exact, bad items/capacity refused named) so an agent packs tasks/context chunks into workers reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`bin-packing-configured` / `bin-packing-queried` / `bin-packing-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure items 6,5,4,3,2, capacity 10 journaling bins bin1:6,4|bin2:5,3,2 and bins 2; query probe 1 returns bin1 6,4 exact (bad items, bad capacity, bad probe refused; query before configure refused). Status reports the bins/count or empty. Config carries items=/capacity=/result=/bins= entries, query history carries query=probeP:binI:value entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts bin-packing list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `BinPackingRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-bin-packing.ts`,
+section `bin-packing`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
