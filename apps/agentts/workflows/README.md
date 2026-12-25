@@ -14989,6 +14989,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.461 jonckheere-terpstra trap (PM sequence 2026-12-25f slice 4)
+
+**What.** `jonckheereTerpstra({name?, op, groups?, probe?})`
+durable named configure/query/status, exact Jonckheere-Terpstra ordered-alternatives statistic (sum of pairwise Mann-Whitney counts across ordered groups, its null mean and z) over configured groups (observations/statistic/expected/zstatistic/groups journaled, observations exact, bad groups refused named) so an agent tests for an ordered shift across several groups, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`jonckheere-terpstra-configured` / `jonckheere-terpstra-queried`
+/ `jonckheere-terpstra-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groups: [[1, 3], [2, 5], [4, 7]] journaling
+observations:6.000000|statistic:10.000000|expected:6.000000|zstatistic:1.589439|groups:3.000000
+and variance=6.333333; query probe 1 returns observations 6.000000 exact (bad
+groups, bad probe refused; query before
+configure refused). Status reports the observations/variance or empty. Config
+carries groups/result/variance= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts jonckheere-terpstra list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `JonckheereTerpstraRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-jonckheere-terpstra.ts`, section `jonckheere-terpstra`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

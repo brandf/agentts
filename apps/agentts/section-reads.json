@@ -1352,6 +1352,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-join.ts"
     ],
+    "jonckheere-terpstra": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-jonckheere-terpstra.ts"
+    ],
     "jump-consistent-hash": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-jump-consistent-hash.ts"
@@ -6543,6 +6547,18 @@
       "unresolved path segments: queue.json"
     ],
     "join": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "jonckheere-terpstra": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
