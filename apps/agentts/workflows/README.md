@@ -15093,6 +15093,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.465 vanderweele-evalue trap (PM sequence 2026-12-25g slice 1)
+
+**What.** `vanderweeleEvalue({name?, op, riskratio?, probe?})`
+durable named configure/query/status, exact VanderWeele E-value for unmeasured confounding (inverted risk ratio plus the root of inverted times inverted-minus-one, with the inverted ratio and its excess) over configured riskratio (observations/evalue/riskratio/inverted/excess journaled, observations exact, bad riskratio refused named) so an agent states how strong an unmeasured confounder would need to be to explain an association away, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`vanderweele-evalue-configured` / `vanderweele-evalue-queried`
+/ `vanderweele-evalue-status`; a SIGKILL replay returns the stored result
+exactly once). Configure riskratio: 2 journaling
+observations:1.000000|evalue:3.414214|riskratio:2.000000|inverted:2.000000|excess:1.000000
+and sqrtterm=1.414214; query probe 1 returns observations 1.000000 exact (bad
+riskratio, bad probe refused; query before
+configure refused). Status reports the observations/sqrtterm or empty. Config
+carries riskratio/result/sqrtterm= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts vanderweele-evalue list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `VanderweeleEvalueRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-vanderweele-evalue.ts`, section `vanderweele-evalue`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

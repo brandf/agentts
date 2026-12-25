@@ -4237,6 +4237,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "vanderweele-evalue",
+   "file": "tests/test-vanderweele-evalue.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "vanderweele-evalue trap suite (PM sequence 2026-12-25g slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
