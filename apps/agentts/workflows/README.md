@@ -17973,6 +17973,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.576 lotka-volterra trap (sequence 2026-12-25v slice 7)
+
+**What.** `lotkaVolterra({name?, op, competition?, probe?})`
+durable named configure/query/status, exact Lotka-Volterra competition equilibrium for carrying capacities and competition coefficients (each equilibrium abundance from the coupled carrying-capacity equations, with the total and coefficient product) over configured competition (total/equilibriumone/equilibriumtwo/competition journaled, total exact, bad competition refused named) so an agent states coexistence equilibrium above zero, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`lotka-volterra-configured` / `lotka-volterra-queried`
+/ `lotka-volterra-status`; a SIGKILL replay returns the stored result
+exactly once). Configure competition: [1000, 0.5, 800, 0.4] journaling
+total:1250.000000|equilibriumone:750.000000|equilibriumtwo:500.000000|competition:0.200000
+and shareone=0.600000; query probe 1 returns total 1250.000000 exact (bad
+competition, bad probe refused; query before
+configure refused). Status reports the total/shareone or
+empty. Config carries competition/result/shareone= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts lotka-volterra list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LotkaVolterraRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-lotka-volterra.ts`, section `lotka-volterra`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -5236,6 +5236,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "lotka-volterra",
+   "file": "tests/test-lotka-volterra.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "lotka-volterra trap suite (sequence 2026-12-25v slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
