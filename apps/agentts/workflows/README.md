@@ -12143,6 +12143,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.351 k-medoids trap (PM sequence 2026-12-24p slice 6)
+
+**What.** `kMedoids({name?, op, points?, clusters?, iterations?, probe?})`
+durable named configure/query/status, exact k-medoids (PAM alternate) over configured points+clusters+iterations (clusters/medoids/cost journaled, clusters exact, bad points/clusters/iterations refused named) so an agent clusters scores or embeddings around real representative points robustly, reproducibly with journaled medoids and cost,
+reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`k-medoids-configured` / `k-medoids-queried`
+/ `k-medoids-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 8 points (two blobs near 0,0 and 5,5), clusters 2, iterations 20 journaling
+clusters:2.000000|medoids:0.000000,4.000000|cost:1.341641
+and samples 8; query probe 1 returns clusters 2.000000 exact (bad
+points, bad clusters, bad iterations, bad probe refused; query before
+configure refused). Status reports the clusters/samples or empty. Config
+carries points/clusters/iterations/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts k-medoids list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `KMedoidsRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-k-medoids.ts`, section `k-medoids`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

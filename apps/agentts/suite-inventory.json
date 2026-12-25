@@ -3211,6 +3211,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "k-medoids",
+   "file": "tests/test-k-medoids.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "k-medoids trap suite (PM sequence 2026-12-24p slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -41082,3 +41082,189 @@ export function resolveLocalLinearEmbeddingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- k-medoids
+/** One k-medoids trap (2026-12-24p slice 6)
+ * — see agentts.ts kMedoids(). Journal-derived per
+ * name per run (k-medoids-configured, k-medoids-queried, k-medoids-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveKMedoidsTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "KMedoidsRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`k-medoids trap ${trapId} for run ${runId} carries a non-object spec — kMedoids is {name?, op, points?, clusters?, iterations?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "points", "clusters", "iterations", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `k-medoids trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a k-medoids trap (they would journal); nothing journaled`
+      : `k-medoids trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`k-medoids trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`k-medoids trap ${trapId} name "${name}" is secret-named — name the k-medoids, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`k-medoids "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`k-medoids "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "points, clusters, iterations"))) return w;
+    if (!Array.isArray(arg.points) || arg.points.length < 2 || arg.points.length > 64 ||
+        !arg.points.every((r: any) => validNums(r, -1000000, 1000000, 1, 8)) ||
+        !arg.points.every((r: number[]) => r.length === arg.points[0].length))
+      return refuse(`k-medoids "${name}" trap ${trapId} bad points — points is 2..64 equal-length finite vectors of dimension 1..8; nothing journaled`);
+    if (!validInt(arg.clusters, 1, 64) || arg.clusters > arg.points.length)
+      return refuse(`k-medoids "${name}" trap ${trapId} bad clusters — clusters is an integer 1..points.length; nothing journaled`);
+    if (!validInt(arg.iterations, 1, 200))
+      return refuse(`k-medoids "${name}" trap ${trapId} bad iterations — iterations is an integer 1..200; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("points", "clusters", "iterations"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`k-medoids "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("points", "clusters", "iterations", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["k-medoids-configured", "k-medoids-queried", "k-medoids-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "k-medoids", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`k-medoids "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`k-medoids "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const points = arg.points as number[][];
+    const clustersWanted = arg.clusters as number;
+    const iterations = arg.iterations as number;
+    const n = points.length;
+    const dim = points[0].length;
+    const dist = (a: number[], b: number[]) => {
+      let d2 = 0;
+      for (let d = 0; d < dim; d++) d2 += (a[d] - b[d]) * (a[d] - b[d]);
+      return Math.sqrt(d2);
+    };
+    const medoids = [0];
+    while (medoids.length < clustersWanted) {
+      let cand = -1;
+      let candDist = -1;
+      for (let i = 0; i < n; i++) {
+        if (medoids.includes(i)) continue;
+        const d = Math.min(...medoids.map((m) => dist(points[i], points[m])));
+        if (d > candDist) { candDist = d; cand = i; }
+      }
+      medoids.push(cand);
+    }
+    const assign = () => points.map((p) => {
+      let best = 0;
+      for (let c = 1; c < clustersWanted; c++) {
+        if (dist(p, points[medoids[c]]) < dist(p, points[medoids[best]])) best = c;
+      }
+      return best;
+    });
+    for (let it = 0; it < iterations; it++) {
+      const labels = assign();
+      const next = medoids.map((m, c) => {
+        const members = [...Array(n).keys()].filter((i) => labels[i] === c);
+        if (!members.length) return m;
+        return members.reduce((best, i) => {
+          const costI = members.reduce((a, j) => a + dist(points[i], points[j]), 0);
+          const costBest = members.reduce((a, j) => a + dist(points[best], points[j]), 0);
+          return costI < costBest ? i : best;
+        }, members[0]);
+      });
+      const stable = next.every((m, c) => m === medoids[c]);
+      for (let c = 0; c < clustersWanted; c++) medoids[c] = next[c];
+      if (stable) break;
+    }
+    const labels = assign();
+    const cost = points.reduce((a, p, i) => a + dist(p, points[medoids[labels[i]]]), 0);
+    const resultEncoded = `clusters:${fmt(clustersWanted)}|medoids:${medoids.map(fmt).join(",")}|cost:${fmt(cost)}`;
+    const extra = `samples=${points.length}`;
+    const configEntries = [`points=${encodeMatrix(points)}`,
+      `clusters=${clustersWanted}`,
+      `iterations=${iterations}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 3;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "k-medoids-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`k-medoids "${name}" trap ${trapId} query before configure — configure points, clusters, iterations first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`k-medoids "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "k-medoids-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "k-medoids-status";
+  }
+
+  writeTrapResult(host, "k-medoids", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
