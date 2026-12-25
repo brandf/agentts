@@ -16211,6 +16211,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.508 total-variation-distance trap (PM sequence 2026-12-25m slice 2)
+
+**What.** `totalVariationDistance({name?, op, firstdistribution?, seconddistribution?, probe?})`
+durable named configure/query/status, exact total variation distance between two distributions (half the L1 distance, with the maximum entry gap and both entropies, natural log) over configured firstdistribution+seconddistribution (observations/totalvariation/maximumgap/firstentropy/secondentropy journaled, observations exact, bad firstdistribution/seconddistribution refused named) so an agent states the largest event-probability disagreement between two distributions, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`total-variation-distance-configured` / `total-variation-distance-queried`
+/ `total-variation-distance-status`; a SIGKILL replay returns the stored result
+exactly once). Configure firstdistribution: [0.6, 0.3, 0.1], seconddistribution: [0.2, 0.3, 0.5] journaling
+observations:3.000000|totalvariation:0.400000|maximumgap:0.400000|firstentropy:0.897946|secondentropy:1.029653
+and l1distance=0.800000; query probe 1 returns observations 3.000000 exact (bad
+firstdistribution, seconddistribution, bad probe refused; query before
+configure refused). Status reports the observations/l1distance or empty. Config
+carries firstdistribution/seconddistribution/result/l1distance= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts total-variation-distance list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `TotalVariationDistanceRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-total-variation-distance.ts`, section `total-variation-distance`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

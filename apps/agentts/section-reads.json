@@ -2641,6 +2641,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-topological-plan.ts"
     ],
+    "total-variation-distance": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-total-variation-distance.ts"
+    ],
     "trace-span": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-trace-span.ts"
@@ -10089,6 +10093,18 @@
       "unresolved path segments: queue.json"
     ],
     "topological-plan": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "total-variation-distance": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
