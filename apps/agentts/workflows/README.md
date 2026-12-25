@@ -15067,6 +15067,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.464 hartley-fmax trap (PM sequence 2026-12-25f slice 7)
+
+**What.** `hartleyFmax({name?, op, groups?, probe?})`
+durable named configure/query/status, exact Hartley Fmax variance-ratio statistic (largest group sample variance over the smallest, with both variances) over configured groups (observations/statistic/maxvariance/minvariance/groups journaled, observations exact, bad groups refused named) so an agent tests homogeneity of group variances by their extreme ratio, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`hartley-fmax-configured` / `hartley-fmax-queried`
+/ `hartley-fmax-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groups: [[1, 2, 3], [2, 4, 6], [1, 5, 9]] journaling
+observations:9.000000|statistic:16.000000|maxvariance:16.000000|minvariance:1.000000|groups:3.000000
+and meanvariance=7.000000; query probe 1 returns observations 9.000000 exact (bad
+groups, bad probe refused; query before
+configure refused). Status reports the observations/meanvariance or empty. Config
+carries groups/result/meanvariance= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts hartley-fmax list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HartleyFmaxRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-hartley-fmax.ts`, section `hartley-fmax`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

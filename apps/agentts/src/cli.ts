@@ -914,6 +914,7 @@ function usage(): never {
   agentts jonckheere-terpstra list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (jonckheere-terpstra trap, PM 2026-12-25f slice 4: list a run's journaled jonckheere-terpstra records — workflows jonckheereTerpstra({name?, op, groups?, probe?}) durable named configure/query/status, exact Jonckheere-Terpstra ordered-alternatives statistic (sum of pairwise Mann-Whitney counts across ordered groups, its null mean and z) over configured groups (observations/statistic/expected/zstatistic/groups journaled, observations exact, bad groups refused named) so an agent tests for an ordered shift across several groups, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts grubbs-test list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (grubbs-test trap, PM 2026-12-25f slice 5: list a run's journaled grubbs-test records — workflows grubbsTest({name?, op, values?, probe?}) durable named configure/query/status, exact Grubbs outlier statistic (largest absolute deviation from the mean over the sample standard deviation, with mean and sd) over configured values (observations/statistic/mean/sd/maxdeviation journaled, observations exact, bad values refused named) so an agent sizes the most extreme point against the sample spread, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts dixon-q list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (dixon-q trap, PM 2026-12-25f slice 6: list a run's journaled dixon-q records — workflows dixonQ({name?, op, values?, probe?}) durable named configure/query/status, exact Dixon Q outlier statistic (gap from the suspect maximum to its nearest neighbor over the full range) over configured values (observations/statistic/gap/range/suspect journaled, observations exact, bad values refused named) so an agent sizes a suspect maximum against the sample range, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts hartley-fmax list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (hartley-fmax trap, PM 2026-12-25f slice 7: list a run's journaled hartley-fmax records — workflows hartleyFmax({name?, op, groups?, probe?}) durable named configure/query/status, exact Hartley Fmax variance-ratio statistic (largest group sample variance over the smallest, with both variances) over configured groups (observations/statistic/maxvariance/minvariance/groups journaled, observations exact, bad groups refused named) so an agent tests homogeneity of group variances by their extreme ratio, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -21201,6 +21202,54 @@ async function cmdDixonQ(args: string[]): Promise<number> {
   }
 }
 
+/** Hartley Fmax test list (PM 2026-12-25f slice 7):
+ * a run's journaled hartley-fmax records. Flag
+ * discipline matches lineage. */
+async function cmdHartleyFmax(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`hartley-fmax refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listHartleyFmax(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "hartley-fmax": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no hartley-fmax for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`hartley-fmax "${e.name}" ${e.op} ${e.hartleyFmaxStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -24250,6 +24299,8 @@ async function main(): Promise<number> {
         return await cmdGrubbsTest(args);
       case "dixon-q":
         return await cmdDixonQ(args);
+      case "hartley-fmax":
+        return await cmdHartleyFmax(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
