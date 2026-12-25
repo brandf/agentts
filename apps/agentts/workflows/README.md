@@ -17069,6 +17069,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.541 camargo-evenness trap (PM sequence 2026-12-25q slice 7)
+
+**What.** `camargoEvenness({name?, op, counts?, probe?})`
+durable named configure/query/status, exact Camargo evenness for species counts (one minus the sum of pairwise absolute proportion differences over richness, with the richness and pair difference sum) over configured counts (observations/camargo/richness/pairdiff journaled, observations exact, bad counts refused named) so an agent states pairwise proportion evenness below the uniform maximum, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`camargo-evenness-configured` / `camargo-evenness-queried`
+/ `camargo-evenness-status`; a SIGKILL replay returns the stored result
+exactly once). Configure counts: [10, 20, 30, 40] journaling
+observations:100.000000|camargo:0.750000|richness:4.000000|pairdiff:1.000000
+and maximum=0.400000; query probe 1 returns observations 100.000000 exact (bad
+counts, bad probe refused; query before
+configure refused). Status reports the observations/maximum or empty. Config
+carries counts/result/maximum= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts camargo-evenness list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CamargoEvennessRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-camargo-evenness.ts`, section `camargo-evenness`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
