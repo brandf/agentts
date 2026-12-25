@@ -17329,6 +17329,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.551 lande-beta trap (PM sequence 2026-12-25s slice 3)
+
+**What.** `landeBeta({name?, op, groupA?, groupB?, probe?})`
+durable named configure/query/status, exact Lande beta diversity for two species count samples (gamma richness minus mean alpha richness, with the gamma and alpha richness) over configured groupA+groupB (observations/lande/gamma/alpha journaled, observations exact, bad groupA/groupB refused named) so an agent states additive compositional turnover between two communities above zero, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`lande-beta-configured` / `lande-beta-queried`
+/ `lande-beta-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groupA: [10, 20, 30, 0, 0], groupB: [40, 0, 0, 10, 20] journaling
+observations:130.000000|lande:2.000000|gamma:5.000000|alpha:3.000000
+and richnessa=3.000000; query probe 1 returns observations 130.000000 exact (bad
+groupA, groupB, bad probe refused; query before
+configure refused). Status reports the observations/richnessa or empty. Config
+carries groupA/groupB/result/richnessa= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts lande-beta list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LandeBetaRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-lande-beta.ts`, section `lande-beta`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

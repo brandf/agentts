@@ -5011,6 +5011,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "lande-beta",
+   "file": "tests/test-lande-beta.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "lande-beta trap suite (PM sequence 2026-12-25s slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

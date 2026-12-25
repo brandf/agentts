@@ -1649,6 +1649,10 @@
       "apps/agentts/suite-inventory.json",
       "apps/agentts/tests/test-bra261.ts"
     ],
+    "lande-beta": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-lande-beta.ts"
+    ],
     "lasso-regression": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-lasso-regression.ts"
@@ -7797,6 +7801,18 @@
       "unresolved read arg: path.join(REPO_ROOT, f)",
       "unresolved read arg: path.join(REPO_ROOT, key)",
       "unresolved read arg: this.tickStatePath()"
+    ],
+    "lande-beta": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "lasso-regression": [
       "dynamic read arg: c",
