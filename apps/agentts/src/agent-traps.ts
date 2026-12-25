@@ -39865,3 +39865,178 @@ export function resolveSpectralClusteringTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- mean-shift
+/** One mean-shift trap (2026-12-24o slice 7)
+ * — see agentts.ts meanShift(). Journal-derived per
+ * name per run (mean-shift-configured, mean-shift-queried, mean-shift-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveMeanShiftTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "MeanShiftRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`mean-shift trap ${trapId} for run ${runId} carries a non-object spec — meanShift is {name?, op, points?, bandwidth?, iterations?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "points", "bandwidth", "iterations", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `mean-shift trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a mean-shift trap (they would journal); nothing journaled`
+      : `mean-shift trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`mean-shift trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`mean-shift trap ${trapId} name "${name}" is secret-named — name the mean-shift, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`mean-shift "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`mean-shift "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "points, bandwidth, iterations"))) return w;
+    if (!Array.isArray(arg.points) || arg.points.length < 2 || arg.points.length > 64 ||
+        !arg.points.every((r: any) => validNums(r, -1000000, 1000000, 1, 8)) ||
+        !arg.points.every((r: number[]) => r.length === arg.points[0].length))
+      return refuse(`mean-shift "${name}" trap ${trapId} bad points — points is 2..64 equal-length finite vectors of dimension 1..8; nothing journaled`);
+    if (!validNum(arg.bandwidth, 0, 1000000) || arg.bandwidth <= 0)
+      return refuse(`mean-shift "${name}" trap ${trapId} bad bandwidth — bandwidth is a positive finite number; nothing journaled`);
+    if (!validInt(arg.iterations, 1, 200))
+      return refuse(`mean-shift "${name}" trap ${trapId} bad iterations — iterations is an integer 1..200; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("points", "bandwidth", "iterations"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`mean-shift "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("points", "bandwidth", "iterations", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["mean-shift-configured", "mean-shift-queried", "mean-shift-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "mean-shift", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`mean-shift "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`mean-shift "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const points = arg.points as number[][];
+    const bandwidth = arg.bandwidth as number;
+    const iterations = arg.iterations as number;
+    const dim = points[0].length;
+    const converged = points.map((p) => {
+      let center = [...p];
+      for (let it = 0; it < iterations; it++) {
+        const num = new Array<number>(dim).fill(0);
+        let den = 0;
+        for (const q of points) {
+          let d2 = 0;
+          for (let d = 0; d < dim; d++) d2 += (center[d] - q[d]) * (center[d] - q[d]);
+          const weight = Math.exp(-d2 / (2 * bandwidth * bandwidth));
+          den += weight;
+          for (let d = 0; d < dim; d++) num[d] += weight * q[d];
+        }
+        const next = num.map((v) => v / den);
+        let shift2 = 0;
+        for (let d = 0; d < dim; d++) shift2 += (next[d] - center[d]) * (next[d] - center[d]);
+        center = next;
+        if (Math.sqrt(shift2) < 1e-9) break;
+      }
+      return center;
+    });
+    const merged: { center: number[]; count: number }[] = [];
+    for (const center of converged) {
+      const found = merged.find((m) => {
+        let d2 = 0;
+        for (let d = 0; d < dim; d++) d2 += (center[d] - m.center[d]) * (center[d] - m.center[d]);
+        return Math.sqrt(d2) <= bandwidth * 0.5;
+      });
+      if (found) found.count++;
+      else merged.push({ center, count: 1 });
+    }
+    const largest = merged.reduce((a, m) => Math.max(a, m.count), 0);
+    const resultEncoded = `clusters:${fmt(merged.length)}|centers:${merged.flatMap((m) => m.center.map(fmt)).join(",")}|largest:${fmt(largest)}`;
+    const extra = `samples=${points.length}`;
+    const configEntries = [`points=${encodeMatrix(points)}`,
+      `bandwidth=${bandwidth}`, `iterations=${iterations}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 3;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "mean-shift-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`mean-shift "${name}" trap ${trapId} query before configure — configure points, bandwidth, iterations first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`mean-shift "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "mean-shift-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "mean-shift-status";
+  }
+
+  writeTrapResult(host, "mean-shift", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

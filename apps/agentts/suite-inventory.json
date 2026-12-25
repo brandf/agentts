@@ -3157,6 +3157,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "mean-shift",
+   "file": "tests/test-mean-shift.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "mean-shift trap suite (PM sequence 2026-12-24o slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

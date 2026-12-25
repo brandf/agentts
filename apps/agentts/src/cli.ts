@@ -795,6 +795,7 @@ function usage(): never {
   agentts particle-swarm list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (particle-swarm trap, PM 2026-12-24o slice 4: list a run's journaled particle-swarm records — workflows particleSwarm({name?, op, bounds?, coefficients?, seed?, particles?, iterations?, probe?}) durable named configure/query/status, exact seeded particle-swarm optimization of the sphere objective over configured bounds+coefficients+seed+particles+iterations (best/position/evaluations journaled, best exact, bad bounds/coefficients/seed/particles/iterations refused named) so an agent searches continuous spaces reproducibly with a journaled best, reconfigure / query-before-configure refused named)
   agentts nelder-mead list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (nelder-mead trap, PM 2026-12-24o slice 5: list a run's journaled nelder-mead records — workflows nelderMead({name?, op, start?, step?, coefficients?, iterations?, probe?}) durable named configure/query/status, exact Nelder-Mead simplex minimization of the Rosenbrock objective over configured start+step+coefficients+iterations (best/point/evaluations journaled, best exact, bad start/step/coefficients/iterations refused named) so an agent optimizes derivative-free objectives reproducibly with a journaled best, reconfigure / query-before-configure refused named)
   agentts spectral-clustering list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (spectral-clustering trap, PM 2026-12-24o slice 6: list a run's journaled spectral-clustering records — workflows spectralClustering({name?, op, adjacency?, probe?}) durable named configure/query/status, exact spectral clustering (normalized Laplacian, Fiedler sign split) over configured adjacency (cut/labels/fiedler journaled, cut exact, bad adjacency refused named) so an agent partitions dependency or agent graphs by connectivity exactly, reconfigure / query-before-configure refused named)
+  agentts mean-shift list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (mean-shift trap, PM 2026-12-24o slice 7: list a run's journaled mean-shift records — workflows meanShift({name?, op, points?, bandwidth?, iterations?, probe?}) durable named configure/query/status, exact Gaussian mean-shift clustering over configured points+bandwidth+iterations (clusters/centers/largest journaled, clusters exact, bad points/bandwidth/iterations refused named) so an agent finds density modes in scores or embeddings reproducibly with journaled centers, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -15369,6 +15370,55 @@ async function cmdSpectralClustering(args: string[]): Promise<number> {
   }
 }
 
+
+/** MeanShift list (PM 2026-12-24o slice 7):
+ * a run's journaled mean-shift records. Flag
+ * discipline matches lineage. */
+async function cmdMeanShift(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`mean-shift refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listMeanShift(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "mean-shift": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no mean-shift for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`mean-shift "${e.name}" ${e.op} ${e.meanShiftStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -18180,6 +18230,8 @@ async function main(): Promise<number> {
         return await cmdNelderMead(args);
       case "spectral-clustering":
         return await cmdSpectralClustering(args);
+      case "mean-shift":
+        return await cmdMeanShift(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

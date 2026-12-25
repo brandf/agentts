@@ -11982,6 +11982,37 @@ identically.
 SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
 
 
+### 1.345 mean-shift trap (PM sequence 2026-12-24o slice 7)
+
+**What.** `meanShift({name?, op, points?, bandwidth?, iterations?, probe?})`
+durable named configure/query/status, exact Gaussian mean-shift
+clustering over configured points+bandwidth+iterations
+(clusters/centers/largest journaled, clusters exact, bad
+points/bandwidth/iterations refused named) so an agent finds density
+modes in scores or embeddings reproducibly with journaled centers,
+reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`mean-shift-configured` / `mean-shift-queried`
+/ `mean-shift-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 8 points (two blobs near 0,0 and 5,5),
+bandwidth 1, iterations 50 journaling
+clusters:2.000000|centers:0.050155,0.025078,5.025078,5.050155|largest:4.000000
+and samples 8; query probe 1 returns clusters 2.000000 exact (bad
+points, bad bandwidth, bad iterations, bad probe refused; query before
+configure refused). Status reports the clusters/samples or empty. Config
+carries points/bandwidth/iterations/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts mean-shift list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MeanShiftRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-mean-shift.ts`, section `mean-shift`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

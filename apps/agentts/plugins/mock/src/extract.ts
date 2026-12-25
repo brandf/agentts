@@ -362,6 +362,7 @@ export const WRAPPER_NAMES = new Set([
   "particleSwarm",
   "nelderMead",
   "spectralClustering",
+  "meanShift",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -650,6 +651,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   particleSwarm: ["ParticleSwarmSpec", "ParticleSwarmResult"],
   nelderMead: ["NelderMeadSpec", "NelderMeadResult"],
   spectralClustering: ["SpectralClusteringSpec", "SpectralClusteringResult"],
+  meanShift: ["MeanShiftSpec", "MeanShiftResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
