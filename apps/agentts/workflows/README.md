@@ -12455,6 +12455,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.363 independent-component-analysis trap (PM sequence 2026-12-24r slice 4)
+
+**What.** `independentComponentAnalysis({name?, op, matrix?, components?, iterations?, probe?})`
+durable named configure/query/status, exact FastICA (whitening, tanh contrast, symmetric decorrelation) over configured matrix+components+iterations (components/contrast/sources journaled, components exact, bad matrix/components/iterations refused named) so an agent separates mixed signal sources into independent components, reproducibly with journaled contrast and source signals, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`independent-component-analysis-configured` / `independent-component-analysis-queried`
+/ `independent-component-analysis-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 8x3 matrix, components 2, iterations 100 journaling
+components:2.000000|contrast:0.420275|sources:0.834588,-0.281441,-1.093633,0.901921,-1.178218,1.303704,-1.245551,0.758629,0.436506,1.384122,-0.832466,-1.304015,-0.990884,-0.670456,0.749636,1.227557
+and samples 8; query probe 1 returns components 2.000000 exact (bad
+matrix, bad components, bad iterations, bad probe refused; query before
+configure refused). Status reports the components/samples or empty. Config
+carries matrix/components/iterations/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts independent-component-analysis list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `IndependentComponentAnalysisRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-independent-component-analysis.ts`, section `independent-component-analysis`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

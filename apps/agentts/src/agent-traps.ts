@@ -43484,3 +43484,230 @@ export function resolveSelfOrganizingMapTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- independent-component-analysis
+/** One independent-component-analysis trap (2026-12-24r slice 4)
+ * — see agentts.ts independentComponentAnalysis(). Journal-derived per
+ * name per run (independent-component-analysis-configured, independent-component-analysis-queried, independent-component-analysis-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveIndependentComponentAnalysisTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "IndependentComponentAnalysisRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`independent-component-analysis trap ${trapId} for run ${runId} carries a non-object spec — independentComponentAnalysis is {name?, op, matrix?, components?, iterations?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "matrix", "components", "iterations", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `independent-component-analysis trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a independent-component-analysis trap (they would journal); nothing journaled`
+      : `independent-component-analysis trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`independent-component-analysis trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`independent-component-analysis trap ${trapId} name "${name}" is secret-named — name the independent-component-analysis, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`independent-component-analysis "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`independent-component-analysis "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "matrix, components, iterations"))) return w;
+    if (!Array.isArray(arg.matrix) || arg.matrix.length < 4 || arg.matrix.length > 64 ||
+        !arg.matrix.every((r: any) => validNums(r, -1000000, 1000000, 2, 8)) ||
+        !arg.matrix.every((r: number[]) => r.length === arg.matrix[0].length))
+      return refuse(`independent-component-analysis "${name}" trap ${trapId} bad matrix — matrix is 4..64 equal-length finite rows of length 2..8; nothing journaled`);
+    if (!validInt(arg.components, 1, 8) || (Array.isArray(arg.matrix) && Array.isArray(arg.matrix[0]) && arg.components > arg.matrix[0].length))
+      return refuse(`independent-component-analysis "${name}" trap ${trapId} bad components — components is an integer 1..columns; nothing journaled`);
+    if (!validInt(arg.iterations, 1, 1000))
+      return refuse(`independent-component-analysis "${name}" trap ${trapId} bad iterations — iterations is an integer 1..1000; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("matrix", "components", "iterations"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`independent-component-analysis "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("matrix", "components", "iterations", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["independent-component-analysis-configured", "independent-component-analysis-queried", "independent-component-analysis-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "independent-component-analysis", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`independent-component-analysis "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`independent-component-analysis "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const jacobi = (ain: number[][]): { value: number; vector: number[] }[] => {
+      const n = ain.length;
+      const A = ain.map((r) => [...r]);
+      const V: number[][] = Array.from({ length: n }, (_, i) =>
+        Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
+      for (let sweep = 0; sweep < 100; sweep++) {
+        let off = 0;
+        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (i !== j) off += A[i][j] * A[i][j];
+        if (off < 1e-24) break;
+        for (let p = 0; p < n - 1; p++) {
+          for (let q = p + 1; q < n; q++) {
+            if (Math.abs(A[p][q]) < 1e-15) continue;
+            const diff = A[q][q] - A[p][p];
+            const t = diff !== 0
+              ? Math.sign(A[p][q]) / (Math.abs(diff) / (2 * Math.abs(A[p][q])) +
+                  Math.sqrt(1 + (diff / (2 * A[p][q])) * (diff / (2 * A[p][q]))))
+              : 1;
+            const c = 1 / Math.sqrt(t * t + 1);
+            const s = t * c;
+            for (let k = 0; k < n; k++) {
+              const akp = A[k][p]; const akq = A[k][q];
+              A[k][p] = c * akp - s * akq; A[k][q] = s * akp + c * akq;
+            }
+            for (let k = 0; k < n; k++) {
+              const apk = A[p][k]; const aqk = A[q][k];
+              A[p][k] = c * apk - s * aqk; A[q][k] = s * apk + c * aqk;
+            }
+            for (let k = 0; k < n; k++) {
+              const vkp = V[k][p]; const vkq = V[k][q];
+              V[k][p] = c * vkp - s * vkq; V[k][q] = s * vkp + c * vkq;
+            }
+          }
+        }
+      }
+      return [...Array(n).keys()]
+        .sort((a, b) => A[b][b] - A[a][a])
+        .map((i) => {
+          let vector = V.map((r) => r[i]);
+          let mi = 0;
+          for (let k = 1; k < n; k++) if (Math.abs(vector[k]) > Math.abs(vector[mi])) mi = k;
+          if (vector[mi] < 0) vector = vector.map((x) => -x);
+          return { value: A[i][i], vector };
+        });
+    };
+    const matrix = arg.matrix as number[][];
+    const components = arg.components as number;
+    const iterations = arg.iterations as number;
+    const n = matrix.length;
+    const dim = matrix[0].length;
+    const mean = [...Array(dim).keys()].map((k) =>
+      matrix.reduce((a, r) => a + r[k], 0) / n);
+    const X = matrix.map((r) => r.map((v, k) => v - mean[k]));
+    const cov = [...Array(dim).keys()].map((a) => [...Array(dim).keys()].map((b) =>
+      X.reduce((acc, r) => acc + r[a] * r[b], 0) / n));
+    const eig = jacobi(cov);
+    const Z = X.map((r) => [...Array(components).keys()].map((c) =>
+      r.reduce((a, v, k) => a + v * eig[c].vector[k], 0) /
+        Math.sqrt(Math.max(eig[c].value, 1e-12))));
+    let W: number[][] = Array.from({ length: components }, (_, i) =>
+      Array.from({ length: components }, (_, j) => (i === j ? 1 : 0)));
+    for (let it = 0; it < iterations; it++) {
+      const Y = Z.map((r) => W.map((w) => r.reduce((a, v, k) => a + v * w[k], 0)));
+      const Wn: number[][] = Array.from({ length: components }, () =>
+        new Array<number>(components).fill(0));
+      for (let c = 0; c < components; c++) {
+        const gp = Y.reduce((a, r) => a + (1 - Math.tanh(r[c]) * Math.tanh(r[c])), 0) / n;
+        for (let k = 0; k < components; k++) {
+          Wn[c][k] = Z.reduce((a, r, i) => a + Math.tanh(Y[i][c]) * r[k], 0) / n - gp * W[c][k];
+        }
+      }
+      const M = Wn.map((ra) => Wn.map((rb) => ra.reduce((a, v, k) => a + v * rb[k], 0)));
+      const me = jacobi(M);
+      const Minv = [...Array(components).keys()].map((a) =>
+        [...Array(components).keys()].map((b) =>
+          me.reduce((acc, e) => acc + e.vector[a] * e.vector[b] /
+            Math.sqrt(Math.max(e.value, 1e-12)), 0)));
+      W = Minv.map((ra) => [...Array(components).keys()].map((b) =>
+        ra.reduce((acc, v, k) => acc + v * Wn[k][b], 0)));
+    }
+    const Y = Z.map((r) => W.map((w) => r.reduce((a, v, k) => a + v * w[k], 0)));
+    for (let c = 0; c < components; c++) {
+      let mi = 0;
+      for (let i = 1; i < n; i++) if (Math.abs(Y[i][c]) > Math.abs(Y[mi][c])) mi = i;
+      if (Y[mi][c] < 0) for (let i = 0; i < n; i++) Y[i][c] = -Y[i][c];
+    }
+    const contrast = Y.reduce((a, r) =>
+      a + r.reduce((acc, v) => acc + Math.log(Math.cosh(v)), 0), 0) / (n * components);
+    const sources = [...Array(components).keys()].flatMap((c) => Y.map((r) => r[c]));
+    const resultEncoded = `components:${fmt(components)}|contrast:${fmt(contrast)}|sources:${sources.map(fmt).join(",")}`;
+    const extra = `samples=${matrix.length}`;
+    const configEntries = [`matrix=${encodeMatrix(arg.matrix)}`, `components=${arg.components}`, `iterations=${arg.iterations}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 3;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "independent-component-analysis-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`independent-component-analysis "${name}" trap ${trapId} query before configure — configure matrix, components, iterations first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`independent-component-analysis "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "independent-component-analysis-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "independent-component-analysis-status";
+  }
+
+  writeTrapResult(host, "independent-component-analysis", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
