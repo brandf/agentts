@@ -930,6 +930,7 @@ function usage(): never {
   agentts fragility-index list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (fragility-index trap, PM 2026-12-25h slice 6: list a run's journaled fragility-index records — workflows fragilityIndex({name?, op, treatmentevents?, treatmentnonevents?, controlevents?, controlnonevents?, probe?}) durable named configure/query/status, exact fragility index for a two-by-two trial result (treatment non-events converted to events until the two-sided Fisher exact p reaches 0.05, with the initial and final p and the fragility quotient) over configured treatmentevents+treatmentnonevents+controlevents+controlnonevents (observations/fragilityindex/pvalue/finalpvalue/quotient journaled, observations exact, bad treatmentevents/treatmentnonevents/controlevents/controlnonevents refused named) so an agent states how few event flips would erase a significant result, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts brier-score list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (brier-score trap, PM 2026-12-25h slice 7: list a run's journaled brier-score records — workflows brierScore({name?, op, probabilities?, outcomes?, probe?}) durable named configure/query/status, exact Brier score for probabilistic forecasts (mean squared probability error, skill against the base-rate baseline, with the base rate) over configured probabilities+outcomes (observations/brierscore/skill/baserate/baseline journaled, observations exact, bad probabilities/outcomes refused named) so an agent scores forecast probabilities against realized outcomes, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts krippendorff-alpha list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (krippendorff-alpha trap, PM 2026-12-25i slice 1: list a run's journaled krippendorff-alpha records — workflows krippendorffAlpha({name?, op, ratings?, probe?}) durable named configure/query/status, exact Krippendorff nominal alpha for coder agreement (coincidence-matrix observed versus expected disagreement over pairable ratings, with the category count) over configured ratings (observations/alpha/observeddisagreement/expecteddisagreement/categories journaled, observations exact, bad ratings refused named) so an agent states chance-corrected agreement across coders and units, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts gwet-ac1 list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (gwet-ac1 trap, PM 2026-12-25i slice 2: list a run's journaled gwet-ac1 records — workflows gwetAc1({name?, op, bothpositive?, firstonly?, secondonly?, bothnegative?, probe?}) durable named configure/query/status, exact Gwet AC1 chance-corrected agreement for two raters (observed agreement against the prevalence-based chance term, with the mean positive prevalence) over configured bothpositive+firstonly+secondonly+bothnegative (observations/ac1/agreement/chanceagreement/prevalence journaled, observations exact, bad bothpositive/firstonly/secondonly/bothnegative refused named) so an agent states rater agreement without the kappa prevalence paradox, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -21985,6 +21986,54 @@ async function cmdKrippendorffAlpha(args: string[]): Promise<number> {
   }
 }
 
+/** Gwet AC1 agreement list (PM 2026-12-25i slice 2):
+ * a run's journaled gwet-ac1 records. Flag
+ * discipline matches lineage. */
+async function cmdGwetAc1(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`gwet-ac1 refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listGwetAc1(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "gwet-ac1": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no gwet-ac1 for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`gwet-ac1 "${e.name}" ${e.op} ${e.gwetAc1Status} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -25066,6 +25115,8 @@ async function main(): Promise<number> {
         return await cmdBrierScore(args);
       case "krippendorff-alpha":
         return await cmdKrippendorffAlpha(args);
+      case "gwet-ac1":
+        return await cmdGwetAc1(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

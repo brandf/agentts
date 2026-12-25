@@ -483,6 +483,7 @@ import {
   resolveFragilityIndexTrap,
   resolveBrierScoreTrap,
   resolveKrippendorffAlphaTrap,
+  resolveGwetAc1Trap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -17796,6 +17797,30 @@ export class Host {
       }));
   }
 
+  /** Queryable gwet-ac1 (PM 2026-12-25i slice 2):
+   * journaled gwet-ac1-configured, gwet-ac1-queried, gwet-ac1-status records, optionally filtered by name. */
+  listGwetAc1(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`gwet-ac1 refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`gwet-ac1 refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["gwet-ac1-configured", "gwet-ac1-queried", "gwet-ac1-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        gwetAc1Status: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -22829,6 +22854,11 @@ export class Host {
         // Krippendorff alpha agreement trap (PM 2026-12-25i slice 1):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveKrippendorffAlphaTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "gwetAc1": {
+        // Gwet AC1 agreement trap (PM 2026-12-25i slice 2):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveGwetAc1Trap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

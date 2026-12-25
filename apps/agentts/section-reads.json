@@ -1273,6 +1273,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-gumbel-topk.ts"
     ],
+    "gwet-ac1": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-gwet-ac1.ts"
+    ],
     "halton-sequence": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-halton-sequence.ts"
@@ -6374,6 +6378,18 @@
       "unresolved path segments: queue.json"
     ],
     "gumbel-topk": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "gwet-ac1": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

@@ -15483,6 +15483,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.480 gwet-ac1 trap (PM sequence 2026-12-25i slice 2)
+
+**What.** `gwetAc1({name?, op, bothpositive?, firstonly?, secondonly?, bothnegative?, probe?})`
+durable named configure/query/status, exact Gwet AC1 chance-corrected agreement for two raters (observed agreement against the prevalence-based chance term, with the mean positive prevalence) over configured bothpositive+firstonly+secondonly+bothnegative (observations/ac1/agreement/chanceagreement/prevalence journaled, observations exact, bad bothpositive/firstonly/secondonly/bothnegative refused named) so an agent states rater agreement without the kappa prevalence paradox, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`gwet-ac1-configured` / `gwet-ac1-queried`
+/ `gwet-ac1-status`; a SIGKILL replay returns the stored result
+exactly once). Configure bothpositive: 40, firstonly: 10, secondonly: 5, bothnegative: 45 journaling
+observations:100.000000|ac1:0.700748|agreement:0.850000|chanceagreement:0.498750|prevalence:0.475000
+and discordant=15.000000; query probe 1 returns observations 100.000000 exact (bad
+bothpositive, firstonly, secondonly, bothnegative, bad probe refused; query before
+configure refused). Status reports the observations/discordant or empty. Config
+carries bothpositive/firstonly/secondonly/bothnegative/result/discordant= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts gwet-ac1 list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `GwetAc1Refusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-gwet-ac1.ts`, section `gwet-ac1`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
