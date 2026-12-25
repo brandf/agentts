@@ -570,6 +570,7 @@ export const WRAPPER_NAMES = new Set([
   "codyBeta",
   "landeBeta",
   "baselgaTurnover",
+  "goodsCoverage",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1066,6 +1067,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   codyBeta: ["CodyBetaSpec", "CodyBetaResult"],
   landeBeta: ["LandeBetaSpec", "LandeBetaResult"],
   baselgaTurnover: ["BaselgaTurnoverSpec", "BaselgaTurnoverResult"],
+  goodsCoverage: ["GoodsCoverageSpec", "GoodsCoverageResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

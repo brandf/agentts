@@ -5029,6 +5029,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "goods-coverage",
+   "file": "tests/test-goods-coverage.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "goods-coverage trap suite (PM sequence 2026-12-25s slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
