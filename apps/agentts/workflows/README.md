@@ -17797,6 +17797,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.569 linkage-disequilibrium trap (sequence 2026-12-25u slice 7)
+
+**What.** `linkageDisequilibrium({name?, op, haplotypes?, probe?})`
+durable named configure/query/status, exact linkage disequilibrium for two-locus haplotype counts (squared correlation and normalized disequilibrium from the coupling haplotype excess, with the raw disequilibrium) over configured haplotypes (observations/rsquared/dprime/disequilibrium journaled, observations exact, bad haplotypes refused named) so an agent states allelic association strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`linkage-disequilibrium-configured` / `linkage-disequilibrium-queried`
+/ `linkage-disequilibrium-status`; a SIGKILL replay returns the stored result
+exactly once). Configure haplotypes: [40, 10, 10, 40] journaling
+observations:100.000000|rsquared:0.360000|dprime:0.600000|disequilibrium:0.150000
+and haplotypefreq=0.400000; query probe 1 returns observations 100.000000 exact (bad
+haplotypes, bad probe refused; query before
+configure refused). Status reports the observations/haplotypefreq or empty. Config
+carries haplotypes/result/haplotypefreq= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts linkage-disequilibrium list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LinkageDisequilibriumRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-linkage-disequilibrium.ts`, section `linkage-disequilibrium`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

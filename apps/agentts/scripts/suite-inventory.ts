@@ -704,6 +704,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-inbreeding-coefficient.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-watterson-theta.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-nucleotide-diversity.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-linkage-disequilibrium.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

@@ -586,6 +586,7 @@ export const WRAPPER_NAMES = new Set([
   "inbreedingCoefficient",
   "wattersonTheta",
   "nucleotideDiversity",
+  "linkageDisequilibrium",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1098,6 +1099,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   inbreedingCoefficient: ["InbreedingCoefficientSpec", "InbreedingCoefficientResult"],
   wattersonTheta: ["WattersonThetaSpec", "WattersonThetaResult"],
   nucleotideDiversity: ["NucleotideDiversitySpec", "NucleotideDiversityResult"],
+  linkageDisequilibrium: ["LinkageDisequilibriumSpec", "LinkageDisequilibriumResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
