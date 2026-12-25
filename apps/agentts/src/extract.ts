@@ -344,6 +344,7 @@ export const WRAPPER_NAMES = new Set([
   "reciprocalRankFusion",
   "isotonicRegression",
   "nashEquilibrium",
+  "kaplanMeier",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -614,6 +615,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   reciprocalRankFusion: ["ReciprocalRankFusionSpec", "ReciprocalRankFusionResult"],
   isotonicRegression: ["IsotonicRegressionSpec", "IsotonicRegressionResult"],
   nashEquilibrium: ["NashEquilibriumSpec", "NashEquilibriumResult"],
+  kaplanMeier: ["KaplanMeierSpec", "KaplanMeierResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

@@ -11445,6 +11445,36 @@ Host-owned: the mock adapter behaves identically.
 SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
 
 
+### 1.327 kaplan-meier trap (PM sequence 2026-12-24m slice 3)
+
+**What.** `kaplanMeier({name?, op, durations?, events?, probe?})`
+durable named configure/query/status, exact Kaplan-Meier survival
+estimate over configured durations+events (survival steps journaled,
+survival exact, bad durations/events refused named) so an agent
+estimates time-to-failure with censoring handled exactly, reconfigure /
+query-before-configure refused named per name per run, host-owned and
+journaled (`kaplan-meier-configured` / `kaplan-meier-queried` /
+`kaplan-meier-status`; a SIGKILL replay returns the stored result
+exactly once). Configure durations 1,2,3,4,5, events 1,1,0,1,1
+journaling survival
+time1:0.800000|time2:0.600000|time4:0.300000|time5:0.000000 and subjects
+5; query probe 1 returns time1 0.800000 exact (bad durations, bad
+events, bad probe refused; query before configure refused). Status
+reports the survival/subjects or empty. Config carries
+durations=/events=/result=/subjects= entries, query history carries
+query=probeP:timeT:value entries. Result: `{name, op, status, key,
+value, items, total, count, changed, config, computations}`. Queryable
+with `agentts kaplan-meier list <runId> [--name NAME] [--json]`;
+timeline plain words. Bad op/fields, the named refusals above, fields on
+the wrong op, secret-named name/field, unknown fields, and direct-trap
+garbage refuse named `KaplanMeierRefusal`. Host-owned: the mock adapter
+behaves identically.
+
+**State.** Tested (`tests/test-kaplan-meier.ts`, section `kaplan-meier`:
+exact, refused named, hostile + direct refusals, SIGKILL cross-shift
+exactly-once, mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
