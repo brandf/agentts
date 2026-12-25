@@ -13169,6 +13169,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.391 poisson-regression trap (PM sequence 2026-12-24v slice 4)
+
+**What.** `poissonRegression({name?, op, inputs?, targets?, iterations?, probe?})`
+durable named configure/query/status, exact Poisson regression (log link, Newton iterations, deviance, mean fitted count) over configured inputs+targets+iterations (observations/intercept/slope/deviance/mean journaled, observations exact, bad inputs/targets/iterations refused named) so an agent models how an event count rate grows with an input, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`poisson-regression-configured` / `poisson-regression-queried`
+/ `poisson-regression-status`; a SIGKILL replay returns the stored result
+exactly once). Configure inputs: [0, 1, 2, 3, 4, 5], targets: [1, 2, 3, 5, 8, 13], iterations: 50 journaling
+observations:6.000000|intercept:0.128204|slope:0.488262|deviance:0.030382|mean:5.333333
+and iterations=50; query probe 1 returns observations 6.000000 exact (bad
+inputs, targets, iterations, bad probe refused; query before
+configure refused). Status reports the observations/iterations or empty. Config
+carries inputs/targets/iterations/result/iterations= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts poisson-regression list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PoissonRegressionRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-poisson-regression.ts`, section `poisson-regression`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -3571,6 +3571,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "poisson-regression",
+   "file": "tests/test-poisson-regression.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "poisson-regression trap suite (PM sequence 2026-12-24v slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
