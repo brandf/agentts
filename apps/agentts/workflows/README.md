@@ -15457,6 +15457,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.479 krippendorff-alpha trap (PM sequence 2026-12-25i slice 1)
+
+**What.** `krippendorffAlpha({name?, op, ratings?, probe?})`
+durable named configure/query/status, exact Krippendorff nominal alpha for coder agreement (coincidence-matrix observed versus expected disagreement over pairable ratings, with the category count) over configured ratings (observations/alpha/observeddisagreement/expecteddisagreement/categories journaled, observations exact, bad ratings refused named) so an agent states chance-corrected agreement across coders and units, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`krippendorff-alpha-configured` / `krippendorff-alpha-queried`
+/ `krippendorff-alpha-status`; a SIGKILL replay returns the stored result
+exactly once). Configure ratings: [[1, 1, 1], [1, 2, 2], [2, 2, 2], [1, 1, 2], [3, 3, 2]] journaling
+observations:15.000000|alpha:0.382353|observeddisagreement:0.400000|expecteddisagreement:0.647619|categories:3.000000
+and units=5.000000; query probe 1 returns observations 15.000000 exact (bad
+ratings, bad probe refused; query before
+configure refused). Status reports the observations/units or empty. Config
+carries ratings/result/units= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts krippendorff-alpha list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `KrippendorffAlphaRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-krippendorff-alpha.ts`, section `krippendorff-alpha`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
