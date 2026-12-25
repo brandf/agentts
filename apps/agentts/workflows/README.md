@@ -17303,6 +17303,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.550 cody-beta trap (PM sequence 2026-12-25s slice 2)
+
+**What.** `codyBeta({name?, op, groupA?, groupB?, probe?})`
+durable named configure/query/status, exact Cody beta diversity for two species count samples (gains plus losses over twice mean alpha richness, with the gains and losses) over configured groupA+groupB (observations/cody/gains/losses journaled, observations exact, bad groupA/groupB refused named) so an agent states compositional turnover per mean richness above zero, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`cody-beta-configured` / `cody-beta-queried`
+/ `cody-beta-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groupA: [10, 20, 30, 0], groupB: [40, 30, 10, 10] journaling
+observations:150.000000|cody:0.142857|gains:1.000000|losses:0.000000
+and alpha=3.500000; query probe 1 returns observations 150.000000 exact (bad
+groupA, groupB, bad probe refused; query before
+configure refused). Status reports the observations/alpha or empty. Config
+carries groupA/groupB/result/alpha= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cody-beta list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CodyBetaRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cody-beta.ts`, section `cody-beta`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
