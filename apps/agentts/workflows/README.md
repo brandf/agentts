@@ -17511,6 +17511,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.558 ruzicka-similarity trap (sequence 2026-12-25t slice 3)
+
+**What.** `ruzickaSimilarity({name?, op, groupA?, groupB?, probe?})`
+durable named configure/query/status, exact Ruzicka similarity for two species count samples (sum of paired minima over sum of paired maxima, with the shared minimum sum and union maximum sum) over configured groupA+groupB (observations/ruzicka/sharedmin/unionmax journaled, observations exact, bad groupA/groupB refused named) so an agent states quantitative composition overlap between two communities strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`ruzicka-similarity-configured` / `ruzicka-similarity-queried`
+/ `ruzicka-similarity-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groupA: [10, 20, 30, 0], groupB: [40, 30, 0, 10] journaling
+observations:140.000000|ruzicka:0.272727|sharedmin:30.000000|unionmax:110.000000
+and richnessa=3.000000; query probe 1 returns observations 140.000000 exact (bad
+groupA, groupB, bad probe refused; query before
+configure refused). Status reports the observations/richnessa or empty. Config
+carries groupA/groupB/result/richnessa= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts ruzicka-similarity list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RuzickaSimilarityRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-ruzicka-similarity.ts`, section `ruzicka-similarity`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
