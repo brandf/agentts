@@ -18398,6 +18398,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.593 alveolar-gas-equation trap (sequence 2026-12-25y slice 3)
+
+**What.** `alveolarGasEquation({name?, op, ventilation?, probe?})`
+durable named configure/query/status, exact alveolar gas equation for ventilation parameters (inspired oxygen fraction times atmospheric minus water-vapor pressure, minus arterial carbon dioxide over respiratory quotient, with inspired oxygen and the correction) over configured ventilation (alveolar/inspired/correction/ratio journaled, alveolar exact, bad ventilation refused named) so an agent states alveolar oxygen below inspired oxygen above zero, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`alveolar-gas-equation-configured` / `alveolar-gas-equation-queried`
+/ `alveolar-gas-equation-status`; a SIGKILL replay returns the stored result
+exactly once). Configure ventilation: [0.21, 760, 47, 40, 0.8] journaling
+alveolar:99.730000|inspired:149.730000|correction:50.000000|ratio:0.666066
+and drypressure=713.000000; query probe 1 returns alveolar 99.730000 exact (bad
+ventilation, bad probe refused; query before
+configure refused). Status reports the alveolar/drypressure or
+empty. Config carries ventilation/result/drypressure= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts alveolar-gas-equation list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AlveolarGasEquationRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-alveolar-gas-equation.ts`, section `alveolar-gas-equation`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -610,6 +610,7 @@ export const WRAPPER_NAMES = new Set([
   "q10TemperatureCoefficient",
   "logisticPopulationGrowth",
   "michaelisMentenKinetics",
+  "alveolarGasEquation",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1146,6 +1147,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   q10TemperatureCoefficient: ["Q10TemperatureCoefficientSpec", "Q10TemperatureCoefficientResult"],
   logisticPopulationGrowth: ["LogisticPopulationGrowthSpec", "LogisticPopulationGrowthResult"],
   michaelisMentenKinetics: ["MichaelisMentenKineticsSpec", "MichaelisMentenKineticsResult"],
+  alveolarGasEquation: ["AlveolarGasEquationSpec", "AlveolarGasEquationResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

@@ -5389,6 +5389,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "alveolar-gas-equation",
+   "file": "tests/test-alveolar-gas-equation.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "alveolar-gas-equation trap suite (sequence 2026-12-25y slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

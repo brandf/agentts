@@ -66,6 +66,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-alpha-beta-search.ts"
     ],
+    "alveolar-gas-equation": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-alveolar-gas-equation.ts"
+    ],
     "ansari-bradley": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-ansari-bradley.ts"
@@ -3365,6 +3369,18 @@
       "unresolved path segments: queue.json"
     ],
     "alpha-beta-search": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "alveolar-gas-equation": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
