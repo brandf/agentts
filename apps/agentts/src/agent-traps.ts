@@ -38856,3 +38856,168 @@ export function resolveTabuSearchTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- spearman-correlation
+/** One spearman-correlation trap (2026-12-24o slice 1)
+ * — see agentts.ts spearmanCorrelation(). Journal-derived per
+ * name per run (spearman-correlation-configured, spearman-correlation-queried, spearman-correlation-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveSpearmanCorrelationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SpearmanCorrelationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`spearman-correlation trap ${trapId} for run ${runId} carries a non-object spec — spearmanCorrelation is {name?, op, xs?, ys?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "xs", "ys", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `spearman-correlation trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a spearman-correlation trap (they would journal); nothing journaled`
+      : `spearman-correlation trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`spearman-correlation trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`spearman-correlation trap ${trapId} name "${name}" is secret-named — name the spearman-correlation, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`spearman-correlation "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`spearman-correlation "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "xs, ys"))) return w;
+    if (!validNums(arg.xs, -1000000, 1000000, 2, 64) ||
+        new Set(arg.xs).size < 2)
+      return refuse(`spearman-correlation "${name}" trap ${trapId} bad xs — xs is 2..64 finite numbers, not all equal (correlation is undefined for a constant series); nothing journaled`);
+    if (!validNums(arg.ys, -1000000, 1000000, 2, 64) ||
+        arg.ys.length !== arg.xs.length || new Set(arg.ys).size < 2)
+      return refuse(`spearman-correlation "${name}" trap ${trapId} bad ys — ys is finite numbers matching xs length, not all equal; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("xs", "ys"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`spearman-correlation "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("xs", "ys", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["spearman-correlation-configured", "spearman-correlation-queried", "spearman-correlation-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "spearman-correlation", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`spearman-correlation "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`spearman-correlation "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const xs = arg.xs as number[]; const ys = arg.ys as number[];
+    const n = xs.length;
+    const ranksOf = (v: number[]) => {
+      const order = v.map((_, i) => i).sort((a, b) => v[a] - v[b] || a - b);
+      const ranks = new Array<number>(n).fill(0);
+      let i = 0;
+      while (i < n) {
+        let j = i;
+        while (j + 1 < n && v[order[j + 1]] === v[order[i]]) j++;
+        const r = (i + j) / 2 + 1;
+        for (let k = i; k <= j; k++) ranks[order[k]] = r;
+        i = j + 1;
+      }
+      return ranks;
+    };
+    const rx = ranksOf(xs); const ry = ranksOf(ys);
+    const mx = rx.reduce((a, b) => a + b, 0) / n;
+    const my = ry.reduce((a, b) => a + b, 0) / n;
+    let num = 0; let dx = 0; let dy = 0;
+    for (let i = 0; i < n; i++) {
+      num += (rx[i] - mx) * (ry[i] - my);
+      dx += (rx[i] - mx) * (rx[i] - mx);
+      dy += (ry[i] - my) * (ry[i] - my);
+    }
+    const rho = num / Math.sqrt(dx * dy);
+    const tiedOf = (v: number[]) =>
+      v.filter((x) => v.filter((y) => y === x).length > 1).length;
+    const tied = tiedOf(xs) + tiedOf(ys);
+    const resultEncoded = `rho:${fmt(rho)}|pairs:${fmt(n)}|tied:${fmt(tied)}`;
+    const extra = `pairs=${n}`;
+    const configEntries = [`xs=${xs.join(",")}`, `ys=${ys.join(",")}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 3;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "spearman-correlation-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`spearman-correlation "${name}" trap ${trapId} query before configure — configure xs, ys first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`spearman-correlation "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "spearman-correlation-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "spearman-correlation-status";
+  }
+
+  writeTrapResult(host, "spearman-correlation", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

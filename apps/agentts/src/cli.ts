@@ -789,6 +789,7 @@ function usage(): never {
   agentts kendall-tau list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (kendall-tau trap, PM 2026-12-24n slice 5: list a run's journaled kendall-tau records — workflows kendallTau({name?, op, xs?, ys?, probe?}) durable named configure/query/status, exact Kendall tau-b rank correlation over configured xs+ys (tau/concordant/discordant journaled, tau exact, bad xs/ys refused named) so an agent compares judge or retrieval rankings exactly with ties handled, reconfigure / query-before-configure refused named)
   agentts local-outlier-factor list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (local-outlier-factor trap, PM 2026-12-24n slice 6: list a run's journaled local-outlier-factor records — workflows localOutlierFactor({name?, op, points?, neighbors?, probe?}) durable named configure/query/status, exact local outlier factor over configured points+neighbors (per-point factors journaled, factors exact, bad points/neighbors refused named) so an agent flags anomalous runs or embeddings relative to local density exactly, reconfigure / query-before-configure refused named)
   agentts tabu-search list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (tabu-search trap, PM 2026-12-24n slice 7: list a run's journaled tabu-search records — workflows tabuSearch({name?, op, weights?, initial?, tenure?, iterations?, probe?}) durable named configure/query/status, exact tabu-search max-cut over configured weights+initial+tenure+iterations (best partition/cut journaled, cut exact, bad weights/initial/tenure/iterations refused named) so an agent partitions work or graphs reproducibly escaping local optima, reconfigure / query-before-configure refused named)
+  agentts spearman-correlation list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (spearman-correlation trap, PM 2026-12-24o slice 1: list a run's journaled spearman-correlation records — workflows spearmanCorrelation({name?, op, xs?, ys?, probe?}) durable named configure/query/status, exact Spearman rank correlation over configured xs+ys (rho/pairs/tied journaled, rho exact, bad xs/ys refused named) so an agent compares judge or retrieval rankings monotonically exactly, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -15069,6 +15070,55 @@ async function cmdTabuSearch(args: string[]): Promise<number> {
   }
 }
 
+
+/** SpearmanCorrelation list (PM 2026-12-24o slice 1):
+ * a run's journaled spearman-correlation records. Flag
+ * discipline matches lineage. */
+async function cmdSpearmanCorrelation(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`spearman-correlation refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listSpearmanCorrelation(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "spearman-correlation": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no spearman-correlation for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`spearman-correlation "${e.name}" ${e.op} ${e.spearmanCorrelationStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -17868,6 +17918,8 @@ async function main(): Promise<number> {
         return await cmdLocalOutlierFactor(args);
       case "tabu-search":
         return await cmdTabuSearch(args);
+      case "spearman-correlation":
+        return await cmdSpearmanCorrelation(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

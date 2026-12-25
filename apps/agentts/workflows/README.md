@@ -11801,6 +11801,34 @@ the mock adapter behaves identically.
 SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
 
 
+### 1.339 spearman-correlation trap (PM sequence 2026-12-24o slice 1)
+
+**What.** `spearmanCorrelation({name?, op, xs?, ys?, probe?})` durable named
+configure/query/status, exact Spearman rank correlation over configured
+xs+ys (rho/pairs/tied journaled, rho exact, bad xs/ys refused named) so
+an agent compares judge or retrieval rankings monotonically exactly,
+reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`spearman-correlation-configured` /
+`spearman-correlation-queried` / `spearman-correlation-status`; a
+SIGKILL replay returns the stored result exactly once). Configure xs
+10,20,20,40,50,60 and ys 3,1,2,2,5,4 journaling
+rho:0.544118|pairs:6.000000|tied:4.000000 and pairs 6; query probe 1
+returns rho 0.544118 exact (bad xs, bad ys, bad probe refused; query
+before configure refused). Status reports the rho/pairs or empty. Config
+carries xs/ys/result/pairs= entries, query history carries
+query=probeP:label:value entries. Result: `{name, op, status, key,
+value, items, total, count, changed, config, computations}`. Queryable
+with `agentts spearman-correlation list <runId> [--name NAME] [--json]`;
+timeline plain words. Bad op/fields, the named refusals above, fields on
+the wrong op, secret-named name/field, unknown fields, and direct-trap
+garbage refuse named `SpearmanCorrelationRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-spearman-correlation.ts`, section
+`spearman-correlation`: exact, refused named, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
