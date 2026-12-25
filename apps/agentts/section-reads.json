@@ -2285,6 +2285,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-rendezvous-hashing.ts"
     ],
+    "renyi-divergence": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-renyi-divergence.ts"
+    ],
     "replay-eval": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-replay-eval.ts"
@@ -9070,6 +9074,18 @@
       "unresolved path segments: queue.json"
     ],
     "rendezvous-hashing": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "renyi-divergence": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

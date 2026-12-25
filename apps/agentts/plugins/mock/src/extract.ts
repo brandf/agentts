@@ -531,6 +531,7 @@ export const WRAPPER_NAMES = new Set([
   "tverskyIndex",
   "ochiaiCoefficient",
   "kulczynskiSimilarity",
+  "renyiDivergence",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -988,6 +989,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   tverskyIndex: ["TverskyIndexSpec", "TverskyIndexResult"],
   ochiaiCoefficient: ["OchiaiCoefficientSpec", "OchiaiCoefficientResult"],
   kulczynskiSimilarity: ["KulczynskiSimilaritySpec", "KulczynskiSimilarityResult"],
+  renyiDivergence: ["RenyiDivergenceSpec", "RenyiDivergenceResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

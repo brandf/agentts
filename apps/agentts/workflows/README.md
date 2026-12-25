@@ -16367,6 +16367,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.514 renyi-divergence trap (PM sequence 2026-12-25n slice 1)
+
+**What.** `renyiDivergence({name?, op, firstdistribution?, seconddistribution?, alpha?, probe?})`
+durable named configure/query/status, exact Renyi divergence of order alpha from the second distribution to the first (log of the sum of p^alpha q^(1-alpha) over alpha minus one, natural log, with the sum term and both entropies) over configured firstdistribution+seconddistribution+alpha (observations/renyi/sumterm/firstentropy/secondentropy journaled, observations exact, bad firstdistribution/seconddistribution/alpha refused named) so an agent states order-weighted distribution divergence generalizing the KL limit, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`renyi-divergence-configured` / `renyi-divergence-queried`
+/ `renyi-divergence-status`; a SIGKILL replay returns the stored result
+exactly once). Configure firstdistribution: [0.6, 0.3, 0.1], seconddistribution: [0.2, 0.3, 0.5], alpha: 0.5 journaling
+observations:3.000000|renyi:0.278485|sumterm:0.870017|firstentropy:0.897946|secondentropy:1.029653
+and logsum=-0.139243; query probe 1 returns observations 3.000000 exact (bad
+firstdistribution, seconddistribution, alpha, bad probe refused; query before
+configure refused). Status reports the observations/logsum or empty. Config
+carries firstdistribution/seconddistribution/alpha/result/logsum= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts renyi-divergence list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RenyiDivergenceRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-renyi-divergence.ts`, section `renyi-divergence`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
