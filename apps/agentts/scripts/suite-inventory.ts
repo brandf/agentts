@@ -632,6 +632,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-jensen-shannon-divergence.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-wasserstein-distance.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-expected-calibration-error.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-balanced-accuracy.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

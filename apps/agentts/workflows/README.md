@@ -15925,6 +15925,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.497 balanced-accuracy trap (PM sequence 2026-12-25k slice 5)
+
+**What.** `balancedAccuracy({name?, op, truepositive?, falsepositive?, falsenegative?, truenegative?, probe?})`
+durable named configure/query/status, exact balanced accuracy for a classifier confusion table (mean of sensitivity and specificity, each stated, with prevalence and accuracy) over configured truepositive+falsepositive+falsenegative+truenegative (observations/balancedaccuracy/sensitivity/specificity/prevalence journaled, observations exact, bad truepositive/falsepositive/falsenegative/truenegative refused named) so an agent states classifier quality unskewed by class imbalance, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`balanced-accuracy-configured` / `balanced-accuracy-queried`
+/ `balanced-accuracy-status`; a SIGKILL replay returns the stored result
+exactly once). Configure truepositive: 36, falsepositive: 12, falsenegative: 24, truenegative: 28 journaling
+observations:100.000000|balancedaccuracy:0.650000|sensitivity:0.600000|specificity:0.700000|prevalence:0.600000
+and accuracy=0.640000; query probe 1 returns observations 100.000000 exact (bad
+truepositive, falsepositive, falsenegative, truenegative, bad probe refused; query before
+configure refused). Status reports the observations/accuracy or empty. Config
+carries truepositive/falsepositive/falsenegative/truenegative/result/accuracy= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts balanced-accuracy list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BalancedAccuracyRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-balanced-accuracy.ts`, section `balanced-accuracy`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
