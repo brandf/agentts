@@ -17173,6 +17173,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.545 bulla-evenness trap (PM sequence 2026-12-25r slice 4)
+
+**What.** `bullaEvenness({name?, op, counts?, probe?})`
+durable named configure/query/status, exact Bulla evenness for species counts (overlap with the uniform distribution minus one over richness, over one minus one over richness, with the richness and overlap) over configured counts (observations/bulla/richness/overlap journaled, observations exact, bad counts refused named) so an agent states evenness as rescaled uniform overlap, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`bulla-evenness-configured` / `bulla-evenness-queried`
+/ `bulla-evenness-status`; a SIGKILL replay returns the stored result
+exactly once). Configure counts: [10, 20, 30, 40] journaling
+observations:100.000000|bulla:0.733333|richness:4.000000|overlap:0.800000
+and uniform=0.250000; query probe 1 returns observations 100.000000 exact (bad
+counts, bad probe refused; query before
+configure refused). Status reports the observations/uniform or empty. Config
+carries counts/result/uniform= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts bulla-evenness list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BullaEvennessRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-bulla-evenness.ts`, section `bulla-evenness`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -4957,6 +4957,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "bulla-evenness",
+   "file": "tests/test-bulla-evenness.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "bulla-evenness trap suite (PM sequence 2026-12-25r slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
