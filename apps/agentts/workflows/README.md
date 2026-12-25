@@ -12884,6 +12884,30 @@ mock adapter behaves identically.
 named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
+### 1.380 smote trap (PM sequence 2026-12-24t slice 7)
+
+**What.** `smote({name?, op, points?, labels?, neighbors?, count?, seed?, probe?})`
+durable named configure/query/status, exact SMOTE oversampling (seeded minority kNN interpolation) over configured points+labels+neighbors+count+seed (minority/synthetic/distance/balance journaled, minority exact, bad points/labels/neighbors/count/seed refused named) so an agent balances imbalanced outcome classes, reproducibly from a seed with journaled synthetic count, mean interpolation distance and class balance, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`smote-configured` / `smote-queried`
+/ `smote-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 10 points as in the workflow, labels [0, 0, 0, 0, 0, 0, 1, 1, 1, 1], neighbors 2, count 4, seed 3 journaling
+minority:4.000000|synthetic:4.000000|distance:0.189143|balance:1.333333
+and samples=10; query probe 1 returns minority 4.000000 exact (bad
+points, labels, neighbors, count, seed, bad probe refused; query before
+configure refused). Status reports the minority/samples or empty. Config
+carries points/labels/neighbors/count/seed/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts smote list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SmoteRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-smote.ts`, section `smote`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
 
 ## 2. Versioning and pinning
 

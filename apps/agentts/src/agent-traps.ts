@@ -46878,3 +46878,189 @@ export function resolveCmaEsTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- smote
+/** One smote trap (2026-12-24t slice 7)
+ * — see agentts.ts smote(). Journal-derived per
+ * name per run (smote-configured, smote-queried, smote-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveSmoteTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SmoteRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`smote trap ${trapId} for run ${runId} carries a non-object spec — smote is {name?, op, points?, labels?, neighbors?, count?, seed?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "points", "labels", "neighbors", "count", "seed", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `smote trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a smote trap (they would journal); nothing journaled`
+      : `smote trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`smote trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`smote trap ${trapId} name "${name}" is secret-named — name the smote, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`smote "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`smote "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "points, labels, neighbors, count, seed"))) return w;
+    if (!(validRect(arg.points, -1000, 1000, 4, 64, 2, 4)))
+      return refuse(`smote "${name}" trap ${trapId} bad points — points is 4..64 equal-length rows of 2..4 numbers -1000..1000; nothing journaled`);
+    if (!(Array.isArray(arg.labels) && arg.labels.length === (arg.points as number[][]).length && arg.labels.every((x: any) => validInt(x, 0, 7))))
+      return refuse(`smote "${name}" trap ${trapId} bad labels — labels is one integer 0..7 per point; nothing journaled`);
+    if (!(validInt(arg.neighbors, 1, 10)))
+      return refuse(`smote "${name}" trap ${trapId} bad neighbors — neighbors is an integer 1..10; nothing journaled`);
+    if (!(validInt(arg.count, 1, 64)))
+      return refuse(`smote "${name}" trap ${trapId} bad count — count is an integer 1..64; nothing journaled`);
+    if (!(validInt(arg.seed, 0, 2147483647)))
+      return refuse(`smote "${name}" trap ${trapId} bad seed — seed is an integer 0..2147483647; nothing journaled`);
+    if (new Set(arg.labels as number[]).size < 2 ||
+        Math.min(...[...new Set(arg.labels as number[])].map((cl) =>
+          (arg.labels as number[]).filter((l) => l === cl).length)) < 2)
+      return refuse(`smote "${name}" trap ${trapId} bad labels — labels need at least 2 classes with a minority of at least 2; nothing journaled`);
+    if ((arg.neighbors as number) >= Math.min(...[...new Set(arg.labels as number[])].map((cl) =>
+          (arg.labels as number[]).filter((l) => l === cl).length)))
+      return refuse(`smote "${name}" trap ${trapId} bad neighbors — neighbors is below the minority class size; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("points", "labels", "neighbors", "count", "seed"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`smote "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("points", "labels", "neighbors", "count", "seed", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["smote-configured", "smote-queried", "smote-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "smote", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`smote "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`smote "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const points = arg.points as number[][];
+    const labels = arg.labels as number[];
+    const neighbors = arg.neighbors as number;
+    const count = arg.count as number;
+    let rngState = (arg.seed as number) >>> 0;
+    const rand = () => {
+      rngState = (rngState + 0x6d2b79f5) >>> 0;
+      let t = rngState;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const classes = [...new Set(labels)].sort((x, y) => x - y);
+    const counts = classes.map((cl) => labels.filter((l) => l === cl).length);
+    const minorityClass = classes[counts.indexOf(Math.min(...counts))];
+    const majority = Math.max(...counts);
+    const minorityPoints = points.filter((_, i) => labels[i] === minorityClass);
+    const minority = minorityPoints.length;
+    const dim = points[0].length;
+    let distanceTotal = 0;
+    for (let t = 0; t < count; t++) {
+      const srcIndex = t % minority;
+      const src = minorityPoints[srcIndex];
+      const dists = minorityPoints
+        .map((p, i) => [Math.sqrt(src.reduce((s, x, j) => s + (x - p[j]) ** 2, 0)), i] as [number, number])
+        .filter(([, i]) => i !== srcIndex)
+        .sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+      const pick = dists[Math.floor(rand() * neighbors)];
+      const gap = rand();
+      const synth = src.map((x, j) => x + gap * (minorityPoints[pick[1]][j] - x));
+      distanceTotal += Math.sqrt(synth.reduce((s, x, j) => s + (x - src[j]) ** 2, 0));
+    }
+    const balance = (minority + count) / majority;
+    const resultEncoded = `minority:${fmt(minority)}|synthetic:${fmt(count)}|distance:${fmt(distanceTotal / count)}|balance:${fmt(balance)}`;
+    const extra = `samples=${points.length}`;
+
+    const configEntries = [`points=${encodeMatrix(arg.points)}`, `labels=${(arg.labels as number[]).join(",")}`, `neighbors=${arg.neighbors}`, `count=${arg.count}`, `seed=${arg.seed}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 5;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "smote-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`smote "${name}" trap ${trapId} query before configure — configure points, labels, neighbors, count, seed first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`smote "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "smote-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "smote-status";
+  }
+
+  writeTrapResult(host, "smote", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

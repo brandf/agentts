@@ -830,6 +830,7 @@ function usage(): never {
   agentts matrix-completion list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (matrix-completion trap, PM 2026-12-24t slice 4: list a run's journaled matrix-completion records — workflows matrixCompletion({name?, op, ratings?, rank?, lambda?, iterations?, seed?, probe?}) durable named configure/query/status, exact matrix completion (seeded factor init, ridge-regularized alternating least squares) over configured ratings+rank+lambda+iterations+seed (observed/rmse/mean/norm journaled, observed exact, bad ratings/rank/lambda/iterations/seed refused named) so an agent fills missing rating or score entries, reproducibly with journaled reconstruction RMSE, missing-entry mean and factor norm, reconfigure / query-before-configure refused named)
   agentts label-propagation list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (label-propagation trap, PM 2026-12-24t slice 5: list a run's journaled label-propagation records — workflows labelPropagation({name?, op, adjacency?, labels?, alpha?, iterations?, probe?}) durable named configure/query/status, exact graph label propagation (row-normalized adjacency, clamped soft labels) over configured adjacency+labels+alpha+iterations (nodes/labeled/confidence/entropy/predictions journaled, nodes exact, bad adjacency/labels/alpha/iterations refused named) so an agent spreads known labels over a dependency graph, reproducibly with journaled confidence, entropy and predicted labels, reconfigure / query-before-configure refused named)
   agentts cma-es list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (cma-es trap, PM 2026-12-24t slice 6: list a run's journaled cma-es records — workflows cmaEs({name?, op, weights?, mean?, sigma?, population?, iterations?, seed?, probe?}) durable named configure/query/status, exact sep-CMA-ES (diagonal covariance, weighted recombination, evolution paths, seeded) over configured weights+mean+sigma+population+iterations+seed (dimensions/best/objective/sigma journaled, dimensions exact, bad weights/mean/sigma/population/iterations/seed refused named) so an agent optimizes a weighted quadratic objective, reproducibly from a seed with journaled best objective, mean objective and step size, reconfigure / query-before-configure refused named)
+  agentts smote list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (smote trap, PM 2026-12-24t slice 7: list a run's journaled smote records — workflows smote({name?, op, points?, labels?, neighbors?, count?, seed?, probe?}) durable named configure/query/status, exact SMOTE oversampling (seeded minority kNN interpolation) over configured points+labels+neighbors+count+seed (minority/synthetic/distance/balance journaled, minority exact, bad points/labels/neighbors/count/seed refused named) so an agent balances imbalanced outcome classes, reproducibly from a seed with journaled synthetic count, mean interpolation distance and class balance, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -17085,6 +17086,54 @@ async function cmdCmaEs(args: string[]): Promise<number> {
   }
 }
 
+/** SMOTE list (PM 2026-12-24t slice 7):
+ * a run's journaled smote records. Flag
+ * discipline matches lineage. */
+async function cmdSmote(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`smote refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listSmote(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "smote": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no smote for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`smote "${e.name}" ${e.op} ${e.smoteStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -19966,6 +20015,8 @@ async function main(): Promise<number> {
         return await cmdLabelPropagation(args);
       case "cma-es":
         return await cmdCmaEs(args);
+      case "smote":
+        return await cmdSmote(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
