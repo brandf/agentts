@@ -16055,6 +16055,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.502 homogeneity-score trap (PM sequence 2026-12-25l slice 3)
+
+**What.** `homogeneityScore({name?, op, firstlabels?, secondlabels?, probe?})`
+durable named configure/query/status, exact homogeneity score between true and predicted cluster labelings (one minus the conditional entropy of the true labels given the predicted labels over the true entropy, natural log, with both entropies and the true cluster count) over configured firstlabels+secondlabels (observations/homogeneity/conditionalentropy/trueentropy/clusters journaled, observations exact, bad firstlabels/secondlabels refused named) so an agent states whether each predicted cluster holds only one true class, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`homogeneity-score-configured` / `homogeneity-score-queried`
+/ `homogeneity-score-status`; a SIGKILL replay returns the stored result
+exactly once). Configure firstlabels: [1, 1, 2, 2, 3, 3], secondlabels: [1, 1, 1, 2, 3, 3] journaling
+observations:6.000000|homogeneity:0.710310|conditionalentropy:0.318257|trueentropy:1.098612|clusters:3.000000
+and predictedclusters=3.000000; query probe 1 returns observations 6.000000 exact (bad
+firstlabels, secondlabels, bad probe refused; query before
+configure refused). Status reports the observations/predictedclusters or empty. Config
+carries firstlabels/secondlabels/result/predictedclusters= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts homogeneity-score list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HomogeneityScoreRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-homogeneity-score.ts`, section `homogeneity-score`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
