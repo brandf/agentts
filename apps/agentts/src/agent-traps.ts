@@ -50367,3 +50367,137 @@ export function resolveBreuschPaganTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolveHodgesLehmannTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "HodgesLehmannRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`hodges-lehmann trap ${trapId} for run ${runId} carries a non-object spec — hodges-lehmann is {name?, op, groupA?, groupB?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "groupA", "groupB", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `hodges-lehmann trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a hodges-lehmann trap (they would journal); nothing journaled`
+      : `hodges-lehmann trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`hodges-lehmann trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`hodges-lehmann trap ${trapId} name "${name}" is secret-named — name the hodges-lehmann, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`hodges-lehmann "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`hodges-lehmann "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "groupA, groupB"))) return w;
+    if (!(validNums(arg.groupA, -100000, 100000, 2, 64)))
+      return refuse(`hodges-lehmann "${name}" trap ${trapId} bad groupA — groupA is 2..64 numbers -100000..100000; nothing journaled`);
+    if (!(validNums(arg.groupB, -100000, 100000, 2, 64)))
+      return refuse(`hodges-lehmann "${name}" trap ${trapId} bad groupB — groupB is 2..64 numbers -100000..100000; nothing journaled`);
+
+    if (new Set([...(arg.groupA as number[]), ...(arg.groupB as number[])]).size < 2)
+      return refuse(`hodges-lehmann "${name}" trap ${trapId} bad groupA — groupA/groupB need at least 2 distinct values; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("groupA", "groupB"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`hodges-lehmann "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("groupA", "groupB", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["hodges-lehmann-configured", "hodges-lehmann-queried", "hodges-lehmann-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "hodgesLehmann", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`hodges-lehmann "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`hodges-lehmann "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const groupA = arg.groupA as number[]; const groupB = arg.groupB as number[];
+    const medianOf = (v: number[]) => {
+      const s = [...v].sort((x, y) => x - y); const m = Math.floor(s.length / 2);
+      return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+    };
+    const diffs: number[] = [];
+    for (const a of groupA) for (const b of groupB) diffs.push(b - a);
+    const estimate = medianOf(diffs);
+    const resultEncoded = `observations:${fmt(groupA.length + groupB.length)}|estimate:${fmt(estimate)}|pairs:${fmt(diffs.length)}|mediana:${fmt(medianOf(groupA))}|medianb:${fmt(medianOf(groupB))}`;
+    const extra = `groupone=${groupA.length}`;
+    const configEntries = [`groupA=${(arg.groupA as number[]).join(",")}`, `groupB=${(arg.groupB as number[]).join(",")}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 2;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "hodges-lehmann-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`hodges-lehmann "${name}" trap ${trapId} query before configure — configure groupA, groupB first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`hodges-lehmann "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "hodges-lehmann-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "hodges-lehmann-status";
+  }
+
+  writeTrapResult(host, "hodgesLehmann", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

@@ -13429,6 +13429,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.401 hodges-lehmann trap (PM sequence 2026-12-24w slice 7)
+
+**What.** `hodgesLehmann({name?, op, groupA?, groupB?, probe?})`
+durable named configure/query/status, exact Hodges-Lehmann shift estimator (median of all pairwise group differences, group medians) over configured groupA+groupB (observations/estimate/pairs/mediana/medianb journaled, observations exact, bad groupA/groupB refused named) so an agent estimates the typical shift between two outcome groups robustly, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`hodges-lehmann-configured` / `hodges-lehmann-queried`
+/ `hodges-lehmann-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groupA: [1, 2, 3, 5], groupB: [4, 6, 7, 8, 9] journaling
+observations:9.000000|estimate:4.000000|pairs:20.000000|mediana:2.500000|medianb:7.000000
+and groupone=4; query probe 1 returns observations 9.000000 exact (bad
+groupA, groupB, bad probe refused; query before
+configure refused). Status reports the observations/groupone or empty. Config
+carries groupA/groupB/result/groupone= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts hodges-lehmann list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HodgesLehmannRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-hodges-lehmann.ts`, section `hodges-lehmann`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -3661,6 +3661,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "hodges-lehmann",
+   "file": "tests/test-hodges-lehmann.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "hodges-lehmann trap suite (PM sequence 2026-12-24w slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
