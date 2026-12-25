@@ -3949,6 +3949,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "gini-coefficient",
+   "file": "tests/test-gini-coefficient.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "gini-coefficient trap suite (PM sequence 2026-12-25b slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

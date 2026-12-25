@@ -450,6 +450,7 @@ export const WRAPPER_NAMES = new Set([
   "varianceInflation",
   "pressStatistic",
   "pseudoRSquared",
+  "giniCoefficient",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -826,6 +827,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   varianceInflation: ["VarianceInflationSpec", "VarianceInflationResult"],
   pressStatistic: ["PressStatisticSpec", "PressStatisticResult"],
   pseudoRSquared: ["PseudoRSquaredSpec", "PseudoRSquaredResult"],
+  giniCoefficient: ["GiniCoefficientSpec", "GiniCoefficientResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

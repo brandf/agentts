@@ -14261,6 +14261,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.433 gini-coefficient trap (PM sequence 2026-12-25b slice 4)
+
+**What.** `giniCoefficient({name?, op, incomes?, probe?})`
+durable named configure/query/status, exact Gini coefficient (rank-weighted sorted incomes, twice the weighted sum over count times total minus count plus one over count) over configured incomes (observations/gini/mean/total/maxshare journaled, observations exact, bad incomes refused named) so an agent sizes income inequality on the zero-to-one scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`gini-coefficient-configured` / `gini-coefficient-queried`
+/ `gini-coefficient-status`; a SIGKILL replay returns the stored result
+exactly once). Configure incomes: [10, 20, 30, 40] journaling
+observations:4.000000|gini:0.250000|mean:25.000000|total:100.000000|maxshare:0.400000
+and households=4; query probe 1 returns observations 4.000000 exact (bad
+incomes, bad probe refused; query before
+configure refused). Status reports the observations/households or empty. Config
+carries incomes/result/households= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts gini-coefficient list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `GiniCoefficientRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-gini-coefficient.ts`, section `gini-coefficient`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
