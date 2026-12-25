@@ -16731,6 +16731,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.528 simpson-index trap (PM sequence 2026-12-25p slice 1)
+
+**What.** `simpsonIndex({name?, op, counts?, probe?})`
+durable named configure/query/status, exact Simpson concentration index for species counts (the sum of squared species proportions, with the richness and Gini-Simpson complement) over configured counts (observations/simpson/richness/ginisimpson journaled, observations exact, bad counts refused named) so an agent states dominance concentration of a community, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`simpson-index-configured` / `simpson-index-queried`
+/ `simpson-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure counts: [10, 20, 30, 40] journaling
+observations:100.000000|simpson:0.300000|richness:4.000000|ginisimpson:0.700000
+and inverse=3.333333; query probe 1 returns observations 100.000000 exact (bad
+counts, bad probe refused; query before
+configure refused). Status reports the observations/inverse or empty. Config
+carries counts/result/inverse= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts simpson-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SimpsonIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-simpson-index.ts`, section `simpson-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

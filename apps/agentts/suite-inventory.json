@@ -4804,6 +4804,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "simpson-index",
+   "file": "tests/test-simpson-index.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "simpson-index trap suite (PM sequence 2026-12-25p slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
