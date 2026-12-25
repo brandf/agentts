@@ -421,6 +421,7 @@ import {
   resolveCliffsDeltaTrap,
   resolvePartialEtaSquaredTrap,
   resolveRankBiserialTrap,
+  resolveSomersDTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -16246,6 +16247,30 @@ export class Host {
       }));
   }
 
+  /** Queryable somers-d (PM 2026-12-24z slice 3):
+   * journaled somers-d-configured, somers-d-queried, somers-d-status records, optionally filtered by name. */
+  listSomersD(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`somers-d refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`somers-d refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["somers-d-configured", "somers-d-queried", "somers-d-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        somersDStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -20969,6 +20994,11 @@ export class Host {
         // Rank-biserial correlation trap (PM 2026-12-24z slice 2):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveRankBiserialTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "somersD": {
+        // Somers D ordinal association trap (PM 2026-12-24z slice 3):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveSomersDTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

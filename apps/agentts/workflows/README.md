@@ -13871,6 +13871,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.418 somers-d trap (PM sequence 2026-12-24z slice 3)
+
+**What.** `somersD({name?, op, x?, y?, probe?})`
+durable named configure/query/status, exact Somers D ordinal association (concordant minus discordant pairs over pairs not tied on x, y ties penalized) over configured x+y (observations/effect/concordant/discordant/tiesy journaled, observations exact, bad x/y refused named) so an agent sizes asymmetric ordinal prediction of y from x, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`somers-d-configured` / `somers-d-queried`
+/ `somers-d-status`; a SIGKILL replay returns the stored result
+exactly once). Configure x: [1, 2, 3, 4, 5], y: [2, 5, 3, 3, 6] journaling
+observations:5.000000|effect:0.500000|concordant:7.000000|discordant:2.000000|tiesy:1.000000
+and pairs=10; query probe 1 returns observations 5.000000 exact (bad
+x, y, bad probe refused; query before
+configure refused). Status reports the observations/pairs or empty. Config
+carries x/y/result/pairs= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts somers-d list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SomersDRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-somers-d.ts`, section `somers-d`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
