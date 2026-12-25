@@ -4975,6 +4975,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "renkonen-index",
+   "file": "tests/test-renkonen-index.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "renkonen-index trap suite (PM sequence 2026-12-25r slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

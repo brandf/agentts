@@ -17225,6 +17225,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.547 renkonen-index trap (PM sequence 2026-12-25r slice 6)
+
+**What.** `renkonenIndex({name?, op, groupA?, groupB?, probe?})`
+durable named configure/query/status, exact Renkonen percentage similarity for two species count samples (sum of paired minima of relative abundances, with both totals) over configured groupA+groupB (observations/renkonen/totala/totalb journaled, observations exact, bad groupA/groupB refused named) so an agent states proportional composition overlap between two communities below identity, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`renkonen-index-configured` / `renkonen-index-queried`
+/ `renkonen-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groupA: [10, 20, 30, 40], groupB: [50, 25, 15, 10] journaling
+observations:200.000000|renkonen:0.550000|totala:100.000000|totalb:100.000000
+and maximum=0.400000; query probe 1 returns observations 200.000000 exact (bad
+groupA, groupB, bad probe refused; query before
+configure refused). Status reports the observations/maximum or empty. Config
+carries groupA/groupB/result/maximum= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts renkonen-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RenkonenIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-renkonen-index.ts`, section `renkonen-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
