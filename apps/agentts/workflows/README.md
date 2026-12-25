@@ -13533,6 +13533,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.405 chow-test trap (PM sequence 2026-12-24x slice 4)
+
+**What.** `chowTest({name?, op, inputs?, targets?, breakpoint?, alpha?, probe?})`
+durable named configure/query/status, exact Chow structural-break test (pooled versus split residual sums of squares, F statistic, p-value) over configured inputs+targets+breakpoint+alpha (observations/statistic/pvalue/significant journaled, observations exact, bad inputs/targets/breakpoint/alpha refused named) so an agent checks whether a trend broke at a known point, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`chow-test-configured` / `chow-test-queried`
+/ `chow-test-status`; a SIGKILL replay returns the stored result
+exactly once). Configure inputs: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], targets: [2, 4, 5, 7, 9, 13, 15, 16, 18, 20], breakpoint: 5, alpha: 0.05 journaling
+observations:10.000000|statistic:18.939394|pvalue:0.002557|significant:1.000000
+and breakpoint=5; query probe 1 returns observations 10.000000 exact (bad
+inputs, targets, breakpoint, alpha, bad probe refused; query before
+configure refused). Status reports the observations/breakpoint or empty. Config
+carries inputs/targets/breakpoint/alpha/result/breakpoint= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts chow-test list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ChowTestRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-chow-test.ts`, section `chow-test`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -51013,3 +51013,188 @@ export function resolveBoxPierceTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolveChowTestTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ChowTestRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`chow-test trap ${trapId} for run ${runId} carries a non-object spec — chow-test is {name?, op, inputs?, targets?, breakpoint?, alpha?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "inputs", "targets", "breakpoint", "alpha", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `chow-test trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a chow-test trap (they would journal); nothing journaled`
+      : `chow-test trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`chow-test trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`chow-test trap ${trapId} name "${name}" is secret-named — name the chow-test, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`chow-test "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`chow-test "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "inputs, targets, breakpoint, alpha"))) return w;
+    if (!(validNums(arg.inputs, -100000, 100000, 8, 128)))
+      return refuse(`chow-test "${name}" trap ${trapId} bad inputs — inputs is 8..128 numbers -100000..100000; nothing journaled`);
+    if (!(validNums(arg.targets, -100000, 100000, 8, 128)))
+      return refuse(`chow-test "${name}" trap ${trapId} bad targets — targets is 8..128 numbers -100000..100000; nothing journaled`);
+    if (!(validInt(arg.breakpoint, 3, 125)))
+      return refuse(`chow-test "${name}" trap ${trapId} bad breakpoint — breakpoint is an integer 3..125; nothing journaled`);
+    if (!(validNum(arg.alpha, 0.001, 0.5)))
+      return refuse(`chow-test "${name}" trap ${trapId} bad alpha — alpha is a number 0.001..0.5; nothing journaled`);
+
+    if ((arg.inputs as number[]).length !== (arg.targets as number[]).length ||
+        new Set(arg.inputs as number[]).size < 2)
+      return refuse(`chow-test "${"${name}"}" trap ${"${trapId}"} bad inputs — inputs/targets need equal length and at least 2 distinct inputs; nothing journaled`);
+    if ((arg.breakpoint as number) > (arg.inputs as number[]).length - 3)
+      return refuse(`chow-test "${"${name}"}" trap ${"${trapId}"} bad breakpoint — breakpoint must leave at least 3 observations on each side; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("inputs", "targets", "breakpoint", "alpha"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`chow-test "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("inputs", "targets", "breakpoint", "alpha", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["chow-test-configured", "chow-test-queried", "chow-test-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "chowTest", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`chow-test "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`chow-test "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const lgamma = (x: number): number => {
+      const c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028,
+        771.32342877765313, -176.61502916214059, 12.507343278686905,
+        -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+      if (x < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * x)) - lgamma(1 - x);
+      x -= 1; let a = c[0]; const t = x + 7.5;
+      for (let i = 1; i < 9; i++) a += c[i] / (x + i);
+      return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a);
+    };
+    const betaCf = (a: number, b: number, x: number): number => {
+      const tiny = 1e-300, qab = a + b, qap = a + 1, qam = a - 1;
+      let c = 1, d = 1 - qab * x / qap;
+      if (Math.abs(d) < tiny) d = tiny;
+      d = 1 / d; let h = d;
+      for (let m = 1; m < 1000; m++) {
+        const m2 = 2 * m;
+        let aa = m * (b - m) * x / ((qam + m2) * (a + m2));
+        d = 1 + aa * d; if (Math.abs(d) < tiny) d = tiny;
+        c = 1 + aa / c; if (Math.abs(c) < tiny) c = tiny;
+        d = 1 / d; h *= d * c;
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
+        d = 1 + aa * d; if (Math.abs(d) < tiny) d = tiny;
+        c = 1 + aa / c; if (Math.abs(c) < tiny) c = tiny;
+        d = 1 / d; const delta = d * c; h *= delta;
+        if (Math.abs(delta - 1) < 3e-16) break;
+      }
+      return h;
+    };
+    const betaI = (a: number, b: number, x: number): number => {
+      if (x === 0) return 0;
+      const bt = Math.exp(lgamma(a + b) - lgamma(a) - lgamma(b) +
+        a * Math.log(x) + b * Math.log(1 - x));
+      return x < (a + 1) / (a + b + 2)
+        ? bt * betaCf(a, b, x) / a
+        : 1 - bt * betaCf(b, a, 1 - x) / b;
+    };
+    const inputs = arg.inputs as number[]; const targets = arg.targets as number[];
+    const breakpoint = arg.breakpoint as number; const alpha = arg.alpha as number;
+    const n = inputs.length;
+    const rss = (xs: number[], ys: number[]) => {
+      const mx = xs.reduce((s, x) => s + x, 0) / xs.length;
+      const my = ys.reduce((s, y) => s + y, 0) / ys.length;
+      const slope = xs.reduce((s, x, i) => s + (x - mx) * (ys[i] - my), 0) /
+        xs.reduce((s, x) => s + (x - mx) ** 2, 0);
+      const intercept = my - slope * mx;
+      return ys.reduce((s, y, i) => s + (y - intercept - slope * xs[i]) ** 2, 0);
+    };
+    const pooled = rss(inputs, targets);
+    const split = rss(inputs.slice(0, breakpoint), targets.slice(0, breakpoint)) +
+      rss(inputs.slice(breakpoint), targets.slice(breakpoint));
+    const statistic = ((pooled - split) / 2) / (split / (n - 4));
+    const pvalue = betaI((n - 4) / 2, 1, (n - 4) / ((n - 4) + 2 * statistic));
+    const resultEncoded = `observations:${fmt(n)}|statistic:${fmt(statistic)}|pvalue:${fmt(pvalue)}|significant:${fmt(pvalue < alpha ? 1 : 0)}`;
+    const extra = `breakpoint=${breakpoint}`;
+    const configEntries = [`inputs=${(arg.inputs as number[]).join(",")}`, `targets=${(arg.targets as number[]).join(",")}`, `breakpoint=${arg.breakpoint}`, `alpha=${arg.alpha}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 4;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "chow-test-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`chow-test "${name}" trap ${trapId} query before configure — configure inputs, targets, breakpoint, alpha first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`chow-test "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "chow-test-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "chow-test-status";
+  }
+
+  writeTrapResult(host, "chowTest", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
