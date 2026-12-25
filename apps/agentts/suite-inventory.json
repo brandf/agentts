@@ -4552,6 +4552,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "calinski-harabasz-index",
+   "file": "tests/test-calinski-harabasz-index.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "calinski-harabasz-index trap suite (PM sequence 2026-12-25l slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

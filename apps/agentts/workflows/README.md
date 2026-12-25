@@ -16003,6 +16003,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.500 calinski-harabasz-index trap (PM sequence 2026-12-25l slice 1)
+
+**What.** `calinskiHarabaszIndex({name?, op, points?, labels?, probe?})`
+durable named configure/query/status, exact Calinski-Harabasz index for a clustering (between-cluster scatter per degree of freedom over within-cluster scatter per degree of freedom, Euclidean, with both scatters and the cluster count) over configured points+labels (observations/calinskiharabasz/clusters/betweenscatter/withinscatter journaled, observations exact, bad points/labels refused named) so an agent states cluster separation against compactness where higher is better, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`calinski-harabasz-index-configured` / `calinski-harabasz-index-queried`
+/ `calinski-harabasz-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure points: [[0, 0], [0, 2], [10, 10], [10, 12], [20, 0], [20, 2]], labels: [1, 1, 2, 2, 3, 3] journaling
+observations:6.000000|calinskiharabasz:133.333333|clusters:3.000000|betweenscatter:533.333333|withinscatter:6.000000
+and dimension=2.000000; query probe 1 returns observations 6.000000 exact (bad
+points, labels, bad probe refused; query before
+configure refused). Status reports the observations/dimension or empty. Config
+carries points/labels/result/dimension= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts calinski-harabasz-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CalinskiHarabaszIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-calinski-harabasz-index.ts`, section `calinski-harabasz-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
