@@ -18273,6 +18273,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.588 coalescent-ancestor-time trap (sequence 2026-12-25x slice 5)
+
+**What.** `coalescentAncestorTime({name?, op, sample?, probe?})`
+durable named configure/query/status, exact coalescent ancestor time for sample parameters (twice the effective size times one minus one over sample size, with the pairwise time and fraction attained) over configured sample (ancestor/pairwise/fraction/samples journaled, ancestor exact, bad sample refused named) so an agent states expected generations to the common ancestor below the pairwise time, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`coalescent-ancestor-time-configured` / `coalescent-ancestor-time-queried`
+/ `coalescent-ancestor-time-status`; a SIGKILL replay returns the stored result
+exactly once). Configure sample: [100, 10] journaling
+ancestor:180.000000|pairwise:200.000000|fraction:0.900000|samples:10.000000
+and firstwait=4.444444; query probe 1 returns ancestor 180.000000 exact (bad
+sample, bad probe refused; query before
+configure refused). Status reports the ancestor/firstwait or
+empty. Config carries sample/result/firstwait= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts coalescent-ancestor-time list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CoalescentAncestorTimeRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-coalescent-ancestor-time.ts`, section `coalescent-ancestor-time`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

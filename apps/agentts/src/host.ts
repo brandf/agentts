@@ -591,6 +591,7 @@ import {
   resolveHollingFunctionalResponseTrap,
   resolveVonBertalanffyGrowthTrap,
   resolveKimuraFixationProbabilityTrap,
+  resolveCoalescentAncestorTimeTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -20496,6 +20497,30 @@ export class Host {
       }));
   }
 
+  /** Queryable coalescent-ancestor-time (sequence 2026-12-25x slice 5):
+   * journaled coalescent-ancestor-time-configured, coalescent-ancestor-time-queried, coalescent-ancestor-time-status records, optionally filtered by name. */
+  listCoalescentAncestorTime(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`coalescent-ancestor-time refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`coalescent-ancestor-time refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["coalescent-ancestor-time-configured", "coalescent-ancestor-time-queried", "coalescent-ancestor-time-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        coalescentAncestorTimeStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -26069,6 +26094,11 @@ export class Host {
         // Kimura fixation probability trap (sequence 2026-12-25x slice 4):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveKimuraFixationProbabilityTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "coalescentAncestorTime": {
+        // Coalescent ancestor time trap (sequence 2026-12-25x slice 5):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveCoalescentAncestorTimeTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

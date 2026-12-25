@@ -5344,6 +5344,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "coalescent-ancestor-time",
+   "file": "tests/test-coalescent-ancestor-time.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "coalescent-ancestor-time trap suite (sequence 2026-12-25x slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
