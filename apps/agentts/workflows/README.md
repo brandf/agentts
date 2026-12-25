@@ -18248,6 +18248,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.587 kimura-fixation-probability trap (sequence 2026-12-25x slice 4)
+
+**What.** `kimuraFixationProbability({name?, op, selection?, probe?})`
+durable named configure/query/status, exact Kimura fixation probability for selection parameters (one minus exponential of negative twice the coefficient over one minus exponential of negative four times effective size times coefficient, with the neutral probability and scaled selection) over configured selection (fixation/neutral/scaled/ratio journaled, fixation exact, bad selection refused named) so an agent states beneficial fixation chance above the neutral chance, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`kimura-fixation-probability-configured` / `kimura-fixation-probability-queried`
+/ `kimura-fixation-probability-status`; a SIGKILL replay returns the stored result
+exactly once). Configure selection: [0.01, 100] journaling
+fixation:0.020171|neutral:0.005000|scaled:4.000000|ratio:4.034153
+and driftshare=0.018316; query probe 1 returns fixation 0.020171 exact (bad
+selection, bad probe refused; query before
+configure refused). Status reports the fixation/driftshare or
+empty. Config carries selection/result/driftshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts kimura-fixation-probability list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `KimuraFixationProbabilityRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-kimura-fixation-probability.ts`, section `kimura-fixation-probability`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
