@@ -2681,6 +2681,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-truncated-svd.ts"
     ],
+    "tversky-index": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-tversky-index.ts"
+    ],
     "two-phase": [
       "apps/agentts/bench/tier1-section-baselines.json",
       "apps/agentts/run.sh",
@@ -10223,6 +10227,18 @@
       "unresolved path segments: queue.json"
     ],
     "truncated-svd": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "tversky-index": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

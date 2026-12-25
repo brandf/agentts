@@ -16289,6 +16289,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.511 tversky-index trap (PM sequence 2026-12-25m slice 5)
+
+**What.** `tverskyIndex({name?, op, firstset?, secondset?, alpha?, beta?, probe?})`
+durable named configure/query/status, exact Tversky index between two integer sets (the intersection over itself plus alpha-weighted first-only and beta-weighted second-only members, with the intersection and both exclusive counts) over configured firstset+secondset+alpha+beta (observations/tversky/intersection/firstonly/secondonly journaled, observations exact, bad firstset/secondset/alpha/beta refused named) so an agent states asymmetric set similarity penalizing the two miss directions differently, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`tversky-index-configured` / `tversky-index-queried`
+/ `tversky-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure firstset: [1, 2, 3, 4, 5], secondset: [4, 5, 6, 7], alpha: 0.5, beta: 1 journaling
+observations:7.000000|tversky:0.363636|intersection:2.000000|firstonly:3.000000|secondonly:2.000000
+and denominator=5.500000; query probe 1 returns observations 7.000000 exact (bad
+firstset, secondset, alpha, beta, bad probe refused; query before
+configure refused). Status reports the observations/denominator or empty. Config
+carries firstset/secondset/alpha/beta/result/denominator= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts tversky-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `TverskyIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-tversky-index.ts`, section `tversky-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
