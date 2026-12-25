@@ -502,6 +502,7 @@ export const WRAPPER_NAMES = new Set([
   "demingRegression",
   "netReclassification",
   "integratedDiscrimination",
+  "restrictedMeanSurvival",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -930,6 +931,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   demingRegression: ["DemingRegressionSpec", "DemingRegressionResult"],
   netReclassification: ["NetReclassificationSpec", "NetReclassificationResult"],
   integratedDiscrimination: ["IntegratedDiscriminationSpec", "IntegratedDiscriminationResult"],
+  restrictedMeanSurvival: ["RestrictedMeanSurvivalSpec", "RestrictedMeanSurvivalResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

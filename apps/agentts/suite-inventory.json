@@ -4417,6 +4417,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "restricted-mean-survival",
+   "file": "tests/test-restricted-mean-survival.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "restricted-mean-survival trap suite (PM sequence 2026-12-25i slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
