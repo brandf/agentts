@@ -12987,6 +12987,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.384 mcnemar-test trap (PM sequence 2026-12-24u slice 4)
+
+**What.** `mcnemarTest({name?, op, table?, alpha?, probe?})`
+durable named configure/query/status, exact McNemar test (discordant pairs, chi-square p-value, odds ratio) over configured table+alpha (pairs/statistic/degrees/pvalue/odds/significant journaled, pairs exact, bad table/alpha refused named) so an agent tests paired before/after outcome change, reproducibly with journaled statistic and p-value, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`mcnemar-test-configured` / `mcnemar-test-queried`
+/ `mcnemar-test-status`; a SIGKILL replay returns the stored result
+exactly once). Configure table: [[20, 5], [2, 13]], alpha: 0.05 journaling
+pairs:40.000000|statistic:1.285714|degrees:1.000000|pvalue:0.256839|odds:2.500000|significant:0.000000
+and discordant=7; query probe 1 returns pairs 40.000000 exact (bad
+table, alpha, bad probe refused; query before
+configure refused). Status reports the pairs/discordant or empty. Config
+carries table/alpha/result/discordant= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts mcnemar-test list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `McnemarTestRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-mcnemar-test.ts`, section `mcnemar-test`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
