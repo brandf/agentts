@@ -5254,6 +5254,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "mutation-selection-balance",
+   "file": "tests/test-mutation-selection-balance.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "mutation-selection-balance trap suite (sequence 2026-12-25w slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

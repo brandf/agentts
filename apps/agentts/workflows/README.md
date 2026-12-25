@@ -18023,6 +18023,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.578 mutation-selection-balance trap (sequence 2026-12-25w slice 2)
+
+**What.** `mutationSelectionBalance({name?, op, balance?, probe?})`
+durable named configure/query/status, exact mutation-selection balance for mutation and selection rates (recessive equilibrium square root of mutation over selection, with the dominant equilibrium and both rates) over configured balance (equilibrium/dominant/mutation/selection journaled, equilibrium exact, bad balance refused named) so an agent states the deleterious allele equilibrium strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`mutation-selection-balance-configured` / `mutation-selection-balance-queried`
+/ `mutation-selection-balance-status`; a SIGKILL replay returns the stored result
+exactly once). Configure balance: [0.0001, 0.01] journaling
+equilibrium:0.100000|dominant:0.010000|mutation:0.000100|selection:0.010000
+and carriershare=0.180000; query probe 1 returns equilibrium 0.100000 exact (bad
+balance, bad probe refused; query before
+configure refused). Status reports the equilibrium/carriershare or
+empty. Config carries balance/result/carriershare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts mutation-selection-balance list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MutationSelectionBalanceRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-mutation-selection-balance.ts`, section `mutation-selection-balance`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

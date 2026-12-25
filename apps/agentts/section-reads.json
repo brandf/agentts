@@ -2126,6 +2126,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-multiplicative-weights.ts"
     ],
+    "mutation-selection-balance": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-mutation-selection-balance.ts"
+    ],
     "mutual-information": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-mutual-information.ts"
@@ -8844,6 +8848,18 @@
       "unresolved path segments: queue.json"
     ],
     "multiplicative-weights": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "mutation-selection-balance": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
