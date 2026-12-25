@@ -15535,6 +15535,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.482 deming-regression trap (PM sequence 2026-12-25i slice 4)
+
+**What.** `demingRegression({name?, op, x?, y?, lambda?, probe?})`
+durable named configure/query/status, exact Deming errors-in-variables regression for paired measurements (slope from the error-variance ratio lambda, intercept through the centroid, with the correlation and mean squared vertical residual) over configured x+y+lambda (observations/slope/intercept/correlation/residualvariance journaled, observations exact, bad x/y/lambda refused named) so an agent fits a line when both axes carry measurement error, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`deming-regression-configured` / `deming-regression-queried`
+/ `deming-regression-status`; a SIGKILL replay returns the stored result
+exactly once). Configure x: [1, 2, 3, 4, 5], y: [1.1, 1.9, 3.2, 3.8, 5.1], lambda: 0.5 journaling
+observations:5.000000|slope:0.997174|intercept:0.028477|correlation:0.994586|residualvariance:0.021503
+and sxy=9.900000; query probe 1 returns observations 5.000000 exact (bad
+x, y, lambda, bad probe refused; query before
+configure refused). Status reports the observations/sxy or empty. Config
+carries x/y/lambda/result/sxy= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts deming-regression list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DemingRegressionRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-deming-regression.ts`, section `deming-regression`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

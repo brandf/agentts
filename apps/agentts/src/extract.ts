@@ -499,6 +499,7 @@ export const WRAPPER_NAMES = new Set([
   "krippendorffAlpha",
   "gwetAc1",
   "concordanceCorrelation",
+  "demingRegression",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -924,6 +925,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   krippendorffAlpha: ["KrippendorffAlphaSpec", "KrippendorffAlphaResult"],
   gwetAc1: ["GwetAc1Spec", "GwetAc1Result"],
   concordanceCorrelation: ["ConcordanceCorrelationSpec", "ConcordanceCorrelationResult"],
+  demingRegression: ["DemingRegressionSpec", "DemingRegressionResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

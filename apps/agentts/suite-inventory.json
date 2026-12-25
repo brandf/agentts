@@ -4390,6 +4390,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "deming-regression",
+   "file": "tests/test-deming-regression.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "deming-regression trap suite (PM sequence 2026-12-25i slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
