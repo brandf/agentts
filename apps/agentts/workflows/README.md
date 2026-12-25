@@ -11592,6 +11592,36 @@ Host-owned: the mock adapter behaves identically.
 SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
 
 
+### 1.332 cohens-kappa trap (PM sequence 2026-12-24n slice 1)
+
+**What.** `cohensKappa({name?, op, raterA?, raterB?, categories?,
+probe?})` durable named configure/query/status, exact Cohen's kappa
+inter-rater agreement over configured raterA+raterB+categories (kappa
+journaled, kappa exact, bad raterA/raterB/categories refused named) so
+an agent measures judge agreement beyond chance exactly, reconfigure /
+query-before-configure refused named per name per run, host-owned and
+journaled (`cohens-kappa-configured` / `cohens-kappa-queried` /
+`cohens-kappa-status`; a SIGKILL replay returns the stored result
+exactly once). Configure raterA 0,0,1,1,2,2,0,1, raterB 0,1,1,1,2,0,0,1,
+categories 3 journaling
+kappa:0.609756|observed:0.750000|expected:0.359375 and pairs 8; query
+probe 1 returns kappa 0.609756 exact (bad raterA, bad raterB, bad
+categories, bad probe refused; query before configure refused). Status
+reports the kappa/pairs or empty. Config carries
+raterA/raterB/categories/result/pairs= entries, query history carries
+query=probeP:label:value entries. Result: `{name, op, status, key,
+value, items, total, count, changed, config, computations}`. Queryable
+with `agentts cohens-kappa list <runId> [--name NAME] [--json]`;
+timeline plain words. Bad op/fields, the named refusals above, fields on
+the wrong op, secret-named name/field, unknown fields, and direct-trap
+garbage refuse named `CohensKappaRefusal`. Host-owned: the mock adapter
+behaves identically.
+
+**State.** Tested (`tests/test-cohens-kappa.ts`, section
+`cohens-kappa`: exact, refused named, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
