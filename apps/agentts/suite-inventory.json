@@ -4336,6 +4336,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "breslow-day",
+   "file": "tests/test-breslow-day.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "breslow-day trap suite (PM sequence 2026-12-25h slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

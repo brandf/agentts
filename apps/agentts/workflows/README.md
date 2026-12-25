@@ -15379,6 +15379,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.476 breslow-day trap (PM sequence 2026-12-25h slice 5)
+
+**What.** `breslowDay({name?, op, a?, b?, c?, d?, probe?})`
+durable named configure/query/status, exact Breslow-Day homogeneity test for a common odds ratio across strata (expected cell counts under the Mantel-Haenszel odds ratio, chi-square on strata-minus-one degrees) over configured a+b+c+d (observations/chisquare/oddsratio/strata/degrees journaled, observations exact, bad a/b/c/d refused named) so an agent tests whether stratum odds ratios share one common value, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`breslow-day-configured` / `breslow-day-queried`
+/ `breslow-day-status`; a SIGKILL replay returns the stored result
+exactly once). Configure a: [8, 12], b: [2, 8], c: [4, 6], d: [6, 14] journaling
+observations:60.000000|chisquare:0.195797|oddsratio:4.125000|strata:2.000000|degrees:1.000000
+and expectedsum=19.987416; query probe 1 returns observations 60.000000 exact (bad
+a, b, c, d, bad probe refused; query before
+configure refused). Status reports the observations/expectedsum or empty. Config
+carries a/b/c/d/result/expectedsum= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts breslow-day list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BreslowDayRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-breslow-day.ts`, section `breslow-day`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
