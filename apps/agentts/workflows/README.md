@@ -13897,6 +13897,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.419 goodman-kruskal-gamma trap (PM sequence 2026-12-24z slice 4)
+
+**What.** `goodmanKruskalGamma({name?, op, x?, y?, probe?})`
+durable named configure/query/status, exact Goodman-Kruskal gamma ordinal association (concordant minus discordant over untied pairs, ties ignored) over configured x+y (observations/effect/concordant/discordant/ties journaled, observations exact, bad x/y refused named) so an agent sizes ordinal association ignoring ties, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`goodman-kruskal-gamma-configured` / `goodman-kruskal-gamma-queried`
+/ `goodman-kruskal-gamma-status`; a SIGKILL replay returns the stored result
+exactly once). Configure x: [1, 2, 3, 4, 5], y: [2, 5, 3, 3, 6] journaling
+observations:5.000000|effect:0.555556|concordant:7.000000|discordant:2.000000|ties:1.000000
+and pairs=10; query probe 1 returns observations 5.000000 exact (bad
+x, y, bad probe refused; query before
+configure refused). Status reports the observations/pairs or empty. Config
+carries x/y/result/pairs= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts goodman-kruskal-gamma list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `GoodmanKruskalGammaRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-goodman-kruskal-gamma.ts`, section `goodman-kruskal-gamma`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
