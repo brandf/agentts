@@ -3166,6 +3166,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "affinity-propagation",
+   "file": "tests/test-affinity-propagation.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "affinity-propagation trap suite (PM sequence 2026-12-24p slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

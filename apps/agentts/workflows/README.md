@@ -12013,6 +12013,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.346 affinity-propagation trap (PM sequence 2026-12-24p slice 1)
+
+**What.** `affinityPropagation({name?, op, points?, preference?, damping?, iterations?, probe?})`
+durable named configure/query/status, exact affinity-propagation message passing over configured points+preference+damping+iterations (clusters/exemplars/largest journaled, clusters exact, bad points/preference/damping/iterations refused named) so an agent clusters scores or embeddings around real exemplar points without fixing k in advance, reproducibly with journaled exemplars,
+reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`affinity-propagation-configured` / `affinity-propagation-queried`
+/ `affinity-propagation-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 8 points (two blobs near 0,0 and 5,5), preference -10, damping 0.5, iterations 100 journaling
+clusters:2.000000|exemplars:0.000000,4.000000|largest:4.000000
+and samples 8; query probe 1 returns clusters 2.000000 exact (bad
+points, bad preference, bad damping, bad iterations, bad probe refused; query before
+configure refused). Status reports the clusters/samples or empty. Config
+carries points/preference/damping/iterations/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts affinity-propagation list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AffinityPropagationRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-affinity-propagation.ts`, section `affinity-propagation`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

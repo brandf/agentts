@@ -40040,3 +40040,200 @@ export function resolveMeanShiftTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- affinity-propagation
+/** One affinity-propagation trap (2026-12-24p slice 1)
+ * — see agentts.ts affinityPropagation(). Journal-derived per
+ * name per run (affinity-propagation-configured, affinity-propagation-queried, affinity-propagation-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveAffinityPropagationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "AffinityPropagationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`affinity-propagation trap ${trapId} for run ${runId} carries a non-object spec — affinityPropagation is {name?, op, points?, preference?, damping?, iterations?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "points", "preference", "damping", "iterations", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `affinity-propagation trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a affinity-propagation trap (they would journal); nothing journaled`
+      : `affinity-propagation trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`affinity-propagation trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`affinity-propagation trap ${trapId} name "${name}" is secret-named — name the affinity-propagation, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`affinity-propagation "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`affinity-propagation "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "points, preference, damping, iterations"))) return w;
+    if (!Array.isArray(arg.points) || arg.points.length < 2 || arg.points.length > 64 ||
+        !arg.points.every((r: any) => validNums(r, -1000000, 1000000, 1, 8)) ||
+        !arg.points.every((r: number[]) => r.length === arg.points[0].length))
+      return refuse(`affinity-propagation "${name}" trap ${trapId} bad points — points is 2..64 equal-length finite vectors of dimension 1..8; nothing journaled`);
+    if (!validNum(arg.preference, -1000000, 1000000))
+      return refuse(`affinity-propagation "${name}" trap ${trapId} bad preference — preference is a finite number; nothing journaled`);
+    if (!validNum(arg.damping, 0, 1) || arg.damping >= 1)
+      return refuse(`affinity-propagation "${name}" trap ${trapId} bad damping — damping is a finite number in [0, 1); nothing journaled`);
+    if (!validInt(arg.iterations, 1, 200))
+      return refuse(`affinity-propagation "${name}" trap ${trapId} bad iterations — iterations is an integer 1..200; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("points", "preference", "damping", "iterations"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`affinity-propagation "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("points", "preference", "damping", "iterations", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["affinity-propagation-configured", "affinity-propagation-queried", "affinity-propagation-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "affinity-propagation", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`affinity-propagation "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`affinity-propagation "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const points = arg.points as number[][];
+    const preference = arg.preference as number;
+    const damping = arg.damping as number;
+    const iterations = arg.iterations as number;
+    const n = points.length;
+    const dim = points[0].length;
+    const sim: number[][] = points.map((p, i) => points.map((q, k) => {
+      if (i === k) return preference;
+      let d2 = 0;
+      for (let d = 0; d < dim; d++) d2 += (p[d] - q[d]) * (p[d] - q[d]);
+      return -d2;
+    }));
+    const resp: number[][] = Array.from({ length: n }, () => new Array<number>(n).fill(0));
+    const avail: number[][] = Array.from({ length: n }, () => new Array<number>(n).fill(0));
+    for (let it = 0; it < iterations; it++) {
+      for (let i = 0; i < n; i++) {
+        for (let k = 0; k < n; k++) {
+          let mx = -Infinity;
+          for (let kk = 0; kk < n; kk++) {
+            if (kk !== k) mx = Math.max(mx, avail[i][kk] + sim[i][kk]);
+          }
+          resp[i][k] = damping * resp[i][k] + (1 - damping) * (sim[i][k] - mx);
+        }
+      }
+      for (let i = 0; i < n; i++) {
+        for (let k = 0; k < n; k++) {
+          let val: number;
+          if (i === k) {
+            val = 0;
+            for (let ii = 0; ii < n; ii++) if (ii !== k) val += Math.max(0, resp[ii][k]);
+          } else {
+            let sum = 0;
+            for (let ii = 0; ii < n; ii++) {
+              if (ii !== i && ii !== k) sum += Math.max(0, resp[ii][k]);
+            }
+            val = Math.min(0, resp[k][k] + sum);
+          }
+          avail[i][k] = damping * avail[i][k] + (1 - damping) * val;
+        }
+      }
+    }
+    let exemplars = [...Array(n).keys()].filter((k) => avail[k][k] + resp[k][k] > 0);
+    if (!exemplars.length) {
+      exemplars = [[...Array(n).keys()].reduce((a, k) =>
+        avail[k][k] + resp[k][k] > avail[a][a] + resp[a][a] ? k : a, 0)];
+    }
+    const counts = new Map<number, number>(exemplars.map((k) => [k, 0]));
+    for (let i = 0; i < n; i++) {
+      const best = exemplars.reduce((a, k) =>
+        avail[i][k] + resp[i][k] > avail[i][a] + resp[i][a] ? k : a, exemplars[0]);
+      counts.set(best, (counts.get(best) ?? 0) + 1);
+    }
+    const largest = Math.max(...counts.values());
+    const resultEncoded = `clusters:${fmt(exemplars.length)}|exemplars:${exemplars.map(fmt).join(",")}|largest:${fmt(largest)}`;
+    const extra = `samples=${points.length}`;
+    const configEntries = [`points=${encodeMatrix(points)}`,
+      `preference=${preference}`,
+      `damping=${damping}`,
+      `iterations=${iterations}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 4;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "affinity-propagation-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`affinity-propagation "${name}" trap ${trapId} query before configure — configure points, preference, damping, iterations first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`affinity-propagation "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "affinity-propagation-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "affinity-propagation-status";
+  }
+
+  writeTrapResult(host, "affinity-propagation", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
