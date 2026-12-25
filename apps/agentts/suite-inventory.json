@@ -3724,6 +3724,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "cohens-d",
+   "file": "tests/test-cohens-d.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "cohens-d trap suite (PM sequence 2026-12-24x slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
