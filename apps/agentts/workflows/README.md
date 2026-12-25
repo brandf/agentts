@@ -13039,6 +13039,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.386 sign-test trap (PM sequence 2026-12-24u slice 6)
+
+**What.** `signTest({name?, op, differences?, alpha?, probe?})`
+durable named configure/query/status, exact sign test (nonzero differences, exact binomial two-sided p-value) over configured differences+alpha (trials/positive/pvalue/proportion/significant journaled, trials exact, bad differences/alpha refused named) so an agent tests median paired change without distributional assumptions, reproducibly with journaled statistic and p-value, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`sign-test-configured` / `sign-test-queried`
+/ `sign-test-status`; a SIGKILL replay returns the stored result
+exactly once). Configure differences: [1, 2, -1, 3, 4, 5, 6, 7, -2, 8, 0], alpha: 0.05 journaling
+trials:10.000000|positive:8.000000|pvalue:0.109375|proportion:0.800000|significant:0.000000
+and zeros=1; query probe 1 returns trials 10.000000 exact (bad
+differences, alpha, bad probe refused; query before
+configure refused). Status reports the trials/zeros or empty. Config
+carries differences/alpha/result/zeros= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts sign-test list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SignTestRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-sign-test.ts`, section `sign-test`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
