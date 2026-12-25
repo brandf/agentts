@@ -5218,6 +5218,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "breeders-equation",
+   "file": "tests/test-breeders-equation.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "breeders-equation trap suite (sequence 2026-12-25v slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

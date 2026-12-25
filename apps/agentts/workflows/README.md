@@ -17923,6 +17923,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.574 breeders-equation trap (sequence 2026-12-25v slice 5)
+
+**What.** `breedersEquation({name?, op, selection?, probe?})`
+durable named configure/query/status, exact breeders equation response for selection parameters (heritability times the selection differential, with the predicted mean, heritability, and differential) over configured selection (response/predictedmean/heritability/differential journaled, response exact, bad selection refused named) so an agent states expected trait response above zero, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`breeders-equation-configured` / `breeders-equation-queried`
+/ `breeders-equation-status`; a SIGKILL replay returns the stored result
+exactly once). Configure selection: [0.4, 12.5, 100] journaling
+response:5.000000|predictedmean:105.000000|heritability:0.400000|differential:12.500000
+and basemean=100.000000; query probe 1 returns response 5.000000 exact (bad
+selection, bad probe refused; query before
+configure refused). Status reports the response/basemean or
+empty. Config carries selection/result/basemean= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts breeders-equation list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BreedersEquationRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-breeders-equation.ts`, section `breeders-equation`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

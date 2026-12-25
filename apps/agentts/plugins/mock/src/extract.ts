@@ -591,6 +591,7 @@ export const WRAPPER_NAMES = new Set([
   "effectivePopulationSize",
   "tajimaD",
   "haldaneMapping",
+  "breedersEquation",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1108,6 +1109,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   effectivePopulationSize: ["EffectivePopulationSizeSpec", "EffectivePopulationSizeResult"],
   tajimaD: ["TajimaDSpec", "TajimaDResult"],
   haldaneMapping: ["HaldaneMappingSpec", "HaldaneMappingResult"],
+  breedersEquation: ["BreedersEquationSpec", "BreedersEquationResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
