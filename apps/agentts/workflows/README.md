@@ -15431,6 +15431,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.478 brier-score trap (PM sequence 2026-12-25h slice 7)
+
+**What.** `brierScore({name?, op, probabilities?, outcomes?, probe?})`
+durable named configure/query/status, exact Brier score for probabilistic forecasts (mean squared probability error, skill against the base-rate baseline, with the base rate) over configured probabilities+outcomes (observations/brierscore/skill/baserate/baseline journaled, observations exact, bad probabilities/outcomes refused named) so an agent scores forecast probabilities against realized outcomes, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`brier-score-configured` / `brier-score-queried`
+/ `brier-score-status`; a SIGKILL replay returns the stored result
+exactly once). Configure probabilities: [0.9, 0.8, 0.3, 0.1, 0.6], outcomes: [1, 1, 0, 0, 1] journaling
+observations:5.000000|brierscore:0.062000|skill:0.741667|baserate:0.600000|baseline:0.240000
+and meanprobability=0.540000; query probe 1 returns observations 5.000000 exact (bad
+probabilities, outcomes, bad probe refused; query before
+configure refused). Status reports the observations/meanprobability or empty. Config
+carries probabilities/outcomes/result/meanprobability= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts brier-score list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BrierScoreRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-brier-score.ts`, section `brier-score`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
