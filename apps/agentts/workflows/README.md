@@ -15821,6 +15821,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.493 silhouette-score trap (PM sequence 2026-12-25k slice 1)
+
+**What.** `silhouetteScore({name?, op, points?, labels?, probe?})`
+durable named configure/query/status, exact mean silhouette width for a clustering (per-point cohesion against nearest-cluster separation, Euclidean, with the minimum and maximum widths and cluster count) over configured points+labels (observations/silhouette/minimum/maximum/clusters journaled, observations exact, bad points/labels refused named) so an agent states how tightly clustered points sit against their nearest rival cluster, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`silhouette-score-configured` / `silhouette-score-queried`
+/ `silhouette-score-status`; a SIGKILL replay returns the stored result
+exactly once). Configure points: [[0, 0], [0, 1], [10, 10], [10, 11], [20, 0], [20, 1]], labels: [1, 1, 2, 2, 3, 3] journaling
+observations:6.000000|silhouette:0.929290|minimum:0.927525|maximum:0.931054|clusters:3.000000
+and dimension=2.000000; query probe 1 returns observations 6.000000 exact (bad
+points, labels, bad probe refused; query before
+configure refused). Status reports the observations/dimension or empty. Config
+carries points/labels/result/dimension= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts silhouette-score list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SilhouetteScoreRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-silhouette-score.ts`, section `silhouette-score`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

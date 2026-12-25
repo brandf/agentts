@@ -2415,6 +2415,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-sign-test.ts"
     ],
+    "silhouette-score": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-silhouette-score.ts"
+    ],
     "simhash": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-simhash.ts"
@@ -9344,6 +9348,18 @@
       "unresolved path segments: queue.json"
     ],
     "sign-test": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "silhouette-score": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

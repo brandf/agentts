@@ -943,6 +943,7 @@ function usage(): never {
   agentts f-beta list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (f-beta trap, PM 2026-12-25j slice 5: list a run's journaled f-beta records — workflows fBeta({name?, op, truepositive?, falsepositive?, falsenegative?, truenegative?, beta?, probe?}) durable named configure/query/status, exact F-beta score for a classifier confusion table (beta-weighted harmonic mean of precision and recall, each stated, with accuracy) over configured truepositive+falsepositive+falsenegative+truenegative+beta (observations/fbeta/precision/recall/beta journaled, observations exact, bad truepositive/falsepositive/falsenegative/truenegative/beta refused named) so an agent states classifier quality at a chosen recall-versus-precision tradeoff, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts adjusted-rand-index list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (adjusted-rand-index trap, PM 2026-12-25j slice 6: list a run's journaled adjusted-rand-index records — workflows adjustedRandIndex({name?, op, firstlabels?, secondlabels?, probe?}) durable named configure/query/status, exact adjusted Rand index between two cluster labelings (pair-counting agreement corrected for chance, with the unadjusted Rand index and both cluster counts) over configured firstlabels+secondlabels (observations/adjustedrand/randindex/firstclusters/secondclusters journaled, observations exact, bad firstlabels/secondlabels refused named) so an agent states cluster agreement beyond chance pair overlap, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts normalized-mutual-information list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (normalized-mutual-information trap, PM 2026-12-25j slice 7: list a run's journaled normalized-mutual-information records — workflows normalizedMutualInformation({name?, op, firstlabels?, secondlabels?, probe?}) durable named configure/query/status, exact normalized mutual information between two cluster labelings (mutual information over the arithmetic mean entropy, natural log, with both entropies and the joint entropy) over configured firstlabels+secondlabels (observations/normalizedmutualinformation/mutualinformation/firstentropy/secondentropy journaled, observations exact, bad firstlabels/secondlabels refused named) so an agent states shared cluster information on a zero-to-one scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts silhouette-score list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (silhouette-score trap, PM 2026-12-25k slice 1: list a run's journaled silhouette-score records — workflows silhouetteScore({name?, op, points?, labels?, probe?}) durable named configure/query/status, exact mean silhouette width for a clustering (per-point cohesion against nearest-cluster separation, Euclidean, with the minimum and maximum widths and cluster count) over configured points+labels (observations/silhouette/minimum/maximum/clusters journaled, observations exact, bad points/labels refused named) so an agent states how tightly clustered points sit against their nearest rival cluster, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -22622,6 +22623,54 @@ async function cmdNormalizedMutualInformation(args: string[]): Promise<number> {
   }
 }
 
+/** Silhouette score list (PM 2026-12-25k slice 1):
+ * a run's journaled silhouette-score records. Flag
+ * discipline matches lineage. */
+async function cmdSilhouetteScore(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`silhouette-score refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listSilhouetteScore(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "silhouette-score": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no silhouette-score for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`silhouette-score "${e.name}" ${e.op} ${e.silhouetteScoreStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -25729,6 +25778,8 @@ async function main(): Promise<number> {
         return await cmdAdjustedRandIndex(args);
       case "normalized-mutual-information":
         return await cmdNormalizedMutualInformation(args);
+      case "silhouette-score":
+        return await cmdSilhouetteScore(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
