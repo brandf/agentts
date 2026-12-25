@@ -48410,3 +48410,160 @@ export function resolveKernelRidgeTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolveRansacTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "RansacRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`ransac trap ${trapId} for run ${runId} carries a non-object spec — ransac is {name?, op, points?, threshold?, iterations?, seed?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "points", "threshold", "iterations", "seed", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `ransac trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a ransac trap (they would journal); nothing journaled`
+      : `ransac trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`ransac trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`ransac trap ${trapId} name "${name}" is secret-named — name the ransac, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`ransac "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`ransac "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "points, threshold, iterations, seed"))) return w;
+    if (!(validRect(arg.points, -1000, 1000, 4, 64, 2, 2)))
+      return refuse(`ransac "${name}" trap ${trapId} bad points — points is 4..64 rows of 2 numbers -1000..1000; nothing journaled`);
+    if (!(validNum(arg.threshold, 0.001, 1000)))
+      return refuse(`ransac "${name}" trap ${trapId} bad threshold — threshold is a number 0.001..1000; nothing journaled`);
+    if (!(validInt(arg.iterations, 1, 1000)))
+      return refuse(`ransac "${name}" trap ${trapId} bad iterations — iterations is an integer 1..1000; nothing journaled`);
+    if (!(validInt(arg.seed, 0, 2147483647)))
+      return refuse(`ransac "${name}" trap ${trapId} bad seed — seed is an integer 0..2147483647; nothing journaled`);
+
+    if (new Set((arg.points as number[][]).map((p) => p[0])).size < 2)
+      return refuse(`ransac "${name}" trap ${trapId} bad points — points need at least 2 distinct x values; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("points", "threshold", "iterations", "seed"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`ransac "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("points", "threshold", "iterations", "seed", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["ransac-configured", "ransac-queried", "ransac-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "ransac", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`ransac "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`ransac "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const points = arg.points as number[][];
+    const threshold = arg.threshold as number;
+    const iterations = arg.iterations as number;
+    let rngState = arg.seed as number;
+    const rnd = () => {
+      rngState = (1103515245 * rngState + 12345) % 2147483648;
+      return rngState / 2147483648;
+    };
+    let best: number[][] = [];
+    for (let it = 0; it < iterations; it++) {
+      const i = Math.floor(rnd() * points.length);
+      const j = Math.floor(rnd() * points.length);
+      if (i === j || points[i][0] === points[j][0]) continue;
+      const slope0 = (points[j][1] - points[i][1]) / (points[j][0] - points[i][0]);
+      const intercept0 = points[i][1] - slope0 * points[i][0];
+      const inliers = points.filter((p) =>
+        Math.abs(p[1] - (slope0 * p[0] + intercept0)) <= threshold);
+      if (inliers.length > best.length) best = inliers;
+    }
+    if (best.length < 2) best = points.slice(0, 2);
+    const mx = best.reduce((s, p) => s + p[0], 0) / best.length;
+    const my = best.reduce((s, p) => s + p[1], 0) / best.length;
+    const slope = best.reduce((s, p) => s + (p[0] - mx) * (p[1] - my), 0) /
+      best.reduce((s, p) => s + (p[0] - mx) ** 2, 0);
+    const intercept = my - slope * mx;
+    const rmse = Math.sqrt(best.reduce((s, p) =>
+      s + (p[1] - (slope * p[0] + intercept)) ** 2, 0) / best.length);
+    const resultEncoded = `points:${fmt(points.length)}|inliers:${fmt(best.length)}|slope:${fmt(slope)}|intercept:${fmt(intercept)}|rmse:${fmt(rmse)}`;
+    const extra = `iterations=${iterations}`;
+    const configEntries = [`points=${encodeMatrix(arg.points)}`, `threshold=${arg.threshold}`, `iterations=${arg.iterations}`, `seed=${arg.seed}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 4;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "ransac-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`ransac "${name}" trap ${trapId} query before configure — configure points, threshold, iterations, seed first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`ransac "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "ransac-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "ransac-status";
+  }
+
+  writeTrapResult(host, "ransac", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

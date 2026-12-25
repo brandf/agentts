@@ -13117,6 +13117,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.389 ransac trap (PM sequence 2026-12-24v slice 2)
+
+**What.** `ransac({name?, op, points?, threshold?, iterations?, seed?, probe?})`
+durable named configure/query/status, exact seeded RANSAC line fit (LCG pair sampling, inlier consensus, OLS refit on inliers) over configured points+threshold+iterations+seed (points/inliers/slope/intercept/rmse journaled, points exact, bad points/threshold/iterations/seed refused named) so an agent fits a robust trend line through outlier-contaminated outcome points, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`ransac-configured` / `ransac-queried`
+/ `ransac-status`; a SIGKILL replay returns the stored result
+exactly once). Configure points: [[0, 1], [1, 3], [2, 5], [3, 7], [4, 9], [5, 11], [2, 20], [4, -10]], threshold: 0.5, iterations: 40, seed: 7 journaling
+points:8.000000|inliers:6.000000|slope:2.000000|intercept:1.000000|rmse:0.000000
+and iterations=40; query probe 1 returns points 8.000000 exact (bad
+points, threshold, iterations, seed, bad probe refused; query before
+configure refused). Status reports the points/iterations or empty. Config
+carries points/threshold/iterations/seed/result/iterations= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts ransac list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RansacRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-ransac.ts`, section `ransac`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
