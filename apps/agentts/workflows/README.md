@@ -13247,6 +13247,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.394 log-rank trap (PM sequence 2026-12-24v slice 7)
+
+**What.** `logRank({name?, op, times?, events?, groups?, alpha?, probe?})`
+durable named configure/query/status, exact log-rank test (observed-minus-expected events, variance, chi-square p-value) over configured times+events+groups+alpha (observations/events/statistic/pvalue/significant journaled, observations exact, bad times/events/groups/alpha refused named) so an agent compares survival curves between two outcome groups, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`log-rank-configured` / `log-rank-queried`
+/ `log-rank-status`; a SIGKILL replay returns the stored result
+exactly once). Configure times: [1, 2, 3, 4, 2, 3, 4, 5], events: [1, 1, 0, 1, 1, 0, 1, 1], groups: [0, 0, 0, 0, 1, 1, 1, 1], alpha: 0.05 journaling
+observations:8.000000|events:6.000000|statistic:1.082421|pvalue:0.298157|significant:0.000000
+and groupone=4; query probe 1 returns observations 8.000000 exact (bad
+times, events, groups, alpha, bad probe refused; query before
+configure refused). Status reports the observations/groupone or empty. Config
+carries times/events/groups/alpha/result/groupone= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts log-rank list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LogRankRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-log-rank.ts`, section `log-rank`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

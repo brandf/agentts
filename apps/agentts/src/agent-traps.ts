@@ -49180,3 +49180,185 @@ export function resolveNelsonAalenTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolveLogRankTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "LogRankRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`log-rank trap ${trapId} for run ${runId} carries a non-object spec — log-rank is {name?, op, times?, events?, groups?, alpha?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "times", "events", "groups", "alpha", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `log-rank trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a log-rank trap (they would journal); nothing journaled`
+      : `log-rank trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`log-rank trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`log-rank trap ${trapId} name "${name}" is secret-named — name the log-rank, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`log-rank "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`log-rank "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "times, events, groups, alpha"))) return w;
+    if (!(validNums(arg.times, 0.001, 100000, 4, 128)))
+      return refuse(`log-rank "${name}" trap ${trapId} bad times — times is 4..128 numbers 0.001..100000; nothing journaled`);
+    if (!(validNums(arg.events, 0, 1, 4, 128) && (arg.events as number[]).every((e) => e === 0 || e === 1)))
+      return refuse(`log-rank "${name}" trap ${trapId} bad events — events is 4..128 binary 0/1 values; nothing journaled`);
+    if (!(validNums(arg.groups, 0, 1, 4, 128) && (arg.groups as number[]).every((g) => g === 0 || g === 1)))
+      return refuse(`log-rank "${name}" trap ${trapId} bad groups — groups is 4..128 binary 0/1 values; nothing journaled`);
+    if (!(validNum(arg.alpha, 0.001, 0.5)))
+      return refuse(`log-rank "${name}" trap ${trapId} bad alpha — alpha is a number 0.001..0.5; nothing journaled`);
+
+    if ((arg.times as number[]).length !== (arg.events as number[]).length ||
+        (arg.times as number[]).length !== (arg.groups as number[]).length)
+      return refuse(`log-rank "${name}" trap ${trapId} bad times — times/events/groups need equal length; nothing journaled`);
+    if (!(arg.groups as number[]).includes(0) || !(arg.groups as number[]).includes(1) ||
+        !(arg.events as number[]).includes(1))
+      return refuse(`log-rank "${name}" trap ${trapId} bad groups — groups need both 0 and 1 and events need at least one event; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("times", "events", "groups", "alpha"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`log-rank "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("times", "events", "groups", "alpha", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["log-rank-configured", "log-rank-queried", "log-rank-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "logRank", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`log-rank "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`log-rank "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const lgamma = (x: number): number => {
+      const c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028,
+        771.32342877765313, -176.61502916214059, 12.507343278686905,
+        -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+      if (x < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * x)) - lgamma(1 - x);
+      x -= 1; let a = c[0]; const t = x + 7.5;
+      for (let i = 1; i < 9; i++) a += c[i] / (x + i);
+      return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a);
+    };
+    const gammaQ = (a: number, x: number): number => {
+      if (x === 0) return 1;
+      if (x < a + 1) {
+        let ap = a, sum = 1 / a, del = sum;
+        for (let i = 0; i < 1000; i++) { ap++; del *= x / ap; sum += del;
+          if (Math.abs(del) < Math.abs(sum) * 1e-15) break; }
+        return 1 - sum * Math.exp(-x + a * Math.log(x) - lgamma(a));
+      }
+      const tiny = 1e-300; let b = x + 1 - a, c = 1 / tiny, d = 1 / b, h = d;
+      for (let i = 1; i < 1000; i++) {
+        const an = -i * (i - a); b += 2; d = an * d + b;
+        if (Math.abs(d) < tiny) d = tiny;
+        c = b + an / c; if (Math.abs(c) < tiny) c = tiny;
+        d = 1 / d; const delta = d * c; h *= delta;
+        if (Math.abs(delta - 1) < 1e-15) break;
+      }
+      return Math.exp(-x + a * Math.log(x) - lgamma(a)) * h;
+    };
+    const chi2Sf = (x: number, k: number) => gammaQ(k / 2, x / 2);
+
+    const times = arg.times as number[]; const events = arg.events as number[];
+    const groups = arg.groups as number[]; const alpha = arg.alpha as number;
+    const eventTimes = [...new Set(times.filter((_, i) => events[i] === 1))]
+      .sort((a, b) => a - b);
+    let observed = 0; let expected = 0; let variance = 0;
+    for (const t of eventTimes) {
+      const atRisk = times.filter((tt) => tt >= t).length;
+      const atRisk1 = times.filter((tt, i) => tt >= t && groups[i] === 1).length;
+      const d = times.filter((tt, i) => tt === t && events[i] === 1).length;
+      const d1 = times.filter((tt, i) =>
+        tt === t && events[i] === 1 && groups[i] === 1).length;
+      observed += d1; expected += d * atRisk1 / atRisk;
+      if (atRisk > 1)
+        variance += (atRisk1 / atRisk) * (1 - atRisk1 / atRisk) *
+          ((atRisk - d) / (atRisk - 1)) * d;
+    }
+    const statistic = (observed - expected) ** 2 / variance;
+    const pvalue = chi2Sf(statistic, 1);
+    const eventCount = events.reduce((s, e) => s + e, 0);
+    const resultEncoded = `observations:${fmt(times.length)}|events:${fmt(eventCount)}|statistic:${fmt(statistic)}|pvalue:${fmt(pvalue)}|significant:${fmt(pvalue < alpha ? 1 : 0)}`;
+    const extra = `groupone=${groups.reduce((s, g) => s + g, 0)}`;
+    const configEntries = [`times=${(arg.times as number[]).join(",")}`, `events=${(arg.events as number[]).join(",")}`, `groups=${(arg.groups as number[]).join(",")}`, `alpha=${arg.alpha}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 4;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "log-rank-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`log-rank "${name}" trap ${trapId} query before configure — configure times, events, groups, alpha first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`log-rank "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "log-rank-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "log-rank-status";
+  }
+
+  writeTrapResult(host, "logRank", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

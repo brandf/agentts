@@ -3598,6 +3598,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "log-rank",
+   "file": "tests/test-log-rank.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "log-rank trap suite (PM sequence 2026-12-24v slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
