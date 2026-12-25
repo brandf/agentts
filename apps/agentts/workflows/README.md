@@ -15405,6 +15405,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.477 fragility-index trap (PM sequence 2026-12-25h slice 6)
+
+**What.** `fragilityIndex({name?, op, treatmentevents?, treatmentnonevents?, controlevents?, controlnonevents?, probe?})`
+durable named configure/query/status, exact fragility index for a two-by-two trial result (treatment non-events converted to events until the two-sided Fisher exact p reaches 0.05, with the initial and final p and the fragility quotient) over configured treatmentevents+treatmentnonevents+controlevents+controlnonevents (observations/fragilityindex/pvalue/finalpvalue/quotient journaled, observations exact, bad treatmentevents/treatmentnonevents/controlevents/controlnonevents refused named) so an agent states how few event flips would erase a significant result, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`fragility-index-configured` / `fragility-index-queried`
+/ `fragility-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure treatmentevents: 5, treatmentnonevents: 45, controlevents: 15, controlnonevents: 35 journaling
+observations:100.000000|fragilityindex:2.000000|pvalue:0.022835|finalpvalue:0.089673|quotient:0.020000
+and finalevents=7.000000; query probe 1 returns observations 100.000000 exact (bad
+treatmentevents, treatmentnonevents, controlevents, controlnonevents, bad probe refused; query before
+configure refused). Status reports the observations/finalevents or empty. Config
+carries treatmentevents/treatmentnonevents/controlevents/controlnonevents/result/finalevents= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts fragility-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `FragilityIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-fragility-index.ts`, section `fragility-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

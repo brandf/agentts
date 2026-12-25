@@ -61009,3 +61009,174 @@ export function resolveBreslowDayTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolveFragilityIndexTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "FragilityIndexRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`fragility-index trap ${trapId} for run ${runId} carries a non-object spec — fragility-index is {name?, op, treatmentevents?, treatmentnonevents?, controlevents?, controlnonevents?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "treatmentevents", "treatmentnonevents", "controlevents", "controlnonevents", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `fragility-index trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a fragility-index trap (they would journal); nothing journaled`
+      : `fragility-index trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`fragility-index trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`fragility-index trap ${trapId} name "${name}" is secret-named — name the fragility-index, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`fragility-index "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`fragility-index "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "treatmentevents, treatmentnonevents, controlevents, controlnonevents"))) return w;
+    if (!(validInt(arg.treatmentevents, 0, 1000000)))
+      return refuse(`fragility-index "${name}" trap ${trapId} bad treatmentevents — treatmentevents is an integer 0..1000000; nothing journaled`);
+    if (!(validInt(arg.treatmentnonevents, 1, 1000000)))
+      return refuse(`fragility-index "${name}" trap ${trapId} bad treatmentnonevents — treatmentnonevents is an integer 1..1000000; nothing journaled`);
+    if (!(validInt(arg.controlevents, 0, 1000000)))
+      return refuse(`fragility-index "${name}" trap ${trapId} bad controlevents — controlevents is an integer 0..1000000; nothing journaled`);
+    if (!(validInt(arg.controlnonevents, 1, 1000000)))
+      return refuse(`fragility-index "${name}" trap ${trapId} bad controlnonevents — controlnonevents is an integer 1..1000000; nothing journaled`);
+
+    if ((arg.treatmentevents as number) / ((arg.treatmentevents as number) + (arg.treatmentnonevents as number)) >=
+        (arg.controlevents as number) / ((arg.controlevents as number) + (arg.controlnonevents as number)))
+      return refuse(`fragility-index "${"${name}"}" trap ${"${trapId}"} bad treatmentevents — the treatment event rate must sit below the control rate so conversions move toward the null; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("treatmentevents", "treatmentnonevents", "controlevents", "controlnonevents"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`fragility-index "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("treatmentevents", "treatmentnonevents", "controlevents", "controlnonevents", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["fragility-index-configured", "fragility-index-queried", "fragility-index-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "fragilityIndex", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`fragility-index "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`fragility-index "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const treatmentevents = arg.treatmentevents as number;
+    const treatmentnonevents = arg.treatmentnonevents as number;
+    const controlevents = arg.controlevents as number;
+    const controlnonevents = arg.controlnonevents as number;
+    const lgamma = (x: number): number => {
+      const c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028,
+        771.32342877765313, -176.61502916214059, 12.507343278686905,
+        -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+      if (x < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * x)) - lgamma(1 - x);
+      x -= 1; let a = c[0]; const t = x + 7.5;
+      for (let i = 1; i < 9; i++) a += c[i] / (x + i);
+      return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a);
+    };
+    const logChoose = (n: number, k: number) =>
+      lgamma(n + 1) - lgamma(k + 1) - lgamma(n - k + 1);
+    const fisherP = (a: number, b: number, c: number, d: number): number => {
+      const size = a + b + c + d; const rowTotal = a + b; const colTotal = a + c;
+      const prob = (x: number) => Math.exp(logChoose(rowTotal, x) +
+        logChoose(size - rowTotal, colTotal - x) - logChoose(size, colTotal));
+      const observed = prob(a);
+      let p = 0;
+      for (let x = Math.max(0, colTotal - (size - rowTotal));
+           x <= Math.min(rowTotal, colTotal); x++) {
+        const px = prob(x);
+        if (px <= observed * (1 + 1e-12)) p += px;
+      }
+      return p;
+    };
+    const total = treatmentevents + treatmentnonevents + controlevents + controlnonevents;
+    const pvalue = fisherP(treatmentevents, treatmentnonevents, controlevents, controlnonevents);
+    let fragilityindex = 0;
+    while (fragilityindex < treatmentnonevents &&
+           fisherP(treatmentevents + fragilityindex,
+             treatmentnonevents - fragilityindex,
+             controlevents, controlnonevents) < 0.05)
+      fragilityindex++;
+    const finalpvalue = fisherP(treatmentevents + fragilityindex,
+      treatmentnonevents - fragilityindex, controlevents, controlnonevents);
+    const quotient = fragilityindex / total;
+    const finalevents = treatmentevents + fragilityindex;
+    const resultEncoded = `observations:${fmt(total)}|fragilityindex:${fmt(fragilityindex)}|pvalue:${fmt(pvalue)}|finalpvalue:${fmt(finalpvalue)}|quotient:${fmt(quotient)}`;
+    const extra = `finalevents=${fmt(finalevents)}`;
+    const configEntries = [`treatmentevents=${arg.treatmentevents}`, `treatmentnonevents=${arg.treatmentnonevents}`, `controlevents=${arg.controlevents}`, `controlnonevents=${arg.controlnonevents}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 4;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "fragility-index-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`fragility-index "${name}" trap ${trapId} query before configure — configure treatmentevents, treatmentnonevents, controlevents, controlnonevents first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`fragility-index "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "fragility-index-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "fragility-index-status";
+  }
+
+  writeTrapResult(host, "fragilityIndex", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

@@ -927,6 +927,7 @@ function usage(): never {
   agentts begg-test list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (begg-test trap, PM 2026-12-25h slice 3: list a run's journaled begg-test records — workflows beggTest({name?, op, effects?, variances?, probe?}) durable named configure/query/status, exact Begg-Mazumdar rank-correlation test for funnel-plot asymmetry (Kendall score between standardized effects and their variances, tau and continuity-corrected z) over configured effects+variances (observations/tau/score/zstatistic/variance journaled, observations exact, bad effects/variances refused named) so an agent tests a meta-analysis for small-study effects by ranks, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts peto-odds-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (peto-odds-ratio trap, PM 2026-12-25h slice 4: list a run's journaled peto-odds-ratio records — workflows petoOddsRatio({name?, op, a?, b?, c?, d?, probe?}) durable named configure/query/status, exact Peto pooled odds ratio across stratified two-by-two tables (summed observed-minus-expected over summed hypergeometric variance as the log odds ratio, with its z) over configured a+b+c+d (observations/oddsratio/logodds/zstatistic/variance journaled, observations exact, bad a/b/c/d refused named) so an agent pools an odds ratio by the Peto one-step method, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts breslow-day list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (breslow-day trap, PM 2026-12-25h slice 5: list a run's journaled breslow-day records — workflows breslowDay({name?, op, a?, b?, c?, d?, probe?}) durable named configure/query/status, exact Breslow-Day homogeneity test for a common odds ratio across strata (expected cell counts under the Mantel-Haenszel odds ratio, chi-square on strata-minus-one degrees) over configured a+b+c+d (observations/chisquare/oddsratio/strata/degrees journaled, observations exact, bad a/b/c/d refused named) so an agent tests whether stratum odds ratios share one common value, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts fragility-index list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (fragility-index trap, PM 2026-12-25h slice 6: list a run's journaled fragility-index records — workflows fragilityIndex({name?, op, treatmentevents?, treatmentnonevents?, controlevents?, controlnonevents?, probe?}) durable named configure/query/status, exact fragility index for a two-by-two trial result (treatment non-events converted to events until the two-sided Fisher exact p reaches 0.05, with the initial and final p and the fragility quotient) over configured treatmentevents+treatmentnonevents+controlevents+controlnonevents (observations/fragilityindex/pvalue/finalpvalue/quotient journaled, observations exact, bad treatmentevents/treatmentnonevents/controlevents/controlnonevents refused named) so an agent states how few event flips would erase a significant result, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -21838,6 +21839,54 @@ async function cmdBreslowDay(args: string[]): Promise<number> {
   }
 }
 
+/** Fragility index list (PM 2026-12-25h slice 6):
+ * a run's journaled fragility-index records. Flag
+ * discipline matches lineage. */
+async function cmdFragilityIndex(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`fragility-index refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listFragilityIndex(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "fragility-index": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no fragility-index for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`fragility-index "${e.name}" ${e.op} ${e.fragilityIndexStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -24913,6 +24962,8 @@ async function main(): Promise<number> {
         return await cmdPetoOddsRatio(args);
       case "breslow-day":
         return await cmdBreslowDay(args);
+      case "fragility-index":
+        return await cmdFragilityIndex(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

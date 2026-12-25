@@ -494,6 +494,7 @@ export const WRAPPER_NAMES = new Set([
   "beggTest",
   "petoOddsRatio",
   "breslowDay",
+  "fragilityIndex",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -914,6 +915,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   beggTest: ["BeggTestSpec", "BeggTestResult"],
   petoOddsRatio: ["PetoOddsRatioSpec", "PetoOddsRatioResult"],
   breslowDay: ["BreslowDaySpec", "BreslowDayResult"],
+  fragilityIndex: ["FragilityIndexSpec", "FragilityIndexResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
