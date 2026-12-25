@@ -16757,6 +16757,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.529 shannon-index trap (PM sequence 2026-12-25p slice 2)
+
+**What.** `shannonIndex({name?, op, counts?, probe?})`
+durable named configure/query/status, exact Shannon diversity index for species counts (minus the sum of each species proportion times its natural log, with the richness and maximum log richness) over configured counts (observations/shannon/richness/maximum journaled, observations exact, bad counts refused named) so an agent states information-theoretic species diversity, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`shannon-index-configured` / `shannon-index-queried`
+/ `shannon-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure counts: [10, 20, 30, 40] journaling
+observations:100.000000|shannon:1.279854|richness:4.000000|maximum:1.386294
+and evenness=0.923220; query probe 1 returns observations 100.000000 exact (bad
+counts, bad probe refused; query before
+configure refused). Status reports the observations/evenness or empty. Config
+carries counts/result/evenness= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts shannon-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ShannonIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-shannon-index.ts`, section `shannon-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

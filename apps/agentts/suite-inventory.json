@@ -4813,6 +4813,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "shannon-index",
+   "file": "tests/test-shannon-index.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "shannon-index trap suite (PM sequence 2026-12-25p slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
