@@ -5182,6 +5182,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "narrow-sense-heritability",
+   "file": "tests/test-narrow-sense-heritability.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "narrow-sense-heritability trap suite (sequence 2026-12-25v slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -1020,6 +1020,7 @@ function usage(): never {
   agentts watterson-theta list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (watterson-theta trap, sequence 2026-12-25u slice 5: list a run's journaled watterson-theta records — workflows wattersonTheta({name?, op, segregating?, samplesize?, length?, probe?}) durable named configure/query/status, exact Watterson theta for segregating sites in a sequence sample (segregating sites over the harmonic sample-size factor and sequence length, with the segregating count and harmonic factor) over configured segregating+samplesize+length (observations/theta/segregating/harmonic journaled, observations exact, bad segregating/samplesize/length refused named) so an agent states per-site population mutation rate strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts nucleotide-diversity list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (nucleotide-diversity trap, sequence 2026-12-25u slice 6: list a run's journaled nucleotide-diversity records — workflows nucleotideDiversity({name?, op, differences?, length?, probe?}) durable named configure/query/status, exact nucleotide diversity for pairwise sequence differences (mean pairwise differences over sequence length, with the sequence and pair counts) over configured differences+length (observations/diversity/sequences/pairs journaled, observations exact, bad differences/length refused named) so an agent states per-site pairwise diversity strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts linkage-disequilibrium list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (linkage-disequilibrium trap, sequence 2026-12-25u slice 7: list a run's journaled linkage-disequilibrium records — workflows linkageDisequilibrium({name?, op, haplotypes?, probe?}) durable named configure/query/status, exact linkage disequilibrium for two-locus haplotype counts (squared correlation and normalized disequilibrium from the coupling haplotype excess, with the raw disequilibrium) over configured haplotypes (observations/rsquared/dprime/disequilibrium journaled, observations exact, bad haplotypes refused named) so an agent states allelic association strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts narrow-sense-heritability list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (narrow-sense-heritability trap, sequence 2026-12-25v slice 1: list a run's journaled narrow-sense-heritability records — workflows narrowSenseHeritability({name?, op, variances?, probe?}) durable named configure/query/status, exact narrow-sense heritability for variance components (additive variance over total phenotypic variance, with broad-sense heritability and the environmental share) over configured variances (observations/narrow/broad/environmental journaled, observations exact, bad variances refused named) so an agent states the heritable share of trait variance strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -26395,6 +26396,54 @@ async function cmdLinkageDisequilibrium(args: string[]): Promise<number> {
   }
 }
 
+/** Narrow-sense heritability list (sequence 2026-12-25v slice 1):
+ * a run's journaled narrow-sense-heritability records. Flag
+ * discipline matches lineage. */
+async function cmdNarrowSenseHeritability(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`narrow-sense-heritability refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listNarrowSenseHeritability(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "narrow-sense-heritability": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no narrow-sense-heritability for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`narrow-sense-heritability "${e.name}" ${e.op} ${e.narrowSenseHeritabilityStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -29656,6 +29705,8 @@ async function main(): Promise<number> {
         return await cmdNucleotideDiversity(args);
       case "linkage-disequilibrium":
         return await cmdLinkageDisequilibrium(args);
+      case "narrow-sense-heritability":
+        return await cmdNarrowSenseHeritability(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

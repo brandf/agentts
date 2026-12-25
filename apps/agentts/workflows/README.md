@@ -17823,6 +17823,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.570 narrow-sense-heritability trap (sequence 2026-12-25v slice 1)
+
+**What.** `narrowSenseHeritability({name?, op, variances?, probe?})`
+durable named configure/query/status, exact narrow-sense heritability for variance components (additive variance over total phenotypic variance, with broad-sense heritability and the environmental share) over configured variances (observations/narrow/broad/environmental journaled, observations exact, bad variances refused named) so an agent states the heritable share of trait variance strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`narrow-sense-heritability-configured` / `narrow-sense-heritability-queried`
+/ `narrow-sense-heritability-status`; a SIGKILL replay returns the stored result
+exactly once). Configure variances: [30, 10, 60] journaling
+observations:100.000000|narrow:0.300000|broad:0.400000|environmental:0.600000
+and dominanceshare=0.100000; query probe 1 returns observations 100.000000 exact (bad
+variances, bad probe refused; query before
+configure refused). Status reports the observations/dominanceshare or
+empty. Config carries variances/result/dominanceshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts narrow-sense-heritability list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `NarrowSenseHeritabilityRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-narrow-sense-heritability.ts`, section `narrow-sense-heritability`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
