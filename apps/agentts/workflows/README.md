@@ -17563,6 +17563,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.560 hardy-weinberg trap (sequence 2026-12-25t slice 5)
+
+**What.** `hardyWeinberg({name?, op, genotypes?, probe?})`
+durable named configure/query/status, exact Hardy-Weinberg chi-square for genotype counts (sum of squared observed minus expected genotype counts over expected under allele-frequency equilibrium, with the allele frequency and heterozygote count) over configured genotypes (observations/chisquare/allelefreq/heterozygotes journaled, observations exact, bad genotypes refused named) so an agent states departure from Hardy-Weinberg equilibrium above zero, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`hardy-weinberg-configured` / `hardy-weinberg-queried`
+/ `hardy-weinberg-status`; a SIGKILL replay returns the stored result
+exactly once). Configure genotypes: [40, 40, 20] journaling
+observations:100.000000|chisquare:2.777778|allelefreq:0.600000|heterozygotes:40.000000
+and expectedhet=48.000000; query probe 1 returns observations 100.000000 exact (bad
+genotypes, bad probe refused; query before
+configure refused). Status reports the observations/expectedhet or empty. Config
+carries genotypes/result/expectedhet= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts hardy-weinberg list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HardyWeinbergRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-hardy-weinberg.ts`, section `hardy-weinberg`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -577,6 +577,7 @@ export const WRAPPER_NAMES = new Set([
   "bootstrapRichness",
   "ruzickaSimilarity",
   "raoQuadraticEntropy",
+  "hardyWeinberg",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1080,6 +1081,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   bootstrapRichness: ["BootstrapRichnessSpec", "BootstrapRichnessResult"],
   ruzickaSimilarity: ["RuzickaSimilaritySpec", "RuzickaSimilarityResult"],
   raoQuadraticEntropy: ["RaoQuadraticEntropySpec", "RaoQuadraticEntropyResult"],
+  hardyWeinberg: ["HardyWeinbergSpec", "HardyWeinbergResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

@@ -72840,3 +72840,140 @@ export function resolveRaoQuadraticEntropyTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolveHardyWeinbergTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "HardyWeinbergRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`hardy-weinberg trap ${trapId} for run ${runId} carries a non-object spec — hardy-weinberg is {name?, op, genotypes?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "genotypes", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `hardy-weinberg trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a hardy-weinberg trap (they would journal); nothing journaled`
+      : `hardy-weinberg trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`hardy-weinberg trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`hardy-weinberg trap ${trapId} name "${name}" is secret-named — name the hardy-weinberg, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`hardy-weinberg "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`hardy-weinberg "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "genotypes"))) return w;
+    if (!(validNums(arg.genotypes, 0, 100000, 2, 256)))
+      return refuse(`hardy-weinberg "${name}" trap ${trapId} bad genotypes — genotypes is 2..256 numbers 0..100000; nothing journaled`);
+
+    if ((arg.genotypes as number[]).length !== 3 ||
+        (arg.genotypes as number[]).some((v) => !Number.isInteger(v) || v <= 0) ||
+        (arg.genotypes as number[])[1] * (arg.genotypes as number[])[1] ===
+          4 * (arg.genotypes as number[])[0] * (arg.genotypes as number[])[2])
+      return refuse(`hardy-weinberg "${"${name}"}" trap ${"${trapId}"} bad genotypes — genotypes must hold exactly three positive integer counts (both homozygotes and heterozygotes) away from exact equilibrium so chi-square is positive; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("genotypes"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`hardy-weinberg "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("genotypes", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["hardy-weinberg-configured", "hardy-weinberg-queried", "hardy-weinberg-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "hardyWeinberg", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`hardy-weinberg "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`hardy-weinberg "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const genotypes = arg.genotypes as number[];
+    const count = genotypes.reduce((s, v) => s + v, 0);
+    const allelefreq = (2 * genotypes[0] + genotypes[1]) / (2 * count);
+    const q = 1 - allelefreq;
+    const expected = [allelefreq * allelefreq * count,
+      2 * allelefreq * q * count, q * q * count];
+    const chisquare = genotypes.reduce(
+      (s, v, i) => s + (v - expected[i]) * (v - expected[i]) / expected[i], 0);
+    const heterozygotes = genotypes[1];
+    const expectedhet = expected[1];
+    const resultEncoded = `observations:${fmt(count)}|chisquare:${fmt(chisquare)}|allelefreq:${fmt(allelefreq)}|heterozygotes:${fmt(heterozygotes)}`;
+    const extra = `expectedhet=${fmt(expectedhet)}`;
+    const configEntries = [`genotypes=${(arg.genotypes as number[]).join(",")}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 1;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "hardy-weinberg-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`hardy-weinberg "${name}" trap ${trapId} query before configure — configure genotypes first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`hardy-weinberg "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "hardy-weinberg-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "hardy-weinberg-status";
+  }
+
+  writeTrapResult(host, "hardyWeinberg", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
