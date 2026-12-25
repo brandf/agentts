@@ -1169,6 +1169,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-hdbscan.ts"
     ],
+    "hedges-g": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-hedges-g.ts"
+    ],
     "hidden-markov": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-hidden-markov.ts"
@@ -5778,6 +5782,18 @@
       "unresolved path segments: queue.json"
     ],
     "hdbscan": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "hedges-g": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

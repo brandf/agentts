@@ -13637,6 +13637,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.409 hedges-g trap (PM sequence 2026-12-24y slice 1)
+
+**What.** `hedgesG({name?, op, groupA?, groupB?, probe?})`
+durable named configure/query/status, exact Hedges g effect size (small-sample correction factor applied to Cohen d, pooled standard deviation) over configured groupA+groupB (observations/effect/correction/pooled/cohensd journaled, observations exact, bad groupA/groupB refused named) so an agent sizes a group difference without small-sample inflation, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`hedges-g-configured` / `hedges-g-queried`
+/ `hedges-g-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groupA: [2, 4, 4, 6, 8], groupB: [5, 7, 9, 9, 10] journaling
+observations:10.000000|effect:1.347620|correction:0.903226|pooled:2.144761|cohensd:1.492008
+and groupone=5; query probe 1 returns observations 10.000000 exact (bad
+groupA, groupB, bad probe refused; query before
+configure refused). Status reports the observations/groupone or empty. Config
+carries groupA/groupB/result/groupone= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts hedges-g list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HedgesGRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-hedges-g.ts`, section `hedges-g`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

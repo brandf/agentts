@@ -426,6 +426,7 @@ export const WRAPPER_NAMES = new Set([
   "dickeyFuller",
   "cronbachAlpha",
   "cohensD",
+  "hedgesG",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -778,6 +779,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   dickeyFuller: ["DickeyFullerSpec", "DickeyFullerResult"],
   cronbachAlpha: ["CronbachAlphaSpec", "CronbachAlphaResult"],
   cohensD: ["CohensDSpec", "CohensDResult"],
+  hedgesG: ["HedgesGSpec", "HedgesGResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

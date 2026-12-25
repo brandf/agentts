@@ -3733,6 +3733,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "hedges-g",
+   "file": "tests/test-hedges-g.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "hedges-g trap suite (PM sequence 2026-12-24y slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
