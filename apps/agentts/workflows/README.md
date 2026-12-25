@@ -16965,6 +16965,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.537 morisita-index trap (PM sequence 2026-12-25q slice 3)
+
+**What.** `morisitaIndex({name?, op, counts?, probe?})`
+durable named configure/query/status, exact Morisita dispersion index for quadrat counts (quadrats times the sum of count times count minus one, over total times total minus one, with the quadrats and pair sum) over configured counts (observations/morisita/quadrats/pairs journaled, observations exact, bad counts refused named) so an agent states spatial clumping above the random expectation of one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`morisita-index-configured` / `morisita-index-queried`
+/ `morisita-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure counts: [10, 20, 30, 40] journaling
+observations:100.000000|morisita:1.171717|quadrats:4.000000|pairs:2900.000000
+and expected=1.000000; query probe 1 returns observations 100.000000 exact (bad
+counts, bad probe refused; query before
+configure refused). Status reports the observations/expected or empty. Config
+carries counts/result/expected= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts morisita-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MorisitaIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-morisita-index.ts`, section `morisita-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

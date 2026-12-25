@@ -2018,6 +2018,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-moods-median.ts"
     ],
+    "morisita-index": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-morisita-index.ts"
+    ],
     "multidimensional-scaling": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-multidimensional-scaling.ts"
@@ -8356,6 +8360,18 @@
       "unresolved path segments: queue.json"
     ],
     "moods-median": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "morisita-index": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
