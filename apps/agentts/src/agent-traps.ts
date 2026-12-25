@@ -60558,3 +60558,145 @@ export function resolveHartungKnappTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolveBeggTestTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BeggTestRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`begg-test trap ${trapId} for run ${runId} carries a non-object spec — begg-test is {name?, op, effects?, variances?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "effects", "variances", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `begg-test trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a begg-test trap (they would journal); nothing journaled`
+      : `begg-test trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`begg-test trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`begg-test trap ${trapId} name "${name}" is secret-named — name the begg-test, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`begg-test "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`begg-test "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "effects, variances"))) return w;
+    if (!(validNums(arg.effects, -1000, 1000, 3, 256)))
+      return refuse(`begg-test "${name}" trap ${trapId} bad effects — effects is 3..256 numbers -1000..1000; nothing journaled`);
+    if (!(validNums(arg.variances, 1e-06, 1000, 3, 256)))
+      return refuse(`begg-test "${name}" trap ${trapId} bad variances — variances is 3..256 numbers 1e-06..1000; nothing journaled`);
+
+    if ((arg.effects as number[]).length !== (arg.variances as number[]).length ||
+        new Set(arg.variances as number[]).size !== (arg.variances as number[]).length ||
+        new Set(arg.effects as number[]).size !== (arg.effects as number[]).length)
+      return refuse(`begg-test "${"${name}"}" trap ${"${trapId}"} bad effects — effects/variances must match in length with distinct effects and variances so ranks are untied; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("effects", "variances"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`begg-test "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("effects", "variances", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["begg-test-configured", "begg-test-queried", "begg-test-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "beggTest", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`begg-test "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`begg-test "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const effects = arg.effects as number[];
+    const variances = arg.variances as number[];
+    const count = effects.length;
+    const weights = variances.map((v) => 1 / v);
+    const weightSum = weights.reduce((s, v) => s + v, 0);
+    const fixedeffect = weights.reduce((s, w, i) => s + w * effects[i], 0) / weightSum;
+    const standardized = effects.map((e, i) => (e - fixedeffect) / Math.sqrt(variances[i] - 1 / weightSum));
+    let score = 0;
+    for (let i = 0; i < count; i++)
+      for (let j = i + 1; j < count; j++)
+        score += (standardized[j] - standardized[i]) * (variances[j] - variances[i]) > 0 ? 1 : -1;
+    const tau = score / (count * (count - 1) / 2);
+    const variance = count * (count - 1) * (2 * count + 5) / 18;
+    const zstatistic = (score - Math.sign(score)) / Math.sqrt(variance);
+    const resultEncoded = `observations:${fmt(count)}|tau:${fmt(tau)}|score:${fmt(score)}|zstatistic:${fmt(zstatistic)}|variance:${fmt(variance)}`;
+    const extra = `fixedeffect=${fmt(fixedeffect)}`;
+    const configEntries = [`effects=${(arg.effects as number[]).join(",")}`, `variances=${(arg.variances as number[]).join(",")}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 2;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "begg-test-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`begg-test "${name}" trap ${trapId} query before configure — configure effects, variances first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`begg-test "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "begg-test-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "begg-test-status";
+  }
+
+  writeTrapResult(host, "beggTest", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

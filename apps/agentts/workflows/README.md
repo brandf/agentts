@@ -15327,6 +15327,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.474 begg-test trap (PM sequence 2026-12-25h slice 3)
+
+**What.** `beggTest({name?, op, effects?, variances?, probe?})`
+durable named configure/query/status, exact Begg-Mazumdar rank-correlation test for funnel-plot asymmetry (Kendall score between standardized effects and their variances, tau and continuity-corrected z) over configured effects+variances (observations/tau/score/zstatistic/variance journaled, observations exact, bad effects/variances refused named) so an agent tests a meta-analysis for small-study effects by ranks, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`begg-test-configured` / `begg-test-queried`
+/ `begg-test-status`; a SIGKILL replay returns the stored result
+exactly once). Configure effects: [0.5, 0.9, 0.2, 1.4, 0.7], variances: [0.01, 0.04, 0.09, 0.25, 0.0625] journaling
+observations:5.000000|tau:0.200000|score:2.000000|zstatistic:0.244949|variance:16.666667
+and fixedeffect=0.586263; query probe 1 returns observations 5.000000 exact (bad
+effects, variances, bad probe refused; query before
+configure refused). Status reports the observations/fixedeffect or empty. Config
+carries effects/variances/result/fixedeffect= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts begg-test list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BeggTestRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-begg-test.ts`, section `begg-test`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

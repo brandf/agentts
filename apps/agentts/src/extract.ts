@@ -491,6 +491,7 @@ export const WRAPPER_NAMES = new Set([
   "decisionCurve",
   "clopperPearson",
   "hartungKnapp",
+  "beggTest",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -908,6 +909,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   decisionCurve: ["DecisionCurveSpec", "DecisionCurveResult"],
   clopperPearson: ["ClopperPearsonSpec", "ClopperPearsonResult"],
   hartungKnapp: ["HartungKnappSpec", "HartungKnappResult"],
+  beggTest: ["BeggTestSpec", "BeggTestResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
