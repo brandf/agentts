@@ -569,6 +569,7 @@ import {
   resolveLevinsNicheBreadthTrap,
   resolvePiankaOverlapTrap,
   resolveMorisitaHornSimilarityTrap,
+  resolveInbreedingCoefficientTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -19946,6 +19947,30 @@ export class Host {
       }));
   }
 
+  /** Queryable inbreeding-coefficient (sequence 2026-12-25u slice 4):
+   * journaled inbreeding-coefficient-configured, inbreeding-coefficient-queried, inbreeding-coefficient-status records, optionally filtered by name. */
+  listInbreedingCoefficient(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`inbreeding-coefficient refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`inbreeding-coefficient refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["inbreeding-coefficient-configured", "inbreeding-coefficient-queried", "inbreeding-coefficient-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        inbreedingCoefficientStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -25409,6 +25434,11 @@ export class Host {
         // Morisita-Horn similarity trap (sequence 2026-12-25u slice 3):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveMorisitaHornSimilarityTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "inbreedingCoefficient": {
+        // Inbreeding coefficient trap (sequence 2026-12-25u slice 4):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveInbreedingCoefficientTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

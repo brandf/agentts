@@ -17719,6 +17719,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.566 inbreeding-coefficient trap (sequence 2026-12-25u slice 4)
+
+**What.** `inbreedingCoefficient({name?, op, genotypes?, probe?})`
+durable named configure/query/status, exact inbreeding coefficient for genotype counts (one minus observed heterozygosity over expected heterozygosity under allele-frequency equilibrium, with both heterozygosities) over configured genotypes (observations/fis/observedhet/expectedhet journaled, observations exact, bad genotypes refused named) so an agent states heterozygote deficit strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`inbreeding-coefficient-configured` / `inbreeding-coefficient-queried`
+/ `inbreeding-coefficient-status`; a SIGKILL replay returns the stored result
+exactly once). Configure genotypes: [50, 20, 30] journaling
+observations:100.000000|fis:0.583333|observedhet:0.200000|expectedhet:0.480000
+and allelefreq=0.600000; query probe 1 returns observations 100.000000 exact (bad
+genotypes, bad probe refused; query before
+configure refused). Status reports the observations/allelefreq or empty. Config
+carries genotypes/result/allelefreq= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts inbreeding-coefficient list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `InbreedingCoefficientRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-inbreeding-coefficient.ts`, section `inbreeding-coefficient`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
