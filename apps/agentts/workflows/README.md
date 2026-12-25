@@ -13949,6 +13949,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.421 epsilon-squared trap (PM sequence 2026-12-24z slice 6)
+
+**What.** `epsilonSquared({name?, op, groups?, probe?})`
+durable named configure/query/status, exact epsilon-squared ANOVA effect size (between-group sum of squares corrected by within mean square over total sum of squares) over configured groups (observations/epsilon/ssbetween/sswithin/mswithin journaled, observations exact, bad groups refused named) so an agent sizes variance explained with less bias than eta-squared, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`epsilon-squared-configured` / `epsilon-squared-queried`
+/ `epsilon-squared-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groups: [[2, 4, 4, 6], [5, 7, 7, 9], [8, 10, 10, 12]] journaling
+observations:12.000000|epsilon:0.694444|ssbetween:72.000000|sswithin:24.000000|mswithin:2.666667
+and groups=3; query probe 1 returns observations 12.000000 exact (bad
+groups, bad probe refused; query before
+configure refused). Status reports the observations/groups or empty. Config
+carries groups/result/groups= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts epsilon-squared list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `EpsilonSquaredRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-epsilon-squared.ts`, section `epsilon-squared`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
