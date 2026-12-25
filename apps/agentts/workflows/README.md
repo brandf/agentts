@@ -15119,6 +15119,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.466 win-ratio trap (PM sequence 2026-12-25g slice 2)
+
+**What.** `winRatio({name?, op, wins?, losses?, ties?, probe?})`
+durable named configure/query/status, exact win ratio for a hierarchical composite endpoint (wins over losses, win odds splitting ties, and the net benefit per pair) over configured wins+losses+ties (observations/winratio/winodds/netbenefit/ties journaled, observations exact, bad wins/losses/ties refused named) so an agent summarizes pairwise treatment wins against losses with ties handled, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`win-ratio-configured` / `win-ratio-queried`
+/ `win-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure wins: 40, losses: 25, ties: 10 journaling
+observations:75.000000|winratio:1.600000|winodds:1.500000|netbenefit:0.200000|ties:10.000000
+and winprobability=0.600000; query probe 1 returns observations 75.000000 exact (bad
+wins, losses, ties, bad probe refused; query before
+configure refused). Status reports the observations/winprobability or empty. Config
+carries wins/losses/ties/result/winprobability= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts win-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `WinRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-win-ratio.ts`, section `win-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
