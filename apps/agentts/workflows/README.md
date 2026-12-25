@@ -14885,6 +14885,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.457 wald-test trap (PM sequence 2026-12-25e slice 7)
+
+**What.** `waldTest({name?, op, estimate?, nullvalue?, standarderror?, probe?})`
+durable named configure/query/status, exact Wald test (estimate minus null value over standard error as z, its square as chi-square, with the difference and variance) over configured estimate+nullvalue+standarderror (observations/zstatistic/chisquare/difference/variance journaled, observations exact, bad estimate/nullvalue/standarderror refused named) so an agent tests an estimate against its null on the standard-error scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`wald-test-configured` / `wald-test-queried`
+/ `wald-test-status`; a SIGKILL replay returns the stored result
+exactly once). Configure estimate: 1.8, nullvalue: 1, standarderror: 0.4 journaling
+observations:3.000000|zstatistic:2.000000|chisquare:4.000000|difference:0.800000|variance:0.160000
+and absz=2.000000; query probe 1 returns observations 3.000000 exact (bad
+estimate, nullvalue, standarderror, bad probe refused; query before
+configure refused). Status reports the observations/absz or empty. Config
+carries estimate/nullvalue/standarderror/result/absz= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts wald-test list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `WaldTestRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-wald-test.ts`, section `wald-test`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
