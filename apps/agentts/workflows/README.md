@@ -14443,6 +14443,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.440 matthews-correlation trap (PM sequence 2026-12-25c slice 4)
+
+**What.** `matthewsCorrelation({name?, op, truepositives?, falsepositives?, truenegatives?, falsenegatives?, probe?})`
+durable named configure/query/status, exact Matthews correlation coefficient (true-positive times true-negative minus false-positive times false-negative over the root of the four margin products, with accuracy/sensitivity/specificity) over configured truepositives+falsepositives+truenegatives+falsenegatives (observations/mcc/accuracy/sensitivity/specificity journaled, observations exact, bad truepositives/falsepositives/truenegatives/falsenegatives refused named) so an agent scores an imbalanced classifier on all four confusion cells at once, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`matthews-correlation-configured` / `matthews-correlation-queried`
+/ `matthews-correlation-status`; a SIGKILL replay returns the stored result
+exactly once). Configure truepositives: 40, falsepositives: 10, truenegatives: 45, falsenegatives: 5 journaling
+observations:100.000000|mcc:0.703526|accuracy:0.850000|sensitivity:0.888889|specificity:0.818182
+and positives=45; query probe 1 returns observations 100.000000 exact (bad
+truepositives, falsepositives, truenegatives, falsenegatives, bad probe refused; query before
+configure refused). Status reports the observations/positives or empty. Config
+carries truepositives/falsepositives/truenegatives/falsenegatives/result/positives= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts matthews-correlation list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MatthewsCorrelationRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-matthews-correlation.ts`, section `matthews-correlation`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -1687,6 +1687,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-matrix-completion.ts"
     ],
+    "matthews-correlation": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-matthews-correlation.ts"
+    ],
     "max-flow": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-max-flow.ts"
@@ -6966,6 +6970,18 @@
       "unresolved path segments: queue.json"
     ],
     "matrix-completion": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "matthews-correlation": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

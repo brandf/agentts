@@ -4012,6 +4012,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "matthews-correlation",
+   "file": "tests/test-matthews-correlation.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "matthews-correlation trap suite (PM sequence 2026-12-25c slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
