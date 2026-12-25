@@ -4507,6 +4507,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "wasserstein-distance",
+   "file": "tests/test-wasserstein-distance.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "wasserstein-distance trap suite (PM sequence 2026-12-25k slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

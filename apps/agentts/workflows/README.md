@@ -15873,6 +15873,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.495 wasserstein-distance trap (PM sequence 2026-12-25k slice 3)
+
+**What.** `wassersteinDistance({name?, op, firstsample?, secondsample?, probe?})`
+durable named configure/query/status, exact empirical 1-Wasserstein distance between two equal-size samples (mean absolute gap between matched order statistics, with the maximum gap and both means) over configured firstsample+secondsample (observations/wasserstein/maximumgap/firstmean/secondmean journaled, observations exact, bad firstsample/secondsample refused named) so an agent states the earth-mover cost of turning one sample distribution into the other, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`wasserstein-distance-configured` / `wasserstein-distance-queried`
+/ `wasserstein-distance-status`; a SIGKILL replay returns the stored result
+exactly once). Configure firstsample: [1, 2, 4, 8], secondsample: [2, 3, 6, 10] journaling
+observations:4.000000|wasserstein:1.500000|maximumgap:2.000000|firstmean:3.750000|secondmean:5.250000
+and meandifference=1.500000; query probe 1 returns observations 4.000000 exact (bad
+firstsample, secondsample, bad probe refused; query before
+configure refused). Status reports the observations/meandifference or empty. Config
+carries firstsample/secondsample/result/meandifference= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts wasserstein-distance list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `WassersteinDistanceRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-wasserstein-distance.ts`, section `wasserstein-distance`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

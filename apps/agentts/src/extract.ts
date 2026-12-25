@@ -512,6 +512,7 @@ export const WRAPPER_NAMES = new Set([
   "normalizedMutualInformation",
   "silhouetteScore",
   "jensenShannonDivergence",
+  "wassersteinDistance",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -950,6 +951,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   normalizedMutualInformation: ["NormalizedMutualInformationSpec", "NormalizedMutualInformationResult"],
   silhouetteScore: ["SilhouetteScoreSpec", "SilhouetteScoreResult"],
   jensenShannonDivergence: ["JensenShannonDivergenceSpec", "JensenShannonDivergenceResult"],
+  wassersteinDistance: ["WassersteinDistanceSpec", "WassersteinDistanceResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
