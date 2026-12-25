@@ -14937,6 +14937,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.459 moods-median trap (PM sequence 2026-12-25f slice 2)
+
+**What.** `moodsMedian({name?, op, table?, probe?})`
+durable named configure/query/status, exact Mood median test chi-square (Pearson chi-square of the two-group above/below-median count table, df one, with column totals) over configured table (observations/statistic/df/above/below journaled, observations exact, bad table refused named) so an agent tests whether two groups share a median from split counts, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`moods-median-configured` / `moods-median-queried`
+/ `moods-median-status`; a SIGKILL replay returns the stored result
+exactly once). Configure table: [[30, 20], [18, 32]] journaling
+observations:100.000000|statistic:5.769231|df:1.000000|above:48.000000|below:52.000000
+and oddsratio=2.666667; query probe 1 returns observations 100.000000 exact (bad
+table, bad probe refused; query before
+configure refused). Status reports the observations/oddsratio or empty. Config
+carries table/result/oddsratio= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts moods-median list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MoodsMedianRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-moods-median.ts`, section `moods-median`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

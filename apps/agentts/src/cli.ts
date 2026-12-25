@@ -909,6 +909,7 @@ function usage(): never {
   agentts bowker-symmetry list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (bowker-symmetry trap, PM 2026-12-25e slice 6: list a run's journaled bowker-symmetry records — workflows bowkerSymmetry({name?, op, table?, probe?}) durable named configure/query/status, exact Bowker symmetry chi-square (squared off-diagonal mirror differences over their pair sums, summed over pairs, df pairs) over configured table (observations/statistic/df/pairs/meanpair journaled, observations exact, bad table refused named) so an agent tests whether a square contingency table is symmetric across its diagonal, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts wald-test list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (wald-test trap, PM 2026-12-25e slice 7: list a run's journaled wald-test records — workflows waldTest({name?, op, estimate?, nullvalue?, standarderror?, probe?}) durable named configure/query/status, exact Wald test (estimate minus null value over standard error as z, its square as chi-square, with the difference and variance) over configured estimate+nullvalue+standarderror (observations/zstatistic/chisquare/difference/variance journaled, observations exact, bad estimate/nullvalue/standarderror refused named) so an agent tests an estimate against its null on the standard-error scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts score-test list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (score-test trap, PM 2026-12-25f slice 1: list a run's journaled score-test records — workflows scoreTest({name?, op, successes?, trials?, nullproportion?, probe?}) durable named configure/query/status, exact Rao score test for a proportion (observed proportion minus null proportion over the null standard error as z, its square as chi-square) over configured successes+trials+nullproportion (observations/zstatistic/chisquare/proportion/nullproportion journaled, observations exact, bad successes/trials/nullproportion refused named) so an agent tests a proportion on the null-variance scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts moods-median list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (moods-median trap, PM 2026-12-25f slice 2: list a run's journaled moods-median records — workflows moodsMedian({name?, op, table?, probe?}) durable named configure/query/status, exact Mood median test chi-square (Pearson chi-square of the two-group above/below-median count table, df one, with column totals) over configured table (observations/statistic/df/above/below journaled, observations exact, bad table refused named) so an agent tests whether two groups share a median from split counts, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -20956,6 +20957,54 @@ async function cmdScoreTest(args: string[]): Promise<number> {
   }
 }
 
+/** Mood median test list (PM 2026-12-25f slice 2):
+ * a run's journaled moods-median records. Flag
+ * discipline matches lineage. */
+async function cmdMoodsMedian(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`moods-median refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listMoodsMedian(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "moods-median": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no moods-median for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`moods-median "${e.name}" ${e.op} ${e.moodsMedianStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -23995,6 +24044,8 @@ async function main(): Promise<number> {
         return await cmdWaldTest(args);
       case "score-test":
         return await cmdScoreTest(args);
+      case "moods-median":
+        return await cmdMoodsMedian(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
