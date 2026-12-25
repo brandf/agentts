@@ -14001,6 +14001,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.423 cohens-f trap (PM sequence 2026-12-25a slice 1)
+
+**What.** `cohensF({name?, op, groups?, probe?})`
+durable named configure/query/status, exact Cohen f ANOVA effect size (square root of eta-squared over one minus eta-squared, between over within sum of squares) over configured groups (observations/effect/eta/ssbetween/sswithin journaled, observations exact, bad groups refused named) so an agent sizes group separation for power analysis, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`cohens-f-configured` / `cohens-f-queried`
+/ `cohens-f-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groups: [[2, 4, 4, 6], [5, 7, 7, 9], [8, 10, 10, 12]] journaling
+observations:12.000000|effect:1.732051|eta:0.750000|ssbetween:72.000000|sswithin:24.000000
+and groups=3; query probe 1 returns observations 12.000000 exact (bad
+groups, bad probe refused; query before
+configure refused). Status reports the observations/groups or empty. Config
+carries groups/result/groups= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cohens-f list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CohensFRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cohens-f.ts`, section `cohens-f`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
