@@ -13663,6 +13663,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.410 glass-delta trap (PM sequence 2026-12-24y slice 2)
+
+**What.** `glassDelta({name?, op, groupA?, groupB?, probe?})`
+durable named configure/query/status, exact Glass delta effect size (mean difference in control-group standard-deviation units) over configured groupA+groupB (observations/effect/controlsd/meana/meanb journaled, observations exact, bad groupA/groupB refused named) so an agent sizes a treatment effect against the untouched control spread, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`glass-delta-configured` / `glass-delta-queried`
+/ `glass-delta-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groupA: [2, 4, 4, 6, 8], groupB: [5, 7, 9, 9, 10] journaling
+observations:10.000000|effect:1.403293|controlsd:2.280351|meana:4.800000|meanb:8.000000
+and groupone=5; query probe 1 returns observations 10.000000 exact (bad
+groupA, groupB, bad probe refused; query before
+configure refused). Status reports the observations/groupone or empty. Config
+carries groupA/groupB/result/groupone= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts glass-delta list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `GlassDeltaRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-glass-delta.ts`, section `glass-delta`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
