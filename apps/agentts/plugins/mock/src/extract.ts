@@ -390,6 +390,7 @@ export const WRAPPER_NAMES = new Set([
   "monteCarloTreeSearch",
   "bayesianOptimization",
   "kolmogorovSmirnov",
+  "word2vec",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -706,6 +707,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   monteCarloTreeSearch: ["MonteCarloTreeSearchSpec", "MonteCarloTreeSearchResult"],
   bayesianOptimization: ["BayesianOptimizationSpec", "BayesianOptimizationResult"],
   kolmogorovSmirnov: ["KolmogorovSmirnovSpec", "KolmogorovSmirnovResult"],
+  word2vec: ["Word2vecSpec", "Word2vecResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

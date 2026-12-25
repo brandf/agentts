@@ -45459,3 +45459,225 @@ export function resolveKolmogorovSmirnovTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- word2vec
+/** One word2vec trap (2026-12-24s slice 7)
+ * — see agentts.ts word2vec(). Journal-derived per
+ * name per run (word2vec-configured, word2vec-queried, word2vec-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveWord2vecTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "Word2vecRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`word2vec trap ${trapId} for run ${runId} carries a non-object spec — word2vec is {name?, op, corpus?, window?, dimensions?, negatives?, iterations?, seed?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "corpus", "window", "dimensions", "negatives", "iterations", "seed", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `word2vec trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a word2vec trap (they would journal); nothing journaled`
+      : `word2vec trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`word2vec trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`word2vec trap ${trapId} name "${name}" is secret-named — name the word2vec, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`word2vec "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`word2vec "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "corpus, window, dimensions, negatives, iterations, seed"))) return w;
+    if (!Array.isArray(arg.corpus) || arg.corpus.length < 8 || arg.corpus.length > 512 ||
+        !arg.corpus.every(validWord) ||
+        new Set(arg.corpus).size < 2 || new Set(arg.corpus).size > 64)
+      return refuse(`word2vec "${name}" trap ${trapId} bad corpus — corpus is 8..512 lowercase word tokens with 2..64 distinct words; nothing journaled`);
+    if (!validInt(arg.window, 1, 5))
+      return refuse(`word2vec "${name}" trap ${trapId} bad window — window is an integer 1..5; nothing journaled`);
+    if (!validInt(arg.dimensions, 2, 32))
+      return refuse(`word2vec "${name}" trap ${trapId} bad dimensions — dimensions is an integer 2..32; nothing journaled`);
+    if (!validInt(arg.negatives, 1, 20))
+      return refuse(`word2vec "${name}" trap ${trapId} bad negatives — negatives is an integer 1..20; nothing journaled`);
+    if (!validInt(arg.iterations, 1, 1000))
+      return refuse(`word2vec "${name}" trap ${trapId} bad iterations — iterations is an integer 1..1000; nothing journaled`);
+    if (!validInt(arg.seed, 0, 2147483647))
+      return refuse(`word2vec "${name}" trap ${trapId} bad seed — seed is an integer 0..2147483647; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("corpus", "window", "dimensions", "negatives", "iterations", "seed"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`word2vec "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("corpus", "window", "dimensions", "negatives", "iterations", "seed", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["word2vec-configured", "word2vec-queried", "word2vec-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "word2vec", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`word2vec "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`word2vec "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const corpus = arg.corpus as string[];
+    const windowSize = arg.window as number;
+    const dimensions = arg.dimensions as number;
+    const negatives = arg.negatives as number;
+    const iterations = arg.iterations as number;
+    let rngState = (arg.seed as number) >>> 0;
+    const rand = () => {
+      rngState = (rngState + 0x6d2b79f5) >>> 0;
+      let t = rngState;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const vocab = [...new Set(corpus)].sort();
+    const index = new Map(vocab.map((w, i) => [w, i]));
+    const ids = corpus.map((w) => index.get(w)!);
+    const v = vocab.length;
+    const counts = new Array<number>(v).fill(0);
+    for (const i of ids) counts[i]++;
+    const powered = counts.map((c) => Math.pow(c, 0.75));
+    const psum = powered.reduce((a, p) => a + p, 0);
+    const cumulative: number[] = [];
+    let acc = 0;
+    for (const p of powered) {
+      acc += p / psum;
+      cumulative.push(acc);
+    }
+    const win: number[][] = Array.from({ length: v }, () =>
+      Array.from({ length: dimensions }, () => (rand() - 0.5) / dimensions));
+    const wout: number[][] = Array.from({ length: v }, () =>
+      new Array<number>(dimensions).fill(0));
+    const lr = 0.05;
+    let lossTotal = 0;
+    let updates = 0;
+    for (let epoch = 0; epoch < iterations; epoch++) {
+      for (let i = 0; i < ids.length; i++) {
+        const center = ids[i];
+        for (let offset = -windowSize; offset <= windowSize; offset++) {
+          if (offset === 0) continue;
+          const j = i + offset;
+          if (j < 0 || j >= ids.length) continue;
+          const context = ids[j];
+          const targets: [number, number][] = [[context, 1]];
+          for (let neg = 0; neg < negatives; neg++) {
+            const r = rand();
+            let picked = 0;
+            while (picked < v - 1 && cumulative[picked] < r) picked++;
+            if (picked !== context) targets.push([picked, 0]);
+          }
+          const grad = new Array<number>(dimensions).fill(0);
+          for (const [t, label] of targets) {
+            const score = win[center].reduce((a, x, k) => a + x * wout[t][k], 0);
+            const sig = 1.0 / (1.0 + Math.exp(-score));
+            const clamped = Math.min(Math.max(sig, 1e-10), 1.0 - 1e-10);
+            lossTotal += -(label * Math.log(clamped) +
+              (1.0 - label) * Math.log(1.0 - clamped));
+            updates++;
+            const g = (label - sig) * lr;
+            for (let k = 0; k < dimensions; k++) {
+              grad[k] += g * wout[t][k];
+              wout[t][k] += g * win[center][k];
+            }
+          }
+          for (let k = 0; k < dimensions; k++) win[center][k] += grad[k];
+        }
+      }
+    }
+    const loss = lossTotal / updates;
+    const norms = win.map((row) =>
+      Math.sqrt(row.reduce((a, x) => a + x * x, 0)));
+    const norm = norms.reduce((a, x) => a + x, 0) / v;
+    let similarity = -2;
+    for (let other = 1; other < v; other++) {
+      const cos = win[0].reduce((a, x, k) => a + x * win[other][k], 0) /
+        (norms[0] * norms[other]);
+      similarity = Math.max(similarity, cos);
+    }
+    const resultEncoded = `vocabulary:${fmt(v)}|loss:${fmt(loss)}|norm:${fmt(norm)}|similarity:${fmt(similarity)}`;
+    const extra = `samples=${corpus.length}`;
+    const configEntries = [`corpus=${(arg.corpus as string[]).join(",")}`, `window=${arg.window}`, `dimensions=${arg.dimensions}`, `negatives=${arg.negatives}`, `iterations=${arg.iterations}`, `seed=${arg.seed}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 6;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "word2vec-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`word2vec "${name}" trap ${trapId} query before configure — configure corpus, window, dimensions, negatives, iterations, seed first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`word2vec "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "word2vec-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "word2vec-status";
+  }
+
+  writeTrapResult(host, "word2vec", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

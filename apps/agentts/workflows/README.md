@@ -12715,6 +12715,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.373 word2vec trap (PM sequence 2026-12-24s slice 7)
+
+**What.** `word2vec({name?, op, corpus?, window?, dimensions?, negatives?, iterations?, seed?, probe?})`
+durable named configure/query/status, exact word2vec skip-gram negative sampling (seeded SGD) over configured corpus+window+dimensions+negatives+iterations+seed (vocabulary/loss/norm/similarity journaled, vocabulary exact, bad corpus/window/dimensions/negatives/iterations/seed refused named) so an agent learns token embeddings from a corpus, reproducibly with journaled mean loss, embedding norm and nearest-neighbor similarity, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`word2vec-configured` / `word2vec-queried`
+/ `word2vec-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 24-token corpus as in the workflow, window 2, dimensions 4, negatives 3, iterations 100, seed 11 journaling
+vocabulary:6.000000|loss:0.587671|norm:1.385932|similarity:0.853137
+and samples 24; query probe 1 returns vocabulary 6.000000 exact (bad
+corpus, window, dimensions, negatives, iterations, seed, bad probe refused; query before
+configure refused). Status reports the vocabulary/samples or empty. Config
+carries corpus/window/dimensions/negatives/iterations/seed/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts word2vec list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `Word2vecRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-word2vec.ts`, section `word2vec`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

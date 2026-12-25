@@ -3409,6 +3409,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "word2vec",
+   "file": "tests/test-word2vec.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "word2vec trap suite (PM sequence 2026-12-24s slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
