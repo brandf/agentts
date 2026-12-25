@@ -4291,6 +4291,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "decision-curve",
+   "file": "tests/test-decision-curve.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "decision-curve trap suite (PM sequence 2026-12-25g slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

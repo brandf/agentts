@@ -15249,6 +15249,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.471 decision-curve trap (PM sequence 2026-12-25g slice 7)
+
+**What.** `decisionCurve({name?, op, truepositives?, falsepositives?, total?, positives?, thresholdprob?, probe?})`
+durable named configure/query/status, exact decision-curve net benefit at a threshold probability (true-positive rate minus false-positive rate weighted by threshold odds, against treat-all and standardized by prevalence) over configured truepositives+falsepositives+total+positives+thresholdprob (observations/netbenefit/treatall/standardized/prevalence journaled, observations exact, bad truepositives/falsepositives/total/positives/thresholdprob refused named) so an agent judges whether using a model beats treat-all at the harm-benefit threshold, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`decision-curve-configured` / `decision-curve-queried`
+/ `decision-curve-status`; a SIGKILL replay returns the stored result
+exactly once). Configure truepositives: 32, falsepositives: 18, total: 100, positives: 40, thresholdprob: 0.2 journaling
+observations:100.000000|netbenefit:0.275000|treatall:0.250000|standardized:0.687500|prevalence:0.400000
+and thresholdodds=0.250000; query probe 1 returns observations 100.000000 exact (bad
+truepositives, falsepositives, total, positives, thresholdprob, bad probe refused; query before
+configure refused). Status reports the observations/thresholdodds or empty. Config
+carries truepositives/falsepositives/total/positives/thresholdprob/result/thresholdodds= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts decision-curve list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DecisionCurveRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-decision-curve.ts`, section `decision-curve`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
