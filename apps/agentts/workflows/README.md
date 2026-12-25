@@ -16159,6 +16159,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.506 hellinger-distance trap (PM sequence 2026-12-25l slice 7)
+
+**What.** `hellingerDistance({name?, op, firstdistribution?, seconddistribution?, probe?})`
+durable named configure/query/status, exact Hellinger distance between two distributions (square root of one minus the Bhattacharyya coefficient, with the coefficient and both entropies, natural log) over configured firstdistribution+seconddistribution (observations/hellinger/bhattacharyyacoefficient/firstentropy/secondentropy journaled, observations exact, bad firstdistribution/seconddistribution refused named) so an agent states distribution distance on a zero-to-one scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`hellinger-distance-configured` / `hellinger-distance-queried`
+/ `hellinger-distance-status`; a SIGKILL replay returns the stored result
+exactly once). Configure firstdistribution: [0.5, 0.25, 0.25], seconddistribution: [0.25, 0.5, 0.25] journaling
+observations:3.000000|hellinger:0.207107|bhattacharyyacoefficient:0.957107|firstentropy:1.039721|secondentropy:1.039721
+and bhattacharyyadistance=0.043840; query probe 1 returns observations 3.000000 exact (bad
+firstdistribution, seconddistribution, bad probe refused; query before
+configure refused). Status reports the observations/bhattacharyyadistance or empty. Config
+carries firstdistribution/seconddistribution/result/bhattacharyyadistance= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts hellinger-distance list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HellingerDistanceRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-hellinger-distance.ts`, section `hellinger-distance`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

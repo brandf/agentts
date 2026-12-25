@@ -523,6 +523,7 @@ export const WRAPPER_NAMES = new Set([
   "completenessScore",
   "vMeasure",
   "adjustedMutualInformation",
+  "hellingerDistance",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -972,6 +973,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   completenessScore: ["CompletenessScoreSpec", "CompletenessScoreResult"],
   vMeasure: ["VMeasureSpec", "VMeasureResult"],
   adjustedMutualInformation: ["AdjustedMutualInformationSpec", "AdjustedMutualInformationResult"],
+  hellingerDistance: ["HellingerDistanceSpec", "HellingerDistanceResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

@@ -956,6 +956,7 @@ function usage(): never {
   agentts completeness-score list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (completeness-score trap, PM 2026-12-25l slice 4: list a run's journaled completeness-score records — workflows completenessScore({name?, op, firstlabels?, secondlabels?, probe?}) durable named configure/query/status, exact completeness score between true and predicted cluster labelings (one minus the conditional entropy of the predicted labels given the true labels over the predicted entropy, natural log, with both entropies and the predicted cluster count) over configured firstlabels+secondlabels (observations/completeness/conditionalentropy/predictedentropy/clusters journaled, observations exact, bad firstlabels/secondlabels refused named) so an agent states whether each true class lands in a single predicted cluster, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts v-measure list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (v-measure trap, PM 2026-12-25l slice 5: list a run's journaled v-measure records — workflows vMeasure({name?, op, firstlabels?, secondlabels?, probe?}) durable named configure/query/status, exact V-measure between true and predicted cluster labelings (harmonic mean of homogeneity and completeness, each stated, with the mutual information, natural log) over configured firstlabels+secondlabels (observations/vmeasure/homogeneity/completeness/mutualinformation journaled, observations exact, bad firstlabels/secondlabels refused named) so an agent states balanced cluster agreement in entropy terms, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts adjusted-mutual-information list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (adjusted-mutual-information trap, PM 2026-12-25l slice 6: list a run's journaled adjusted-mutual-information records — workflows adjustedMutualInformation({name?, op, firstlabels?, secondlabels?, probe?}) durable named configure/query/status, exact adjusted mutual information between two cluster labelings (mutual information corrected for chance agreement under the hypergeometric model, arithmetic-mean entropy denominator, natural log, with the expected mutual information stated) over configured firstlabels+secondlabels (observations/adjustedmutualinformation/mutualinformation/expectedmutualinformation/meanentropy journaled, observations exact, bad firstlabels/secondlabels refused named) so an agent states shared cluster information beyond chance, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts hellinger-distance list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (hellinger-distance trap, PM 2026-12-25l slice 7: list a run's journaled hellinger-distance records — workflows hellingerDistance({name?, op, firstdistribution?, seconddistribution?, probe?}) durable named configure/query/status, exact Hellinger distance between two distributions (square root of one minus the Bhattacharyya coefficient, with the coefficient and both entropies, natural log) over configured firstdistribution+seconddistribution (observations/hellinger/bhattacharyyacoefficient/firstentropy/secondentropy journaled, observations exact, bad firstdistribution/seconddistribution refused named) so an agent states distribution distance on a zero-to-one scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -23259,6 +23260,54 @@ async function cmdAdjustedMutualInformation(args: string[]): Promise<number> {
   }
 }
 
+/** Hellinger distance list (PM 2026-12-25l slice 7):
+ * a run's journaled hellinger-distance records. Flag
+ * discipline matches lineage. */
+async function cmdHellingerDistance(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`hellinger-distance refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listHellingerDistance(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "hellinger-distance": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no hellinger-distance for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`hellinger-distance "${e.name}" ${e.op} ${e.hellingerDistanceStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -26392,6 +26441,8 @@ async function main(): Promise<number> {
         return await cmdVMeasure(args);
       case "adjusted-mutual-information":
         return await cmdAdjustedMutualInformation(args);
+      case "hellinger-distance":
+        return await cmdHellingerDistance(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
