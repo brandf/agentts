@@ -15795,6 +15795,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.492 normalized-mutual-information trap (PM sequence 2026-12-25j slice 7)
+
+**What.** `normalizedMutualInformation({name?, op, firstlabels?, secondlabels?, probe?})`
+durable named configure/query/status, exact normalized mutual information between two cluster labelings (mutual information over the arithmetic mean entropy, natural log, with both entropies and the joint entropy) over configured firstlabels+secondlabels (observations/normalizedmutualinformation/mutualinformation/firstentropy/secondentropy journaled, observations exact, bad firstlabels/secondlabels refused named) so an agent states shared cluster information on a zero-to-one scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`normalized-mutual-information-configured` / `normalized-mutual-information-queried`
+/ `normalized-mutual-information-status`; a SIGKILL replay returns the stored result
+exactly once). Configure firstlabels: [1, 1, 2, 2, 3, 3], secondlabels: [1, 1, 1, 2, 3, 2] journaling
+observations:6.000000|normalizedmutualinformation:0.520665|mutualinformation:0.549306|firstentropy:1.098612|secondentropy:1.011404
+and jointentropy=1.560710; query probe 1 returns observations 6.000000 exact (bad
+firstlabels, secondlabels, bad probe refused; query before
+configure refused). Status reports the observations/jointentropy or empty. Config
+carries firstlabels/secondlabels/result/jointentropy= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts normalized-mutual-information list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `NormalizedMutualInformationRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-normalized-mutual-information.ts`, section `normalized-mutual-information`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

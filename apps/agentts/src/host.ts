@@ -495,6 +495,7 @@ import {
   resolvePartialAucTrap,
   resolveFBetaTrap,
   resolveAdjustedRandIndexTrap,
+  resolveNormalizedMutualInformationTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -18096,6 +18097,30 @@ export class Host {
       }));
   }
 
+  /** Queryable normalized-mutual-information (PM 2026-12-25j slice 7):
+   * journaled normalized-mutual-information-configured, normalized-mutual-information-queried, normalized-mutual-information-status records, optionally filtered by name. */
+  listNormalizedMutualInformation(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`normalized-mutual-information refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`normalized-mutual-information refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["normalized-mutual-information-configured", "normalized-mutual-information-queried", "normalized-mutual-information-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        normalizedMutualInformationStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -23189,6 +23214,11 @@ export class Host {
         // Adjusted Rand index trap (PM 2026-12-25j slice 6):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveAdjustedRandIndexTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "normalizedMutualInformation": {
+        // Normalized mutual information trap (PM 2026-12-25j slice 7):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveNormalizedMutualInformationTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

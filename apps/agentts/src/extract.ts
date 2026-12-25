@@ -509,6 +509,7 @@ export const WRAPPER_NAMES = new Set([
   "partialAuc",
   "fBeta",
   "adjustedRandIndex",
+  "normalizedMutualInformation",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -944,6 +945,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   partialAuc: ["PartialAucSpec", "PartialAucResult"],
   fBeta: ["FBetaSpec", "FBetaResult"],
   adjustedRandIndex: ["AdjustedRandIndexSpec", "AdjustedRandIndexResult"],
+  normalizedMutualInformation: ["NormalizedMutualInformationSpec", "NormalizedMutualInformationResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
