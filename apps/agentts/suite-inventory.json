@@ -4777,6 +4777,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "chao1-richness",
+   "file": "tests/test-chao1-richness.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "chao1-richness trap suite (PM sequence 2026-12-25o slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

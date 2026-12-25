@@ -542,6 +542,7 @@ export const WRAPPER_NAMES = new Set([
   "hooverIndex",
   "palmaRatio",
   "menhinickIndex",
+  "chao1Richness",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1010,6 +1011,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   hooverIndex: ["HooverIndexSpec", "HooverIndexResult"],
   palmaRatio: ["PalmaRatioSpec", "PalmaRatioResult"],
   menhinickIndex: ["MenhinickIndexSpec", "MenhinickIndexResult"],
+  chao1Richness: ["Chao1RichnessSpec", "Chao1RichnessResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

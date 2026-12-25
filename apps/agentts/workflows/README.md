@@ -16653,6 +16653,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.525 chao1-richness trap (PM sequence 2026-12-25o slice 5)
+
+**What.** `chao1Richness({name?, op, counts?, probe?})`
+durable named configure/query/status, exact Chao1 richness estimate for species counts (observed richness plus singletons squared over twice the doubletons, with the richness and singleton count) over configured counts (observations/chao1/richness/singletons journaled, observations exact, bad counts refused named) so an agent states estimated total richness including unseen species, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`chao1-richness-configured` / `chao1-richness-queried`
+/ `chao1-richness-status`; a SIGKILL replay returns the stored result
+exactly once). Configure counts: [1, 1, 1, 2, 2, 5, 10, 20] journaling
+observations:42.000000|chao1:10.250000|richness:8.000000|singletons:3.000000
+and unseen=2.250000; query probe 1 returns observations 42.000000 exact (bad
+counts, bad probe refused; query before
+configure refused). Status reports the observations/unseen or empty. Config
+carries counts/result/unseen= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts chao1-richness list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `Chao1RichnessRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-chao1-richness.ts`, section `chao1-richness`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
