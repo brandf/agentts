@@ -959,6 +959,7 @@ function usage(): never {
   agentts hellinger-distance list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (hellinger-distance trap, PM 2026-12-25l slice 7: list a run's journaled hellinger-distance records — workflows hellingerDistance({name?, op, firstdistribution?, seconddistribution?, probe?}) durable named configure/query/status, exact Hellinger distance between two distributions (square root of one minus the Bhattacharyya coefficient, with the coefficient and both entropies, natural log) over configured firstdistribution+seconddistribution (observations/hellinger/bhattacharyyacoefficient/firstentropy/secondentropy journaled, observations exact, bad firstdistribution/seconddistribution refused named) so an agent states distribution distance on a zero-to-one scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts kullback-leibler-divergence list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (kullback-leibler-divergence trap, PM 2026-12-25m slice 1: list a run's journaled kullback-leibler-divergence records — workflows kullbackLeiblerDivergence({name?, op, firstdistribution?, seconddistribution?, probe?}) durable named configure/query/status, exact Kullback-Leibler divergence from the second distribution to the first (sum of p log(p/q), natural log, with the reverse divergence and both entropies) over configured firstdistribution+seconddistribution (observations/kullbackleibler/reversedivergence/firstentropy/secondentropy journaled, observations exact, bad firstdistribution/seconddistribution refused named) so an agent states the asymmetric information cost of coding one distribution with another, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts total-variation-distance list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (total-variation-distance trap, PM 2026-12-25m slice 2: list a run's journaled total-variation-distance records — workflows totalVariationDistance({name?, op, firstdistribution?, seconddistribution?, probe?}) durable named configure/query/status, exact total variation distance between two distributions (half the L1 distance, with the maximum entry gap and both entropies, natural log) over configured firstdistribution+seconddistribution (observations/totalvariation/maximumgap/firstentropy/secondentropy journaled, observations exact, bad firstdistribution/seconddistribution refused named) so an agent states the largest event-probability disagreement between two distributions, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts dice-coefficient list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (dice-coefficient trap, PM 2026-12-25m slice 3: list a run's journaled dice-coefficient records — workflows diceCoefficient({name?, op, firstset?, secondset?, probe?}) durable named configure/query/status, exact Dice coefficient between two integer sets (twice the intersection over the sum of sizes, with the intersection and both sizes) over configured firstset+secondset (observations/dice/intersection/firstsize/secondsize journaled, observations exact, bad firstset/secondset refused named) so an agent states set overlap weighted toward shared members, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -23406,6 +23407,54 @@ async function cmdTotalVariationDistance(args: string[]): Promise<number> {
   }
 }
 
+/** Dice coefficient list (PM 2026-12-25m slice 3):
+ * a run's journaled dice-coefficient records. Flag
+ * discipline matches lineage. */
+async function cmdDiceCoefficient(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`dice-coefficient refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listDiceCoefficient(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "dice-coefficient": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no dice-coefficient for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`dice-coefficient "${e.name}" ${e.op} ${e.diceCoefficientStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -26545,6 +26594,8 @@ async function main(): Promise<number> {
         return await cmdKullbackLeiblerDivergence(args);
       case "total-variation-distance":
         return await cmdTotalVariationDistance(args);
+      case "dice-coefficient":
+        return await cmdDiceCoefficient(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

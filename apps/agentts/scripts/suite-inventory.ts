@@ -644,6 +644,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-hellinger-distance.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-kullback-leibler-divergence.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-total-variation-distance.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-dice-coefficient.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

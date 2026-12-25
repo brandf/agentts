@@ -4633,6 +4633,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "dice-coefficient",
+   "file": "tests/test-dice-coefficient.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "dice-coefficient trap suite (PM sequence 2026-12-25m slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
