@@ -12065,6 +12065,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.348 birch-clustering trap (PM sequence 2026-12-24p slice 3)
+
+**What.** `birchClustering({name?, op, points?, threshold?, probe?})`
+durable named configure/query/status, exact BIRCH CF-tree clustering over configured points+threshold (clusters/centroids/largest journaled, clusters exact, bad points/threshold refused named) so an agent summarises a stream of scores or embeddings into clustering features in one pass, reproducibly with journaled centroids,
+reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`birch-clustering-configured` / `birch-clustering-queried`
+/ `birch-clustering-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 8 points (two blobs near 0,0 and 5,5), threshold 0.5 journaling
+clusters:2.000000|centroids:0.050000,0.025000,5.025000,5.050000|largest:4.000000
+and samples 8; query probe 1 returns clusters 2.000000 exact (bad
+points, bad threshold, bad probe refused; query before
+configure refused). Status reports the clusters/samples or empty. Config
+carries points/threshold/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts birch-clustering list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BirchClusteringRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-birch-clustering.ts`, section `birch-clustering`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
