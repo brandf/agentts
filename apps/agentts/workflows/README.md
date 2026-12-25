@@ -13377,6 +13377,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.399 ljung-box trap (PM sequence 2026-12-24w slice 5)
+
+**What.** `ljungBox({name?, op, values?, lags?, alpha?, probe?})`
+durable named configure/query/status, exact Ljung-Box portmanteau test (autocorrelations to the configured lag, Q statistic, chi-square p-value) over configured values+lags+alpha (observations/statistic/pvalue/significant journaled, observations exact, bad values/lags/alpha refused named) so an agent checks whether a series still carries autocorrelation at any lag, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`ljung-box-configured` / `ljung-box-queried`
+/ `ljung-box-status`; a SIGKILL replay returns the stored result
+exactly once). Configure values: [1, 3, 2, 5, 4, 7, 6, 9, 8, 11], lags: 3, alpha: 0.05 journaling
+observations:10.000000|statistic:6.997777|pvalue:0.071969|significant:0.000000
+and lags=3; query probe 1 returns observations 10.000000 exact (bad
+values, lags, alpha, bad probe refused; query before
+configure refused). Status reports the observations/lags or empty. Config
+carries values/lags/alpha/result/lags= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts ljung-box list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LjungBoxRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-ljung-box.ts`, section `ljung-box`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

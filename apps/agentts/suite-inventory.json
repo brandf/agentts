@@ -3643,6 +3643,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "ljung-box",
+   "file": "tests/test-ljung-box.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "ljung-box trap suite (PM sequence 2026-12-24w slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
