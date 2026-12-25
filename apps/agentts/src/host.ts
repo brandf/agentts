@@ -584,6 +584,7 @@ import {
   resolveMutationSelectionBalanceTrap,
   resolveGeneticDriftVarianceTrap,
   resolveLevinsPatchOccupancyTrap,
+  resolveSpeciesAreaRelationshipTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -20321,6 +20322,30 @@ export class Host {
       }));
   }
 
+  /** Queryable species-area-relationship (sequence 2026-12-25w slice 5):
+   * journaled species-area-relationship-configured, species-area-relationship-queried, species-area-relationship-status records, optionally filtered by name. */
+  listSpeciesAreaRelationship(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`species-area-relationship refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`species-area-relationship refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["species-area-relationship-configured", "species-area-relationship-queried", "species-area-relationship-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        speciesAreaRelationshipStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -25859,6 +25884,11 @@ export class Host {
         // Levins patch occupancy trap (sequence 2026-12-25w slice 4):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveLevinsPatchOccupancyTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "speciesAreaRelationship": {
+        // Species-area relationship trap (sequence 2026-12-25w slice 5):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveSpeciesAreaRelationshipTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

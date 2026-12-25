@@ -5281,6 +5281,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "species-area-relationship",
+   "file": "tests/test-species-area-relationship.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "species-area-relationship trap suite (sequence 2026-12-25w slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

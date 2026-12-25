@@ -18098,6 +18098,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.581 species-area-relationship trap (sequence 2026-12-25w slice 5)
+
+**What.** `speciesAreaRelationship({name?, op, scaling?, probe?})`
+durable named configure/query/status, exact species-area relationship for scaling parameters (coefficient times area to the exponent power, with the area-doubling factor and exponent) over configured scaling (richness/doubling/area/exponent journaled, richness exact, bad scaling refused named) so an agent states expected species richness above one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`species-area-relationship-configured` / `species-area-relationship-queried`
+/ `species-area-relationship-status`; a SIGKILL replay returns the stored result
+exactly once). Configure scaling: [10, 100, 0.25] journaling
+richness:31.622777|doubling:1.189207|area:100.000000|exponent:0.250000
+and logrichness=3.453878; query probe 1 returns richness 31.622777 exact (bad
+scaling, bad probe refused; query before
+configure refused). Status reports the richness/logrichness or
+empty. Config carries scaling/result/logrichness= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts species-area-relationship list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SpeciesAreaRelationshipRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-species-area-relationship.ts`, section `species-area-relationship`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
