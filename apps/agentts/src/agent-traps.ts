@@ -44702,3 +44702,187 @@ export function resolveMultidimensionalScalingTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- quantile-regression
+/** One quantile-regression trap (2026-12-24s slice 3)
+ * — see agentts.ts quantileRegression(). Journal-derived per
+ * name per run (quantile-regression-configured, quantile-regression-queried, quantile-regression-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveQuantileRegressionTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "QuantileRegressionRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`quantile-regression trap ${trapId} for run ${runId} carries a non-object spec — quantileRegression is {name?, op, matrix?, targets?, tau?, iterations?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "matrix", "targets", "tau", "iterations", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `quantile-regression trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a quantile-regression trap (they would journal); nothing journaled`
+      : `quantile-regression trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`quantile-regression trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`quantile-regression trap ${trapId} name "${name}" is secret-named — name the quantile-regression, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`quantile-regression "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`quantile-regression "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "matrix, targets, tau, iterations"))) return w;
+    if (!Array.isArray(arg.matrix) || arg.matrix.length < 4 || arg.matrix.length > 64 ||
+        !arg.matrix.every((r: any) => validNums(r, -1000000, 1000000, 1, 8)) ||
+        !arg.matrix.every((r: number[]) => r.length === arg.matrix[0].length))
+      return refuse(`quantile-regression "${name}" trap ${trapId} bad matrix — matrix is 4..64 equal-length finite rows of length 1..8; nothing journaled`);
+    if (!Array.isArray(arg.targets) || !arg.targets.every((x: any) => validNum(x, -1000000, 1000000)) ||
+        (Array.isArray(arg.matrix) && arg.targets.length !== arg.matrix.length))
+      return refuse(`quantile-regression "${name}" trap ${trapId} bad targets — targets are finite numbers, one per matrix row; nothing journaled`);
+    if (!validNum(arg.tau, 0, 1) || arg.tau <= 0 || arg.tau >= 1)
+      return refuse(`quantile-regression "${name}" trap ${trapId} bad tau — tau is a finite number strictly between 0 and 1; nothing journaled`);
+    if (!validInt(arg.iterations, 1, 1000))
+      return refuse(`quantile-regression "${name}" trap ${trapId} bad iterations — iterations is an integer 1..1000; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("matrix", "targets", "tau", "iterations"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`quantile-regression "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("matrix", "targets", "tau", "iterations", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["quantile-regression-configured", "quantile-regression-queried", "quantile-regression-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "quantile-regression", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`quantile-regression "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`quantile-regression "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const matrix = arg.matrix as number[][];
+    const targets = arg.targets as number[];
+    const tau = arg.tau as number;
+    const iterations = arg.iterations as number;
+    const n = matrix.length;
+    const dim = matrix[0].length;
+    const solveLinear = (Ain: number[][], bin: number[]) => {
+      const dim = bin.length;
+      const A = Ain.map((row, i) => [...row, bin[i]]);
+      for (let col = 0; col < dim; col++) {
+        let piv = col;
+        for (let r = col + 1; r < dim; r++)
+          if (Math.abs(A[r][col]) > Math.abs(A[piv][col])) piv = r;
+        const tmp = A[col]; A[col] = A[piv]; A[piv] = tmp;
+        for (let r = 0; r < dim; r++) {
+          if (r !== col) {
+            const f = A[r][col] / A[col][col];
+            for (let c = col; c < dim + 1; c++) A[r][c] -= f * A[col][c];
+          }
+        }
+      }
+      return [...Array(dim).keys()].map((i) => A[i][dim] / A[i][i]);
+    };
+    let beta = new Array<number>(dim).fill(0);
+    for (let it = 0; it < iterations; it++) {
+      const u = [...Array(n).keys()].map((i) => {
+        const r = targets[i] - matrix[i].reduce((a, v, k) => a + v * beta[k], 0);
+        return Math.abs(tau - (r < 0 ? 1 : 0)) / Math.max(Math.abs(r), 1e-4);
+      });
+      const XtWX: number[][] = [...Array(dim).keys()].map((a) =>
+        [...Array(dim).keys()].map((b) =>
+          u.reduce((acc, ui, i) => acc + ui * matrix[i][a] * matrix[i][b], 0)));
+      const XtWy = [...Array(dim).keys()].map((a) =>
+        u.reduce((acc, ui, i) => acc + ui * matrix[i][a] * targets[i], 0));
+      beta = solveLinear(XtWX, XtWy);
+    }
+    let loss = 0;
+    for (let i = 0; i < n; i++) {
+      const r = targets[i] - matrix[i].reduce((a, v, k) => a + v * beta[k], 0);
+      loss += r >= 0 ? r * tau : r * (tau - 1.0);
+    }
+    loss /= n;
+    const resultEncoded = `tau:${fmt(tau)}|weights:${beta.map(fmt).join(",")}|loss:${fmt(loss)}`;
+    const extra = `samples=${matrix.length}`;
+    const configEntries = [`matrix=${encodeMatrix(arg.matrix)}`, `targets=${(arg.targets as number[]).join(",")}`, `tau=${arg.tau}`, `iterations=${arg.iterations}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 4;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "quantile-regression-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`quantile-regression "${name}" trap ${trapId} query before configure — configure matrix, targets, tau, iterations first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`quantile-regression "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "quantile-regression-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "quantile-regression-status";
+  }
+
+  writeTrapResult(host, "quantile-regression", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

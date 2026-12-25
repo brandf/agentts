@@ -372,6 +372,7 @@ import {
   resolveCoxProportionalHazardsTrap,
   resolveMetropolisHastingsTrap,
   resolveMultidimensionalScalingTrap,
+  resolveQuantileRegressionTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -15021,6 +15022,30 @@ export class Host {
       }));
   }
 
+  /** Queryable quantile-regression (PM 2026-12-24s slice 3):
+   * journaled quantile-regression-configured, quantile-regression-queried, quantile-regression-status records, optionally filtered by name. */
+  listQuantileRegression(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`quantile-regression refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`quantile-regression refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["quantile-regression-configured", "quantile-regression-queried", "quantile-regression-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        quantileRegressionStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -19499,6 +19524,11 @@ export class Host {
         // MultidimensionalScaling trap (PM 2026-12-24s slice 2):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveMultidimensionalScalingTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "quantileRegression": {
+        // QuantileRegression trap (PM 2026-12-24s slice 3):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveQuantileRegressionTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

@@ -504,6 +504,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-cox-proportional-hazards.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-metropolis-hastings.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-multidimensional-scaling.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-quantile-regression.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

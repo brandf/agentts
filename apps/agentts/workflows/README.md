@@ -12611,6 +12611,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.369 quantile-regression trap (PM sequence 2026-12-24s slice 3)
+
+**What.** `quantileRegression({name?, op, matrix?, targets?, tau?, iterations?, probe?})`
+durable named configure/query/status, exact quantile regression (pinball loss, iteratively reweighted least squares) over configured matrix+targets+tau+iterations (tau/weights/loss journaled, tau exact, bad matrix/targets/tau/iterations refused named) so an agent fits conditional-quantile weights robust to outliers, reproducibly with journaled weights and mean pinball loss, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`quantile-regression-configured` / `quantile-regression-queried`
+/ `quantile-regression-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 8 rows, matrix/targets as in the workflow, tau 0.9, iterations 100 journaling
+tau:0.900000|weights:1.099967,1.200000|loss:0.061255
+and samples 8; query probe 1 returns tau 0.900000 exact (bad
+matrix, targets, tau, iterations, bad probe refused; query before
+configure refused). Status reports the tau/samples or empty. Config
+carries matrix/targets/tau/iterations/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts quantile-regression list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `QuantileRegressionRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-quantile-regression.ts`, section `quantile-regression`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
