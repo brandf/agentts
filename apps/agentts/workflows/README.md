@@ -15769,6 +15769,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.491 adjusted-rand-index trap (PM sequence 2026-12-25j slice 6)
+
+**What.** `adjustedRandIndex({name?, op, firstlabels?, secondlabels?, probe?})`
+durable named configure/query/status, exact adjusted Rand index between two cluster labelings (pair-counting agreement corrected for chance, with the unadjusted Rand index and both cluster counts) over configured firstlabels+secondlabels (observations/adjustedrand/randindex/firstclusters/secondclusters journaled, observations exact, bad firstlabels/secondlabels refused named) so an agent states cluster agreement beyond chance pair overlap, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`adjusted-rand-index-configured` / `adjusted-rand-index-queried`
+/ `adjusted-rand-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure firstlabels: [1, 1, 2, 2, 3, 3], secondlabels: [1, 1, 1, 2, 3, 3] journaling
+observations:6.000000|adjustedrand:0.444444|randindex:0.800000|firstclusters:3.000000|secondclusters:3.000000
+and pairs=15.000000; query probe 1 returns observations 6.000000 exact (bad
+firstlabels, secondlabels, bad probe refused; query before
+configure refused). Status reports the observations/pairs or empty. Config
+carries firstlabels/secondlabels/result/pairs= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts adjusted-rand-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AdjustedRandIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-adjusted-rand-index.ts`, section `adjusted-rand-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

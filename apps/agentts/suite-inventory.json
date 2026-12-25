@@ -4471,6 +4471,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "adjusted-rand-index",
+   "file": "tests/test-adjusted-rand-index.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "adjusted-rand-index trap suite (PM sequence 2026-12-25j slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
