@@ -490,6 +490,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-fuzzy-c-means.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-optics-clustering.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-kernel-pca.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-non-negative-matrix-factorization.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

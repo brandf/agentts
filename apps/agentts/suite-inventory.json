@@ -3247,6 +3247,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "non-negative-matrix-factorization",
+   "file": "tests/test-non-negative-matrix-factorization.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "non-negative-matrix-factorization trap suite (PM sequence 2026-12-24q slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

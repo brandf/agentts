@@ -41861,3 +41861,170 @@ export function resolveKernelPcaTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- non-negative-matrix-factorization
+/** One non-negative-matrix-factorization trap (2026-12-24q slice 3)
+ * — see agentts.ts nonNegativeMatrixFactorization(). Journal-derived per
+ * name per run (non-negative-matrix-factorization-configured, non-negative-matrix-factorization-queried, non-negative-matrix-factorization-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveNonNegativeMatrixFactorizationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "NonNegativeMatrixFactorizationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`non-negative-matrix-factorization trap ${trapId} for run ${runId} carries a non-object spec — nonNegativeMatrixFactorization is {name?, op, matrix?, rank?, iterations?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "matrix", "rank", "iterations", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `non-negative-matrix-factorization trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a non-negative-matrix-factorization trap (they would journal); nothing journaled`
+      : `non-negative-matrix-factorization trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`non-negative-matrix-factorization trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`non-negative-matrix-factorization trap ${trapId} name "${name}" is secret-named — name the non-negative-matrix-factorization, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`non-negative-matrix-factorization "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`non-negative-matrix-factorization "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "matrix, rank, iterations"))) return w;
+    if (!Array.isArray(arg.matrix) || arg.matrix.length < 2 || arg.matrix.length > 64 ||
+        !arg.matrix.every((r: any) => validNums(r, 0, 1000000, 1, 8)) ||
+        !arg.matrix.every((r: number[]) => r.length === arg.matrix[0].length))
+      return refuse(`non-negative-matrix-factorization "${name}" trap ${trapId} bad matrix — matrix is 2..64 equal-length finite non-negative rows of length 1..8; nothing journaled`);
+    if (!validInt(arg.rank, 1, 8) || (Array.isArray(arg.matrix) && Array.isArray(arg.matrix[0]) && arg.rank > Math.min(arg.matrix.length, arg.matrix[0].length)))
+      return refuse(`non-negative-matrix-factorization "${name}" trap ${trapId} bad rank — rank is an integer 1..min(rows, columns); nothing journaled`);
+    if (!validInt(arg.iterations, 1, 500))
+      return refuse(`non-negative-matrix-factorization "${name}" trap ${trapId} bad iterations — iterations is an integer 1..500; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("matrix", "rank", "iterations"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`non-negative-matrix-factorization "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("matrix", "rank", "iterations", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["non-negative-matrix-factorization-configured", "non-negative-matrix-factorization-queried", "non-negative-matrix-factorization-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "non-negative-matrix-factorization", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`non-negative-matrix-factorization "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`non-negative-matrix-factorization "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const matrix = arg.matrix as number[][];
+    const rank = arg.rank as number;
+    const iterations = arg.iterations as number;
+    const m = matrix.length;
+    const nn = matrix[0].length;
+    let W: number[][] = Array.from({ length: m }, (_, i) =>
+      Array.from({ length: rank }, (_, k) => 0.5 + ((i * rank + k) % 3) * 0.25));
+    let H: number[][] = Array.from({ length: rank }, (_, k) =>
+      Array.from({ length: nn }, (_, j) => 0.5 + ((k * nn + j) % 3) * 0.25));
+    const mm = (A: number[][], B: number[][]) =>
+      A.map((r) => B[0].map((_, j) => r.reduce((a, v, k) => a + v * B[k][j], 0)));
+    const tr = (A: number[][]) => A[0].map((_, j) => A.map((r) => r[j]));
+    for (let it = 0; it < iterations; it++) {
+      let WH = mm(W, H);
+      let num = mm(matrix, tr(H));
+      let den = mm(WH, tr(H));
+      W = W.map((r, i) => r.map((v, k) => v * num[i][k] / Math.max(den[i][k], 1e-12)));
+      WH = mm(W, H);
+      num = mm(tr(W), matrix);
+      den = mm(tr(W), WH);
+      H = H.map((r, k) => r.map((v, j) => v * num[k][j] / Math.max(den[k][j], 1e-12)));
+    }
+    const WH = mm(W, H);
+    let err2 = 0;
+    for (let i = 0; i < m; i++) for (let j = 0; j < nn; j++) err2 += (matrix[i][j] - WH[i][j]) * (matrix[i][j] - WH[i][j]);
+    const factors = [...W.flat(), ...H.flat()];
+    const resultEncoded = `rank:${fmt(rank)}|error:${fmt(Math.sqrt(err2))}|factors:${factors.map(fmt).join(",")}`;
+    const extra = `samples=${matrix.length}`;
+    const configEntries = [`matrix=${encodeMatrix(arg.matrix)}`,
+      `rank=${arg.rank}`,
+      `iterations=${arg.iterations}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 3;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "non-negative-matrix-factorization-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`non-negative-matrix-factorization "${name}" trap ${trapId} query before configure — configure matrix, rank, iterations first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`non-negative-matrix-factorization "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "non-negative-matrix-factorization-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "non-negative-matrix-factorization-status";
+  }
+
+  writeTrapResult(host, "non-negative-matrix-factorization", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

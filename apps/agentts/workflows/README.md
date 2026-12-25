@@ -12247,6 +12247,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.355 non-negative-matrix-factorization trap (PM sequence 2026-12-24q slice 3)
+
+**What.** `nonNegativeMatrixFactorization({name?, op, matrix?, rank?, iterations?, probe?})`
+durable named configure/query/status, exact non-negative matrix factorization (Lee-Seung multiplicative updates) over configured matrix+rank+iterations (rank/error/factors journaled, rank exact, bad matrix/rank/iterations refused named) so an agent factors count or score matrices into interpretable non-negative parts, reproducibly with journaled factors and reconstruction error, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`non-negative-matrix-factorization-configured` / `non-negative-matrix-factorization-queried`
+/ `non-negative-matrix-factorization-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 4x3 count matrix, rank 2, iterations 100 journaling
+rank:2.000000|error:3.156074|factors:3.052719,0.291828,2.057680,0.528256,0.098817,2.823660,0.307088,3.114149,1.727979,0.526544,0.112779,0.062876,0.926329,1.371532
+and samples 4; query probe 1 returns rank 2.000000 exact (bad
+matrix, bad rank, bad iterations, bad probe refused; query before
+configure refused). Status reports the rank/samples or empty. Config
+carries matrix/rank/iterations/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts non-negative-matrix-factorization list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `NonNegativeMatrixFactorizationRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-non-negative-matrix-factorization.ts`, section `non-negative-matrix-factorization`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
