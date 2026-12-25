@@ -13299,6 +13299,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.396 levene trap (PM sequence 2026-12-24w slice 2)
+
+**What.** `levene({name?, op, groups?, alpha?, probe?})`
+durable named configure/query/status, exact mean-centered Levene test (absolute-deviation ANOVA W statistic, F p-value) over configured groups+alpha (groups/observations/statistic/pvalue/significant journaled, groups exact, bad groups/alpha refused named) so an agent checks whether outcome variance is equal across groups, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`levene-configured` / `levene-queried`
+/ `levene-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groups: [[1, 2, 3, 4], [2, 4, 6, 8], [5, 5, 6, 7]], alpha: 0.05 journaling
+groups:3.000000|observations:12.000000|statistic:2.863636|pvalue:0.109029|significant:0.000000
+and df=2,9; query probe 1 returns groups 3.000000 exact (bad
+groups, alpha, bad probe refused; query before
+configure refused). Status reports the groups/df or empty. Config
+carries groups/alpha/result/df= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts levene list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LeveneRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-levene.ts`, section `levene`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -3616,6 +3616,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "levene",
+   "file": "tests/test-levene.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "levene trap suite (PM sequence 2026-12-24w slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
