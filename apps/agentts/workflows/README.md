@@ -18523,6 +18523,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.598 cobb-douglas-production trap (sequence 2026-12-25z slice 1)
+
+**What.** `cobbDouglasProduction({name?, op, production?, probe?})`
+durable named configure/query/status, exact Cobb-Douglas production for production parameters (productivity times capital to the capital share times labor to the labor share, with output per worker and per unit capital) over configured production (output/perworker/percapital/share journaled, output exact, bad production refused named) so an agent states output above productivity, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`cobb-douglas-production-configured` / `cobb-douglas-production-queried`
+/ `cobb-douglas-production-status`; a SIGKILL replay returns the stored result
+exactly once). Configure production: [2, 16, 81, 0.5] journaling
+output:72.000000|perworker:0.888889|percapital:4.500000|share:0.500000
+and laborshare=0.500000; query probe 1 returns output 72.000000 exact (bad
+production, bad probe refused; query before
+configure refused). Status reports the output/laborshare or
+empty. Config carries production/result/laborshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cobb-douglas-production list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CobbDouglasProductionRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cobb-douglas-production.ts`, section `cobb-douglas-production`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
