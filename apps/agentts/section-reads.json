@@ -158,6 +158,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-bartlett.ts"
     ],
+    "baselga-turnover": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-baselga-turnover.ts"
+    ],
     "batching": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-batching.ts"
@@ -3481,6 +3485,18 @@
       "unresolved path segments: queue.json"
     ],
     "bartlett": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "baselga-turnover": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

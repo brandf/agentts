@@ -17355,6 +17355,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.552 baselga-turnover trap (PM sequence 2026-12-25s slice 4)
+
+**What.** `baselgaTurnover({name?, op, groupA?, groupB?, probe?})`
+durable named configure/query/status, exact Baselga Simpson turnover for two species count samples (smaller unique richness over shared plus smaller unique richness, with the shared and groupA-unique richness) over configured groupA+groupB (observations/baselga/shared/onlya journaled, observations exact, bad groupA/groupB refused named) so an agent states turnover dissimilarity independent of richness difference strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`baselga-turnover-configured` / `baselga-turnover-queried`
+/ `baselga-turnover-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groupA: [10, 20, 30, 0], groupB: [40, 0, 0, 10] journaling
+observations:110.000000|baselga:0.500000|shared:1.000000|onlya:2.000000
+and onlyb=1.000000; query probe 1 returns observations 110.000000 exact (bad
+groupA, groupB, bad probe refused; query before
+configure refused). Status reports the observations/onlyb or empty. Config
+carries groupA/groupB/result/onlyb= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts baselga-turnover list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BaselgaTurnoverRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-baselga-turnover.ts`, section `baselga-turnover`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
