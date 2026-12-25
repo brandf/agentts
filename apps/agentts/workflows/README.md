@@ -14755,6 +14755,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.452 population-attributable-fraction trap (PM sequence 2026-12-25e slice 2)
+
+**What.** `populationAttributableFraction({name?, op, prevalence?, relativerisk?, probe?})`
+durable named configure/query/status, exact Levin population attributable fraction (prevalence times relative-risk-minus-one over one plus that product, with the excess product) over configured prevalence+relativerisk (observations/paf/prevalence/relativerisk/excess journaled, observations exact, bad prevalence/relativerisk refused named) so an agent states what share of all population cases an exposure accounts for, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`population-attributable-fraction-configured` / `population-attributable-fraction-queried`
+/ `population-attributable-fraction-status`; a SIGKILL replay returns the stored result
+exactly once). Configure prevalence: 0.25, relativerisk: 2 journaling
+observations:2.000000|paf:0.200000|prevalence:0.250000|relativerisk:2.000000|excess:0.250000
+and denominator=1.250000; query probe 1 returns observations 2.000000 exact (bad
+prevalence, relativerisk, bad probe refused; query before
+configure refused). Status reports the observations/denominator or empty. Config
+carries prevalence/relativerisk/result/denominator= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts population-attributable-fraction list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PopulationAttributableFractionRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-population-attributable-fraction.ts`, section `population-attributable-fraction`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

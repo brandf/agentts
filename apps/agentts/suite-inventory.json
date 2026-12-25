@@ -4120,6 +4120,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "population-attributable-fraction",
+   "file": "tests/test-population-attributable-fraction.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "population-attributable-fraction trap suite (PM sequence 2026-12-25e slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
