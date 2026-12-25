@@ -3454,6 +3454,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "label-propagation",
+   "file": "tests/test-label-propagation.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "label-propagation trap suite (PM sequence 2026-12-24t slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

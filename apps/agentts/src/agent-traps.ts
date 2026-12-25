@@ -46481,3 +46481,185 @@ export function resolveMatrixCompletionTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- label-propagation
+/** One label-propagation trap (2026-12-24t slice 5)
+ * — see agentts.ts labelPropagation(). Journal-derived per
+ * name per run (label-propagation-configured, label-propagation-queried, label-propagation-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveLabelPropagationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "LabelPropagationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`label-propagation trap ${trapId} for run ${runId} carries a non-object spec — labelPropagation is {name?, op, adjacency?, labels?, alpha?, iterations?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "adjacency", "labels", "alpha", "iterations", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `label-propagation trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a label-propagation trap (they would journal); nothing journaled`
+      : `label-propagation trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`label-propagation trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`label-propagation trap ${trapId} name "${name}" is secret-named — name the label-propagation, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`label-propagation "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`label-propagation "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "adjacency, labels, alpha, iterations"))) return w;
+    if (!(validMatrix(arg.adjacency, 0, 10, 2, 32)))
+      return refuse(`label-propagation "${name}" trap ${trapId} bad adjacency — adjacency is a square 2..32 matrix of numbers 0..10; nothing journaled`);
+    if (!(Array.isArray(arg.labels) && arg.labels.length === (arg.adjacency as number[][]).length && arg.labels.every((x: any) => validInt(x, -1, 7))))
+      return refuse(`label-propagation "${name}" trap ${trapId} bad labels — labels is one integer -1..7 per node (-1 is unlabeled); nothing journaled`);
+    if (!(validNum(arg.alpha, 0.01, 0.99)))
+      return refuse(`label-propagation "${name}" trap ${trapId} bad alpha — alpha is a number 0.01..0.99; nothing journaled`);
+    if (!(validInt(arg.iterations, 1, 500)))
+      return refuse(`label-propagation "${name}" trap ${trapId} bad iterations — iterations is an integer 1..500; nothing journaled`);
+    if ((arg.adjacency as number[][]).some((row, i) =>
+          row[i] !== 0 || row.some((x, j) => x !== (arg.adjacency as number[][])[j][i])))
+      return refuse(`label-propagation "${name}" trap ${trapId} bad adjacency — adjacency is symmetric with a zero diagonal; nothing journaled`);
+    if (new Set((arg.labels as number[]).filter((l) => l >= 0)).size < 2 ||
+        !(arg.labels as number[]).some((l) => l < 0))
+      return refuse(`label-propagation "${name}" trap ${trapId} bad labels — labels need at least 2 labeled classes and 1 unlabeled node; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("adjacency", "labels", "alpha", "iterations"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`label-propagation "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("adjacency", "labels", "alpha", "iterations", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["label-propagation-configured", "label-propagation-queried", "label-propagation-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "label-propagation", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`label-propagation "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`label-propagation "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const adjacency = arg.adjacency as number[][];
+    const labels = arg.labels as number[];
+    const alpha = arg.alpha as number;
+    const iterations = arg.iterations as number;
+    const n = adjacency.length;
+    const classes = [...new Set(labels.filter((l) => l >= 0))].sort((x, y) => x - y);
+    const classCount = classes.length;
+    const transition = adjacency.map((row, i) => {
+      const sum = row.reduce((s, x) => s + x, 0);
+      return row.map((x, j) => (sum > 0 ? x / sum : (i === j ? 1 : 0)));
+    });
+    const seedLabels = labels.map((l) =>
+      classes.map((cl) => (l === cl ? 1 : 0)));
+    let soft = seedLabels.map((row) => [...row]);
+    for (let iter = 0; iter < iterations; iter++) {
+      soft = soft.map((_, i) => Array.from({ length: classCount }, (_, j) =>
+        alpha * transition[i].reduce((s, x, k) => s + x * soft[k][j], 0) +
+        (1 - alpha) * seedLabels[i][j]));
+    }
+    const unlabeled = labels.map((l, i) => i).filter((i) => labels[i] < 0);
+    const predictions = unlabeled.map((i) =>
+      classes[soft[i].indexOf(Math.max(...soft[i]))]);
+    const confidence = unlabeled.reduce((s, i) =>
+      s + Math.max(...soft[i]) / soft[i].reduce((t, x) => t + x, 0), 0) / unlabeled.length;
+    const entropy = unlabeled.reduce((s, i) => {
+      const total = soft[i].reduce((t, x) => t + x, 0);
+      return s - soft[i].reduce((t, x) => {
+        const p = x / total;
+        return t + (p > 0 ? p * Math.log(p) : 0);
+      }, 0);
+    }, 0) / unlabeled.length;
+    const labeled = labels.filter((l) => l >= 0).length;
+    const resultEncoded = `nodes:${fmt(n)}|labeled:${fmt(labeled)}|confidence:${fmt(confidence)}|entropy:${fmt(entropy)}|predictions:${predictions.map(fmt).join(",")}`;
+    const extra = `samples=${n}`;
+
+    const configEntries = [`adjacency=${encodeMatrix(arg.adjacency)}`, `labels=${(arg.labels as number[]).join(",")}`, `alpha=${arg.alpha}`, `iterations=${arg.iterations}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 4;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "label-propagation-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`label-propagation "${name}" trap ${trapId} query before configure — configure adjacency, labels, alpha, iterations first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`label-propagation "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "label-propagation-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "label-propagation-status";
+  }
+
+  writeTrapResult(host, "label-propagation", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

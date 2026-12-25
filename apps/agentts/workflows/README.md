@@ -12836,6 +12836,30 @@ mock adapter behaves identically.
 named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
+### 1.378 label-propagation trap (PM sequence 2026-12-24t slice 5)
+
+**What.** `labelPropagation({name?, op, adjacency?, labels?, alpha?, iterations?, probe?})`
+durable named configure/query/status, exact graph label propagation (row-normalized adjacency, clamped soft labels) over configured adjacency+labels+alpha+iterations (nodes/labeled/confidence/entropy/predictions journaled, nodes exact, bad adjacency/labels/alpha/iterations refused named) so an agent spreads known labels over a dependency graph, reproducibly with journaled confidence, entropy and predicted labels, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`label-propagation-configured` / `label-propagation-queried`
+/ `label-propagation-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 6-node adjacency as in the workflow, labels [0, -1, -1, 1, -1, -1], alpha 0.8, iterations 50 journaling
+nodes:6.000000|labeled:2.000000|confidence:0.718351|entropy:0.548263|predictions:0.000000,0.000000,1.000000,1.000000
+and samples=6; query probe 1 returns nodes 6.000000 exact (bad
+adjacency, labels, alpha, iterations, bad probe refused; query before
+configure refused). Status reports the nodes/samples or empty. Config
+carries adjacency/labels/alpha/iterations/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts label-propagation list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LabelPropagationRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-label-propagation.ts`, section `label-propagation`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
 
 ## 2. Versioning and pinning
 
