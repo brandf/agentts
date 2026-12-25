@@ -1011,6 +1011,7 @@ function usage(): never {
   agentts ruzicka-similarity list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (ruzicka-similarity trap, sequence 2026-12-25t slice 3: list a run's journaled ruzicka-similarity records — workflows ruzickaSimilarity({name?, op, groupA?, groupB?, probe?}) durable named configure/query/status, exact Ruzicka similarity for two species count samples (sum of paired minima over sum of paired maxima, with the shared minimum sum and union maximum sum) over configured groupA+groupB (observations/ruzicka/sharedmin/unionmax journaled, observations exact, bad groupA/groupB refused named) so an agent states quantitative composition overlap between two communities strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts rao-quadratic-entropy list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (rao-quadratic-entropy trap, sequence 2026-12-25t slice 4: list a run's journaled rao-quadratic-entropy records — workflows raoQuadraticEntropy({name?, op, counts?, distances?, probe?}) durable named configure/query/status, exact Rao quadratic entropy for species counts with pairwise distances (sum over species pairs of distance times both relative abundances, with the richness and maximum distance) over configured counts+distances (observations/rao/richness/maxdistance journaled, observations exact, bad counts/distances refused named) so an agent states abundance-weighted functional diversity above zero, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts hardy-weinberg list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (hardy-weinberg trap, sequence 2026-12-25t slice 5: list a run's journaled hardy-weinberg records — workflows hardyWeinberg({name?, op, genotypes?, probe?}) durable named configure/query/status, exact Hardy-Weinberg chi-square for genotype counts (sum of squared observed minus expected genotype counts over expected under allele-frequency equilibrium, with the allele frequency and heterozygote count) over configured genotypes (observations/chisquare/allelefreq/heterozygotes journaled, observations exact, bad genotypes refused named) so an agent states departure from Hardy-Weinberg equilibrium above zero, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts wright-fst list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (wright-fst trap, sequence 2026-12-25t slice 6: list a run's journaled wright-fst records — workflows wrightFst({name?, op, groupA?, groupB?, probe?}) durable named configure/query/status, exact Wright FST for two subpopulation allele counts (total heterozygosity minus mean within-subpopulation heterozygosity over total heterozygosity, with the within and total heterozygosity) over configured groupA+groupB (observations/fst/hs/ht journaled, observations exact, bad groupA/groupB refused named) so an agent states population differentiation strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -25954,6 +25955,54 @@ async function cmdHardyWeinberg(args: string[]): Promise<number> {
   }
 }
 
+/** Wright FST list (sequence 2026-12-25t slice 6):
+ * a run's journaled wright-fst records. Flag
+ * discipline matches lineage. */
+async function cmdWrightFst(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`wright-fst refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listWrightFst(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "wright-fst": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no wright-fst for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`wright-fst "${e.name}" ${e.op} ${e.wrightFstStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -29197,6 +29246,8 @@ async function main(): Promise<number> {
         return await cmdRaoQuadraticEntropy(args);
       case "hardy-weinberg":
         return await cmdHardyWeinberg(args);
+      case "wright-fst":
+        return await cmdWrightFst(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

@@ -17589,6 +17589,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.561 wright-fst trap (sequence 2026-12-25t slice 6)
+
+**What.** `wrightFst({name?, op, groupA?, groupB?, probe?})`
+durable named configure/query/status, exact Wright FST for two subpopulation allele counts (total heterozygosity minus mean within-subpopulation heterozygosity over total heterozygosity, with the within and total heterozygosity) over configured groupA+groupB (observations/fst/hs/ht journaled, observations exact, bad groupA/groupB refused named) so an agent states population differentiation strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`wright-fst-configured` / `wright-fst-queried`
+/ `wright-fst-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groupA: [80, 20], groupB: [30, 70] journaling
+observations:200.000000|fst:0.252525|hs:0.370000|ht:0.495000
+and pbar=0.550000; query probe 1 returns observations 200.000000 exact (bad
+groupA, groupB, bad probe refused; query before
+configure refused). Status reports the observations/pbar or empty. Config
+carries groupA/groupB/result/pbar= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts wright-fst list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `WrightFstRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-wright-fst.ts`, section `wright-fst`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

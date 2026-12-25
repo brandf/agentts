@@ -696,6 +696,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-ruzicka-similarity.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-rao-quadratic-entropy.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-hardy-weinberg.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-wright-fst.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],
