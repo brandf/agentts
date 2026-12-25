@@ -11362,6 +11362,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.324 reciprocal-rank-fusion trap (PM sequence 2026-12-24l slice 7)
+
+**What.** `reciprocalRankFusion({name?, op, rankings?, constant?, probe?})`
+durable named configure/query/status, exact reciprocal rank fusion over configured rankings+constant (document scores journaled, scores exact, bad rankings/constant refused named) so an agent merges ranked retrieval/tool results reproducibly, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`reciprocal-rank-fusion-configured` / `reciprocal-rank-fusion-queried` / `reciprocal-rank-fusion-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure rankings 1,2,3/1,3,2/2,1,3, constant 60 journaling scores doc1:0.048916|doc2:0.048395|doc3:0.047875 and documents 3; query probe 1 returns doc1 0.048916 exact (bad rankings, bad constant, bad probe refused; query before configure refused). Status reports the scores/documents or empty. Config carries rankings=/constant=/result=/documents= entries, query history carries query=probeP:docI:value entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts reciprocal-rank-fusion list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `ReciprocalRankFusionRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-reciprocal-rank-fusion.ts`,
+section `reciprocal-rank-fusion`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

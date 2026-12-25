@@ -774,6 +774,7 @@ function usage(): never {
   agentts critical-path-method list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (critical-path-method trap, PM 2026-12-24l slice 4: list a run's journaled critical-path-method records — workflows criticalPathMethod({name?, op, durations?, dependencies?, probe?}) durable named configure/query/status, exact critical-path earliest finishes over configured durations+dependencies (finishes journaled, finishes exact, bad durations/dependencies refused named) so an agent finds the schedule bottleneck chain in a task graph, reconfigure / query-before-configure refused named)
   agentts bin-packing list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (bin-packing trap, PM 2026-12-24l slice 5: list a run's journaled bin-packing records — workflows binPacking({name?, op, items?, capacity?, probe?}) durable named configure/query/status, exact first-fit-decreasing bin packing over configured items+capacity (bins journaled, bins exact, bad items/capacity refused named) so an agent packs tasks/context chunks into workers reproducibly, reconfigure / query-before-configure refused named)
   agentts conformal-prediction list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (conformal-prediction trap, PM 2026-12-24l slice 6: list a run's journaled conformal-prediction records — workflows conformalPrediction({name?, op, calibrationScores?, alpha?, prediction?, probe?}) durable named configure/query/status, exact split-conformal interval over configured calibrationScores+alpha+prediction (interval journaled, interval exact, bad calibrationScores/alpha/prediction refused named) so an agent reports prediction intervals with finite-sample coverage, reconfigure / query-before-configure refused named)
+  agentts reciprocal-rank-fusion list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (reciprocal-rank-fusion trap, PM 2026-12-24l slice 7: list a run's journaled reciprocal-rank-fusion records — workflows reciprocalRankFusion({name?, op, rankings?, constant?, probe?}) durable named configure/query/status, exact reciprocal rank fusion over configured rankings+constant (document scores journaled, scores exact, bad rankings/constant refused named) so an agent merges ranked retrieval/tool results reproducibly, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -14334,6 +14335,54 @@ async function cmdConformalPrediction(args: string[]): Promise<number> {
   }
 }
 
+/** ReciprocalRankFusion list (PM 2026-12-24l slice 7):
+ * a run's journaled reciprocal-rank-fusion records. Flag
+ * discipline matches lineage. */
+async function cmdReciprocalRankFusion(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`reciprocal-rank-fusion refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listReciprocalRankFusion(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "reciprocal-rank-fusion": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no reciprocal-rank-fusion for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`reciprocal-rank-fusion "${e.name}" ${e.op} ${e.reciprocalRankFusionStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -17103,6 +17152,8 @@ async function main(): Promise<number> {
         return await cmdBinPacking(args);
       case "conformal-prediction":
         return await cmdConformalPrediction(args);
+      case "reciprocal-rank-fusion":
+        return await cmdReciprocalRankFusion(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
