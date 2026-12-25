@@ -11652,6 +11652,36 @@ adapter behaves identically.
 SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
 
 
+### 1.334 betweenness-centrality trap (PM sequence 2026-12-24n slice 3)
+
+**What.** `betweennessCentrality({name?, op, adjacency?, directed?,
+probe?})` durable named configure/query/status, exact Brandes
+betweenness centrality over configured adjacency+directed (centralities
+journaled, centralities exact, bad adjacency/directed refused named) so
+an agent finds bottleneck nodes in a dependency or agent graph exactly,
+reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`betweenness-centrality-configured` /
+`betweenness-centrality-queried` / `betweenness-centrality-status`; a
+SIGKILL replay returns the stored result exactly once). Configure the
+5-node path adjacency, directed 0 journaling
+node0:0.000000|node1:3.000000|node2:4.000000|node3:3.000000|node4:0.000000
+and nodes 5; query probe 1 returns node0 0.000000 exact (bad adjacency,
+bad directed, bad probe refused; query before configure refused). Status
+reports the centralities/nodes or empty. Config carries
+adjacency/directed/result/nodes= entries, query history carries
+query=probeP:label:value entries. Result: `{name, op, status, key,
+value, items, total, count, changed, config, computations}`. Queryable
+with `agentts betweenness-centrality list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BetweennessCentralityRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-betweenness-centrality.ts`, section
+`betweenness-centrality`: exact, refused named, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
