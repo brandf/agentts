@@ -1397,6 +1397,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-goods-coverage.ts"
     ],
+    "gordon-growth-model": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-gordon-growth-model.ts"
+    ],
     "gossip": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-gossip.ts"
@@ -7226,6 +7230,18 @@
       "unresolved path segments: queue.json"
     ],
     "goods-coverage": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "gordon-growth-model": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

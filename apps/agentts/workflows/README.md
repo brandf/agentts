@@ -18573,6 +18573,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.600 gordon-growth-model trap (sequence 2026-12-25z slice 3)
+
+**What.** `gordonGrowthModel({name?, op, dividend?, probe?})`
+durable named configure/query/status, exact Gordon growth model for dividend parameters (next dividend over required return minus growth, with dividend yield and the spread) over configured dividend (price/yield/spread/growth journaled, price exact, bad dividend refused named) so an agent states price above the next dividend, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`gordon-growth-model-configured` / `gordon-growth-model-queried`
+/ `gordon-growth-model-status`; a SIGKILL replay returns the stored result
+exactly once). Configure dividend: [4, 0.12, 0.04] journaling
+price:50.000000|yield:0.080000|spread:0.080000|growth:0.040000
+and nextdividend=4.160000; query probe 1 returns price 50.000000 exact (bad
+dividend, bad probe refused; query before
+configure refused). Status reports the price/nextdividend or
+empty. Config carries dividend/result/nextdividend= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts gordon-growth-model list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `GordonGrowthModelRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-gordon-growth-model.ts`, section `gordon-growth-model`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -5452,6 +5452,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "gordon-growth-model",
+   "file": "tests/test-gordon-growth-model.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "gordon-growth-model trap suite (sequence 2026-12-25z slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
