@@ -534,6 +534,7 @@ import {
   resolveSimpsonIndexTrap,
   resolveShannonIndexTrap,
   resolveBrillouinIndexTrap,
+  resolveFisherAlphaTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -19071,6 +19072,30 @@ export class Host {
       }));
   }
 
+  /** Queryable fisher-alpha (PM 2026-12-25p slice 4):
+   * journaled fisher-alpha-configured, fisher-alpha-queried, fisher-alpha-status records, optionally filtered by name. */
+  listFisherAlpha(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`fisher-alpha refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`fisher-alpha refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["fisher-alpha-configured", "fisher-alpha-queried", "fisher-alpha-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        fisherAlphaStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -24359,6 +24384,11 @@ export class Host {
         // Brillouin index trap (PM 2026-12-25p slice 3):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveBrillouinIndexTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "fisherAlpha": {
+        // Fisher alpha trap (PM 2026-12-25p slice 4):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveFisherAlphaTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

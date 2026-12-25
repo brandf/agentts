@@ -4831,6 +4831,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "fisher-alpha",
+   "file": "tests/test-fisher-alpha.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "fisher-alpha trap suite (PM sequence 2026-12-25p slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
