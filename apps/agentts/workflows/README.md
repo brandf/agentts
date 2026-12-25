@@ -17948,6 +17948,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.575 net-reproductive-rate trap (sequence 2026-12-25v slice 6)
+
+**What.** `netReproductiveRate({name?, op, schedule?, probe?})`
+durable named configure/query/status, exact net reproductive rate for a survivorship fecundity schedule (sum of survivorship times fecundity over age classes, with generation time and the intrinsic rate) over configured schedule (observations/netrate/generationtime/intrinsicrate journaled, observations exact, bad schedule refused named) so an agent states lifetime replacement above one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`net-reproductive-rate-configured` / `net-reproductive-rate-queried`
+/ `net-reproductive-rate-status`; a SIGKILL replay returns the stored result
+exactly once). Configure schedule: [1, 0, 0.8, 2, 0.5, 3, 0.2, 1] journaling
+observations:4.000000|netrate:3.300000|generationtime:2.575758|intrinsicrate:0.463523
+and fecundity=6.000000; query probe 1 returns observations 4.000000 exact (bad
+schedule, bad probe refused; query before
+configure refused). Status reports the observations/fecundity or
+empty. Config carries schedule/result/fecundity= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts net-reproductive-rate list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `NetReproductiveRateRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-net-reproductive-rate.ts`, section `net-reproductive-rate`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
