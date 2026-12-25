@@ -17771,6 +17771,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.568 nucleotide-diversity trap (sequence 2026-12-25u slice 6)
+
+**What.** `nucleotideDiversity({name?, op, differences?, length?, probe?})`
+durable named configure/query/status, exact nucleotide diversity for pairwise sequence differences (mean pairwise differences over sequence length, with the sequence and pair counts) over configured differences+length (observations/diversity/sequences/pairs journaled, observations exact, bad differences/length refused named) so an agent states per-site pairwise diversity strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`nucleotide-diversity-configured` / `nucleotide-diversity-queried`
+/ `nucleotide-diversity-status`; a SIGKILL replay returns the stored result
+exactly once). Configure differences: [[0, 2, 4, 6], [2, 0, 4, 6], [4, 4, 0, 2], [6, 6, 2, 0]], length: 1000 journaling
+observations:4.000000|diversity:0.004000|sequences:4.000000|pairs:6.000000
+and averagedifferences=4.000000; query probe 1 returns observations 4.000000 exact (bad
+differences, length, bad probe refused; query before
+configure refused). Status reports the observations/averagedifferences or empty. Config
+carries differences/length/result/averagedifferences= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts nucleotide-diversity list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `NucleotideDiversityRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-nucleotide-diversity.ts`, section `nucleotide-diversity`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
