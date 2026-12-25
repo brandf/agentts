@@ -3355,6 +3355,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "metropolis-hastings",
+   "file": "tests/test-metropolis-hastings.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "metropolis-hastings trap suite (PM sequence 2026-12-24s slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

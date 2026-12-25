@@ -1550,6 +1550,10 @@
       "apps/agentts/suite-inventory.json",
       "apps/agentts/tests/test-message-queue.ts"
     ],
+    "metropolis-hastings": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-metropolis-hastings.ts"
+    ],
     "miller-rabin": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-miller-rabin.ts"
@@ -6274,6 +6278,18 @@
       "unresolved read arg: path.join(REPO_ROOT, f)",
       "unresolved read arg: path.join(REPO_ROOT, key)",
       "unresolved read arg: this.tickStatePath()"
+    ],
+    "metropolis-hastings": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "miller-rabin": [
       "dynamic read arg: c",

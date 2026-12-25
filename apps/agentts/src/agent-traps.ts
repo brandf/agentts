@@ -44307,3 +44307,188 @@ export function resolveCoxProportionalHazardsTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- metropolis-hastings
+/** One metropolis-hastings trap (2026-12-24s slice 1)
+ * — see agentts.ts metropolisHastings(). Journal-derived per
+ * name per run (metropolis-hastings-configured, metropolis-hastings-queried, metropolis-hastings-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveMetropolisHastingsTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "MetropolisHastingsRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`metropolis-hastings trap ${trapId} for run ${runId} carries a non-object spec — metropolisHastings is {name?, op, means?, sds?, weights?, proposal?, iterations?, seed?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "means", "sds", "weights", "proposal", "iterations", "seed", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `metropolis-hastings trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a metropolis-hastings trap (they would journal); nothing journaled`
+      : `metropolis-hastings trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`metropolis-hastings trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`metropolis-hastings trap ${trapId} name "${name}" is secret-named — name the metropolis-hastings, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`metropolis-hastings "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`metropolis-hastings "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "means, sds, weights, proposal, iterations, seed"))) return w;
+    if (!validNums(arg.means, -1000000, 1000000, 1, 8))
+      return refuse(`metropolis-hastings "${name}" trap ${trapId} bad means — means are 1..8 finite numbers; nothing journaled`);
+    if (!Array.isArray(arg.sds) || !arg.sds.every((x: any) => validNum(x, 0, 1000000) && x > 0) ||
+        (Array.isArray(arg.means) && arg.sds.length !== arg.means.length))
+      return refuse(`metropolis-hastings "${name}" trap ${trapId} bad sds — sds are positive finite numbers, one per mean; nothing journaled`);
+    if (!Array.isArray(arg.weights) || !arg.weights.every((x: any) => validNum(x, 0, 1000000) && x > 0) ||
+        (Array.isArray(arg.means) && arg.weights.length !== arg.means.length))
+      return refuse(`metropolis-hastings "${name}" trap ${trapId} bad weights — weights are positive finite numbers, one per mean; nothing journaled`);
+    if (!validNum(arg.proposal, 0, 1000000) || arg.proposal <= 0)
+      return refuse(`metropolis-hastings "${name}" trap ${trapId} bad proposal — proposal is a positive finite number; nothing journaled`);
+    if (!validInt(arg.iterations, 100, 100000))
+      return refuse(`metropolis-hastings "${name}" trap ${trapId} bad iterations — iterations is an integer 100..100000; nothing journaled`);
+    if (!validInt(arg.seed, 0, 2147483647))
+      return refuse(`metropolis-hastings "${name}" trap ${trapId} bad seed — seed is an integer 0..2147483647; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("means", "sds", "weights", "proposal", "iterations", "seed"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`metropolis-hastings "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("means", "sds", "weights", "proposal", "iterations", "seed", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["metropolis-hastings-configured", "metropolis-hastings-queried", "metropolis-hastings-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "metropolis-hastings", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`metropolis-hastings "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`metropolis-hastings "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const means = arg.means as number[];
+    const sds = arg.sds as number[];
+    const weights = arg.weights as number[];
+    const proposal = arg.proposal as number;
+    const iterations = arg.iterations as number;
+    let rngState = (arg.seed as number) >>> 0;
+    const rand = () => {
+      rngState = (rngState + 0x6d2b79f5) >>> 0;
+      let t = rngState;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const wsum = weights.reduce((a, v) => a + v, 0);
+    const w = weights.map((v) => v / wsum);
+    const logpdf = (x: number) => {
+      const terms = means.map((mu, k) => {
+        const z = (x - mu) / sds[k];
+        return Math.log(w[k]) - Math.log(sds[k]) - 0.5 * Math.log(2 * Math.PI) - 0.5 * z * z;
+      });
+      const mx = Math.max(...terms);
+      return mx + Math.log(terms.reduce((a, t) => a + Math.exp(t - mx), 0));
+    };
+    let x = means.reduce((a, mu, k) => a + w[k] * mu, 0);
+    const burn = Math.floor(iterations / 4);
+    let accepted = 0;
+    const draws: number[] = [];
+    for (let it = 0; it < iterations; it++) {
+      const u1 = 1.0 - rand();
+      const u2 = rand();
+      const gauss = Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+      const cand = x + proposal * gauss;
+      if (Math.log(1.0 - rand()) < logpdf(cand) - logpdf(x)) {
+        x = cand;
+        accepted++;
+      }
+      if (it >= burn) draws.push(x);
+    }
+    const mean = draws.reduce((a, v) => a + v, 0) / draws.length;
+    const sd = Math.sqrt(draws.reduce((a, v) => a + (v - mean) * (v - mean), 0) / draws.length);
+    const resultEncoded = `draws:${fmt(iterations)}|accepted:${fmt(accepted / iterations)}|mean:${fmt(mean)}|sd:${fmt(sd)}`;
+    const extra = `samples=${iterations}`;
+    const configEntries = [`means=${(arg.means as number[]).join(",")}`, `sds=${(arg.sds as number[]).join(",")}`, `weights=${(arg.weights as number[]).join(",")}`, `proposal=${arg.proposal}`, `iterations=${arg.iterations}`, `seed=${arg.seed}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 6;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "metropolis-hastings-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`metropolis-hastings "${name}" trap ${trapId} query before configure — configure means, sds, weights, proposal, iterations, seed first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`metropolis-hastings "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "metropolis-hastings-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "metropolis-hastings-status";
+  }
+
+  writeTrapResult(host, "metropolis-hastings", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

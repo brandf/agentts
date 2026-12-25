@@ -12559,6 +12559,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.367 metropolis-hastings trap (PM sequence 2026-12-24s slice 1)
+
+**What.** `metropolisHastings({name?, op, means?, sds?, weights?, proposal?, iterations?, seed?, probe?})`
+durable named configure/query/status, exact Metropolis-Hastings MCMC (Gaussian-mixture target, seeded random-walk proposals, burn-in) over configured means+sds+weights+proposal+iterations+seed (draws/accepted/mean/sd journaled, draws exact, bad means/sds/weights/proposal/iterations/seed refused named) so an agent estimates posterior expectations from a mixture target, reproducibly with journaled accepted rate, posterior mean and standard deviation, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`metropolis-hastings-configured` / `metropolis-hastings-queried`
+/ `metropolis-hastings-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 2-component mixture, means/sds/weights as in the workflow, proposal 1.2, iterations 4000, seed 42 journaling
+draws:4000.000000|accepted:0.642750|mean:0.766670|sd:2.671137
+and samples 4000; query probe 1 returns draws 4000.000000 exact (bad
+means, sds, weights, proposal, iterations, seed, bad probe refused; query before
+configure refused). Status reports the draws/samples or empty. Config
+carries means/sds/weights/proposal/iterations/seed/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts metropolis-hastings list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MetropolisHastingsRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-metropolis-hastings.ts`, section `metropolis-hastings`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
