@@ -58032,3 +58032,141 @@ export function resolveSpearmanBrownTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolveBowkerSymmetryTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "BowkerSymmetryRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`bowker-symmetry trap ${trapId} for run ${runId} carries a non-object spec — bowker-symmetry is {name?, op, table?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "table", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `bowker-symmetry trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a bowker-symmetry trap (they would journal); nothing journaled`
+      : `bowker-symmetry trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`bowker-symmetry trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`bowker-symmetry trap ${trapId} name "${name}" is secret-named — name the bowker-symmetry, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`bowker-symmetry "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`bowker-symmetry "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "table"))) return w;
+    if (!(validRect(arg.table, -100000, 100000, 2, 16, 2, 16)))
+      return refuse(`bowker-symmetry "${name}" trap ${trapId} bad table — table is 2..16 rows of 2..16 numbers -100000..100000; nothing journaled`);
+
+    if ((arg.table as number[][]).some((r) => r.length !== (arg.table as number[][]).length) ||
+        (arg.table as number[][]).some((r) => r.some((x) => !Number.isInteger(x) || x < 0)) ||
+        (arg.table as number[][]).every((r, i) => r.every((x, j) => i >= j || x === (arg.table as number[][])[j][i])) ||
+        (arg.table as number[][]).some((r, i) => r.some((x, j) => i < j && x + (arg.table as number[][])[j][i] <= 0)))
+      return refuse(`bowker-symmetry "${"${name}"}" trap ${"${trapId}"} bad table — table must be square nonnegative integers with positive mirror pair sums and some asymmetry; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("table"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`bowker-symmetry "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("table", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["bowker-symmetry-configured", "bowker-symmetry-queried", "bowker-symmetry-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "bowkerSymmetry", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`bowker-symmetry "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`bowker-symmetry "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const table = arg.table as number[][];
+    const size = table.length;
+    let total = 0; let statistic = 0; let maxpair = 0; let pairs = 0;
+    for (let i = 0; i < size; i++) {
+      for (let j = 0; j < size; j++) total += table[i][j];
+      for (let j = i + 1; j < size; j++) {
+        const term = (table[i][j] - table[j][i]) ** 2 / (table[i][j] + table[j][i]);
+        statistic += term; pairs++;
+        if (term > maxpair) maxpair = term; } }
+    const df = size * (size - 1) / 2;
+    const meanpair = statistic / pairs;
+    const resultEncoded = `observations:${fmt(total)}|statistic:${fmt(statistic)}|df:${fmt(df)}|pairs:${fmt(pairs)}|meanpair:${fmt(meanpair)}`;
+    const extra = `maxpair=${fmt(maxpair)}`;
+    const configEntries = [`table=${encodeMatrix(arg.table)}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 1;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "bowker-symmetry-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`bowker-symmetry "${name}" trap ${trapId} query before configure — configure table first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`bowker-symmetry "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "bowker-symmetry-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "bowker-symmetry-status";
+  }
+
+  writeTrapResult(host, "bowkerSymmetry", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

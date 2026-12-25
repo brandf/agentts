@@ -14859,6 +14859,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.456 bowker-symmetry trap (PM sequence 2026-12-25e slice 6)
+
+**What.** `bowkerSymmetry({name?, op, table?, probe?})`
+durable named configure/query/status, exact Bowker symmetry chi-square (squared off-diagonal mirror differences over their pair sums, summed over pairs, df pairs) over configured table (observations/statistic/df/pairs/meanpair journaled, observations exact, bad table refused named) so an agent tests whether a square contingency table is symmetric across its diagonal, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`bowker-symmetry-configured` / `bowker-symmetry-queried`
+/ `bowker-symmetry-status`; a SIGKILL replay returns the stored result
+exactly once). Configure table: [[10, 5, 2], [3, 12, 4], [1, 6, 9]] journaling
+observations:52.000000|statistic:1.233333|df:3.000000|pairs:3.000000|meanpair:0.411111
+and maxpair=0.500000; query probe 1 returns observations 52.000000 exact (bad
+table, bad probe refused; query before
+configure refused). Status reports the observations/maxpair or empty. Config
+carries table/result/maxpair= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts bowker-symmetry list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BowkerSymmetryRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-bowker-symmetry.ts`, section `bowker-symmetry`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

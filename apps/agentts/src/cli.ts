@@ -906,6 +906,7 @@ function usage(): never {
   agentts benjamini-yekutieli list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (benjamini-yekutieli trap, PM 2026-12-25e slice 3: list a run's journaled benjamini-yekutieli records — workflows benjaminiYekutieli({name?, op, pvalues?, alpha?, probe?}) durable named configure/query/status, exact Benjamini-Yekutieli false-discovery procedure (sorted p-values against rank alpha over tests times the harmonic factor, monotone adjusted p-values capped at one) over configured pvalues+alpha (observations/rejected/minadjusted/maxadjusted/alpha journaled, observations exact, bad pvalues/alpha refused named) so an agent controls false discovery rate under arbitrary dependence between tests, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts cohens-w list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (cohens-w trap, PM 2026-12-25e slice 4: list a run's journaled cohens-w records — workflows cohensW({name?, op, observed?, expected?, probe?}) durable named configure/query/status, exact Cohen w chi-square effect size (root sum of squared observed-minus-expected proportion gaps over expected, with max and mean absolute deviation) over configured observed+expected (observations/w/wsquared/maxdeviation/meandeviation journaled, observations exact, bad observed/expected refused named) so an agent sizes a categorical distribution shift on the chi-square scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts spearman-brown list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (spearman-brown trap, PM 2026-12-25e slice 5: list a run's journaled spearman-brown records — workflows spearmanBrown({name?, op, correlation?, lengthfactor?, probe?}) durable named configure/query/status, exact Spearman-Brown prophecy reliability (length factor times correlation over one plus length-minus-one times correlation, with the reliability gain) over configured correlation+lengthfactor (observations/reliability/correlation/lengthfactor/gain journaled, observations exact, bad correlation/lengthfactor refused named) so an agent predicts test reliability after lengthening or shortening a scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts bowker-symmetry list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (bowker-symmetry trap, PM 2026-12-25e slice 6: list a run's journaled bowker-symmetry records — workflows bowkerSymmetry({name?, op, table?, probe?}) durable named configure/query/status, exact Bowker symmetry chi-square (squared off-diagonal mirror differences over their pair sums, summed over pairs, df pairs) over configured table (observations/statistic/df/pairs/meanpair journaled, observations exact, bad table refused named) so an agent tests whether a square contingency table is symmetric across its diagonal, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -20809,6 +20810,54 @@ async function cmdSpearmanBrown(args: string[]): Promise<number> {
   }
 }
 
+/** Bowker symmetry list (PM 2026-12-25e slice 6):
+ * a run's journaled bowker-symmetry records. Flag
+ * discipline matches lineage. */
+async function cmdBowkerSymmetry(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`bowker-symmetry refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listBowkerSymmetry(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "bowker-symmetry": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no bowker-symmetry for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`bowker-symmetry "${e.name}" ${e.op} ${e.bowkerSymmetryStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -23842,6 +23891,8 @@ async function main(): Promise<number> {
         return await cmdCohensW(args);
       case "spearman-brown":
         return await cmdSpearmanBrown(args);
+      case "bowker-symmetry":
+        return await cmdBowkerSymmetry(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

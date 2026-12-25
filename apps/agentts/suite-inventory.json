@@ -4156,6 +4156,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "bowker-symmetry",
+   "file": "tests/test-bowker-symmetry.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "bowker-symmetry trap suite (PM sequence 2026-12-25e slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
