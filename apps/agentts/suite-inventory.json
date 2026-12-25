@@ -4381,6 +4381,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "concordance-correlation",
+   "file": "tests/test-concordance-correlation.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "concordance-correlation trap suite (PM sequence 2026-12-25i slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

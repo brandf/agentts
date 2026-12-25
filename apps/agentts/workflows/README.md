@@ -15509,6 +15509,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.481 concordance-correlation trap (PM sequence 2026-12-25i slice 3)
+
+**What.** `concordanceCorrelation({name?, op, x?, y?, probe?})`
+durable named configure/query/status, exact Lin concordance correlation for paired measurements (twice the covariance over the summed variances plus squared mean shift, with the Pearson precision and both means) over configured x+y (observations/concordance/pearson/meanx/meany journaled, observations exact, bad x/y refused named) so an agent states agreement with the identity line rather than correlation alone, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`concordance-correlation-configured` / `concordance-correlation-queried`
+/ `concordance-correlation-status`; a SIGKILL replay returns the stored result
+exactly once). Configure x: [1, 2, 3, 4, 5], y: [1.5, 2.2, 3.9, 4.4, 6] journaling
+observations:5.000000|concordance:0.908354|pearson:0.987637|meanx:3.000000|meany:3.600000
+and biascorrection=0.919724; query probe 1 returns observations 5.000000 exact (bad
+x, y, bad probe refused; query before
+configure refused). Status reports the observations/biascorrection or empty. Config
+carries x/y/result/biascorrection= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts concordance-correlation list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ConcordanceCorrelationRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-concordance-correlation.ts`, section `concordance-correlation`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
