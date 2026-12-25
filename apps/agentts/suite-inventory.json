@@ -5425,6 +5425,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "hamilton-rule",
+   "file": "tests/test-hamilton-rule.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "hamilton-rule trap suite (sequence 2026-12-25y slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

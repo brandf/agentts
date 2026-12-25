@@ -18498,6 +18498,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.597 hamilton-rule trap (sequence 2026-12-25y slice 7)
+
+**What.** `hamiltonRule({name?, op, kinship?, probe?})`
+durable named configure/query/status, exact Hamilton rule for kinship parameters (relatedness times benefit, with net inclusive fitness and the cost-over-benefit threshold) over configured kinship (weighted/net/ratio/threshold journaled, weighted exact, bad kinship refused named) so an agent states weighted benefit above cost, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`hamilton-rule-configured` / `hamilton-rule-queried`
+/ `hamilton-rule-status`; a SIGKILL replay returns the stored result
+exactly once). Configure kinship: [0.5, 4, 1] journaling
+weighted:2.000000|net:1.000000|ratio:2.000000|threshold:0.250000
+and marginshare=0.500000; query probe 1 returns weighted 2.000000 exact (bad
+kinship, bad probe refused; query before
+configure refused). Status reports the weighted/marginshare or
+empty. Config carries kinship/result/marginshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts hamilton-rule list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HamiltonRuleRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-hamilton-rule.ts`, section `hamilton-rule`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
