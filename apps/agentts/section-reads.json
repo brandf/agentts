@@ -2098,6 +2098,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-metropolis-hastings.ts"
     ],
+    "michaelis-menten-kinetics": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-michaelis-menten-kinetics.ts"
+    ],
     "miller-rabin": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-miller-rabin.ts"
@@ -8808,6 +8812,18 @@
       "unresolved read arg: this.tickStatePath()"
     ],
     "metropolis-hastings": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "michaelis-menten-kinetics": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

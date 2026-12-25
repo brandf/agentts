@@ -18373,6 +18373,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.592 michaelis-menten-kinetics trap (sequence 2026-12-25y slice 2)
+
+**What.** `michaelisMentenKinetics({name?, op, enzyme?, probe?})`
+durable named configure/query/status, exact Michaelis-Menten kinetics for enzyme parameters (maximum velocity times substrate over Michaelis constant plus substrate, with fraction of maximum and remaining headroom) over configured enzyme (velocity/fraction/remaining/ratio journaled, velocity exact, bad enzyme refused named) so an agent states velocity below the maximum above half maximum, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`michaelis-menten-kinetics-configured` / `michaelis-menten-kinetics-queried`
+/ `michaelis-menten-kinetics-status`; a SIGKILL replay returns the stored result
+exactly once). Configure enzyme: [100, 10, 30] journaling
+velocity:75.000000|fraction:0.750000|remaining:25.000000|ratio:3.000000
+and reciprocal=0.013333; query probe 1 returns velocity 75.000000 exact (bad
+enzyme, bad probe refused; query before
+configure refused). Status reports the velocity/reciprocal or
+empty. Config carries enzyme/result/reciprocal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts michaelis-menten-kinetics list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MichaelisMentenKineticsRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-michaelis-menten-kinetics.ts`, section `michaelis-menten-kinetics`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
