@@ -429,6 +429,7 @@ const TRAP_FRAME_NAMES = new Set([
   "metropolisHastings",
   "multidimensionalScaling",
   "quantileRegression",
+  "monteCarloTreeSearch",
   "observe",
   "delegate",
   "checkpoint",
@@ -637,7 +638,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron" | "logisticRegression" | "principalComponent" | "dynamicTimeWarping" | "monteCarlo" | "simulatedAnnealing" | "primMst" | "randomForest" | "supportVector" | "adaboost" | "hiddenMarkov" | "qLearning" | "thompsonSampling" | "fourierTransform" | "geneticAlgorithm" | "alphaBetaSearch" | "autocorrelation" | "ridgeRegression" | "setCover" | "articulationPoints" | "rocAuc" | "crossValidation" | "confusionMatrix" | "boyerMooreMajority" | "maxSubarray" | "manacherPalindrome" | "rangeMinimumQuery" | "linearProgramming" | "binaryHeap" | "skipList" | "treap" | "binaryLiftingLca" | "eulerianPath" | "bridges" | "chineseRemainder" | "millerRabin" | "extendedEuclid" | "modularInverse" | "sieve" | "zAlgorithm" | "avlTree" | "cuckooHashing" | "shamirSecretSharing" | "hammingCode" | "crc32" | "burrowsWheeler" | "aliasMethod" | "spaceSaving" | "rendezvousHashing" | "reedSolomon" | "arithmeticCoding" | "bTree" | "redBlackTree" | "pairingHeap" | "suffixAutomaton" | "waveletTree" | "fibonacciHeap" | "splayTree" | "kdTree" | "bytePairEncoding" | "fmIndex" | "geohash" | "lamportClock" | "intervalTree" | "radixTree" | "cartesianTree" | "binomialHeap" | "quotientFilter" | "rope" | "deltaEncoding" | "runLengthEncoding" | "lzwCompression" | "bPlusTree" | "ternarySearchTree" | "robinHoodHashing" | "linearProbing" | "persistentArray" | "countingBloomFilter" | "hilbertCurve" | "quadTree" | "pieceTable" | "eliasFanoEncoding" | "frontCoding" | "jumpConsistentHash" | "simhash" | "bm25" | "misraGries" | "countSketch" | "multiplicativeWeights" | "successiveHalving" | "gumbelTopk" | "epsilonGreedy" | "nucleusSampling" | "attention" | "particleFilter" | "pidController" | "xorFilter" | "smithWaterman" | "tfIdf" | "cosineSimilarity" | "gaussianElimination" | "needlemanWunsch" | "hierarchicalClustering" | "apriori" | "isolationForest" | "powerIteration" | "conjugateGradient" | "choleskyDecomposition" | "karatsubaMultiplication" | "strassenMultiplication" | "gaussSeidel" | "lassoRegression" | "qrDecomposition" | "gradientBoosting" | "adamOptimizer" | "mutualInformation" | "pollardRho" | "delaunayTriangulation" | "babyStepGiantStep" | "dpllSatSolver" | "newtonRaphson" | "shapleyValue" | "criticalPathMethod" | "binPacking" | "conformalPrediction" | "reciprocalRankFusion" | "isotonicRegression" | "nashEquilibrium" | "kaplanMeier" | "cubicSpline" | "haltonSequence" | "differentialEvolution" | "cusumChangepoint" | "cohensKappa" | "benjaminiHochberg" | "betweennessCentrality" | "gaussianMixture" | "kendallTau" | "localOutlierFactor" | "tabuSearch" | "spearmanCorrelation" | "wilcoxonSignedRank" | "chiSquaredTest" | "particleSwarm" | "nelderMead" | "spectralClustering" | "meanShift" | "affinityPropagation" | "gaussianProcess" | "birchClustering" | "hdbscan" | "localLinearEmbedding" | "kMedoids" | "fuzzyCMeans" | "opticsClustering" | "kernelPca" | "nonNegativeMatrixFactorization" | "latentDirichletAllocation" | "isomap" | "diffusionMap" | "truncatedSvd" | "tSne" | "umap" | "selfOrganizingMap" | "independentComponentAnalysis" | "linearDiscriminantAnalysis" | "elasticNet" | "coxProportionalHazards" | "metropolisHastings" | "multidimensionalScaling" | "quantileRegression";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron" | "logisticRegression" | "principalComponent" | "dynamicTimeWarping" | "monteCarlo" | "simulatedAnnealing" | "primMst" | "randomForest" | "supportVector" | "adaboost" | "hiddenMarkov" | "qLearning" | "thompsonSampling" | "fourierTransform" | "geneticAlgorithm" | "alphaBetaSearch" | "autocorrelation" | "ridgeRegression" | "setCover" | "articulationPoints" | "rocAuc" | "crossValidation" | "confusionMatrix" | "boyerMooreMajority" | "maxSubarray" | "manacherPalindrome" | "rangeMinimumQuery" | "linearProgramming" | "binaryHeap" | "skipList" | "treap" | "binaryLiftingLca" | "eulerianPath" | "bridges" | "chineseRemainder" | "millerRabin" | "extendedEuclid" | "modularInverse" | "sieve" | "zAlgorithm" | "avlTree" | "cuckooHashing" | "shamirSecretSharing" | "hammingCode" | "crc32" | "burrowsWheeler" | "aliasMethod" | "spaceSaving" | "rendezvousHashing" | "reedSolomon" | "arithmeticCoding" | "bTree" | "redBlackTree" | "pairingHeap" | "suffixAutomaton" | "waveletTree" | "fibonacciHeap" | "splayTree" | "kdTree" | "bytePairEncoding" | "fmIndex" | "geohash" | "lamportClock" | "intervalTree" | "radixTree" | "cartesianTree" | "binomialHeap" | "quotientFilter" | "rope" | "deltaEncoding" | "runLengthEncoding" | "lzwCompression" | "bPlusTree" | "ternarySearchTree" | "robinHoodHashing" | "linearProbing" | "persistentArray" | "countingBloomFilter" | "hilbertCurve" | "quadTree" | "pieceTable" | "eliasFanoEncoding" | "frontCoding" | "jumpConsistentHash" | "simhash" | "bm25" | "misraGries" | "countSketch" | "multiplicativeWeights" | "successiveHalving" | "gumbelTopk" | "epsilonGreedy" | "nucleusSampling" | "attention" | "particleFilter" | "pidController" | "xorFilter" | "smithWaterman" | "tfIdf" | "cosineSimilarity" | "gaussianElimination" | "needlemanWunsch" | "hierarchicalClustering" | "apriori" | "isolationForest" | "powerIteration" | "conjugateGradient" | "choleskyDecomposition" | "karatsubaMultiplication" | "strassenMultiplication" | "gaussSeidel" | "lassoRegression" | "qrDecomposition" | "gradientBoosting" | "adamOptimizer" | "mutualInformation" | "pollardRho" | "delaunayTriangulation" | "babyStepGiantStep" | "dpllSatSolver" | "newtonRaphson" | "shapleyValue" | "criticalPathMethod" | "binPacking" | "conformalPrediction" | "reciprocalRankFusion" | "isotonicRegression" | "nashEquilibrium" | "kaplanMeier" | "cubicSpline" | "haltonSequence" | "differentialEvolution" | "cusumChangepoint" | "cohensKappa" | "benjaminiHochberg" | "betweennessCentrality" | "gaussianMixture" | "kendallTau" | "localOutlierFactor" | "tabuSearch" | "spearmanCorrelation" | "wilcoxonSignedRank" | "chiSquaredTest" | "particleSwarm" | "nelderMead" | "spectralClustering" | "meanShift" | "affinityPropagation" | "gaussianProcess" | "birchClustering" | "hdbscan" | "localLinearEmbedding" | "kMedoids" | "fuzzyCMeans" | "opticsClustering" | "kernelPca" | "nonNegativeMatrixFactorization" | "latentDirichletAllocation" | "isomap" | "diffusionMap" | "truncatedSvd" | "tSne" | "umap" | "selfOrganizingMap" | "independentComponentAnalysis" | "linearDiscriminantAnalysis" | "elasticNet" | "coxProportionalHazards" | "metropolisHastings" | "multidimensionalScaling" | "quantileRegression" | "monteCarloTreeSearch";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -17746,6 +17747,62 @@ export function quantileRegression(
     );
   }
   return trapAndRefreshBoundLocals("quantileRegression", withTrapSite(toJsonValue(spec, "quantileRegression arg"), captureTrapSite())) as QuantileRegressionResult;
+}
+
+// ------------------------------------------------------- monte-carlo-tree-search
+/**
+ * MonteCarloTreeSearch trap (PM sequence 2026-12-24s slice 4): durable named configure/query/status, exact UCT Monte Carlo tree search (seeded rollouts) over configured children+values+exploration+iterations+seed (iterations/best/visits/values journaled, iterations exact, bad children/values/exploration/iterations/seed refused named) so an agent picks the best planning move from a game tree, reproducibly with journaled best move, root-child visits and mean values, reconfigure / query-before-configure refused named,
+ * host-owned and journaled.
+ * `monteCarloTreeSearch({name?, op, children?, values?, exploration?, iterations?, seed?, probe?})`
+ * with op "configure" | "query" | "status". Configure the 13-node tree, children/values as in the workflow, exploration 1.4, iterations 500, seed 7 journaling
+ * iterations:500.000000|best:1.000000|visits:382.000000,89.000000,29.000000|values:0.841885,0.647753,0.363793
+ * and samples 13; query probe 1 returns iterations 500.000000 exact (bad
+ * children, values, exploration, iterations, seed, bad probe refused; query
+ * before configure refused). Status reports the iterations/samples or
+ * empty. Config carries children/values/exploration/iterations/seed/result/samples=
+ * entries, query history carries query=probeP:label:value entries.
+ * Journaled (`monte-carlo-tree-search-configured` / `monte-carlo-tree-search-queried` /
+ * `monte-carlo-tree-search-status`), exact across SIGKILL replay, which returns the
+ * stored result exactly once per call. Result: `{name, op, status, key,
+ * value, items, total, count, changed, config, computations}`.
+ * Queryable outside the run: `agentts monte-carlo-tree-search list <runId> [--name
+ * NAME] [--json]`. Bad op/fields, the named refusals above, fields on
+ * the wrong op, secret-named name/field, unknown fields, and
+ * direct-trap garbage refuse named `MonteCarloTreeSearchRefusal`, nothing
+ * journaled. Host-owned: mock included, identical.
+ */
+export interface MonteCarloTreeSearchSpec {
+  name?: string;
+  op: "configure" | "query" | "status";
+  children?: number[][];
+  values?: number[];
+  exploration?: number;
+  iterations?: number;
+  seed?: number;
+  probe?: number;
+}
+export interface MonteCarloTreeSearchResult {
+  name: string;
+  op: "configure" | "query" | "status";
+  status: "configured" | "queried" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  config: string[];
+  computations: string[];
+}
+export function monteCarloTreeSearch(
+  spec: MonteCarloTreeSearchSpec,
+): MonteCarloTreeSearchResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `monteCarloTreeSearch spec ${JSON.stringify(spec)} is invalid — write monteCarloTreeSearch({ op: "configure", children: [[1, 2, 3], [4, 5], [6, 7], [8, 9], [10, 11], [], [], [12], [], [], [], [], []], values: [0, 0, 0, 0, 0, 0.3, 0.55, 0, 0.2, 0.45, 0.9, 0.1, 0.7], exploration: 1.4, iterations: 500, seed: 7 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("monteCarloTreeSearch", withTrapSite(toJsonValue(spec, "monteCarloTreeSearch arg"), captureTrapSite())) as MonteCarloTreeSearchResult;
 }
 
 // --------------------------------------------------------------------- job

@@ -12637,6 +12637,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.370 monte-carlo-tree-search trap (PM sequence 2026-12-24s slice 4)
+
+**What.** `monteCarloTreeSearch({name?, op, children?, values?, exploration?, iterations?, seed?, probe?})`
+durable named configure/query/status, exact UCT Monte Carlo tree search (seeded rollouts) over configured children+values+exploration+iterations+seed (iterations/best/visits/values journaled, iterations exact, bad children/values/exploration/iterations/seed refused named) so an agent picks the best planning move from a game tree, reproducibly with journaled best move, root-child visits and mean values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`monte-carlo-tree-search-configured` / `monte-carlo-tree-search-queried`
+/ `monte-carlo-tree-search-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 13-node tree, children/values as in the workflow, exploration 1.4, iterations 500, seed 7 journaling
+iterations:500.000000|best:1.000000|visits:382.000000,89.000000,29.000000|values:0.841885,0.647753,0.363793
+and samples 13; query probe 1 returns iterations 500.000000 exact (bad
+children, values, exploration, iterations, seed, bad probe refused; query before
+configure refused). Status reports the iterations/samples or empty. Config
+carries children/values/exploration/iterations/seed/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts monte-carlo-tree-search list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MonteCarloTreeSearchRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-monte-carlo-tree-search.ts`, section `monte-carlo-tree-search`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

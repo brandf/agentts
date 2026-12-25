@@ -44886,3 +44886,202 @@ export function resolveQuantileRegressionTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- monte-carlo-tree-search
+/** One monte-carlo-tree-search trap (2026-12-24s slice 4)
+ * — see agentts.ts monteCarloTreeSearch(). Journal-derived per
+ * name per run (monte-carlo-tree-search-configured, monte-carlo-tree-search-queried, monte-carlo-tree-search-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveMonteCarloTreeSearchTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "MonteCarloTreeSearchRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`monte-carlo-tree-search trap ${trapId} for run ${runId} carries a non-object spec — monteCarloTreeSearch is {name?, op, children?, values?, exploration?, iterations?, seed?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "children", "values", "exploration", "iterations", "seed", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `monte-carlo-tree-search trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a monte-carlo-tree-search trap (they would journal); nothing journaled`
+      : `monte-carlo-tree-search trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`monte-carlo-tree-search trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`monte-carlo-tree-search trap ${trapId} name "${name}" is secret-named — name the monte-carlo-tree-search, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`monte-carlo-tree-search "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`monte-carlo-tree-search "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "children, values, exploration, iterations, seed"))) return w;
+    if (!Array.isArray(arg.children) || arg.children.length < 2 || arg.children.length > 64 ||
+        !arg.children.every((r: any, i: number) => Array.isArray(r) && r.length <= 16 &&
+          r.every((c: any) => validInt(c, i + 1, arg.children.length - 1)) &&
+          new Set(r).size === r.length) ||
+        arg.children[0].length === 0 ||
+        arg.children.flat().length !== arg.children.length - 1 ||
+        new Set(arg.children.flat()).size !== arg.children.length - 1)
+      return refuse(`monte-carlo-tree-search "${name}" trap ${trapId} bad children — children are 2..64 rows of distinct child indices greater than the parent, root nonempty, every other node appearing once; nothing journaled`);
+    if (!Array.isArray(arg.values) || !arg.values.every((x: any) => validNum(x, -1000, 1000)) ||
+        (Array.isArray(arg.children) && arg.values.length !== arg.children.length))
+      return refuse(`monte-carlo-tree-search "${name}" trap ${trapId} bad values — values are finite numbers in -1000..1000, one per node; nothing journaled`);
+    if (!validNum(arg.exploration, 0, 100) || arg.exploration <= 0)
+      return refuse(`monte-carlo-tree-search "${name}" trap ${trapId} bad exploration — exploration is a positive finite number at most 100; nothing journaled`);
+    if (!validInt(arg.iterations, 1, 100000))
+      return refuse(`monte-carlo-tree-search "${name}" trap ${trapId} bad iterations — iterations is an integer 1..100000; nothing journaled`);
+    if (!validInt(arg.seed, 0, 2147483647))
+      return refuse(`monte-carlo-tree-search "${name}" trap ${trapId} bad seed — seed is an integer 0..2147483647; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("children", "values", "exploration", "iterations", "seed"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`monte-carlo-tree-search "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("children", "values", "exploration", "iterations", "seed", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["monte-carlo-tree-search-configured", "monte-carlo-tree-search-queried", "monte-carlo-tree-search-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "monte-carlo-tree-search", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`monte-carlo-tree-search "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`monte-carlo-tree-search "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const children = arg.children as number[][];
+    const values = arg.values as number[];
+    const exploration = arg.exploration as number;
+    const iterations = arg.iterations as number;
+    const n = children.length;
+    let rngState = (arg.seed as number) >>> 0;
+    const rand = () => {
+      rngState = (rngState + 0x6d2b79f5) >>> 0;
+      let t = rngState;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const visits = new Array<number>(n).fill(0);
+    const total = new Array<number>(n).fill(0);
+    for (let it = 0; it < iterations; it++) {
+      const path = [0];
+      let node = 0;
+      while (children[node].length) {
+        const unvisited = children[node].filter((c) => visits[c] === 0);
+        if (unvisited.length) {
+          node = unvisited[0];
+          path.push(node);
+          break;
+        }
+        let bestChild = children[node][0];
+        let bestScore = -Infinity;
+        for (const c of children[node]) {
+          const score = total[c] / visits[c] +
+            exploration * Math.sqrt(Math.log(visits[node]) / visits[c]);
+          if (score > bestScore) {
+            bestScore = score;
+            bestChild = c;
+          }
+        }
+        node = bestChild;
+        path.push(node);
+      }
+      while (children[node].length) {
+        node = children[node][Math.floor(rand() * children[node].length)];
+        path.push(node);
+      }
+      const reward = values[node];
+      for (const nd of path) {
+        visits[nd]++;
+        total[nd] += reward;
+      }
+    }
+    const rootChildren = children[0];
+    let best = rootChildren[0];
+    for (const c of rootChildren) if (visits[c] > visits[best]) best = c;
+    const resultEncoded = `iterations:${fmt(iterations)}|best:${fmt(best)}|visits:${rootChildren.map((c) => fmt(visits[c])).join(",")}|values:${rootChildren.map((c) => fmt(total[c] / visits[c])).join(",")}`;
+    const extra = `samples=${children.length}`;
+    const configEntries = [`children=${encodeMatrix(arg.children)}`, `values=${(arg.values as number[]).join(",")}`, `exploration=${arg.exploration}`, `iterations=${arg.iterations}`, `seed=${arg.seed}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 5;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "monte-carlo-tree-search-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`monte-carlo-tree-search "${name}" trap ${trapId} query before configure — configure children, values, exploration, iterations, seed first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`monte-carlo-tree-search "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "monte-carlo-tree-search-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "monte-carlo-tree-search-status";
+  }
+
+  writeTrapResult(host, "monte-carlo-tree-search", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
