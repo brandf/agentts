@@ -3013,6 +3013,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "halton-sequence",
+   "file": "tests/test-halton-sequence.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "halton-sequence trap suite (PM sequence 2026-12-24m slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -11503,6 +11503,35 @@ exact, refused named, hostile + direct refusals, SIGKILL cross-shift
 exactly-once, mock leg; CLI cross-process).
 
 
+### 1.329 halton-sequence trap (PM sequence 2026-12-24m slice 5)
+
+**What.** `haltonSequence({name?, op, bases?, count?, probe?})` durable
+named configure/query/status, exact Halton low-discrepancy points over
+configured bases+count (points journaled, points exact, bad bases/count
+refused named) so an agent explores parameter space evenly and
+reproducibly, reconfigure / query-before-configure refused named per
+name per run, host-owned and journaled (`halton-sequence-configured` /
+`halton-sequence-queried` / `halton-sequence-status`; a SIGKILL replay
+returns the stored result exactly once). Configure bases 2,3, count 4
+journaling points
+pt1:0.500000,0.333333|pt2:0.250000,0.666667|pt3:0.750000,0.111111|pt4:0.125000,0.444444
+and dimensions 2; query probe 1 returns pt1 0.500000 exact (bad bases,
+bad count, bad probe refused; query before configure refused). Status
+reports the points/dimensions or empty. Config carries
+bases=/count=/result=/dimensions= entries, query history carries
+query=probeP:ptI:value entries. Result: `{name, op, status, key, value,
+items, total, count, changed, config, computations}`. Queryable with
+`agentts halton-sequence list <runId> [--name NAME] [--json]`; timeline
+plain words. Bad op/fields, the named refusals above, fields on the
+wrong op, secret-named name/field, unknown fields, and direct-trap
+garbage refuse named `HaltonSequenceRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-halton-sequence.ts`, section
+`halton-sequence`: exact, refused named, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
