@@ -12507,6 +12507,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.365 elastic-net trap (PM sequence 2026-12-24r slice 6)
+
+**What.** `elasticNet({name?, op, matrix?, targets?, lambda?, alpha?, iterations?, probe?})`
+durable named configure/query/status, exact elastic-net coordinate descent over configured matrix+targets+lambda+alpha+iterations (lambda/weights/error journaled, lambda exact, bad matrix/targets/lambda/alpha/iterations refused named) so an agent fits sparse-stable regression weights, reproducibly with journaled weights and root-mean-square error, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`elastic-net-configured` / `elastic-net-queried`
+/ `elastic-net-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 6x3 matrix, targets [3,2,4,5,6,4], lambda 0.1, alpha 0.5, iterations 200 journaling
+lambda:0.100000|weights:1.296345,0.834659,0.481515|error:0.435313
+and samples 6; query probe 1 returns lambda 0.100000 exact (bad
+matrix, bad targets, bad lambda, bad alpha, bad iterations, bad probe refused; query before
+configure refused). Status reports the lambda/samples or empty. Config
+carries matrix/targets/lambda/alpha/iterations/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts elastic-net list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ElasticNetRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-elastic-net.ts`, section `elastic-net`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

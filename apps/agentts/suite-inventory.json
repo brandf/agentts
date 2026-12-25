@@ -3337,6 +3337,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "elastic-net",
+   "file": "tests/test-elastic-net.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "elastic-net trap suite (PM sequence 2026-12-24r slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

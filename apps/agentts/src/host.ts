@@ -368,6 +368,7 @@ import {
   resolveSelfOrganizingMapTrap,
   resolveIndependentComponentAnalysisTrap,
   resolveLinearDiscriminantAnalysisTrap,
+  resolveElasticNetTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -14921,6 +14922,30 @@ export class Host {
       }));
   }
 
+  /** Queryable elastic-net (PM 2026-12-24r slice 6):
+   * journaled elastic-net-configured, elastic-net-queried, elastic-net-status records, optionally filtered by name. */
+  listElasticNet(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`elastic-net refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`elastic-net refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["elastic-net-configured", "elastic-net-queried", "elastic-net-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        elasticNetStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -19379,6 +19404,11 @@ export class Host {
         // LinearDiscriminantAnalysis trap (PM 2026-12-24r slice 5):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveLinearDiscriminantAnalysisTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "elasticNet": {
+        // ElasticNet trap (PM 2026-12-24r slice 6):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveElasticNetTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
