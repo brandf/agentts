@@ -17873,6 +17873,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.572 tajima-d trap (sequence 2026-12-25v slice 3)
+
+**What.** `tajimaD({name?, op, summary?, probe?})`
+durable named configure/query/status, exact Tajima D for a sequence sample summary (pairwise differences minus Watterson theta over its standard deviation, with theta and the pairwise count) over configured summary (observations/tajimad/thetaw/pairwise journaled, observations exact, bad summary refused named) so an agent states the neutrality departure above zero, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`tajima-d-configured` / `tajima-d-queried`
+/ `tajima-d-status`; a SIGKILL replay returns the stored result
+exactly once). Configure summary: [9, 20, 10] journaling
+observations:10.000000|tajimad:1.283494|thetaw:7.069715|pairwise:9.000000
+and harmonic=2.828968; query probe 1 returns observations 10.000000 exact (bad
+summary, bad probe refused; query before
+configure refused). Status reports the observations/harmonic or
+empty. Config carries summary/result/harmonic= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts tajima-d list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `TajimaDRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-tajima-d.ts`, section `tajima-d`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
