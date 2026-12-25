@@ -14235,6 +14235,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.432 pseudo-r-squared trap (PM sequence 2026-12-25b slice 3)
+
+**What.** `pseudoRSquared({name?, op, loglikelihood?, nullloglikelihood?, observations?, parameters?, probe?})`
+durable named configure/query/status, exact McFadden pseudo R-squared (one minus model over null loglikelihood, with deviance) over configured loglikelihood+nullloglikelihood+observations+parameters (observations/pseudo/loglikelihood/nullloglikelihood/deviance journaled, observations exact, bad loglikelihood/nullloglikelihood/observations/parameters refused named) so an agent sizes discrete-choice model improvement over the null, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`pseudo-r-squared-configured` / `pseudo-r-squared-queried`
+/ `pseudo-r-squared-status`; a SIGKILL replay returns the stored result
+exactly once). Configure loglikelihood: -40, nullloglikelihood: -50, observations: 20, parameters: 3 journaling
+observations:20.000000|pseudo:0.200000|loglikelihood:-40.000000|nullloglikelihood:-50.000000|deviance:80.000000
+and df=17; query probe 1 returns observations 20.000000 exact (bad
+loglikelihood, nullloglikelihood, observations, parameters, bad probe refused; query before
+configure refused). Status reports the observations/df or empty. Config
+carries loglikelihood/nullloglikelihood/observations/parameters/result/df= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts pseudo-r-squared list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PseudoRSquaredRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-pseudo-r-squared.ts`, section `pseudo-r-squared`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

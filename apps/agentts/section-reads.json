@@ -1940,6 +1940,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-profiler.ts"
     ],
+    "pseudo-r-squared": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-pseudo-r-squared.ts"
+    ],
     "push": [
       "apps/agentts/src/agentts-worker.ts",
       "apps/agentts/tests/test-bra260.ts"
@@ -7708,6 +7712,18 @@
       "dynamic read arg: workflowPath",
       "unresolved const path: file = cost-actuals.jsonl",
       "unresolved path segments: cli-bugfix.html"
+    ],
+    "pseudo-r-squared": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "push": [
       "dynamic read arg: c",
