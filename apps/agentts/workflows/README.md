@@ -17537,6 +17537,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.559 rao-quadratic-entropy trap (sequence 2026-12-25t slice 4)
+
+**What.** `raoQuadraticEntropy({name?, op, counts?, distances?, probe?})`
+durable named configure/query/status, exact Rao quadratic entropy for species counts with pairwise distances (sum over species pairs of distance times both relative abundances, with the richness and maximum distance) over configured counts+distances (observations/rao/richness/maxdistance journaled, observations exact, bad counts/distances refused named) so an agent states abundance-weighted functional diversity above zero, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`rao-quadratic-entropy-configured` / `rao-quadratic-entropy-queried`
+/ `rao-quadratic-entropy-status`; a SIGKILL replay returns the stored result
+exactly once). Configure counts: [10, 20, 30], distances: [[0, 1, 2], [1, 0, 1], [2, 1, 0]] journaling
+observations:60.000000|rao:0.777778|richness:3.000000|maxdistance:2.000000
+and meandistance=0.888889; query probe 1 returns observations 60.000000 exact (bad
+counts, distances, bad probe refused; query before
+configure refused). Status reports the observations/meandistance or empty. Config
+carries counts/distances/result/meandistance= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts rao-quadratic-entropy list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RaoQuadraticEntropyRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-rao-quadratic-entropy.ts`, section `rao-quadratic-entropy`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
