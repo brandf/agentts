@@ -15041,6 +15041,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.463 dixon-q trap (PM sequence 2026-12-25f slice 6)
+
+**What.** `dixonQ({name?, op, values?, probe?})`
+durable named configure/query/status, exact Dixon Q outlier statistic (gap from the suspect maximum to its nearest neighbor over the full range) over configured values (observations/statistic/gap/range/suspect journaled, observations exact, bad values refused named) so an agent sizes a suspect maximum against the sample range, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`dixon-q-configured` / `dixon-q-queried`
+/ `dixon-q-status`; a SIGKILL replay returns the stored result
+exactly once). Configure values: [1, 2, 3, 4, 10] journaling
+observations:5.000000|statistic:0.666667|gap:6.000000|range:9.000000|suspect:10.000000
+and neighbor=4.000000; query probe 1 returns observations 5.000000 exact (bad
+values, bad probe refused; query before
+configure refused). Status reports the observations/neighbor or empty. Config
+carries values/result/neighbor= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts dixon-q list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DixonQRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-dixon-q.ts`, section `dixon-q`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

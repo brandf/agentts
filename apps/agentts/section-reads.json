@@ -1004,6 +1004,10 @@
       "apps/agentts/tests/test-director-loop.ts",
       "apps/agentts/workflows/README.md"
     ],
+    "dixon-q": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-dixon-q.ts"
+    ],
     "dpll-sat-solver": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-dpll-sat-solver.ts"
@@ -5512,6 +5516,18 @@
       "unresolved path segments: x1a-state/director-loop/director-loop-2026-12-05-1319.json",
       "unresolved read arg: path.join(REPO_ROOT, f)",
       "unresolved read arg: path.join(REPO_ROOT, key)"
+    ],
+    "dixon-q": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "dpll-sat-solver": [
       "dynamic read arg: c",
