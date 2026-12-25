@@ -3148,6 +3148,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "spectral-clustering",
+   "file": "tests/test-spectral-clustering.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "spectral-clustering trap suite (PM sequence 2026-12-24o slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

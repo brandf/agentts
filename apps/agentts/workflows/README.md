@@ -11952,6 +11952,36 @@ refused named, hostile + direct refusals, SIGKILL cross-shift
 exactly-once, mock leg; CLI cross-process).
 
 
+### 1.344 spectral-clustering trap (PM sequence 2026-12-24o slice 6)
+
+**What.** `spectralClustering({name?, op, adjacency?, probe?})` durable named
+configure/query/status, exact spectral clustering (normalized Laplacian,
+Fiedler sign split) over configured adjacency (cut/labels/fiedler
+journaled, cut exact, bad adjacency refused named) so an agent
+partitions dependency or agent graphs by connectivity exactly,
+reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`spectral-clustering-configured` /
+`spectral-clustering-queried` / `spectral-clustering-status`; a SIGKILL
+replay returns the stored result exactly once). Configure the 6-node
+adjacency (two weight-5 triangles, bridge 2-3 weight 1) journaling
+cut:1.000000|labels:1,1,1,0,0,0|fiedler:0.418536,0.418536,0.386853,-0.386853,-0.418536,-0.418536
+and nodes 6; query probe 1 returns cut 1.000000 exact (bad adjacency,
+bad probe refused; query before configure refused). Status reports the
+cut/nodes or empty. Config carries adjacency/result/nodes= entries,
+query history carries query=probeP:label:value entries. Result: `{name,
+op, status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts spectral-clustering list <runId>
+[--name NAME] [--json]`; timeline plain words. Bad op/fields, the named
+refusals above, fields on the wrong op, secret-named name/field, unknown
+fields, and direct-trap garbage refuse named
+`SpectralClusteringRefusal`. Host-owned: the mock adapter behaves
+identically.
+
+**State.** Tested (`tests/test-spectral-clustering.ts`, section
+`spectral-clustering`: exact, refused named, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

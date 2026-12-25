@@ -39701,3 +39701,167 @@ export function resolveNelderMeadTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- spectral-clustering
+/** One spectral-clustering trap (2026-12-24o slice 6)
+ * — see agentts.ts spectralClustering(). Journal-derived per
+ * name per run (spectral-clustering-configured, spectral-clustering-queried, spectral-clustering-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveSpectralClusteringTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "SpectralClusteringRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`spectral-clustering trap ${trapId} for run ${runId} carries a non-object spec — spectralClustering is {name?, op, adjacency?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "adjacency", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `spectral-clustering trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a spectral-clustering trap (they would journal); nothing journaled`
+      : `spectral-clustering trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`spectral-clustering trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`spectral-clustering trap ${trapId} name "${name}" is secret-named — name the spectral-clustering, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`spectral-clustering "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`spectral-clustering "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "adjacency"))) return w;
+    if (!validMatrix(arg.adjacency, 0, 1000000, 2, 16) ||
+        !arg.adjacency.every((r: number[], i: number) => r.every((v: number, j: number) =>
+          (i !== j || v === 0) && v === arg.adjacency[j][i])) ||
+        !arg.adjacency.every((r: number[]) => r.reduce((a, b) => a + b, 0) > 0))
+      return refuse(`spectral-clustering "${name}" trap ${trapId} bad adjacency — adjacency is a square 2..16 symmetric non-negative matrix with zero diagonal and no isolated node; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("adjacency"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`spectral-clustering "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("adjacency", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["spectral-clustering-configured", "spectral-clustering-queried", "spectral-clustering-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "spectral-clustering", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`spectral-clustering "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`spectral-clustering "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const adjacency = arg.adjacency as number[][];
+    const n = adjacency.length;
+    const degree = adjacency.map((r) => r.reduce((a, b) => a + b, 0));
+    const shifted = adjacency.map((r, i) => r.map((v, j) =>
+      (i === j ? 0.5 : 0) + 0.5 * v / Math.sqrt(degree[i] * degree[j])));
+    const trivial = degree.map((d) => Math.sqrt(d));
+    const trivialNorm = Math.sqrt(trivial.reduce((a, v) => a + v * v, 0));
+    for (let i = 0; i < n; i++) trivial[i] /= trivialNorm;
+    const orthNorm = (v: number[]) => {
+      const d = v.reduce((a, x, i) => a + x * trivial[i], 0);
+      const u = v.map((x, i) => x - d * trivial[i]);
+      const norm = Math.sqrt(u.reduce((a, x) => a + x * x, 0));
+      return u.map((x) => x / norm);
+    };
+    let fiedler = adjacency.map((_, i) => i + 1);
+    const meanInit = fiedler.reduce((a, b) => a + b, 0) / n;
+    fiedler = orthNorm(fiedler.map((x) => x - meanInit));
+    for (let it = 0; it < 500; it++)
+      fiedler = orthNorm(shifted.map((r) =>
+        r.reduce((a, v, j) => a + v * fiedler[j], 0)));
+    let maxIndex = 0;
+    for (let i = 1; i < n; i++)
+      if (Math.abs(fiedler[i]) > Math.abs(fiedler[maxIndex])) maxIndex = i;
+    if (fiedler[maxIndex] < 0) fiedler = fiedler.map((x) => -x);
+    const labels = fiedler.map((x) => (x >= 0 ? 1 : 0));
+    let cut = 0;
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++)
+      if (labels[i] !== labels[j]) cut += adjacency[i][j];
+    const resultEncoded = `cut:${fmt(cut)}|labels:${labels.join(",")}|fiedler:${fiedler.map(fmt).join(",")}`;
+    const extra = `nodes=${n}`;
+    const configEntries = [`adjacency=${encodeMatrix(adjacency)}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 3;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "spectral-clustering-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`spectral-clustering "${name}" trap ${trapId} query before configure — configure adjacency first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`spectral-clustering "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "spectral-clustering-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "spectral-clustering-status";
+  }
+
+  writeTrapResult(host, "spectral-clustering", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
