@@ -14911,6 +14911,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.458 score-test trap (PM sequence 2026-12-25f slice 1)
+
+**What.** `scoreTest({name?, op, successes?, trials?, nullproportion?, probe?})`
+durable named configure/query/status, exact Rao score test for a proportion (observed proportion minus null proportion over the null standard error as z, its square as chi-square) over configured successes+trials+nullproportion (observations/zstatistic/chisquare/proportion/nullproportion journaled, observations exact, bad successes/trials/nullproportion refused named) so an agent tests a proportion on the null-variance scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`score-test-configured` / `score-test-queried`
+/ `score-test-status`; a SIGKILL replay returns the stored result
+exactly once). Configure successes: 60, trials: 100, nullproportion: 0.5 journaling
+observations:100.000000|zstatistic:2.000000|chisquare:4.000000|proportion:0.600000|nullproportion:0.500000
+and standarderror=0.050000; query probe 1 returns observations 100.000000 exact (bad
+successes, trials, nullproportion, bad probe refused; query before
+configure refused). Status reports the observations/standarderror or empty. Config
+carries successes/trials/nullproportion/result/standarderror= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts score-test list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ScoreTestRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-score-test.ts`, section `score-test`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

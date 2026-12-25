@@ -461,6 +461,7 @@ import {
   resolveSpearmanBrownTrap,
   resolveBowkerSymmetryTrap,
   resolveWaldTestTrap,
+  resolveScoreTestTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -17246,6 +17247,30 @@ export class Host {
       }));
   }
 
+  /** Queryable score-test (PM 2026-12-25f slice 1):
+   * journaled score-test-configured, score-test-queried, score-test-status records, optionally filtered by name. */
+  listScoreTest(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`score-test refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`score-test refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["score-test-configured", "score-test-queried", "score-test-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        scoreTestStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -22169,6 +22194,11 @@ export class Host {
         // Wald test trap (PM 2026-12-25e slice 7):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveWaldTestTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "scoreTest": {
+        // Rao score test trap (PM 2026-12-25f slice 1):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveScoreTestTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

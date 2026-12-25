@@ -2242,6 +2242,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-schema-migration.ts"
     ],
+    "score-test": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-score-test.ts"
+    ],
     "scotts-pi": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-scotts-pi.ts"
@@ -8680,6 +8684,18 @@
       "unresolved read arg: this.tickStatePath()"
     ],
     "schema-migration": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "score-test": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
