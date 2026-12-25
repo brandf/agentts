@@ -13195,6 +13195,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.392 probit trap (PM sequence 2026-12-24v slice 5)
+
+**What.** `probit({name?, op, inputs?, outcomes?, iterations?, probe?})`
+durable named configure/query/status, exact probit regression (normal CDF link, Newton iterations, log-likelihood, accuracy) over configured inputs+outcomes+iterations (observations/intercept/slope/loglik/accuracy journaled, observations exact, bad inputs/outcomes/iterations refused named) so an agent models a binary outcome probability with a normal link, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`probit-configured` / `probit-queried`
+/ `probit-status`; a SIGKILL replay returns the stored result
+exactly once). Configure inputs: [-2, -1, 0, 1, 2, 3], outcomes: [0, 0, 1, 0, 1, 1], iterations: 50 journaling
+observations:6.000000|intercept:-0.379891|slope:0.759781|loglik:-2.418645|accuracy:0.666667
+and iterations=50; query probe 1 returns observations 6.000000 exact (bad
+inputs, outcomes, iterations, bad probe refused; query before
+configure refused). Status reports the observations/iterations or empty. Config
+carries inputs/outcomes/iterations/result/iterations= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts probit list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ProbitRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-probit.ts`, section `probit`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

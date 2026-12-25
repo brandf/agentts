@@ -48857,3 +48857,189 @@ export function resolvePoissonRegressionTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolveProbitTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "ProbitRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`probit trap ${trapId} for run ${runId} carries a non-object spec — probit is {name?, op, inputs?, outcomes?, iterations?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "inputs", "outcomes", "iterations", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `probit trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a probit trap (they would journal); nothing journaled`
+      : `probit trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`probit trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`probit trap ${trapId} name "${name}" is secret-named — name the probit, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`probit "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`probit "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "inputs, outcomes, iterations"))) return w;
+    if (!(validNums(arg.inputs, -100, 100, 2, 64)))
+      return refuse(`probit "${name}" trap ${trapId} bad inputs — inputs is 2..64 numbers -100..100; nothing journaled`);
+    if (!(validNums(arg.outcomes, 0, 1, 2, 64) && (arg.outcomes as number[]).every((y) => y === 0 || y === 1)))
+      return refuse(`probit "${name}" trap ${trapId} bad outcomes — outcomes is 2..64 binary 0/1 values; nothing journaled`);
+    if (!(validInt(arg.iterations, 1, 200)))
+      return refuse(`probit "${name}" trap ${trapId} bad iterations — iterations is an integer 1..200; nothing journaled`);
+
+    if ((arg.inputs as number[]).length !== (arg.outcomes as number[]).length ||
+        new Set(arg.inputs as number[]).size < 2)
+      return refuse(`probit "${name}" trap ${trapId} bad inputs — inputs/outcomes need equal length and at least 2 distinct inputs; nothing journaled`);
+    if (!(arg.outcomes as number[]).includes(0) || !(arg.outcomes as number[]).includes(1))
+      return refuse(`probit "${name}" trap ${trapId} bad outcomes — outcomes need both 0 and 1 values; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("inputs", "outcomes", "iterations"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`probit "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("inputs", "outcomes", "iterations", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["probit-configured", "probit-queried", "probit-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "probit", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`probit "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`probit "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const lgamma = (x: number): number => {
+      const c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028,
+        771.32342877765313, -176.61502916214059, 12.507343278686905,
+        -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+      if (x < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * x)) - lgamma(1 - x);
+      x -= 1; let a = c[0]; const t = x + 7.5;
+      for (let i = 1; i < 9; i++) a += c[i] / (x + i);
+      return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a);
+    };
+    const gammaQ = (a: number, x: number): number => {
+      if (x === 0) return 1;
+      if (x < a + 1) {
+        let ap = a, sum = 1 / a, del = sum;
+        for (let i = 0; i < 1000; i++) { ap++; del *= x / ap; sum += del;
+          if (Math.abs(del) < Math.abs(sum) * 1e-15) break; }
+        return 1 - sum * Math.exp(-x + a * Math.log(x) - lgamma(a));
+      }
+      const tiny = 1e-300; let b = x + 1 - a, c = 1 / tiny, d = 1 / b, h = d;
+      for (let i = 1; i < 1000; i++) {
+        const an = -i * (i - a); b += 2; d = an * d + b;
+        if (Math.abs(d) < tiny) d = tiny;
+        c = b + an / c; if (Math.abs(c) < tiny) c = tiny;
+        d = 1 / d; const delta = d * c; h *= delta;
+        if (Math.abs(delta - 1) < 1e-15) break;
+      }
+      return Math.exp(-x + a * Math.log(x) - lgamma(a)) * h;
+    };
+    const chi2Sf = (x: number, k: number) => gammaQ(k / 2, x / 2);
+
+    const inputs = arg.inputs as number[]; const outcomes = arg.outcomes as number[];
+    const iterations = arg.iterations as number;
+    const phiCdf = (z: number) => z >= 0
+      ? 1 - 0.5 * gammaQ(0.5, z * z / 2) : 0.5 * gammaQ(0.5, z * z / 2);
+    let b0 = 0; let b1 = 0;
+    for (let it = 0; it < iterations; it++) {
+      let g0 = 0, g1 = 0, h00 = 0, h01 = 0, h11 = 0;
+      for (let i = 0; i < inputs.length; i++) {
+        const z = b0 + b1 * inputs[i];
+        const cdf = phiCdf(z);
+        const pdf = Math.exp(-z * z / 2) / Math.sqrt(2 * Math.PI);
+        const w = pdf * pdf / (cdf * (1 - cdf));
+        const r = (outcomes[i] - cdf) * pdf / (cdf * (1 - cdf));
+        g0 += r; g1 += inputs[i] * r;
+        h00 += w; h01 += inputs[i] * w; h11 += inputs[i] * inputs[i] * w;
+      }
+      const det = h00 * h11 - h01 * h01;
+      b0 += (h11 * g0 - h01 * g1) / det;
+      b1 += (h00 * g1 - h01 * g0) / det;
+    }
+    let loglik = 0; let correct = 0;
+    for (let i = 0; i < inputs.length; i++) {
+      const cdf = phiCdf(b0 + b1 * inputs[i]);
+      loglik += outcomes[i] * Math.log(cdf) + (1 - outcomes[i]) * Math.log(1 - cdf);
+      if ((cdf >= 0.5) === (outcomes[i] === 1)) correct++;
+    }
+    const resultEncoded = `observations:${fmt(inputs.length)}|intercept:${fmt(b0)}|slope:${fmt(b1)}|loglik:${fmt(loglik)}|accuracy:${fmt(correct / inputs.length)}`;
+    const extra = `iterations=${iterations}`;
+    const configEntries = [`inputs=${(arg.inputs as number[]).join(",")}`, `outcomes=${(arg.outcomes as number[]).join(",")}`, `iterations=${arg.iterations}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 3;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "probit-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`probit "${name}" trap ${trapId} query before configure — configure inputs, outcomes, iterations first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`probit "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "probit-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "probit-status";
+  }
+
+  writeTrapResult(host, "probit", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

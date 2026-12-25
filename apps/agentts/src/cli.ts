@@ -842,6 +842,7 @@ function usage(): never {
   agentts ransac list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (ransac trap, PM 2026-12-24v slice 2: list a run's journaled ransac records — workflows ransac({name?, op, points?, threshold?, iterations?, seed?, probe?}) durable named configure/query/status, exact seeded RANSAC line fit (LCG pair sampling, inlier consensus, OLS refit on inliers) over configured points+threshold+iterations+seed (points/inliers/slope/intercept/rmse journaled, points exact, bad points/threshold/iterations/seed refused named) so an agent fits a robust trend line through outlier-contaminated outcome points, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts theil-sen list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (theil-sen trap, PM 2026-12-24v slice 3: list a run's journaled theil-sen records — workflows theilSen({name?, op, inputs?, targets?, probe?}) durable named configure/query/status, exact Theil-Sen robust line fit (median pairwise slope, median intercept, RMSE) over configured inputs+targets (observations/slope/intercept/rmse journaled, observations exact, bad inputs/targets refused named) so an agent estimates a robust trend slope that single outlier outcomes cannot move, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts poisson-regression list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (poisson-regression trap, PM 2026-12-24v slice 4: list a run's journaled poisson-regression records — workflows poissonRegression({name?, op, inputs?, targets?, iterations?, probe?}) durable named configure/query/status, exact Poisson regression (log link, Newton iterations, deviance, mean fitted count) over configured inputs+targets+iterations (observations/intercept/slope/deviance/mean journaled, observations exact, bad inputs/targets/iterations refused named) so an agent models how an event count rate grows with an input, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts probit list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (probit trap, PM 2026-12-24v slice 5: list a run's journaled probit records — workflows probit({name?, op, inputs?, outcomes?, iterations?, probe?}) durable named configure/query/status, exact probit regression (normal CDF link, Newton iterations, log-likelihood, accuracy) over configured inputs+outcomes+iterations (observations/intercept/slope/loglik/accuracy journaled, observations exact, bad inputs/outcomes/iterations refused named) so an agent models a binary outcome probability with a normal link, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -17673,6 +17674,54 @@ async function cmdPoissonRegression(args: string[]): Promise<number> {
   }
 }
 
+/** probit regression list (PM 2026-12-24v slice 5):
+ * a run's journaled probit records. Flag
+ * discipline matches lineage. */
+async function cmdProbit(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`probit refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listProbit(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "probit": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no probit for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`probit "${e.name}" ${e.op} ${e.probitStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -20578,6 +20627,8 @@ async function main(): Promise<number> {
         return await cmdTheilSen(args);
       case "poisson-regression":
         return await cmdPoissonRegression(args);
+      case "probit":
+        return await cmdProbit(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
