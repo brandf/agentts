@@ -11340,6 +11340,28 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.323 conformal-prediction trap (PM sequence 2026-12-24l slice 6)
+
+**What.** `conformalPrediction({name?, op, calibrationScores?, alpha?, prediction?, probe?})`
+durable named configure/query/status, exact split-conformal interval over configured calibrationScores+alpha+prediction (interval journaled, interval exact, bad calibrationScores/alpha/prediction refused named) so an agent reports prediction intervals with finite-sample coverage, reconfigure / query-before-configure refused named per name
+per run, host-owned and journaled
+(`conformal-prediction-configured` / `conformal-prediction-queried` / `conformal-prediction-status`;
+a SIGKILL replay returns the stored result exactly
+once). Configure calibrationScores 0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9, alpha 0.2, prediction 10 journaling quantile:0.800000|lower:9.200000|upper:10.800000 and rank 8; query probe 1 returns quantile 0.800000 exact (bad calibrationScores, bad alpha, bad prediction, bad probe refused; query before configure refused). Status reports the interval/rank or empty. Config carries calibrationScores=/alpha=/prediction=/result=/rank= entries, query history carries query=probeP:measure:value entries.
+Result: `{name, op, status, key, value, items, total, count, changed, config, computations}`. Queryable with
+`agentts conformal-prediction list <runId> [--name NAME]
+[--json]`; timeline plain words. Bad op/fields, the
+named refusals above, fields on the wrong op,
+secret-named name/field, unknown fields, and
+direct-trap garbage refuse named `ConformalPredictionRefusal`.
+Host-owned: the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-conformal-prediction.ts`,
+section `conformal-prediction`: exact, refused named, hostile +
+direct refusals, SIGKILL cross-shift exactly-once,
+mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

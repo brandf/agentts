@@ -2959,6 +2959,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "conformal-prediction",
+   "file": "tests/test-conformal-prediction.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "conformal-prediction trap suite (PM sequence 2026-12-24l slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
