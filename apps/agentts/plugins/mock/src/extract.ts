@@ -601,6 +601,7 @@ export const WRAPPER_NAMES = new Set([
   "speciesAreaRelationship",
   "rickerModel",
   "fstFixationIndex",
+  "bevertonHoltRecruitment",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1128,6 +1129,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   speciesAreaRelationship: ["SpeciesAreaRelationshipSpec", "SpeciesAreaRelationshipResult"],
   rickerModel: ["RickerModelSpec", "RickerModelResult"],
   fstFixationIndex: ["FstFixationIndexSpec", "FstFixationIndexResult"],
+  bevertonHoltRecruitment: ["BevertonHoltRecruitmentSpec", "BevertonHoltRecruitmentResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

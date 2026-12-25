@@ -5308,6 +5308,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "beverton-holt-recruitment",
+   "file": "tests/test-beverton-holt-recruitment.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "beverton-holt-recruitment trap suite (sequence 2026-12-25x slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

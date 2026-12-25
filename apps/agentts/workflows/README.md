@@ -18173,6 +18173,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.584 beverton-holt-recruitment trap (sequence 2026-12-25x slice 1)
+
+**What.** `bevertonHoltRecruitment({name?, op, stock?, probe?})`
+durable named configure/query/status, exact Beverton-Holt recruitment for stock parameters (productivity times spawners over one plus density dependence times spawners, with per-capita recruits and the asymptote) over configured stock (recruits/percapita/asymptote/spawners journaled, recruits exact, bad stock refused named) so an agent states next-generation recruits above the spawner count, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`beverton-holt-recruitment-configured` / `beverton-holt-recruitment-queried`
+/ `beverton-holt-recruitment-status`; a SIGKILL replay returns the stored result
+exactly once). Configure stock: [4, 100, 0.01] journaling
+recruits:200.000000|percapita:2.000000|asymptote:400.000000|spawners:100.000000
+and saturation=0.500000; query probe 1 returns recruits 200.000000 exact (bad
+stock, bad probe refused; query before
+configure refused). Status reports the recruits/saturation or
+empty. Config carries stock/result/saturation= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts beverton-holt-recruitment list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BevertonHoltRecruitmentRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-beverton-holt-recruitment.ts`, section `beverton-holt-recruitment`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

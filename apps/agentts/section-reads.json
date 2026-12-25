@@ -203,6 +203,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-betweenness-centrality.ts"
     ],
+    "beverton-holt-recruitment": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-beverton-holt-recruitment.ts"
+    ],
     "bin-packing": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-bin-packing.ts"
@@ -3741,6 +3745,18 @@
       "unresolved path segments: queue.json"
     ],
     "betweenness-centrality": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "beverton-holt-recruitment": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
