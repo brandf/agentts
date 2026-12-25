@@ -46663,3 +46663,218 @@ export function resolveLabelPropagationTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- cma-es
+/** One cma-es trap (2026-12-24t slice 6)
+ * — see agentts.ts cmaEs(). Journal-derived per
+ * name per run (cma-es-configured, cma-es-queried, cma-es-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveCmaEsTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "CmaEsRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`cma-es trap ${trapId} for run ${runId} carries a non-object spec — cmaEs is {name?, op, weights?, mean?, sigma?, population?, iterations?, seed?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "weights", "mean", "sigma", "population", "iterations", "seed", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `cma-es trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a cma-es trap (they would journal); nothing journaled`
+      : `cma-es trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`cma-es trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`cma-es trap ${trapId} name "${name}" is secret-named — name the cma-es, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`cma-es "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`cma-es "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "weights, mean, sigma, population, iterations, seed"))) return w;
+    if (!(validNums(arg.weights, 0.001, 100, 2, 16)))
+      return refuse(`cma-es "${name}" trap ${trapId} bad weights — weights is 2..16 numbers 0.001..100; nothing journaled`);
+    if (!(validNums(arg.mean, -1000, 1000, (arg.weights as number[]).length, (arg.weights as number[]).length)))
+      return refuse(`cma-es "${name}" trap ${trapId} bad mean — mean is one number -1000..1000 per weight; nothing journaled`);
+    if (!(validNum(arg.sigma, 0.001, 10)))
+      return refuse(`cma-es "${name}" trap ${trapId} bad sigma — sigma is a number 0.001..10; nothing journaled`);
+    if (!(validInt(arg.population, 4, 64)))
+      return refuse(`cma-es "${name}" trap ${trapId} bad population — population is an integer 4..64; nothing journaled`);
+    if (!(validInt(arg.iterations, 1, 500)))
+      return refuse(`cma-es "${name}" trap ${trapId} bad iterations — iterations is an integer 1..500; nothing journaled`);
+    if (!(validInt(arg.seed, 0, 2147483647)))
+      return refuse(`cma-es "${name}" trap ${trapId} bad seed — seed is an integer 0..2147483647; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("weights", "mean", "sigma", "population", "iterations", "seed"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`cma-es "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("weights", "mean", "sigma", "population", "iterations", "seed", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["cma-es-configured", "cma-es-queried", "cma-es-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "cma-es", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`cma-es "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`cma-es "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const weights = arg.weights as number[];
+    let mean = [...(arg.mean as number[])];
+    let sigma = arg.sigma as number;
+    const population = arg.population as number;
+    const iterations = arg.iterations as number;
+    let rngState = (arg.seed as number) >>> 0;
+    const rand = () => {
+      rngState = (rngState + 0x6d2b79f5) >>> 0;
+      let t = rngState;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const dim = weights.length;
+    let cdiag = new Array<number>(dim).fill(1);
+    const mu = Math.floor(population / 2);
+    const rawWeights = Array.from({ length: mu }, (_, i) =>
+      Math.log(mu + 0.5) - Math.log(i + 1));
+    const rawSum = rawWeights.reduce((s, x) => s + x, 0);
+    const recomb = rawWeights.map((x) => x / rawSum);
+    const mueff = 1 / recomb.reduce((s, x) => s + x * x, 0);
+    const csigma = (mueff + 2) / (dim + mueff + 5);
+    const dsigma = 1 + 2 * Math.max(0, Math.sqrt((mueff - 1) / (dim + 1)) - 1) + csigma;
+    const cc = (4 + mueff / dim) / (dim + 4 + 2 * mueff / dim);
+    const c1 = 2 / ((dim + 1.3) ** 2 + mueff);
+    const cmu = Math.min(1 - c1, 2 * (mueff - 2 + 1 / mueff) / ((dim + 2) ** 2 + mueff));
+    const expectedNorm = Math.sqrt(dim) * (1 - 1 / (4 * dim) + 1 / (21 * dim * dim));
+    let psigma = new Array<number>(dim).fill(0);
+    let pc = new Array<number>(dim).fill(0);
+    let best = Infinity;
+    const objective = (x: number[]) =>
+      weights.reduce((s, wgt, i) => s + wgt * x[i] * x[i], 0);
+    for (let t = 1; t <= iterations; t++) {
+      const samples: [number, number[]][] = [];
+      for (let sIdx = 0; sIdx < population; sIdx++) {
+        const x: number[] = [];
+        for (let i = 0; i < dim; i++) {
+          const u1 = Math.max(rand(), 1e-12);
+          const u2 = rand();
+          const z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+          x.push(mean[i] + sigma * Math.sqrt(cdiag[i]) * z);
+        }
+        samples.push([objective(x), x]);
+      }
+      samples.sort((p, q) => p[0] - q[0]);
+      best = Math.min(best, samples[0][0]);
+      const oldMean = mean;
+      const oldSigma = sigma;
+      mean = Array.from({ length: dim }, (_, j) =>
+        recomb.reduce((s, wgt, i) => s + wgt * samples[i][1][j], 0));
+      const yw = mean.map((x, j) => (x - oldMean[j]) / oldSigma);
+      psigma = psigma.map((p, j) => (1 - csigma) * p +
+        Math.sqrt(csigma * (2 - csigma) * mueff) * (yw[j] / Math.sqrt(cdiag[j])));
+      const psigmaNorm = Math.sqrt(psigma.reduce((s, x) => s + x * x, 0));
+      sigma = oldSigma * Math.exp((csigma / dsigma) * (psigmaNorm / expectedNorm - 1));
+      const h = psigmaNorm / Math.sqrt(1 - (1 - csigma) ** (2 * t)) <
+        (1.4 + 2 / (dim + 1)) * expectedNorm ? 1 : 0;
+      pc = pc.map((p, j) => (1 - cc) * p +
+        h * Math.sqrt(cc * (2 - cc) * mueff) * yw[j]);
+      cdiag = cdiag.map((cd, j) => {
+        const rankmu = recomb.reduce((s, wgt, i) =>
+          s + wgt * ((samples[i][1][j] - oldMean[j]) / oldSigma) ** 2, 0);
+        const val = (1 - c1 - cmu) * cd +
+          c1 * (pc[j] ** 2 + (1 - h) * cc * (2 - cc) * cd) + cmu * rankmu;
+        return Math.max(val, 1e-12);
+      });
+    }
+    const resultEncoded = `dimensions:${fmt(dim)}|best:${fmt(best)}|objective:${fmt(objective(mean))}|sigma:${fmt(sigma)}`;
+    const extra = `samples=${population * iterations}`;
+
+    const configEntries = [`weights=${(arg.weights as number[]).join(",")}`, `mean=${(arg.mean as number[]).join(",")}`, `sigma=${arg.sigma}`, `population=${arg.population}`, `iterations=${arg.iterations}`, `seed=${arg.seed}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 6;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "cma-es-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`cma-es "${name}" trap ${trapId} query before configure — configure weights, mean, sigma, population, iterations, seed first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`cma-es "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "cma-es-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "cma-es-status";
+  }
+
+  writeTrapResult(host, "cma-es", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

@@ -12860,6 +12860,30 @@ mock adapter behaves identically.
 named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
+### 1.379 cma-es trap (PM sequence 2026-12-24t slice 6)
+
+**What.** `cmaEs({name?, op, weights?, mean?, sigma?, population?, iterations?, seed?, probe?})`
+durable named configure/query/status, exact sep-CMA-ES (diagonal covariance, weighted recombination, evolution paths, seeded) over configured weights+mean+sigma+population+iterations+seed (dimensions/best/objective/sigma journaled, dimensions exact, bad weights/mean/sigma/population/iterations/seed refused named) so an agent optimizes a weighted quadratic objective, reproducibly from a seed with journaled best objective, mean objective and step size, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`cma-es-configured` / `cma-es-queried`
+/ `cma-es-status`; a SIGKILL replay returns the stored result
+exactly once). Configure weights [1, 10, 100], mean [3, -2, 1], sigma 0.5, population 12, iterations 20, seed 5 journaling
+dimensions:3.000000|best:0.077074|objective:0.035872|sigma:0.316456
+and samples=240; query probe 1 returns dimensions 3.000000 exact (bad
+weights, mean, sigma, population, iterations, seed, bad probe refused; query before
+configure refused). Status reports the dimensions/samples or empty. Config
+carries weights/mean/sigma/population/iterations/seed/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cma-es list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CmaEsRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cma-es.ts`, section `cma-es`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
 
 ## 2. Versioning and pinning
 

@@ -382,6 +382,7 @@ import {
   resolveQuadraticDiscriminantAnalysisTrap,
   resolveMatrixCompletionTrap,
   resolveLabelPropagationTrap,
+  resolveCmaEsTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -15271,6 +15272,30 @@ export class Host {
       }));
   }
 
+  /** Queryable cma-es (PM 2026-12-24t slice 6):
+   * journaled cma-es-configured, cma-es-queried, cma-es-status records, optionally filtered by name. */
+  listCmaEs(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`cma-es refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`cma-es refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["cma-es-configured", "cma-es-queried", "cma-es-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        cmaEsStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -19799,6 +19824,11 @@ export class Host {
         // Label propagation trap (PM 2026-12-24t slice 5):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveLabelPropagationTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "cmaEs": {
+        // CMA-ES trap (PM 2026-12-24t slice 6):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveCmaEsTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
