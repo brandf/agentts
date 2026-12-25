@@ -434,6 +434,7 @@ const TRAP_FRAME_NAMES = new Set([
   "kolmogorovSmirnov",
   "word2vec",
   "fisherExact",
+  "oneWayAnova",
   "observe",
   "delegate",
   "checkpoint",
@@ -642,7 +643,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron" | "logisticRegression" | "principalComponent" | "dynamicTimeWarping" | "monteCarlo" | "simulatedAnnealing" | "primMst" | "randomForest" | "supportVector" | "adaboost" | "hiddenMarkov" | "qLearning" | "thompsonSampling" | "fourierTransform" | "geneticAlgorithm" | "alphaBetaSearch" | "autocorrelation" | "ridgeRegression" | "setCover" | "articulationPoints" | "rocAuc" | "crossValidation" | "confusionMatrix" | "boyerMooreMajority" | "maxSubarray" | "manacherPalindrome" | "rangeMinimumQuery" | "linearProgramming" | "binaryHeap" | "skipList" | "treap" | "binaryLiftingLca" | "eulerianPath" | "bridges" | "chineseRemainder" | "millerRabin" | "extendedEuclid" | "modularInverse" | "sieve" | "zAlgorithm" | "avlTree" | "cuckooHashing" | "shamirSecretSharing" | "hammingCode" | "crc32" | "burrowsWheeler" | "aliasMethod" | "spaceSaving" | "rendezvousHashing" | "reedSolomon" | "arithmeticCoding" | "bTree" | "redBlackTree" | "pairingHeap" | "suffixAutomaton" | "waveletTree" | "fibonacciHeap" | "splayTree" | "kdTree" | "bytePairEncoding" | "fmIndex" | "geohash" | "lamportClock" | "intervalTree" | "radixTree" | "cartesianTree" | "binomialHeap" | "quotientFilter" | "rope" | "deltaEncoding" | "runLengthEncoding" | "lzwCompression" | "bPlusTree" | "ternarySearchTree" | "robinHoodHashing" | "linearProbing" | "persistentArray" | "countingBloomFilter" | "hilbertCurve" | "quadTree" | "pieceTable" | "eliasFanoEncoding" | "frontCoding" | "jumpConsistentHash" | "simhash" | "bm25" | "misraGries" | "countSketch" | "multiplicativeWeights" | "successiveHalving" | "gumbelTopk" | "epsilonGreedy" | "nucleusSampling" | "attention" | "particleFilter" | "pidController" | "xorFilter" | "smithWaterman" | "tfIdf" | "cosineSimilarity" | "gaussianElimination" | "needlemanWunsch" | "hierarchicalClustering" | "apriori" | "isolationForest" | "powerIteration" | "conjugateGradient" | "choleskyDecomposition" | "karatsubaMultiplication" | "strassenMultiplication" | "gaussSeidel" | "lassoRegression" | "qrDecomposition" | "gradientBoosting" | "adamOptimizer" | "mutualInformation" | "pollardRho" | "delaunayTriangulation" | "babyStepGiantStep" | "dpllSatSolver" | "newtonRaphson" | "shapleyValue" | "criticalPathMethod" | "binPacking" | "conformalPrediction" | "reciprocalRankFusion" | "isotonicRegression" | "nashEquilibrium" | "kaplanMeier" | "cubicSpline" | "haltonSequence" | "differentialEvolution" | "cusumChangepoint" | "cohensKappa" | "benjaminiHochberg" | "betweennessCentrality" | "gaussianMixture" | "kendallTau" | "localOutlierFactor" | "tabuSearch" | "spearmanCorrelation" | "wilcoxonSignedRank" | "chiSquaredTest" | "particleSwarm" | "nelderMead" | "spectralClustering" | "meanShift" | "affinityPropagation" | "gaussianProcess" | "birchClustering" | "hdbscan" | "localLinearEmbedding" | "kMedoids" | "fuzzyCMeans" | "opticsClustering" | "kernelPca" | "nonNegativeMatrixFactorization" | "latentDirichletAllocation" | "isomap" | "diffusionMap" | "truncatedSvd" | "tSne" | "umap" | "selfOrganizingMap" | "independentComponentAnalysis" | "linearDiscriminantAnalysis" | "elasticNet" | "coxProportionalHazards" | "metropolisHastings" | "multidimensionalScaling" | "quantileRegression" | "monteCarloTreeSearch" | "bayesianOptimization" | "kolmogorovSmirnov" | "word2vec" | "fisherExact";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron" | "logisticRegression" | "principalComponent" | "dynamicTimeWarping" | "monteCarlo" | "simulatedAnnealing" | "primMst" | "randomForest" | "supportVector" | "adaboost" | "hiddenMarkov" | "qLearning" | "thompsonSampling" | "fourierTransform" | "geneticAlgorithm" | "alphaBetaSearch" | "autocorrelation" | "ridgeRegression" | "setCover" | "articulationPoints" | "rocAuc" | "crossValidation" | "confusionMatrix" | "boyerMooreMajority" | "maxSubarray" | "manacherPalindrome" | "rangeMinimumQuery" | "linearProgramming" | "binaryHeap" | "skipList" | "treap" | "binaryLiftingLca" | "eulerianPath" | "bridges" | "chineseRemainder" | "millerRabin" | "extendedEuclid" | "modularInverse" | "sieve" | "zAlgorithm" | "avlTree" | "cuckooHashing" | "shamirSecretSharing" | "hammingCode" | "crc32" | "burrowsWheeler" | "aliasMethod" | "spaceSaving" | "rendezvousHashing" | "reedSolomon" | "arithmeticCoding" | "bTree" | "redBlackTree" | "pairingHeap" | "suffixAutomaton" | "waveletTree" | "fibonacciHeap" | "splayTree" | "kdTree" | "bytePairEncoding" | "fmIndex" | "geohash" | "lamportClock" | "intervalTree" | "radixTree" | "cartesianTree" | "binomialHeap" | "quotientFilter" | "rope" | "deltaEncoding" | "runLengthEncoding" | "lzwCompression" | "bPlusTree" | "ternarySearchTree" | "robinHoodHashing" | "linearProbing" | "persistentArray" | "countingBloomFilter" | "hilbertCurve" | "quadTree" | "pieceTable" | "eliasFanoEncoding" | "frontCoding" | "jumpConsistentHash" | "simhash" | "bm25" | "misraGries" | "countSketch" | "multiplicativeWeights" | "successiveHalving" | "gumbelTopk" | "epsilonGreedy" | "nucleusSampling" | "attention" | "particleFilter" | "pidController" | "xorFilter" | "smithWaterman" | "tfIdf" | "cosineSimilarity" | "gaussianElimination" | "needlemanWunsch" | "hierarchicalClustering" | "apriori" | "isolationForest" | "powerIteration" | "conjugateGradient" | "choleskyDecomposition" | "karatsubaMultiplication" | "strassenMultiplication" | "gaussSeidel" | "lassoRegression" | "qrDecomposition" | "gradientBoosting" | "adamOptimizer" | "mutualInformation" | "pollardRho" | "delaunayTriangulation" | "babyStepGiantStep" | "dpllSatSolver" | "newtonRaphson" | "shapleyValue" | "criticalPathMethod" | "binPacking" | "conformalPrediction" | "reciprocalRankFusion" | "isotonicRegression" | "nashEquilibrium" | "kaplanMeier" | "cubicSpline" | "haltonSequence" | "differentialEvolution" | "cusumChangepoint" | "cohensKappa" | "benjaminiHochberg" | "betweennessCentrality" | "gaussianMixture" | "kendallTau" | "localOutlierFactor" | "tabuSearch" | "spearmanCorrelation" | "wilcoxonSignedRank" | "chiSquaredTest" | "particleSwarm" | "nelderMead" | "spectralClustering" | "meanShift" | "affinityPropagation" | "gaussianProcess" | "birchClustering" | "hdbscan" | "localLinearEmbedding" | "kMedoids" | "fuzzyCMeans" | "opticsClustering" | "kernelPca" | "nonNegativeMatrixFactorization" | "latentDirichletAllocation" | "isomap" | "diffusionMap" | "truncatedSvd" | "tSne" | "umap" | "selfOrganizingMap" | "independentComponentAnalysis" | "linearDiscriminantAnalysis" | "elasticNet" | "coxProportionalHazards" | "metropolisHastings" | "multidimensionalScaling" | "quantileRegression" | "monteCarloTreeSearch" | "bayesianOptimization" | "kolmogorovSmirnov" | "word2vec" | "fisherExact" | "oneWayAnova";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -18028,6 +18029,59 @@ export function fisherExact(
     );
   }
   return trapAndRefreshBoundLocals("fisherExact", withTrapSite(toJsonValue(spec, "fisherExact arg"), captureTrapSite())) as FisherExactResult;
+}
+
+// ------------------------------------------------------- one-way-anova
+/**
+ * One-way ANOVA trap (PM sequence 2026-12-24t slice 2): durable named configure/query/status, exact one-way ANOVA (F statistic, incomplete-beta p-value, eta-squared) over configured groups+alpha (groups/f/pvalue/eta/significant journaled, groups exact, bad groups/alpha refused named) so an agent tests whether group outcome means differ, reproducibly with journaled F statistic, p-value and eta-squared, reconfigure / query-before-configure refused named,
+ * host-owned and journaled.
+ * `oneWayAnova({name?, op, groups?, alpha?, probe?})`
+ * with op "configure" | "query" | "status". Configure groups [[5, 6, 7, 6], [8, 9, 8, 10], [4, 5, 4, 5]], alpha 0.05 journaling
+ * groups:3.000000|f:29.086957|pvalue:0.000118|eta:0.866019|significant:1.000000
+ * and samples=12; query probe 1 returns groups 3.000000 exact (bad
+ * groups, alpha, bad probe refused; query
+ * before configure refused). Status reports the groups/samples or
+ * empty. Config carries groups/alpha/result/samples=
+ * entries, query history carries query=probeP:label:value entries.
+ * Journaled (`one-way-anova-configured` / `one-way-anova-queried` /
+ * `one-way-anova-status`), exact across SIGKILL replay, which returns the
+ * stored result exactly once per call. Result: `{name, op, status, key,
+ * value, items, total, count, changed, config, computations}`.
+ * Queryable outside the run: `agentts one-way-anova list <runId> [--name
+ * NAME] [--json]`. Bad op/fields, the named refusals above, fields on
+ * the wrong op, secret-named name/field, unknown fields, and
+ * direct-trap garbage refuse named `OneWayAnovaRefusal`, nothing
+ * journaled. Host-owned: mock included, identical.
+ */
+export interface OneWayAnovaSpec {
+  name?: string;
+  op: "configure" | "query" | "status";
+  groups?: number[][];
+  alpha?: number;
+  probe?: number;
+}
+export interface OneWayAnovaResult {
+  name: string;
+  op: "configure" | "query" | "status";
+  status: "configured" | "queried" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  config: string[];
+  computations: string[];
+}
+export function oneWayAnova(
+  spec: OneWayAnovaSpec,
+): OneWayAnovaResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `oneWayAnova spec ${JSON.stringify(spec)} is invalid — write oneWayAnova({ op: "configure", groups: [[5, 6, 7, 6], [8, 9, 8, 10], [4, 5, 4, 5]], alpha: 0.05 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("oneWayAnova", withTrapSite(toJsonValue(spec, "oneWayAnova arg"), captureTrapSite())) as OneWayAnovaResult;
 }
 
 // --------------------------------------------------------------------- job

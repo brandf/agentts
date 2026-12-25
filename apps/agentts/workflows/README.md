@@ -12764,6 +12764,30 @@ mock adapter behaves identically.
 named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
+### 1.375 one-way-anova trap (PM sequence 2026-12-24t slice 2)
+
+**What.** `oneWayAnova({name?, op, groups?, alpha?, probe?})`
+durable named configure/query/status, exact one-way ANOVA (F statistic, incomplete-beta p-value, eta-squared) over configured groups+alpha (groups/f/pvalue/eta/significant journaled, groups exact, bad groups/alpha refused named) so an agent tests whether group outcome means differ, reproducibly with journaled F statistic, p-value and eta-squared, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`one-way-anova-configured` / `one-way-anova-queried`
+/ `one-way-anova-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groups [[5, 6, 7, 6], [8, 9, 8, 10], [4, 5, 4, 5]], alpha 0.05 journaling
+groups:3.000000|f:29.086957|pvalue:0.000118|eta:0.866019|significant:1.000000
+and samples=12; query probe 1 returns groups 3.000000 exact (bad
+groups, alpha, bad probe refused; query before
+configure refused). Status reports the groups/samples or empty. Config
+carries groups/alpha/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts one-way-anova list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `OneWayAnovaRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-one-way-anova.ts`, section `one-way-anova`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
 
 ## 2. Versioning and pinning
 

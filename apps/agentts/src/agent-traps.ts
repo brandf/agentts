@@ -45844,3 +45844,210 @@ export function resolveFisherExactTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- one-way-anova
+/** One one-way-anova trap (2026-12-24t slice 2)
+ * — see agentts.ts oneWayAnova(). Journal-derived per
+ * name per run (one-way-anova-configured, one-way-anova-queried, one-way-anova-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveOneWayAnovaTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "OneWayAnovaRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`one-way-anova trap ${trapId} for run ${runId} carries a non-object spec — oneWayAnova is {name?, op, groups?, alpha?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "groups", "alpha", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `one-way-anova trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a one-way-anova trap (they would journal); nothing journaled`
+      : `one-way-anova trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`one-way-anova trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`one-way-anova trap ${trapId} name "${name}" is secret-named — name the one-way-anova, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`one-way-anova "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`one-way-anova "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "groups, alpha"))) return w;
+    if (!(validRect(arg.groups, -1000, 1000, 2, 8, 2, 32)))
+      return refuse(`one-way-anova "${name}" trap ${trapId} bad groups — groups is 2..8 equal-length rows of 2..32 numbers -1000..1000; nothing journaled`);
+    if (!(validNum(arg.alpha, 0.001, 0.5)))
+      return refuse(`one-way-anova "${name}" trap ${trapId} bad alpha — alpha is a number 0.001..0.5; nothing journaled`);
+    if ((arg.groups as number[][]).every((g) => g.every((x) => x === g[0])))
+      return refuse(`one-way-anova "${name}" trap ${trapId} bad groups — groups need within-group variance; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("groups", "alpha"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`one-way-anova "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("groups", "alpha", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["one-way-anova-configured", "one-way-anova-queried", "one-way-anova-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "one-way-anova", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`one-way-anova "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`one-way-anova "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const groups = arg.groups as number[][];
+    const alpha = arg.alpha as number;
+    const k = groups.length;
+    const ns = groups.map((g) => g.length);
+    const n = ns.reduce((s, x) => s + x, 0);
+    const means = groups.map((g) => g.reduce((s, x) => s + x, 0) / g.length);
+    const grand = groups.reduce((s, g) => s + g.reduce((t, x) => t + x, 0), 0) / n;
+    const ssb = groups.reduce((s, g, i) => s + ns[i] * (means[i] - grand) ** 2, 0);
+    const ssw = groups.reduce((s, g, i) =>
+      s + g.reduce((t, x) => t + (x - means[i]) ** 2, 0), 0);
+    const dfb = k - 1;
+    const dfw = n - k;
+    const fstat = (ssb / dfb) / (ssw / dfw);
+    const lgamma = (x: number): number => {
+      const cof = [0.99999999999980993, 676.5203681218851, -1259.1392167224028,
+        771.32342877765313, -176.61502916214059, 12.507343278686905,
+        -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+      if (x < 0.5) return Math.log(Math.PI) - Math.log(Math.sin(Math.PI * x)) - lgamma(1 - x);
+      const xx = x - 1;
+      let acc = cof[0];
+      for (let i = 1; i < 9; i++) acc += cof[i] / (xx + i);
+      const t = xx + 7.5;
+      return 0.5 * Math.log(2 * Math.PI) + (xx + 0.5) * Math.log(t) - t + Math.log(acc);
+    };
+    const betacf = (a: number, b: number, x: number): number => {
+      const qab = a + b;
+      const qap = a + 1;
+      const qam = a - 1;
+      let c = 1.0;
+      let d = 1 - qab * x / qap;
+      if (Math.abs(d) < 1e-300) d = 1e-300;
+      d = 1 / d;
+      let h = d;
+      for (let m = 1; m <= 200; m++) {
+        const m2 = 2 * m;
+        let aa = m * (b - m) * x / ((qam + m2) * (a + m2));
+        d = 1 + aa * d;
+        if (Math.abs(d) < 1e-300) d = 1e-300;
+        c = 1 + aa / c;
+        if (Math.abs(c) < 1e-300) c = 1e-300;
+        d = 1 / d;
+        h *= d * c;
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
+        d = 1 + aa * d;
+        if (Math.abs(d) < 1e-300) d = 1e-300;
+        c = 1 + aa / c;
+        if (Math.abs(c) < 1e-300) c = 1e-300;
+        d = 1 / d;
+        const de = d * c;
+        h *= de;
+        if (Math.abs(de - 1) < 3e-14) break;
+      }
+      return h;
+    };
+    const betainc = (a: number, b: number, x: number): number => {
+      if (x <= 0) return 0;
+      if (x >= 1) return 1;
+      const bt = Math.exp(lgamma(a + b) - lgamma(a) - lgamma(b) +
+        a * Math.log(x) + b * Math.log(1 - x));
+      if (x < (a + 1) / (a + b + 2)) return bt * betacf(a, b, x) / a;
+      return 1 - bt * betacf(b, a, 1 - x) / b;
+    };
+    const pvalue = betainc(dfw / 2, dfb / 2, dfw / (dfw + dfb * fstat));
+    const eta = ssb / (ssb + ssw);
+    const significant = pvalue < alpha ? 1 : 0;
+    const resultEncoded = `groups:${fmt(k)}|f:${fmt(fstat)}|pvalue:${fmt(pvalue)}|eta:${fmt(eta)}|significant:${fmt(significant)}`;
+    const extra = `samples=${n}`;
+
+    const configEntries = [`groups=${encodeMatrix(arg.groups)}`, `alpha=${arg.alpha}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 2;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "one-way-anova-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`one-way-anova "${name}" trap ${trapId} query before configure — configure groups, alpha first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`one-way-anova "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "one-way-anova-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "one-way-anova-status";
+  }
+
+  writeTrapResult(host, "one-way-anova", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
