@@ -14079,6 +14079,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.426 bland-altman trap (PM sequence 2026-12-25a slice 4)
+
+**What.** `blandAltman({name?, op, methodA?, methodB?, probe?})`
+durable named configure/query/status, exact Bland-Altman agreement (mean method difference bias plus/minus 1.96 sample standard deviations as limits) over configured methodA+methodB (observations/bias/sd/lower/upper journaled, observations exact, bad methodA/methodB refused named) so an agent judges whether two measurement methods agree, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`bland-altman-configured` / `bland-altman-queried`
+/ `bland-altman-status`; a SIGKILL replay returns the stored result
+exactly once). Configure methodA: [10, 12, 14, 16, 18], methodB: [11, 12, 15, 15, 20] journaling
+observations:5.000000|bias:0.600000|sd:1.140175|lower:-1.634744|upper:2.834744
+and pairs=5; query probe 1 returns observations 5.000000 exact (bad
+methodA, methodB, bad probe refused; query before
+configure refused). Status reports the observations/pairs or empty. Config
+carries methodA/methodB/result/pairs= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts bland-altman list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BlandAltmanRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-bland-altman.ts`, section `bland-altman`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

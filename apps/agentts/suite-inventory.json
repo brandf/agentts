@@ -3886,6 +3886,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "bland-altman",
+   "file": "tests/test-bland-altman.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "bland-altman trap suite (PM sequence 2026-12-25a slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
