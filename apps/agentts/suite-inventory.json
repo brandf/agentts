@@ -5443,6 +5443,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "solow-steady-state",
+   "file": "tests/test-solow-steady-state.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "solow-steady-state trap suite (sequence 2026-12-25z slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

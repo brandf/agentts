@@ -616,6 +616,7 @@ export const WRAPPER_NAMES = new Set([
   "nicholsonBaileyModel",
   "hamiltonRule",
   "cobbDouglasProduction",
+  "solowSteadyState",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1158,6 +1159,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   nicholsonBaileyModel: ["NicholsonBaileyModelSpec", "NicholsonBaileyModelResult"],
   hamiltonRule: ["HamiltonRuleSpec", "HamiltonRuleResult"],
   cobbDouglasProduction: ["CobbDouglasProductionSpec", "CobbDouglasProductionResult"],
+  solowSteadyState: ["SolowSteadyStateSpec", "SolowSteadyStateResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

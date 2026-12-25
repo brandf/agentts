@@ -18548,6 +18548,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.599 solow-steady-state trap (sequence 2026-12-25z slice 2)
+
+**What.** `solowSteadyState({name?, op, economy?, probe?})`
+durable named configure/query/status, exact Solow steady state for economy parameters (savings times productivity over break-even rate, raised to one over labor share, with steady output where investment equals break-even) over configured economy (capital/output/investment/breakeven journaled, capital exact, bad economy refused named) so an agent states steady capital above one with investment equal to break-even, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`solow-steady-state-configured` / `solow-steady-state-queried`
+/ `solow-steady-state-status`; a SIGKILL replay returns the stored result
+exactly once). Configure economy: [0.32, 1, 0.08, 0.5] journaling
+capital:16.000000|output:4.000000|investment:1.280000|breakeven:1.280000
+and ratio=4.000000; query probe 1 returns capital 16.000000 exact (bad
+economy, bad probe refused; query before
+configure refused). Status reports the capital/ratio or
+empty. Config carries economy/result/ratio= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts solow-steady-state list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SolowSteadyStateRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-solow-steady-state.ts`, section `solow-steady-state`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
