@@ -533,6 +533,7 @@ export const WRAPPER_NAMES = new Set([
   "kulczynskiSimilarity",
   "renyiDivergence",
   "brayCurtisDissimilarity",
+  "canberraDistance",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -992,6 +993,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   kulczynskiSimilarity: ["KulczynskiSimilaritySpec", "KulczynskiSimilarityResult"],
   renyiDivergence: ["RenyiDivergenceSpec", "RenyiDivergenceResult"],
   brayCurtisDissimilarity: ["BrayCurtisDissimilaritySpec", "BrayCurtisDissimilarityResult"],
+  canberraDistance: ["CanberraDistanceSpec", "CanberraDistanceResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
