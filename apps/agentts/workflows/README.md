@@ -15665,6 +15665,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.487 weighted-kappa trap (PM sequence 2026-12-25j slice 2)
+
+**What.** `weightedKappa({name?, op, confusion?, probe?})`
+durable named configure/query/status, exact linearly weighted Cohen kappa for ordinal rater categories (distance-weighted observed agreement against the marginal-product expectation, with the exact-agreement rate) over configured confusion (observations/weightedkappa/weightedagreement/expectedagreement/categories journaled, observations exact, bad confusion refused named) so an agent states ordinal agreement where near misses count partly, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`weighted-kappa-configured` / `weighted-kappa-queried`
+/ `weighted-kappa-status`; a SIGKILL replay returns the stored result
+exactly once). Configure confusion: [[20, 5, 0], [3, 15, 2], [0, 4, 10]] journaling
+observations:59.000000|weightedkappa:0.713194|weightedagreement:0.881356|expectedagreement:0.586326|categories:3.000000
+and exactagreement=0.762712; query probe 1 returns observations 59.000000 exact (bad
+confusion, bad probe refused; query before
+configure refused). Status reports the observations/exactagreement or empty. Config
+carries confusion/result/exactagreement= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts weighted-kappa list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `WeightedKappaRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-weighted-kappa.ts`, section `weighted-kappa`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

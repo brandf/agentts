@@ -622,6 +622,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-integrated-discrimination.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-restricted-mean-survival.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-pabak.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-weighted-kappa.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

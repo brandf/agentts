@@ -4435,6 +4435,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "weighted-kappa",
+   "file": "tests/test-weighted-kappa.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "weighted-kappa trap suite (PM sequence 2026-12-25j slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
