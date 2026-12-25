@@ -65227,3 +65227,186 @@ export function resolveVMeasureTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolveAdjustedMutualInformationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "AdjustedMutualInformationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`adjusted-mutual-information trap ${trapId} for run ${runId} carries a non-object spec — adjusted-mutual-information is {name?, op, firstlabels?, secondlabels?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "firstlabels", "secondlabels", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `adjusted-mutual-information trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a adjusted-mutual-information trap (they would journal); nothing journaled`
+      : `adjusted-mutual-information trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`adjusted-mutual-information trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`adjusted-mutual-information trap ${trapId} name "${name}" is secret-named — name the adjusted-mutual-information, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`adjusted-mutual-information "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`adjusted-mutual-information "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "firstlabels, secondlabels"))) return w;
+    if (!(validNums(arg.firstlabels, 0, 1000, 3, 256)))
+      return refuse(`adjusted-mutual-information "${name}" trap ${trapId} bad firstlabels — firstlabels is 3..256 numbers 0..1000; nothing journaled`);
+    if (!(validNums(arg.secondlabels, 0, 1000, 3, 256)))
+      return refuse(`adjusted-mutual-information "${name}" trap ${trapId} bad secondlabels — secondlabels is 3..256 numbers 0..1000; nothing journaled`);
+
+    let crossTruePairs = 0; let crossDiscordantPairs = 0;
+    for (let i = 0; i < (arg.firstlabels as number[]).length; i++)
+      for (let j = i + 1; j < (arg.firstlabels as number[]).length; j++) {
+        const sameFirst = (arg.firstlabels as number[])[i] === (arg.firstlabels as number[])[j];
+        const sameSecond = (arg.secondlabels as number[])[i] === (arg.secondlabels as number[])[j];
+        if (sameFirst && sameSecond) crossTruePairs++;
+        if (sameFirst !== sameSecond) crossDiscordantPairs++;
+      }
+    if ((arg.firstlabels as number[]).length !== (arg.secondlabels as number[]).length ||
+        [...(arg.firstlabels as number[]), ...(arg.secondlabels as number[])]
+          .some((v) => !Number.isInteger(v)) ||
+        new Set(arg.firstlabels as number[]).size < 2 ||
+        new Set(arg.secondlabels as number[]).size < 2 ||
+        new Set(arg.firstlabels as number[]).size >= (arg.firstlabels as number[]).length ||
+        new Set(arg.secondlabels as number[]).size >= (arg.secondlabels as number[]).length ||
+        crossTruePairs === 0 || crossDiscordantPairs === 0)
+      return refuse(`adjusted-mutual-information "${"${name}"}" trap ${"${trapId}"} bad firstlabels — firstlabels/secondlabels must match in length, be integer codes, each hold between two and n-1 clusters, and share some but not all same-cluster pairs so the adjusted score is interior; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("firstlabels", "secondlabels"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`adjusted-mutual-information "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("firstlabels", "secondlabels", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["adjusted-mutual-information-configured", "adjusted-mutual-information-queried", "adjusted-mutual-information-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "adjustedMutualInformation", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`adjusted-mutual-information "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`adjusted-mutual-information "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const lgamma = (x: number): number => {
+      const c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028,
+        771.32342877765313, -176.61502916214059, 12.507343278686905,
+        -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+      if (x < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * x)) - lgamma(1 - x);
+      x -= 1; let a = c[0]; const t = x + 7.5;
+      for (let i = 1; i < 9; i++) a += c[i] / (x + i);
+      return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a);
+    };
+    const firstlabels = arg.firstlabels as number[];
+    const secondlabels = arg.secondlabels as number[];
+    const count = firstlabels.length;
+    const contingency = new Map<string, number>();
+    const firstCounts = new Map<number, number>();
+    const secondCounts = new Map<number, number>();
+    firstlabels.forEach((first, i) => {
+      const key = `${first},${secondlabels[i]}`;
+      contingency.set(key, (contingency.get(key) ?? 0) + 1);
+      firstCounts.set(first, (firstCounts.get(first) ?? 0) + 1);
+      secondCounts.set(secondlabels[i], (secondCounts.get(secondlabels[i]) ?? 0) + 1);
+    });
+    const entropyOf = (counts: Iterable<number>) => [...counts].reduce(
+      (s, v) => s - (v / count) * Math.log(v / count), 0);
+    const firstentropy = entropyOf(firstCounts.values());
+    const secondentropy = entropyOf(secondCounts.values());
+    const jointentropy = entropyOf(contingency.values());
+    const mutualinformation = firstentropy + secondentropy - jointentropy;
+    let expectedmutualinformation = 0;
+    for (const a of firstCounts.values())
+      for (const b of secondCounts.values())
+        for (let nij = Math.max(1, a + b - count); nij <= Math.min(a, b); nij++) {
+          const logProbability = lgamma(a + 1) + lgamma(b + 1) +
+            lgamma(count - a + 1) + lgamma(count - b + 1) - lgamma(count + 1) -
+            lgamma(nij + 1) - lgamma(a - nij + 1) - lgamma(b - nij + 1) -
+            lgamma(count - a - b + nij + 1);
+          expectedmutualinformation += (nij / count) *
+            Math.log(count * nij / (a * b)) * Math.exp(logProbability);
+        }
+    const meanentropy = (firstentropy + secondentropy) / 2;
+    const adjustedmutualinformation =
+      (mutualinformation - expectedmutualinformation) /
+      (meanentropy - expectedmutualinformation);
+    const resultEncoded = `observations:${fmt(count)}|adjustedmutualinformation:${fmt(adjustedmutualinformation)}|mutualinformation:${fmt(mutualinformation)}|expectedmutualinformation:${fmt(expectedmutualinformation)}|meanentropy:${fmt(meanentropy)}`;
+    const extra = `jointentropy=${fmt(jointentropy)}`;
+    const configEntries = [`firstlabels=${(arg.firstlabels as number[]).join(",")}`, `secondlabels=${(arg.secondlabels as number[]).join(",")}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 2;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "adjusted-mutual-information-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`adjusted-mutual-information "${name}" trap ${trapId} query before configure — configure firstlabels, secondlabels first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`adjusted-mutual-information "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "adjusted-mutual-information-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "adjusted-mutual-information-status";
+  }
+
+  writeTrapResult(host, "adjustedMutualInformation", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

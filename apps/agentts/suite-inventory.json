@@ -4597,6 +4597,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "adjusted-mutual-information",
+   "file": "tests/test-adjusted-mutual-information.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "adjusted-mutual-information trap suite (PM sequence 2026-12-25l slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
