@@ -14521,6 +14521,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.443 youden-index trap (PM sequence 2026-12-25c slice 7)
+
+**What.** `youdenIndex({name?, op, sensitivities?, specificities?, probe?})`
+durable named configure/query/status, exact Youden index (sensitivity plus specificity minus one per candidate threshold, best threshold with its sensitivity/specificity and mean J) over configured sensitivities+specificities (observations/bestj/sensitivity/specificity/meanj journaled, observations exact, bad sensitivities/specificities refused named) so an agent picks the classification threshold farthest from chance, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`youden-index-configured` / `youden-index-queried`
+/ `youden-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure sensitivities: [0.6, 0.8, 0.9, 0.95], specificities: [0.95, 0.85, 0.7, 0.5] journaling
+observations:4.000000|bestj:0.650000|sensitivity:0.800000|specificity:0.850000|meanj:0.562500
+and bestindex=1; query probe 1 returns observations 4.000000 exact (bad
+sensitivities, specificities, bad probe refused; query before
+configure refused). Status reports the observations/bestindex or empty. Config
+carries sensitivities/specificities/result/bestindex= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts youden-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `YoudenIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-youden-index.ts`, section `youden-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

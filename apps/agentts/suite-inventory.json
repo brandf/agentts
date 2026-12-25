@@ -4039,6 +4039,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "youden-index",
+   "file": "tests/test-youden-index.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "youden-index trap suite (PM sequence 2026-12-25c slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
