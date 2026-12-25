@@ -16913,6 +16913,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.535 mcintosh-index trap (PM sequence 2026-12-25q slice 1)
+
+**What.** `mcintoshIndex({name?, op, counts?, probe?})`
+durable named configure/query/status, exact McIntosh diversity index for species counts (total minus the Euclidean norm of counts, over total minus total over root richness, with the richness and Euclidean norm) over configured counts (observations/mcintosh/richness/euclidean journaled, observations exact, bad counts refused named) so an agent states geometric community diversity below the uniform maximum, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`mcintosh-index-configured` / `mcintosh-index-queried`
+/ `mcintosh-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure counts: [10, 20, 30, 40] journaling
+observations:100.000000|mcintosh:0.904555|richness:4.000000|euclidean:54.772256
+and minimum=50.000000; query probe 1 returns observations 100.000000 exact (bad
+counts, bad probe refused; query before
+configure refused). Status reports the observations/minimum or empty. Config
+carries counts/result/minimum= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts mcintosh-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `McintoshIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-mcintosh-index.ts`, section `mcintosh-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
