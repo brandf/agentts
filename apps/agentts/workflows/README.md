@@ -15197,6 +15197,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.469 dersimonian-laird trap (PM sequence 2026-12-25g slice 5)
+
+**What.** `dersimonianLaird({name?, op, effects?, variances?, probe?})`
+durable named configure/query/status, exact DerSimonian-Laird random-effects meta-analysis (Cochran Q heterogeneity, tau-squared between-study variance, I-squared share, and the random-effects pooled mean) over configured effects+variances (observations/tau2/i2/pooled/qstatistic journaled, observations exact, bad effects/variances refused named) so an agent pools study effects allowing real between-study heterogeneity, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`dersimonian-laird-configured` / `dersimonian-laird-queried`
+/ `dersimonian-laird-status`; a SIGKILL replay returns the stored result
+exactly once). Configure effects: [0.1, 0.6, 1.1, 0.3], variances: [0.04, 0.09, 0.16, 0.01] journaling
+observations:4.000000|tau2:0.043883|i2:0.493410|pooled:0.388213|qstatistic:5.921951
+and pooledse=0.152758; query probe 1 returns observations 4.000000 exact (bad
+effects, variances, bad probe refused; query before
+configure refused). Status reports the observations/pooledse or empty. Config
+carries effects/variances/result/pooledse= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts dersimonian-laird list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DersimonianLairdRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-dersimonian-laird.ts`, section `dersimonian-laird`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
