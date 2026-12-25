@@ -618,6 +618,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-gwet-ac1.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-concordance-correlation.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-deming-regression.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-net-reclassification.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

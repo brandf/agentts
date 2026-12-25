@@ -61893,3 +61893,149 @@ export function resolveDemingRegressionTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolveNetReclassificationTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "NetReclassificationRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`net-reclassification trap ${trapId} for run ${runId} carries a non-object spec — net-reclassification is {name?, op, eventsup?, eventsdown?, eventstotal?, noneventsup?, noneventsdown?, noneventstotal?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "eventsup", "eventsdown", "eventstotal", "noneventsup", "noneventsdown", "noneventstotal", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `net-reclassification trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a net-reclassification trap (they would journal); nothing journaled`
+      : `net-reclassification trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`net-reclassification trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`net-reclassification trap ${trapId} name "${name}" is secret-named — name the net-reclassification, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`net-reclassification "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`net-reclassification "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "eventsup, eventsdown, eventstotal, noneventsup, noneventsdown, noneventstotal"))) return w;
+    if (!(validInt(arg.eventsup, 0, 1000000)))
+      return refuse(`net-reclassification "${name}" trap ${trapId} bad eventsup — eventsup is an integer 0..1000000; nothing journaled`);
+    if (!(validInt(arg.eventsdown, 0, 1000000)))
+      return refuse(`net-reclassification "${name}" trap ${trapId} bad eventsdown — eventsdown is an integer 0..1000000; nothing journaled`);
+    if (!(validInt(arg.eventstotal, 1, 1000000)))
+      return refuse(`net-reclassification "${name}" trap ${trapId} bad eventstotal — eventstotal is an integer 1..1000000; nothing journaled`);
+    if (!(validInt(arg.noneventsup, 0, 1000000)))
+      return refuse(`net-reclassification "${name}" trap ${trapId} bad noneventsup — noneventsup is an integer 0..1000000; nothing journaled`);
+    if (!(validInt(arg.noneventsdown, 0, 1000000)))
+      return refuse(`net-reclassification "${name}" trap ${trapId} bad noneventsdown — noneventsdown is an integer 0..1000000; nothing journaled`);
+    if (!(validInt(arg.noneventstotal, 1, 1000000)))
+      return refuse(`net-reclassification "${name}" trap ${trapId} bad noneventstotal — noneventstotal is an integer 1..1000000; nothing journaled`);
+
+    if ((arg.eventsup as number) + (arg.eventsdown as number) > (arg.eventstotal as number) ||
+        (arg.noneventsup as number) + (arg.noneventsdown as number) > (arg.noneventstotal as number))
+      return refuse(`net-reclassification "${"${name}"}" trap ${"${trapId}"} bad eventsup — up plus down moves cannot exceed the event or nonevent totals; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("eventsup", "eventsdown", "eventstotal", "noneventsup", "noneventsdown", "noneventstotal"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`net-reclassification "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("eventsup", "eventsdown", "eventstotal", "noneventsup", "noneventsdown", "noneventstotal", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["net-reclassification-configured", "net-reclassification-queried", "net-reclassification-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "netReclassification", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`net-reclassification "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`net-reclassification "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const eventsup = arg.eventsup as number;
+    const eventsdown = arg.eventsdown as number;
+    const eventstotal = arg.eventstotal as number;
+    const noneventsup = arg.noneventsup as number;
+    const noneventsdown = arg.noneventsdown as number;
+    const noneventstotal = arg.noneventstotal as number;
+    const eventnri = (eventsup - eventsdown) / eventstotal;
+    const noneventnri = (noneventsdown - noneventsup) / noneventstotal;
+    const nri = eventnri + noneventnri;
+    const total = eventstotal + noneventstotal;
+    const netevents = eventsup - eventsdown;
+    const resultEncoded = `observations:${fmt(total)}|nri:${fmt(nri)}|eventnri:${fmt(eventnri)}|noneventnri:${fmt(noneventnri)}|eventtotal:${fmt(eventstotal)}`;
+    const extra = `netevents=${fmt(netevents)}`;
+    const configEntries = [`eventsup=${arg.eventsup}`, `eventsdown=${arg.eventsdown}`, `eventstotal=${arg.eventstotal}`, `noneventsup=${arg.noneventsup}`, `noneventsdown=${arg.noneventsdown}`, `noneventstotal=${arg.noneventstotal}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 6;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "net-reclassification-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`net-reclassification "${name}" trap ${trapId} query before configure — configure eventsup, eventsdown, eventstotal, noneventsup, noneventsdown, noneventstotal first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`net-reclassification "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "net-reclassification-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "net-reclassification-status";
+  }
+
+  writeTrapResult(host, "netReclassification", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

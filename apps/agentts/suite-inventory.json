@@ -4399,6 +4399,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "net-reclassification",
+   "file": "tests/test-net-reclassification.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "net-reclassification trap suite (PM sequence 2026-12-25i slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -15561,6 +15561,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.483 net-reclassification trap (PM sequence 2026-12-25i slice 5)
+
+**What.** `netReclassification({name?, op, eventsup?, eventsdown?, eventstotal?, noneventsup?, noneventsdown?, noneventstotal?, probe?})`
+durable named configure/query/status, exact categorical net reclassification improvement for a revised risk model (net upward movement among events plus net downward movement among nonevents, each component stated) over configured eventsup+eventsdown+eventstotal+noneventsup+noneventsdown+noneventstotal (observations/nri/eventnri/noneventnri/eventtotal journaled, observations exact, bad eventsup/eventsdown/eventstotal/noneventsup/noneventsdown/noneventstotal refused named) so an agent states how much a new model improves risk-category assignment, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`net-reclassification-configured` / `net-reclassification-queried`
+/ `net-reclassification-status`; a SIGKILL replay returns the stored result
+exactly once). Configure eventsup: 30, eventsdown: 10, eventstotal: 100, noneventsup: 20, noneventsdown: 40, noneventstotal: 200 journaling
+observations:300.000000|nri:0.300000|eventnri:0.200000|noneventnri:0.100000|eventtotal:100.000000
+and netevents=20.000000; query probe 1 returns observations 300.000000 exact (bad
+eventsup, eventsdown, eventstotal, noneventsup, noneventsdown, noneventstotal, bad probe refused; query before
+configure refused). Status reports the observations/netevents or empty. Config
+carries eventsup/eventsdown/eventstotal/noneventsup/noneventsdown/noneventstotal/result/netevents= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts net-reclassification list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `NetReclassificationRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-net-reclassification.ts`, section `net-reclassification`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
