@@ -67386,3 +67386,140 @@ export function resolveBergerParkerIndexTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+export function resolveAtkinsonIndexTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "AtkinsonIndexRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`atkinson-index trap ${trapId} for run ${runId} carries a non-object spec — atkinson-index is {name?, op, incomes?, epsilon?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "incomes", "epsilon", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `atkinson-index trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a atkinson-index trap (they would journal); nothing journaled`
+      : `atkinson-index trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`atkinson-index trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`atkinson-index trap ${trapId} name "${name}" is secret-named — name the atkinson-index, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`atkinson-index "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`atkinson-index "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "incomes, epsilon"))) return w;
+    if (!(validNums(arg.incomes, 0, 100000, 2, 256)))
+      return refuse(`atkinson-index "${name}" trap ${trapId} bad incomes — incomes is 2..256 numbers 0..100000; nothing journaled`);
+    if (!(validNum(arg.epsilon, 0.01, 0.99)))
+      return refuse(`atkinson-index "${name}" trap ${trapId} bad epsilon — epsilon is a number 0.01..0.99; nothing journaled`);
+
+    if ((arg.incomes as number[]).length < 3 ||
+        (arg.incomes as number[]).some((v) => v <= 0) ||
+        (arg.incomes as number[]).every((v) => v === (arg.incomes as number[])[0]))
+      return refuse(`atkinson-index "${"${name}"}" trap ${"${trapId}"} bad incomes — incomes must hold at least three strictly positive entries, not all equal so the index is positive; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("incomes", "epsilon"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`atkinson-index "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("incomes", "epsilon", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["atkinson-index-configured", "atkinson-index-queried", "atkinson-index-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "atkinsonIndex", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`atkinson-index "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`atkinson-index "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const incomes = arg.incomes as number[];
+    const epsilon = arg.epsilon as number;
+    const count = incomes.length;
+    const meanincome = incomes.reduce((s, v) => s + v, 0) / count;
+    const equallydistributed = meanincome * Math.pow(
+      incomes.reduce((s, v) => s + Math.pow(v / meanincome, 1 - epsilon), 0) / count,
+      1 / (1 - epsilon));
+    const ederatio = equallydistributed / meanincome;
+    const atkinson = 1 - ederatio;
+    const resultEncoded = `observations:${fmt(count)}|atkinson:${fmt(atkinson)}|meanincome:${fmt(meanincome)}|equallydistributed:${fmt(equallydistributed)}`;
+    const extra = `ederatio=${fmt(ederatio)}`;
+    const configEntries = [`incomes=${(arg.incomes as number[]).join(",")}`, `epsilon=${arg.epsilon}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 2;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "atkinson-index-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`atkinson-index "${name}" trap ${trapId} query before configure — configure incomes, epsilon first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`atkinson-index "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "atkinson-index-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "atkinson-index-status";
+  }
+
+  writeTrapResult(host, "atkinsonIndex", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

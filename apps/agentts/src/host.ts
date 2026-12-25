@@ -523,6 +523,7 @@ import {
   resolvePielouEvennessTrap,
   resolveMargalefIndexTrap,
   resolveBergerParkerIndexTrap,
+  resolveAtkinsonIndexTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -18796,6 +18797,30 @@ export class Host {
       }));
   }
 
+  /** Queryable atkinson-index (PM 2026-12-25n slice 7):
+   * journaled atkinson-index-configured, atkinson-index-queried, atkinson-index-status records, optionally filtered by name. */
+  listAtkinsonIndex(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`atkinson-index refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`atkinson-index refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["atkinson-index-configured", "atkinson-index-queried", "atkinson-index-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        atkinsonIndexStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -24029,6 +24054,11 @@ export class Host {
         // Berger-Parker index trap (PM 2026-12-25n slice 6):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveBergerParkerIndexTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "atkinsonIndex": {
+        // Atkinson index trap (PM 2026-12-25n slice 7):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveAtkinsonIndexTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

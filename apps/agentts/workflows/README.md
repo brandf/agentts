@@ -16523,6 +16523,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.520 atkinson-index trap (PM sequence 2026-12-25n slice 7)
+
+**What.** `atkinsonIndex({name?, op, incomes?, epsilon?, probe?})`
+durable named configure/query/status, exact Atkinson inequality index for incomes at aversion epsilon (one minus the equally distributed equivalent income over the mean income, with both incomes stated) over configured incomes+epsilon (observations/atkinson/meanincome/equallydistributed journaled, observations exact, bad incomes/epsilon refused named) so an agent states welfare loss from income inequality at a stated aversion, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`atkinson-index-configured` / `atkinson-index-queried`
+/ `atkinson-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure incomes: [10, 20, 40, 80], epsilon: 0.5 journaling
+observations:4.000000|atkinson:0.125736|meanincome:37.500000|equallydistributed:32.784903
+and ederatio=0.874264; query probe 1 returns observations 4.000000 exact (bad
+incomes, epsilon, bad probe refused; query before
+configure refused). Status reports the observations/ederatio or empty. Config
+carries incomes/epsilon/result/ederatio= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts atkinson-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AtkinsonIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-atkinson-index.ts`, section `atkinson-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

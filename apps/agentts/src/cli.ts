@@ -970,6 +970,7 @@ function usage(): never {
   agentts pielou-evenness list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (pielou-evenness trap, PM 2026-12-25n slice 4: list a run's journaled pielou-evenness records — workflows pielouEvenness({name?, op, counts?, probe?}) durable named configure/query/status, exact Pielou evenness for species counts (Shannon entropy over the log of richness, natural log, with the entropy and richness) over configured counts (observations/pielou/entropy/richness journaled, observations exact, bad counts refused named) so an agent states how evenly abundance is spread across species, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts margalef-index list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (margalef-index trap, PM 2026-12-25n slice 5: list a run's journaled margalef-index records — workflows margalefIndex({name?, op, counts?, probe?}) durable named configure/query/status, exact Margalef richness index for species counts (richness minus one over the log of the total count, natural log, with the richness and log total) over configured counts (observations/margalef/richness/logtotal journaled, observations exact, bad counts refused named) so an agent states species richness adjusted for sample size, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts berger-parker-index list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (berger-parker-index trap, PM 2026-12-25n slice 6: list a run's journaled berger-parker-index records — workflows bergerParkerIndex({name?, op, counts?, probe?}) durable named configure/query/status, exact Berger-Parker dominance index for species counts (largest count over the total count, with the maximum count and richness) over configured counts (observations/bergerparker/maximumcount/richness journaled, observations exact, bad counts refused named) so an agent states the share held by the single dominant species, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts atkinson-index list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (atkinson-index trap, PM 2026-12-25n slice 7: list a run's journaled atkinson-index records — workflows atkinsonIndex({name?, op, incomes?, epsilon?, probe?}) durable named configure/query/status, exact Atkinson inequality index for incomes at aversion epsilon (one minus the equally distributed equivalent income over the mean income, with both incomes stated) over configured incomes+epsilon (observations/atkinson/meanincome/equallydistributed journaled, observations exact, bad incomes/epsilon refused named) so an agent states welfare loss from income inequality at a stated aversion, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -23945,6 +23946,54 @@ async function cmdBergerParkerIndex(args: string[]): Promise<number> {
   }
 }
 
+/** Atkinson index list (PM 2026-12-25n slice 7):
+ * a run's journaled atkinson-index records. Flag
+ * discipline matches lineage. */
+async function cmdAtkinsonIndex(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`atkinson-index refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listAtkinsonIndex(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "atkinson-index": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no atkinson-index for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`atkinson-index "${e.name}" ${e.op} ${e.atkinsonIndexStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -27106,6 +27155,8 @@ async function main(): Promise<number> {
         return await cmdMargalefIndex(args);
       case "berger-parker-index":
         return await cmdBergerParkerIndex(args);
+      case "atkinson-index":
+        return await cmdAtkinsonIndex(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

@@ -4732,6 +4732,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "atkinson-index",
+   "file": "tests/test-atkinson-index.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "atkinson-index trap suite (PM sequence 2026-12-25n slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
