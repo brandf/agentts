@@ -580,6 +580,7 @@ export const WRAPPER_NAMES = new Set([
   "hardyWeinberg",
   "wrightFst",
   "neiDistance",
+  "levinsNicheBreadth",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1086,6 +1087,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   hardyWeinberg: ["HardyWeinbergSpec", "HardyWeinbergResult"],
   wrightFst: ["WrightFstSpec", "WrightFstResult"],
   neiDistance: ["NeiDistanceSpec", "NeiDistanceResult"],
+  levinsNicheBreadth: ["LevinsNicheBreadthSpec", "LevinsNicheBreadthResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

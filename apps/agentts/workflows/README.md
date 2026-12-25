@@ -17641,6 +17641,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.563 levins-niche-breadth trap (sequence 2026-12-25u slice 1)
+
+**What.** `levinsNicheBreadth({name?, op, counts?, probe?})`
+durable named configure/query/status, exact Levins niche breadth for resource counts (the reciprocal of the sum of squared relative abundances, with the standardized breadth and richness) over configured counts (observations/breadth/standardized/richness journaled, observations exact, bad counts refused named) so an agent states effective resource breadth above one and standardized breadth strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`levins-niche-breadth-configured` / `levins-niche-breadth-queried`
+/ `levins-niche-breadth-status`; a SIGKILL replay returns the stored result
+exactly once). Configure counts: [40, 30, 20, 10] journaling
+observations:100.000000|breadth:3.333333|standardized:0.777778|richness:4.000000
+and concentration=0.300000; query probe 1 returns observations 100.000000 exact (bad
+counts, bad probe refused; query before
+configure refused). Status reports the observations/concentration or empty. Config
+carries counts/result/concentration= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts levins-niche-breadth list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LevinsNicheBreadthRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-levins-niche-breadth.ts`, section `levins-niche-breadth`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
