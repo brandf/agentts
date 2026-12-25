@@ -44492,3 +44492,213 @@ export function resolveMetropolisHastingsTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- multidimensional-scaling
+/** One multidimensional-scaling trap (2026-12-24s slice 2)
+ * — see agentts.ts multidimensionalScaling(). Journal-derived per
+ * name per run (multidimensional-scaling-configured, multidimensional-scaling-queried, multidimensional-scaling-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveMultidimensionalScalingTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "MultidimensionalScalingRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`multidimensional-scaling trap ${trapId} for run ${runId} carries a non-object spec — multidimensionalScaling is {name?, op, points?, dimensions?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "points", "dimensions", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `multidimensional-scaling trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a multidimensional-scaling trap (they would journal); nothing journaled`
+      : `multidimensional-scaling trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`multidimensional-scaling trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`multidimensional-scaling trap ${trapId} name "${name}" is secret-named — name the multidimensional-scaling, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`multidimensional-scaling "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`multidimensional-scaling "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "points, dimensions"))) return w;
+    if (!Array.isArray(arg.points) || arg.points.length < 4 || arg.points.length > 64 ||
+        !arg.points.every((r: any) => validNums(r, -1000000, 1000000, 1, 8)) ||
+        !arg.points.every((r: number[]) => r.length === arg.points[0].length))
+      return refuse(`multidimensional-scaling "${name}" trap ${trapId} bad points — points are 4..64 equal-length finite rows of length 1..8; nothing journaled`);
+    if (!validInt(arg.dimensions, 1, 8) ||
+        (Array.isArray(arg.points) && arg.dimensions > arg.points.length - 1))
+      return refuse(`multidimensional-scaling "${name}" trap ${trapId} bad dimensions — dimensions is an integer 1..8, at most points-1; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("points", "dimensions"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`multidimensional-scaling "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("points", "dimensions", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["multidimensional-scaling-configured", "multidimensional-scaling-queried", "multidimensional-scaling-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "multidimensional-scaling", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`multidimensional-scaling "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`multidimensional-scaling "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const points = arg.points as number[][];
+    const dimensions = arg.dimensions as number;
+    const n = points.length;
+    const D: number[][] = points.map((p) => points.map((q) =>
+      Math.sqrt(p.reduce((a, v, k) => a + (v - q[k]) * (v - q[k]), 0))));
+    const D2: number[][] = D.map((row) => row.map((v) => v * v));
+    const rowMean = D2.map((row) => row.reduce((a, v) => a + v, 0) / n);
+    const colMean = [...Array(n).keys()].map((j) =>
+      D2.reduce((a, row) => a + row[j], 0) / n);
+    const grand = rowMean.reduce((a, v) => a + v, 0) / n;
+    const A: number[][] = D2.map((row, i) => row.map((v, j) =>
+      -0.5 * (v - rowMean[i] - colMean[j] + grand)));
+    const V: number[][] = Array.from({ length: n }, (_, i) =>
+      Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
+    for (let sweep = 0; sweep < 100; sweep++) {
+      let off2 = 0;
+      for (let i = 0; i < n; i++)
+        for (let j = i + 1; j < n; j++) off2 += A[i][j] * A[i][j];
+      if (Math.sqrt(off2) < 1e-12) break;
+      for (let p = 0; p < n; p++) {
+        for (let q = p + 1; q < n; q++) {
+          if (Math.abs(A[p][q]) <= 1e-15) continue;
+          const theta = (A[q][q] - A[p][p]) / (2.0 * A[p][q]);
+          const t = (theta >= 0 ? 1 : -1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1.0));
+          const c = 1.0 / Math.sqrt(t * t + 1.0);
+          const s = t * c;
+          const app = A[p][p], aqq = A[q][q], apq = A[p][q];
+          A[p][p] = app - t * apq;
+          A[q][q] = aqq + t * apq;
+          A[p][q] = 0;
+          A[q][p] = 0;
+          for (let r = 0; r < n; r++) {
+            if (r !== p && r !== q) {
+              const arp = A[r][p], arq = A[r][q];
+              A[r][p] = c * arp - s * arq;
+              A[p][r] = A[r][p];
+              A[r][q] = s * arp + c * arq;
+              A[q][r] = A[r][q];
+            }
+          }
+          for (let r = 0; r < n; r++) {
+            const vrp = V[r][p], vrq = V[r][q];
+            V[r][p] = c * vrp - s * vrq;
+            V[r][q] = s * vrp + c * vrq;
+          }
+        }
+      }
+    }
+    const order = [...Array(n).keys()].sort((a, b) => (A[b][b] - A[a][a]) || (a - b));
+    const eig = [...Array(dimensions).keys()].map((k) => A[order[k]][order[k]]);
+    const emb: number[][] = Array.from({ length: n }, () => new Array<number>(dimensions).fill(0));
+    for (let k = 0; k < dimensions; k++) {
+      const col = order[k];
+      const vec = [...Array(n).keys()].map((i) => V[i][col]);
+      let pivot = 0;
+      for (let i = 1; i < n; i++)
+        if (Math.abs(vec[i]) > Math.abs(vec[pivot])) pivot = i;
+      const sign = vec[pivot] >= 0 ? 1 : -1;
+      const scale = Math.sqrt(Math.max(eig[k], 0));
+      for (let i = 0; i < n; i++) emb[i][k] = sign * scale * vec[i];
+    }
+    let num = 0, den = 0;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const dhat = Math.sqrt(emb[i].reduce((a, v, k) =>
+          a + (v - emb[j][k]) * (v - emb[j][k]), 0));
+        num += (D[i][j] - dhat) * (D[i][j] - dhat);
+        den += D[i][j] * D[i][j];
+      }
+    }
+    const stress = Math.sqrt(num / den);
+    const embedding = emb.map((row) => row.map(fmt).join(",")).join("/");
+    const resultEncoded = `dimensions:${fmt(dimensions)}|eigenvalues:${eig.map(fmt).join(",")}|stress:${fmt(stress)}|embedding:${embedding}`;
+    const extra = `samples=${points.length}`;
+    const configEntries = [`points=${encodeMatrix(arg.points)}`, `dimensions=${arg.dimensions}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 2;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "multidimensional-scaling-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`multidimensional-scaling "${name}" trap ${trapId} query before configure — configure points, dimensions first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`multidimensional-scaling "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "multidimensional-scaling-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "multidimensional-scaling-status";
+  }
+
+  writeTrapResult(host, "multidimensional-scaling", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

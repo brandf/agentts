@@ -12585,6 +12585,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.368 multidimensional-scaling trap (PM sequence 2026-12-24s slice 2)
+
+**What.** `multidimensionalScaling({name?, op, points?, dimensions?, probe?})`
+durable named configure/query/status, exact classical multidimensional scaling (double-centered distances, Jacobi eigendecomposition) over configured points+dimensions (dimensions/eigenvalues/stress/embedding journaled, dimensions exact, bad points/dimensions refused named) so an agent embeds dissimilarity structure in low dimensions, reproducibly with journaled eigenvalues, stress and embedding coordinates, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`multidimensional-scaling-configured` / `multidimensional-scaling-queried`
+/ `multidimensional-scaling-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 6 points as in the workflow, dimensions 2 journaling
+dimensions:2.000000|eigenvalues:10.730973,5.524858|stress:0.029413|embedding:-1.749939,-0.517758/-1.201847,0.342187/-0.542660,-1.062770/1.131887,0.199073/0.217496,1.829318/2.145064,-0.790050
+and samples 6; query probe 1 returns dimensions 2.000000 exact (bad
+points, dimensions, bad probe refused; query before
+configure refused). Status reports the dimensions/samples or empty. Config
+carries points/dimensions/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts multidimensional-scaling list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MultidimensionalScalingRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-multidimensional-scaling.ts`, section `multidimensional-scaling`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
