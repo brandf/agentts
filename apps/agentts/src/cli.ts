@@ -856,6 +856,7 @@ function usage(): never {
   agentts ansari-bradley list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (ansari-bradley trap, PM 2026-12-24x slice 2: list a run's journaled ansari-bradley records — workflows ansariBradley({name?, op, groupA?, groupB?, alpha?, probe?}) durable named configure/query/status, exact Ansari-Bradley scale test (both-ends ranks with tie averaging, permutation mean/variance, z-score, p-value) over configured groupA+groupB+alpha (observations/statistic/zscore/pvalue/significant journaled, observations exact, bad groupA/groupB/alpha refused named) so an agent compares the spread of two outcome groups without assuming normality, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts box-pierce list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (box-pierce trap, PM 2026-12-24x slice 3: list a run's journaled box-pierce records — workflows boxPierce({name?, op, values?, lags?, alpha?, probe?}) durable named configure/query/status, exact Box-Pierce portmanteau test (autocorrelations to the configured lag, Q statistic, chi-square p-value) over configured values+lags+alpha (observations/statistic/pvalue/significant journaled, observations exact, bad values/lags/alpha refused named) so an agent checks whether a series still carries autocorrelation at any lag, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts chow-test list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (chow-test trap, PM 2026-12-24x slice 4: list a run's journaled chow-test records — workflows chowTest({name?, op, inputs?, targets?, breakpoint?, alpha?, probe?}) durable named configure/query/status, exact Chow structural-break test (pooled versus split residual sums of squares, F statistic, p-value) over configured inputs+targets+breakpoint+alpha (observations/statistic/pvalue/significant journaled, observations exact, bad inputs/targets/breakpoint/alpha refused named) so an agent checks whether a trend broke at a known point, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts dickey-fuller list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (dickey-fuller trap, PM 2026-12-24x slice 5: list a run's journaled dickey-fuller records — workflows dickeyFuller({name?, op, values?, probe?}) durable named configure/query/status, exact Dickey-Fuller unit-root test (difference-on-level regression t statistic against the -2.86 critical value) over configured values (observations/statistic/slope/intercept/stationary journaled, observations exact, bad values refused named) so an agent checks whether a series is stationary or wanders as a random walk, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -18359,6 +18360,54 @@ async function cmdChowTest(args: string[]): Promise<number> {
   }
 }
 
+/** Dickey-Fuller unit-root test list (PM 2026-12-24x slice 5):
+ * a run's journaled dickey-fuller records. Flag
+ * discipline matches lineage. */
+async function cmdDickeyFuller(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`dickey-fuller refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listDickeyFuller(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "dickey-fuller": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no dickey-fuller for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`dickey-fuller "${e.name}" ${e.op} ${e.dickeyFullerStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -21292,6 +21341,8 @@ async function main(): Promise<number> {
         return await cmdBoxPierce(args);
       case "chow-test":
         return await cmdChowTest(args);
+      case "dickey-fuller":
+        return await cmdDickeyFuller(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

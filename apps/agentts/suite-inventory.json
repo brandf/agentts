@@ -3706,6 +3706,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "dickey-fuller",
+   "file": "tests/test-dickey-fuller.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "dickey-fuller trap suite (PM sequence 2026-12-24x slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

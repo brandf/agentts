@@ -13559,6 +13559,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.406 dickey-fuller trap (PM sequence 2026-12-24x slice 5)
+
+**What.** `dickeyFuller({name?, op, values?, probe?})`
+durable named configure/query/status, exact Dickey-Fuller unit-root test (difference-on-level regression t statistic against the -2.86 critical value) over configured values (observations/statistic/slope/intercept/stationary journaled, observations exact, bad values refused named) so an agent checks whether a series is stationary or wanders as a random walk, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`dickey-fuller-configured` / `dickey-fuller-queried`
+/ `dickey-fuller-status`; a SIGKILL replay returns the stored result
+exactly once). Configure values: [10, 9, 9.5, 8.5, 9, 8, 8.5, 7.5, 8, 7, 7.5, 7] journaling
+observations:12.000000|statistic:-1.776998|slope:-0.418919|intercept:3.250000|stationary:0.000000
+and critical=-2.86; query probe 1 returns observations 12.000000 exact (bad
+values, bad probe refused; query before
+configure refused). Status reports the observations/critical or empty. Config
+carries values/result/critical= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts dickey-fuller list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DickeyFullerRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-dickey-fuller.ts`, section `dickey-fuller`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
