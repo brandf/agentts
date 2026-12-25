@@ -13715,6 +13715,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.412 point-biserial trap (PM sequence 2026-12-24y slice 4)
+
+**What.** `pointBiserial({name?, op, values?, binary?, probe?})`
+durable named configure/query/status, exact point-biserial correlation (group-mean difference scaled by population standard deviation and group proportion, equal to Pearson) over configured values+binary (observations/correlation/meanone/meanzero/proportion journaled, observations exact, bad values/binary refused named) so an agent sizes association between a binary flag and a numeric outcome, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`point-biserial-configured` / `point-biserial-queried`
+/ `point-biserial-status`; a SIGKILL replay returns the stored result
+exactly once). Configure values: [3, 5, 4, 6, 8, 7, 9, 11], binary: [0, 0, 0, 1, 1, 1, 1, 1] journaling
+observations:8.000000|correlation:0.814345|meanone:8.200000|meanzero:4.000000|proportion:0.625000
+and ones=5; query probe 1 returns observations 8.000000 exact (bad
+values, binary, bad probe refused; query before
+configure refused). Status reports the observations/ones or empty. Config
+carries values/binary/result/ones= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts point-biserial list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PointBiserialRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-point-biserial.ts`, section `point-biserial`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
