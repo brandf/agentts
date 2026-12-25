@@ -16575,6 +16575,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.522 hoover-index trap (PM sequence 2026-12-25o slice 2)
+
+**What.** `hooverIndex({name?, op, incomes?, probe?})`
+durable named configure/query/status, exact Hoover inequality index for incomes (half the sum of absolute deviations from the mean over the total income, with the mean and total income) over configured incomes (observations/hoover/meanincome/totalincome journaled, observations exact, bad incomes refused named) so an agent states the share of income that would have to move to reach equality, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`hoover-index-configured` / `hoover-index-queried`
+/ `hoover-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure incomes: [10, 20, 40, 80] journaling
+observations:4.000000|hoover:0.300000|meanincome:37.500000|totalincome:150.000000
+and meandeviation=22.500000; query probe 1 returns observations 4.000000 exact (bad
+incomes, bad probe refused; query before
+configure refused). Status reports the observations/meandeviation or empty. Config
+carries incomes/result/meandeviation= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts hoover-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HooverIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-hoover-index.ts`, section `hoover-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

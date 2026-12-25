@@ -525,6 +525,7 @@ import {
   resolveBergerParkerIndexTrap,
   resolveAtkinsonIndexTrap,
   resolveTheilIndexTrap,
+  resolveHooverIndexTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -18846,6 +18847,30 @@ export class Host {
       }));
   }
 
+  /** Queryable hoover-index (PM 2026-12-25o slice 2):
+   * journaled hoover-index-configured, hoover-index-queried, hoover-index-status records, optionally filtered by name. */
+  listHooverIndex(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`hoover-index refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`hoover-index refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["hoover-index-configured", "hoover-index-queried", "hoover-index-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        hooverIndexStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -24089,6 +24114,11 @@ export class Host {
         // Theil index trap (PM 2026-12-25o slice 1):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveTheilIndexTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "hooverIndex": {
+        // Hoover index trap (PM 2026-12-25o slice 2):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveHooverIndexTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
