@@ -374,6 +374,7 @@ export const WRAPPER_NAMES = new Set([
   "kernelPca",
   "nonNegativeMatrixFactorization",
   "latentDirichletAllocation",
+  "isomap",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -674,6 +675,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   kernelPca: ["KernelPcaSpec", "KernelPcaResult"],
   nonNegativeMatrixFactorization: ["NonNegativeMatrixFactorizationSpec", "NonNegativeMatrixFactorizationResult"],
   latentDirichletAllocation: ["LatentDirichletAllocationSpec", "LatentDirichletAllocationResult"],
+  isomap: ["IsomapSpec", "IsomapResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

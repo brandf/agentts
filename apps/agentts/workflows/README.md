@@ -12299,6 +12299,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.357 isomap trap (PM sequence 2026-12-24q slice 5)
+
+**What.** `isomap({name?, op, points?, neighbors?, dimensions?, probe?})`
+durable named configure/query/status, exact Isomap (kNN graph, Floyd geodesics, classical MDS) over configured points+neighbors+dimensions (dimensions/eigenvalues/embedding journaled, dimensions exact, bad points/neighbors/dimensions refused named) so an agent unfolds manifold embedding structure by geodesic distance, reproducibly with journaled eigenvalues and embedding, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`isomap-configured` / `isomap-queried`
+/ `isomap-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 8 points along a curve, neighbors 3, dimensions 2 journaling
+dimensions:2.000000|eigenvalues:134.941198,0.148788|embedding:-5.144699,0.270283,-4.209213,-0.128420,-3.050450,-0.234366,-1.650330,0.025334,0.069645,-0.005025,2.123573,0.051359,4.540545,0.030346,7.320929,-0.009512
+and samples 8; query probe 1 returns dimensions 2.000000 exact (bad
+points, bad neighbors, bad dimensions, bad probe refused; query before
+configure refused). Status reports the dimensions/samples or empty. Config
+carries points/neighbors/dimensions/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts isomap list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `IsomapRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-isomap.ts`, section `isomap`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

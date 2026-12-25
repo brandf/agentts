@@ -3265,6 +3265,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "isomap",
+   "file": "tests/test-isomap.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "isomap trap suite (PM sequence 2026-12-24q slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
