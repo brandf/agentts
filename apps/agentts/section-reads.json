@@ -938,6 +938,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-durability.ts"
     ],
+    "durbin-watson": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-durbin-watson.ts"
+    ],
     "dynamic-time-warping": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-dynamic-time-warping.ts"
@@ -5050,6 +5054,18 @@
       "unresolved const path: dir = journals",
       "unresolved const path: file = cost-actuals.jsonl",
       "unresolved const path: p = queue.json",
+      "unresolved path segments: queue.json"
+    ],
+    "durbin-watson": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
       "unresolved path segments: queue.json"
     ],
     "dynamic-time-warping": [

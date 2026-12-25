@@ -13325,6 +13325,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.397 durbin-watson trap (PM sequence 2026-12-24w slice 3)
+
+**What.** `durbinWatson({name?, op, residuals?, probe?})`
+durable named configure/query/status, exact Durbin-Watson statistic (squared successive residual differences over residual sum of squares, lag-one autocorrelation) over configured residuals (observations/statistic/lagone/positive journaled, observations exact, bad residuals refused named) so an agent detects positive autocorrelation in model residuals, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`durbin-watson-configured` / `durbin-watson-queried`
+/ `durbin-watson-status`; a SIGKILL replay returns the stored result
+exactly once). Configure residuals: [0.5, -0.2, 0.3, 0.8, -0.4, 0.1, -0.6, 0.2] journaling
+observations:8.000000|statistic:2.396226|lagone:-0.289308|positive:0.000000
+and lags=1; query probe 1 returns observations 8.000000 exact (bad
+residuals, bad probe refused; query before
+configure refused). Status reports the observations/lags or empty. Config
+carries residuals/result/lags= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts durbin-watson list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DurbinWatsonRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-durbin-watson.ts`, section `durbin-watson`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

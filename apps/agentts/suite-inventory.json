@@ -3625,6 +3625,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "durbin-watson",
+   "file": "tests/test-durbin-watson.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "durbin-watson trap suite (PM sequence 2026-12-24w slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
