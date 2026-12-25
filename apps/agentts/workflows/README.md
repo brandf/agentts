@@ -13403,6 +13403,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.400 breusch-pagan trap (PM sequence 2026-12-24w slice 6)
+
+**What.** `breuschPagan({name?, op, inputs?, targets?, alpha?, probe?})`
+durable named configure/query/status, exact Breusch-Pagan heteroscedasticity test (OLS residuals, auxiliary squared-residual regression, LM statistic, chi-square p-value) over configured inputs+targets+alpha (observations/statistic/rsquared/pvalue/significant journaled, observations exact, bad inputs/targets/alpha refused named) so an agent checks whether model residual variance grows with the input, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`breusch-pagan-configured` / `breusch-pagan-queried`
+/ `breusch-pagan-status`; a SIGKILL replay returns the stored result
+exactly once). Configure inputs: [0, 1, 2, 3, 4, 5, 6, 7], targets: [1, 2, 2, 4, 5, 7, 9, 12], alpha: 0.05 journaling
+observations:8.000000|statistic:0.152167|rsquared:0.019021|pvalue:0.696473|significant:0.000000
+and df=1; query probe 1 returns observations 8.000000 exact (bad
+inputs, targets, alpha, bad probe refused; query before
+configure refused). Status reports the observations/df or empty. Config
+carries inputs/targets/alpha/result/df= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts breusch-pagan list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BreuschPaganRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-breusch-pagan.ts`, section `breusch-pagan`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
