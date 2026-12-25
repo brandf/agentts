@@ -3913,6 +3913,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "cooks-distance",
+   "file": "tests/test-cooks-distance.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "cooks-distance trap suite (PM sequence 2026-12-25a slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

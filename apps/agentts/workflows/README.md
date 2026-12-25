@@ -14157,6 +14157,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.429 cooks-distance trap (PM sequence 2026-12-25a slice 7)
+
+**What.** `cooksDistance({name?, op, residuals?, leverages?, parameters?, mse?, probe?})`
+durable named configure/query/status, exact Cook distance influence (squared residual over parameters times mse, scaled by leverage over one minus leverage squared, max/mean against 4/n threshold) over configured residuals+leverages+parameters+mse (observations/maxdistance/meandistance/threshold/influential journaled, observations exact, bad residuals/leverages/parameters/mse refused named) so an agent flags points that sway a regression fit, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`cooks-distance-configured` / `cooks-distance-queried`
+/ `cooks-distance-status`; a SIGKILL replay returns the stored result
+exactly once). Configure residuals: [1, -2, 3], leverages: [0.1, 0.2, 0.5], parameters: 2, mse: 4 journaling
+observations:3.000000|maxdistance:2.250000|meandistance:0.807227|threshold:1.333333|influential:1.000000
+and points=3; query probe 1 returns observations 3.000000 exact (bad
+residuals, leverages, parameters, mse, bad probe refused; query before
+configure refused). Status reports the observations/points or empty. Config
+carries residuals/leverages/parameters/mse/result/points= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cooks-distance list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CooksDistanceRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cooks-distance.ts`, section `cooks-distance`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
