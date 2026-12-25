@@ -5137,6 +5137,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "morisita-horn-similarity",
+   "file": "tests/test-morisita-horn-similarity.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "morisita-horn-similarity trap suite (sequence 2026-12-25u slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -17693,6 +17693,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.565 morisita-horn-similarity trap (sequence 2026-12-25u slice 3)
+
+**What.** `morisitaHornSimilarity({name?, op, groupA?, groupB?, probe?})`
+durable named configure/query/status, exact Morisita-Horn similarity for two species count samples (twice the paired abundance product sum over the summed Simpson concentrations times both totals, with both concentrations) over configured groupA+groupB (observations/similarity/da/db journaled, observations exact, bad groupA/groupB refused named) so an agent states abundance-weighted community similarity strictly between zero and one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`morisita-horn-similarity-configured` / `morisita-horn-similarity-queried`
+/ `morisita-horn-similarity-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groupA: [50, 30, 20, 0], groupB: [10, 20, 30, 40] journaling
+observations:200.000000|similarity:0.500000|da:0.380000|db:0.300000
+and cross=1700.000000; query probe 1 returns observations 200.000000 exact (bad
+groupA, groupB, bad probe refused; query before
+configure refused). Status reports the observations/cross or empty. Config
+carries groupA/groupB/result/cross= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts morisita-horn-similarity list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MorisitaHornSimilarityRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-morisita-horn-similarity.ts`, section `morisita-horn-similarity`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

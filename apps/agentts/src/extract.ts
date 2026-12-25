@@ -582,6 +582,7 @@ export const WRAPPER_NAMES = new Set([
   "neiDistance",
   "levinsNicheBreadth",
   "piankaOverlap",
+  "morisitaHornSimilarity",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1090,6 +1091,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   neiDistance: ["NeiDistanceSpec", "NeiDistanceResult"],
   levinsNicheBreadth: ["LevinsNicheBreadthSpec", "LevinsNicheBreadthResult"],
   piankaOverlap: ["PiankaOverlapSpec", "PiankaOverlapResult"],
+  morisitaHornSimilarity: ["MorisitaHornSimilaritySpec", "MorisitaHornSimilarityResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
