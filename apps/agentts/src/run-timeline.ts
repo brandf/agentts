@@ -1628,6 +1628,12 @@ export function renderRunTimeline(input: RunSummaryInput): RunTimeline {
           if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
           break;
         }
+        if (kind.startsWith("kruskal-wallis-")) {
+          const line =
+            `kruskal-wallis "${clean(str(ev.name) ?? "?", 60)}" ${kind.slice(15)} key=${str(ev.key) ?? "null"} total=${num(ev.total) ?? "null"} count=${num(ev.count) ?? "null"}`;
+          if (!attach(trapId, line)) att.entries.push({ kind: "line", text: line });
+          break;
+        }
         if (kind.startsWith("kruskal-")) {
           const line =
             `kruskal "${clean(str(ev.name) ?? "?", 60)}" ${kind.slice(8)} key=${str(ev.key) ?? "null"} total=${num(ev.total) ?? "null"} count=${num(ev.count) ?? "null"}`;

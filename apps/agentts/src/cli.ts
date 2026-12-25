@@ -832,6 +832,7 @@ function usage(): never {
   agentts cma-es list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (cma-es trap, PM 2026-12-24t slice 6: list a run's journaled cma-es records — workflows cmaEs({name?, op, weights?, mean?, sigma?, population?, iterations?, seed?, probe?}) durable named configure/query/status, exact sep-CMA-ES (diagonal covariance, weighted recombination, evolution paths, seeded) over configured weights+mean+sigma+population+iterations+seed (dimensions/best/objective/sigma journaled, dimensions exact, bad weights/mean/sigma/population/iterations/seed refused named) so an agent optimizes a weighted quadratic objective, reproducibly from a seed with journaled best objective, mean objective and step size, reconfigure / query-before-configure refused named)
   agentts smote list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (smote trap, PM 2026-12-24t slice 7: list a run's journaled smote records — workflows smote({name?, op, points?, labels?, neighbors?, count?, seed?, probe?}) durable named configure/query/status, exact SMOTE oversampling (seeded minority kNN interpolation) over configured points+labels+neighbors+count+seed (minority/synthetic/distance/balance journaled, minority exact, bad points/labels/neighbors/count/seed refused named) so an agent balances imbalanced outcome classes, reproducibly from a seed with journaled synthetic count, mean interpolation distance and class balance, reconfigure / query-before-configure refused named)
   agentts student-t-test list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (student-t-test trap, PM 2026-12-24u slice 1: list a run's journaled student-t-test records — workflows studentTTest({name?, op, first?, second?, alpha?, probe?}) durable named configure/query/status, exact pooled two-sample Student t-test (t statistic, degrees of freedom, mean difference, incomplete-beta p-value) over configured first+second+alpha (observations/statistic/degrees/difference/pvalue/significant journaled, observations exact, bad first/second/alpha refused named) so an agent tests whether two strategy outcome means differ, reproducibly with journaled statistic and p-value, reconfigure / query-before-configure refused named)
+  agentts kruskal-wallis list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (kruskal-wallis trap, PM 2026-12-24u slice 2: list a run's journaled kruskal-wallis records — workflows kruskalWallis({name?, op, groups?, alpha?, probe?}) durable named configure/query/status, exact Kruskal-Wallis H test (average ranks, tie correction, chi-square p-value) over configured groups+alpha (observations/statistic/degrees/pvalue/correction/significant journaled, observations exact, bad groups/alpha refused named) so an agent compares 3+ outcome groups without assuming normality, reproducibly with journaled statistic and p-value, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -17183,6 +17184,54 @@ async function cmdStudentTTest(args: string[]): Promise<number> {
   }
 }
 
+/** Kruskal-Wallis list (PM 2026-12-24u slice 2):
+ * a run's journaled kruskal-wallis records. Flag
+ * discipline matches lineage. */
+async function cmdKruskalWallis(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`kruskal-wallis refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listKruskalWallis(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "kruskal-wallis": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no kruskal-wallis for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`kruskal-wallis "${e.name}" ${e.op} ${e.kruskalWallisStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -20068,6 +20117,8 @@ async function main(): Promise<number> {
         return await cmdSmote(args);
       case "student-t-test":
         return await cmdStudentTTest(args);
+      case "kruskal-wallis":
+        return await cmdKruskalWallis(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

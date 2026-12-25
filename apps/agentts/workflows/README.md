@@ -12935,6 +12935,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.382 kruskal-wallis trap (PM sequence 2026-12-24u slice 2)
+
+**What.** `kruskalWallis({name?, op, groups?, alpha?, probe?})`
+durable named configure/query/status, exact Kruskal-Wallis H test (average ranks, tie correction, chi-square p-value) over configured groups+alpha (observations/statistic/degrees/pvalue/correction/significant journaled, observations exact, bad groups/alpha refused named) so an agent compares 3+ outcome groups without assuming normality, reproducibly with journaled statistic and p-value, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`kruskal-wallis-configured` / `kruskal-wallis-queried`
+/ `kruskal-wallis-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groups: [[1, 2, 2], [4, 5, 6], [7, 8, 10]], alpha: 0.05 journaling
+observations:9.000000|statistic:7.260504|degrees:2.000000|pvalue:0.026510|correction:0.991667|significant:1.000000
+and groups=3; query probe 1 returns observations 9.000000 exact (bad
+groups, alpha, bad probe refused; query before
+configure refused). Status reports the observations/groups or empty. Config
+carries groups/alpha/result/groups= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts kruskal-wallis list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `KruskalWallisRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-kruskal-wallis.ts`, section `kruskal-wallis`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
