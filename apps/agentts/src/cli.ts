@@ -872,6 +872,7 @@ function usage(): never {
   agentts goodman-kruskal-gamma list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (goodman-kruskal-gamma trap, PM 2026-12-24z slice 4: list a run's journaled goodman-kruskal-gamma records — workflows goodmanKruskalGamma({name?, op, x?, y?, probe?}) durable named configure/query/status, exact Goodman-Kruskal gamma ordinal association (concordant minus discordant over untied pairs, ties ignored) over configured x+y (observations/effect/concordant/discordant/ties journaled, observations exact, bad x/y refused named) so an agent sizes ordinal association ignoring ties, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts yule-q list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (yule-q trap, PM 2026-12-24z slice 5: list a run's journaled yule-q records — workflows yuleQ({name?, op, table?, probe?}) durable named configure/query/status, exact Yule Q association (diagonal minus off-diagonal products over their sum, odds ratio) over configured table (observations/effect/ad/bc/oddsratio journaled, observations exact, bad table refused named) so an agent sizes 2x2 association on a -1..1 scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts epsilon-squared list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (epsilon-squared trap, PM 2026-12-24z slice 6: list a run's journaled epsilon-squared records — workflows epsilonSquared({name?, op, groups?, probe?}) durable named configure/query/status, exact epsilon-squared ANOVA effect size (between-group sum of squares corrected by within mean square over total sum of squares) over configured groups (observations/epsilon/ssbetween/sswithin/mswithin journaled, observations exact, bad groups refused named) so an agent sizes variance explained with less bias than eta-squared, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts adjusted-r-squared list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (adjusted-r-squared trap, PM 2026-12-24z slice 7: list a run's journaled adjusted-r-squared records — workflows adjustedRSquared({name?, op, rsquared?, observations?, predictors?, probe?}) durable named configure/query/status, exact adjusted R-squared (R-squared penalized by predictors against residual degrees of freedom) over configured rsquared+observations+predictors (observations/adjusted/rsquared/predictors/dfresidual journaled, observations exact, bad rsquared/observations/predictors refused named) so an agent compares models without rewarding extra predictors, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -19143,6 +19144,54 @@ async function cmdEpsilonSquared(args: string[]): Promise<number> {
   }
 }
 
+/** Adjusted R-squared list (PM 2026-12-24z slice 7):
+ * a run's journaled adjusted-r-squared records. Flag
+ * discipline matches lineage. */
+async function cmdAdjustedRSquared(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`adjusted-r-squared refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listAdjustedRSquared(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "adjusted-r-squared": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no adjusted-r-squared for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`adjusted-r-squared "${e.name}" ${e.op} ${e.adjustedRSquaredStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -22108,6 +22157,8 @@ async function main(): Promise<number> {
         return await cmdYuleQ(args);
       case "epsilon-squared":
         return await cmdEpsilonSquared(args);
+      case "adjusted-r-squared":
+        return await cmdAdjustedRSquared(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

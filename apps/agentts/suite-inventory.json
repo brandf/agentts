@@ -3850,6 +3850,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "adjusted-r-squared",
+   "file": "tests/test-adjusted-r-squared.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "adjusted-r-squared trap suite (PM sequence 2026-12-24z slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -13975,6 +13975,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.422 adjusted-r-squared trap (PM sequence 2026-12-24z slice 7)
+
+**What.** `adjustedRSquared({name?, op, rsquared?, observations?, predictors?, probe?})`
+durable named configure/query/status, exact adjusted R-squared (R-squared penalized by predictors against residual degrees of freedom) over configured rsquared+observations+predictors (observations/adjusted/rsquared/predictors/dfresidual journaled, observations exact, bad rsquared/observations/predictors refused named) so an agent compares models without rewarding extra predictors, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`adjusted-r-squared-configured` / `adjusted-r-squared-queried`
+/ `adjusted-r-squared-status`; a SIGKILL replay returns the stored result
+exactly once). Configure rsquared: 0.8, observations: 20, predictors: 3 journaling
+observations:20.000000|adjusted:0.762500|rsquared:0.800000|predictors:3.000000|dfresidual:16.000000
+and df=16; query probe 1 returns observations 20.000000 exact (bad
+rsquared, observations, predictors, bad probe refused; query before
+configure refused). Status reports the observations/df or empty. Config
+carries rsquared/observations/predictors/result/df= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts adjusted-r-squared list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AdjustedRSquaredRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-adjusted-r-squared.ts`, section `adjusted-r-squared`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
