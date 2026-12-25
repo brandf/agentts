@@ -452,6 +452,7 @@ import {
   resolveHochbergStepupTrap,
   resolveDiagnosticOddsRatioTrap,
   resolveRiskRatioTrap,
+  resolveNumberNeededToTreatTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -17021,6 +17022,30 @@ export class Host {
       }));
   }
 
+  /** Queryable number-needed-to-treat (PM 2026-12-25d slice 6):
+   * journaled number-needed-to-treat-configured, number-needed-to-treat-queried, number-needed-to-treat-status records, optionally filtered by name. */
+  listNumberNeededToTreat(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`number-needed-to-treat refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`number-needed-to-treat refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["number-needed-to-treat-configured", "number-needed-to-treat-queried", "number-needed-to-treat-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        numberNeededToTreatStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -21899,6 +21924,11 @@ export class Host {
         // Risk ratio trap (PM 2026-12-25d slice 5):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveRiskRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "numberNeededToTreat": {
+        // Number needed to treat trap (PM 2026-12-25d slice 6):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveNumberNeededToTreatTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

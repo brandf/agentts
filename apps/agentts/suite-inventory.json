@@ -4093,6 +4093,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "number-needed-to-treat",
+   "file": "tests/test-number-needed-to-treat.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "number-needed-to-treat trap suite (PM sequence 2026-12-25d slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

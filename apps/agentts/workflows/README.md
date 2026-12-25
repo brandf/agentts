@@ -14677,6 +14677,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.449 number-needed-to-treat trap (PM sequence 2026-12-25d slice 6)
+
+**What.** `numberNeededToTreat({name?, op, controlevents?, controltotal?, treatmentevents?, treatmenttotal?, probe?})`
+durable named configure/query/status, exact number needed to treat (reciprocal of control minus treatment event rate, with absolute and relative risk reduction and control event rate) over configured controlevents+controltotal+treatmentevents+treatmenttotal (observations/nnt/arr/rrr/cer journaled, observations exact, bad controlevents/controltotal/treatmentevents/treatmenttotal refused named) so an agent states how many patients to treat to prevent one event, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`number-needed-to-treat-configured` / `number-needed-to-treat-queried`
+/ `number-needed-to-treat-status`; a SIGKILL replay returns the stored result
+exactly once). Configure controlevents: 40, controltotal: 200, treatmentevents: 25, treatmenttotal: 200 journaling
+observations:400.000000|nnt:13.333333|arr:0.075000|rrr:0.375000|cer:0.200000
+and eer=0.125000; query probe 1 returns observations 400.000000 exact (bad
+controlevents, controltotal, treatmentevents, treatmenttotal, bad probe refused; query before
+configure refused). Status reports the observations/eer or empty. Config
+carries controlevents/controltotal/treatmentevents/treatmenttotal/result/eer= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts number-needed-to-treat list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `NumberNeededToTreatRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-number-needed-to-treat.ts`, section `number-needed-to-treat`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
