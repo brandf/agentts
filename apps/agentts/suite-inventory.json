@@ -5317,6 +5317,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "holling-functional-response",
+   "file": "tests/test-holling-functional-response.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "holling-functional-response trap suite (sequence 2026-12-25x slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

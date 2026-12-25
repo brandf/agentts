@@ -18198,6 +18198,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.585 holling-functional-response trap (sequence 2026-12-25x slice 2)
+
+**What.** `hollingFunctionalResponse({name?, op, foraging?, probe?})`
+durable named configure/query/status, exact Holling type-two functional response for foraging parameters (attack rate times prey over one plus attack times handling times prey, with maximum intake and saturation) over configured foraging (intake/maxintake/saturation/prey journaled, intake exact, bad foraging refused named) so an agent states per-predator intake below the handling ceiling, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`holling-functional-response-configured` / `holling-functional-response-queried`
+/ `holling-functional-response-status`; a SIGKILL replay returns the stored result
+exactly once). Configure foraging: [0.5, 0.1, 20] journaling
+intake:5.000000|maxintake:10.000000|saturation:0.500000|prey:20.000000
+and searchshare=0.500000; query probe 1 returns intake 5.000000 exact (bad
+foraging, bad probe refused; query before
+configure refused). Status reports the intake/searchshare or
+empty. Config carries foraging/result/searchshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts holling-functional-response list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HollingFunctionalResponseRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-holling-functional-response.ts`, section `holling-functional-response`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
