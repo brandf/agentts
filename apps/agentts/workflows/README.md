@@ -12689,6 +12689,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.372 kolmogorov-smirnov trap (PM sequence 2026-12-24s slice 6)
+
+**What.** `kolmogorovSmirnov({name?, op, sampleA?, sampleB?, probe?})`
+durable named configure/query/status, exact two-sample Kolmogorov-Smirnov test (ECDF statistic, asymptotic p-value) over configured sampleA+sampleB (sizes/statistic/pvalue/critical journaled, sizes exact, bad sampleA/sampleB refused named) so an agent tests whether two outcome distributions differ, reproducibly with journaled statistic, p-value and critical value, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`kolmogorov-smirnov-configured` / `kolmogorov-smirnov-queried`
+/ `kolmogorov-smirnov-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 8+9 samples, sampleA/sampleB as in the workflow journaling
+sizes:8.000000,9.000000|statistic:0.666667|pvalue:0.023923|critical:0.659869
+and samples 17; query probe 1 returns sizes 8.000000 exact (bad
+sampleA, sampleB, bad probe refused; query before
+configure refused). Status reports the sizes/samples or empty. Config
+carries sampleA/sampleB/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts kolmogorov-smirnov list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `KolmogorovSmirnovRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-kolmogorov-smirnov.ts`, section `kolmogorov-smirnov`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
