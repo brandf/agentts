@@ -14287,6 +14287,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.434 theils-u trap (PM sequence 2026-12-25b slice 5)
+
+**What.** `theilsU({name?, op, table?, probe?})`
+durable named configure/query/status, exact Theil U uncertainty coefficient (mutual information over column entropy in nats, rows predicting columns) over configured table (observations/u/entropy/conditional/mutual journaled, observations exact, bad table refused named) so an agent sizes how much knowing the row category reduces column uncertainty, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`theils-u-configured` / `theils-u-queried`
+/ `theils-u-status`; a SIGKILL replay returns the stored result
+exactly once). Configure table: [[10, 5], [3, 12]] journaling
+observations:30.000000|u:0.169202|entropy:0.684232|conditional:0.568458|mutual:0.115773
+and cells=4; query probe 1 returns observations 30.000000 exact (bad
+table, bad probe refused; query before
+configure refused). Status reports the observations/cells or empty. Config
+carries table/result/cells= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts theils-u list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `TheilsURefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-theils-u.ts`, section `theils-u`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
