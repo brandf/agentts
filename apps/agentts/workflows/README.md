@@ -18298,6 +18298,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.589 nernst-potential trap (sequence 2026-12-25x slice 6)
+
+**What.** `nernstPotential({name?, op, gradient?, probe?})`
+durable named configure/query/status, exact Nernst potential for gradient parameters (gas constant times kelvin over valence times Faraday constant, times natural log of outside over inside concentration, in millivolts, with the ratio and thermal voltage) over configured gradient (potential/ratio/thermal/valence journaled, potential exact, bad gradient refused named) so an agent states equilibrium potential above zero, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`nernst-potential-configured` / `nernst-potential-queried`
+/ `nernst-potential-status`; a SIGKILL replay returns the stored result
+exactly once). Configure gradient: [1, 310, 100, 10] journaling
+potential:61.510644|ratio:10.000000|thermal:26.713733|valence:1.000000
+and logratio=2.302585; query probe 1 returns potential 61.510644 exact (bad
+gradient, bad probe refused; query before
+configure refused). Status reports the potential/logratio or
+empty. Config carries gradient/result/logratio= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts nernst-potential list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `NernstPotentialRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-nernst-potential.ts`, section `nernst-potential`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

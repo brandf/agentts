@@ -5353,6 +5353,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "nernst-potential",
+   "file": "tests/test-nernst-potential.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "nernst-potential trap suite (sequence 2026-12-25x slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
