@@ -15717,6 +15717,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.489 partial-auc trap (PM sequence 2026-12-25j slice 4)
+
+**What.** `partialAuc({name?, op, scores?, outcomes?, maxfpr?, probe?})`
+durable named configure/query/status, exact partial area under the ROC curve up to a false-positive-rate cap (trapezoidal ROC integral with boundary interpolation, McClish-standardized, with the full AUC stated) over configured scores+outcomes+maxfpr (observations/partialauc/standardized/maxfpr/fullauc journaled, observations exact, bad scores/outcomes/maxfpr refused named) so an agent states ranking quality only inside an acceptable false-alarm region, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`partial-auc-configured` / `partial-auc-queried`
+/ `partial-auc-status`; a SIGKILL replay returns the stored result
+exactly once). Configure scores: [0.95, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3], outcomes: [1, 1, 0, 1, 0, 0, 1, 0], maxfpr: 0.5 journaling
+observations:8.000000|partialauc:0.312500|standardized:0.750000|maxfpr:0.500000|fullauc:0.750000
+and positives=4.000000; query probe 1 returns observations 8.000000 exact (bad
+scores, outcomes, maxfpr, bad probe refused; query before
+configure refused). Status reports the observations/positives or empty. Config
+carries scores/outcomes/maxfpr/result/positives= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts partial-auc list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PartialAucRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-partial-auc.ts`, section `partial-auc`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

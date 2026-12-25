@@ -4453,6 +4453,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "partial-auc",
+   "file": "tests/test-partial-auc.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "partial-auc trap suite (PM sequence 2026-12-25j slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
