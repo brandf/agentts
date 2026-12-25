@@ -341,6 +341,7 @@ import {
   resolveGaussianMixtureTrap,
   resolveKendallTauTrap,
   resolveLocalOutlierFactorTrap,
+  resolveTabuSearchTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -14238,6 +14239,31 @@ export class Host {
       }));
   }
 
+
+  /** Queryable tabu-search (PM 2026-12-24n slice 7):
+   * journaled tabu-search-configured, tabu-search-queried, tabu-search-status records, optionally filtered by name. */
+  listTabuSearch(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`tabu-search refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`tabu-search refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["tabu-search-configured", "tabu-search-queried", "tabu-search-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        tabuSearchStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -18561,6 +18587,11 @@ export class Host {
         // LocalOutlierFactor trap (PM 2026-12-24n slice 6):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveLocalOutlierFactorTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "tabuSearch": {
+        // TabuSearch trap (PM 2026-12-24n slice 7):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveTabuSearchTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

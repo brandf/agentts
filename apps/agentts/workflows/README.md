@@ -11771,6 +11771,36 @@ adapter behaves identically.
 SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
 
 
+### 1.338 tabu-search trap (PM sequence 2026-12-24n slice 7)
+
+**What.** `tabuSearch({name?, op, weights?, initial?, tenure?,
+iterations?, probe?})` durable named configure/query/status, exact
+tabu-search max-cut over configured weights+initial+tenure+iterations
+(best partition/cut journaled, cut exact, bad
+weights/initial/tenure/iterations refused named) so an agent partitions
+work or graphs reproducibly escaping local optima, reconfigure /
+query-before-configure refused named per name per run, host-owned and
+journaled (`tabu-search-configured` / `tabu-search-queried` /
+`tabu-search-status`; a SIGKILL replay returns the stored result exactly
+once). Configure the 5-node weights, initial 0,0,0,0,0, tenure 2,
+iterations 10 journaling cut:20.000000|best:0,1,0,1,0|moves:10.000000
+and nodes 5; query probe 1 returns cut 20.000000 exact (bad weights, bad
+initial, bad tenure, bad iterations, bad probe refused; query before
+configure refused). Status reports the cut/nodes or empty. Config
+carries weights/initial/tenure/iterations/result/nodes= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts tabu-search list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `TabuSearchRefusal`. Host-owned:
+the mock adapter behaves identically.
+
+**State.** Tested (`tests/test-tabu-search.ts`, section
+`tabu-search`: exact, refused named, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
