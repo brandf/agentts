@@ -4084,6 +4084,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "risk-ratio",
+   "file": "tests/test-risk-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "risk-ratio trap suite (PM sequence 2026-12-25d slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

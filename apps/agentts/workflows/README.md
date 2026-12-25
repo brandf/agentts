@@ -14651,6 +14651,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.448 risk-ratio trap (PM sequence 2026-12-25d slice 5)
+
+**What.** `riskRatio({name?, op, exposedevents?, exposedtotal?, unexposedevents?, unexposedtotal?, probe?})`
+durable named configure/query/status, exact risk ratio (exposed event risk over unexposed event risk, with both risks and the risk difference) over configured exposedevents+exposedtotal+unexposedevents+unexposedtotal (observations/riskratio/riskexposed/riskunexposed/riskdifference journaled, observations exact, bad exposedevents/exposedtotal/unexposedevents/unexposedtotal refused named) so an agent sizes how much an exposure multiplies event risk, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`risk-ratio-configured` / `risk-ratio-queried`
+/ `risk-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure exposedevents: 30, exposedtotal: 100, unexposedevents: 15, unexposedtotal: 100 journaling
+observations:200.000000|riskratio:2.000000|riskexposed:0.300000|riskunexposed:0.150000|riskdifference:0.150000
+and oddsratio=2.428571; query probe 1 returns observations 200.000000 exact (bad
+exposedevents, exposedtotal, unexposedevents, unexposedtotal, bad probe refused; query before
+configure refused). Status reports the observations/oddsratio or empty. Config
+carries exposedevents/exposedtotal/unexposedevents/unexposedtotal/result/oddsratio= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts risk-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RiskRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-risk-ratio.ts`, section `risk-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -2097,6 +2097,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-ridge-regression.ts"
     ],
+    "risk-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-risk-ratio.ts"
+    ],
     "robin-hood-hashing": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-robin-hood-hashing.ts"
@@ -8248,6 +8252,18 @@
       "unresolved path segments: queue.json"
     ],
     "ridge-regression": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "risk-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
