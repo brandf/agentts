@@ -41653,3 +41653,211 @@ export function resolveOpticsClusteringTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- kernel-pca
+/** One kernel-pca trap (2026-12-24q slice 2)
+ * — see agentts.ts kernelPca(). Journal-derived per
+ * name per run (kernel-pca-configured, kernel-pca-queried, kernel-pca-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveKernelPcaTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "KernelPcaRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`kernel-pca trap ${trapId} for run ${runId} carries a non-object spec — kernelPca is {name?, op, points?, gamma?, dimensions?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "points", "gamma", "dimensions", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `kernel-pca trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a kernel-pca trap (they would journal); nothing journaled`
+      : `kernel-pca trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`kernel-pca trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`kernel-pca trap ${trapId} name "${name}" is secret-named — name the kernel-pca, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`kernel-pca "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`kernel-pca "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "points, gamma, dimensions"))) return w;
+    if (!Array.isArray(arg.points) || arg.points.length < 2 || arg.points.length > 64 ||
+        !arg.points.every((r: any) => validNums(r, -1000000, 1000000, 1, 8)) ||
+        !arg.points.every((r: number[]) => r.length === arg.points[0].length))
+      return refuse(`kernel-pca "${name}" trap ${trapId} bad points — points is 2..64 equal-length finite vectors of dimension 1..8; nothing journaled`);
+    if (!validNum(arg.gamma, 0, 100) || arg.gamma <= 0)
+      return refuse(`kernel-pca "${name}" trap ${trapId} bad gamma — gamma is a finite number in (0, 100]; nothing journaled`);
+    if (!validInt(arg.dimensions, 1, 8) || (Array.isArray(arg.points) && arg.dimensions >= arg.points.length))
+      return refuse(`kernel-pca "${name}" trap ${trapId} bad dimensions — dimensions is an integer 1..points.length-1; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("points", "gamma", "dimensions"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`kernel-pca "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("points", "gamma", "dimensions", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["kernel-pca-configured", "kernel-pca-queried", "kernel-pca-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "kernel-pca", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`kernel-pca "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`kernel-pca "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const jacobi = (ain: number[][]): { value: number; vector: number[] }[] => {
+      const n = ain.length;
+      const A = ain.map((r) => [...r]);
+      const V: number[][] = Array.from({ length: n }, (_, i) =>
+        Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
+      for (let sweep = 0; sweep < 100; sweep++) {
+        let off = 0;
+        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (i !== j) off += A[i][j] * A[i][j];
+        if (off < 1e-24) break;
+        for (let p = 0; p < n - 1; p++) {
+          for (let q = p + 1; q < n; q++) {
+            if (Math.abs(A[p][q]) < 1e-15) continue;
+            const diff = A[q][q] - A[p][p];
+            const t = diff !== 0
+              ? Math.sign(A[p][q]) / (Math.abs(diff) / (2 * Math.abs(A[p][q])) +
+                  Math.sqrt(1 + (diff / (2 * A[p][q])) * (diff / (2 * A[p][q]))))
+              : 1;
+            const c = 1 / Math.sqrt(t * t + 1);
+            const s = t * c;
+            for (let k = 0; k < n; k++) {
+              const akp = A[k][p]; const akq = A[k][q];
+              A[k][p] = c * akp - s * akq; A[k][q] = s * akp + c * akq;
+            }
+            for (let k = 0; k < n; k++) {
+              const apk = A[p][k]; const aqk = A[q][k];
+              A[p][k] = c * apk - s * aqk; A[q][k] = s * apk + c * aqk;
+            }
+            for (let k = 0; k < n; k++) {
+              const vkp = V[k][p]; const vkq = V[k][q];
+              V[k][p] = c * vkp - s * vkq; V[k][q] = s * vkp + c * vkq;
+            }
+          }
+        }
+      }
+      return [...Array(n).keys()]
+        .sort((a, b) => A[b][b] - A[a][a])
+        .map((i) => {
+          let vector = V.map((r) => r[i]);
+          let mi = 0;
+          for (let k = 1; k < n; k++) if (Math.abs(vector[k]) > Math.abs(vector[mi])) mi = k;
+          if (vector[mi] < 0) vector = vector.map((x) => -x);
+          return { value: A[i][i], vector };
+        });
+    };
+
+    const points = arg.points as number[][];
+    const gamma = arg.gamma as number;
+    const dimensions = arg.dimensions as number;
+    const n = points.length;
+    const dim = points[0].length;
+    const dist2 = (a: number[], b: number[]) => {
+      let d2 = 0;
+      for (let d = 0; d < dim; d++) d2 += (a[d] - b[d]) * (a[d] - b[d]);
+      return d2;
+    };
+    const K = points.map((p) => points.map((q) => Math.exp(-gamma * dist2(p, q))));
+    const row = K.map((r) => r.reduce((a, b) => a + b, 0) / n);
+    const tot = row.reduce((a, b) => a + b, 0) / n;
+    const Kc = K.map((r, i) => r.map((v, j) => v - row[i] - row[j] + tot));
+    const eig = jacobi(Kc);
+    const vals = [...Array(dimensions).keys()].map((d) => eig[d].value / n);
+    const proj: number[] = [];
+    for (let i = 0; i < n; i++) {
+      for (let d = 0; d < dimensions; d++) {
+        proj.push(Math.sqrt(Math.max(eig[d].value, 0)) * eig[d].vector[i]);
+      }
+    }
+    const resultEncoded = `dimensions:${fmt(dimensions)}|eigenvalues:${vals.map(fmt).join(",")}|projection:${proj.map(fmt).join(",")}`;
+    const extra = `samples=${points.length}`;
+    const configEntries = [`points=${encodeMatrix(arg.points)}`,
+      `gamma=${arg.gamma}`,
+      `dimensions=${arg.dimensions}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 3;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "kernel-pca-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`kernel-pca "${name}" trap ${trapId} query before configure — configure points, gamma, dimensions first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`kernel-pca "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "kernel-pca-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "kernel-pca-status";
+  }
+
+  writeTrapResult(host, "kernel-pca", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

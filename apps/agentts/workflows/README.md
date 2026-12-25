@@ -12221,6 +12221,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.354 kernel-pca trap (PM sequence 2026-12-24q slice 2)
+
+**What.** `kernelPca({name?, op, points?, gamma?, dimensions?, probe?})`
+durable named configure/query/status, exact kernel PCA (centered RBF kernel, Jacobi eigendecomposition) over configured points+gamma+dimensions (dimensions/eigenvalues/projection journaled, dimensions exact, bad points/gamma/dimensions refused named) so an agent reduces nonlinear embedding structure to a few coordinates, reproducibly with journaled eigenvalues and projection, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`kernel-pca-configured` / `kernel-pca-queried`
+/ `kernel-pca-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 8 points (two blobs near 0,0 and 5,5), gamma 0.1, dimensions 2 journaling
+dimensions:2.000000|eigenvalues:0.493167,0.002506|projection:0.704846,-0.000528,0.701532,0.001501,0.700868,0.070239,0.701781,-0.071219,-0.704117,0.000416,-0.701112,-0.070383,-0.700084,0.071290,-0.703713,-0.001316
+and samples 8; query probe 1 returns dimensions 2.000000 exact (bad
+points, bad gamma, bad dimensions, bad probe refused; query before
+configure refused). Status reports the dimensions/samples or empty. Config
+carries points/gamma/dimensions/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts kernel-pca list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `KernelPcaRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-kernel-pca.ts`, section `kernel-pca`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
