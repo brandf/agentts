@@ -15587,6 +15587,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.484 integrated-discrimination trap (PM sequence 2026-12-25i slice 6)
+
+**What.** `integratedDiscrimination({name?, op, oldprobabilities?, newprobabilities?, outcomes?, probe?})`
+durable named configure/query/status, exact integrated discrimination improvement for a revised risk model (new minus old discrimination slope between event and nonevent mean probabilities, each slope stated) over configured oldprobabilities+newprobabilities+outcomes (observations/idi/newdiscrimination/olddiscrimination/eventrate journaled, observations exact, bad oldprobabilities/newprobabilities/outcomes refused named) so an agent states the separation gain a new model adds over the old, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`integrated-discrimination-configured` / `integrated-discrimination-queried`
+/ `integrated-discrimination-status`; a SIGKILL replay returns the stored result
+exactly once). Configure oldprobabilities: [0.6, 0.7, 0.4, 0.3, 0.8], newprobabilities: [0.8, 0.85, 0.2, 0.1, 0.9], outcomes: [1, 1, 0, 0, 1] journaling
+observations:5.000000|idi:0.350000|newdiscrimination:0.700000|olddiscrimination:0.350000|eventrate:0.600000
+and meannew=0.570000; query probe 1 returns observations 5.000000 exact (bad
+oldprobabilities, newprobabilities, outcomes, bad probe refused; query before
+configure refused). Status reports the observations/meannew or empty. Config
+carries oldprobabilities/newprobabilities/outcomes/result/meannew= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts integrated-discrimination list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `IntegratedDiscriminationRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-integrated-discrimination.ts`, section `integrated-discrimination`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

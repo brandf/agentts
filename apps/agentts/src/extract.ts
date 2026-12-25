@@ -501,6 +501,7 @@ export const WRAPPER_NAMES = new Set([
   "concordanceCorrelation",
   "demingRegression",
   "netReclassification",
+  "integratedDiscrimination",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -928,6 +929,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   concordanceCorrelation: ["ConcordanceCorrelationSpec", "ConcordanceCorrelationResult"],
   demingRegression: ["DemingRegressionSpec", "DemingRegressionResult"],
   netReclassification: ["NetReclassificationSpec", "NetReclassificationResult"],
+  integratedDiscrimination: ["IntegratedDiscriminationSpec", "IntegratedDiscriminationResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

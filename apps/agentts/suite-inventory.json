@@ -4408,6 +4408,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "integrated-discrimination",
+   "file": "tests/test-integrated-discrimination.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "integrated-discrimination trap suite (PM sequence 2026-12-25i slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
