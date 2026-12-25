@@ -5110,6 +5110,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "nei-distance",
+   "file": "tests/test-nei-distance.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "nei-distance trap suite (sequence 2026-12-25t slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

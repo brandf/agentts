@@ -17615,6 +17615,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.562 nei-distance trap (sequence 2026-12-25t slice 7)
+
+**What.** `neiDistance({name?, op, groupA?, groupB?, probe?})`
+durable named configure/query/status, exact Nei genetic distance for two allele count samples (negative natural log of identity, the cross allele-frequency sum over the geometric mean of within sums, with the identity and cross sum) over configured groupA+groupB (observations/distance/identity/jxy journaled, observations exact, bad groupA/groupB refused named) so an agent states genetic divergence between two populations above zero, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`nei-distance-configured` / `nei-distance-queried`
+/ `nei-distance-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groupA: [50, 30, 20], groupB: [20, 30, 50] journaling
+observations:200.000000|distance:0.270290|identity:0.763158|jxy:0.290000
+and jx=0.380000; query probe 1 returns observations 200.000000 exact (bad
+groupA, groupB, bad probe refused; query before
+configure refused). Status reports the observations/jx or empty. Config
+carries groupA/groupB/result/jx= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts nei-distance list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `NeiDistanceRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-nei-distance.ts`, section `nei-distance`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
