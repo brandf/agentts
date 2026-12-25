@@ -887,6 +887,7 @@ function usage(): never {
   agentts theils-u list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (theils-u trap, PM 2026-12-25b slice 5: list a run's journaled theils-u records — workflows theilsU({name?, op, table?, probe?}) durable named configure/query/status, exact Theil U uncertainty coefficient (mutual information over column entropy in nats, rows predicting columns) over configured table (observations/u/entropy/conditional/mutual journaled, observations exact, bad table refused named) so an agent sizes how much knowing the row category reduces column uncertainty, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts studentized-residual list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (studentized-residual trap, PM 2026-12-25b slice 6: list a run's journaled studentized-residual records — workflows studentizedResidual({name?, op, residuals?, leverages?, parameters?, mse?, probe?}) durable named configure/query/status, exact externally studentized residuals (residual over deleted standard deviation times root one minus leverage, max/mean absolute against 2) over configured residuals+leverages+parameters+mse (observations/maxabs/meanabs/threshold/flagged journaled, observations exact, bad residuals/leverages/parameters/mse refused named) so an agent flags outlying points on a t scale that excludes the point itself, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts leverage-hat list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (leverage-hat trap, PM 2026-12-25b slice 7: list a run's journaled leverage-hat records — workflows leverageHat({name?, op, design?, probe?}) durable named configure/query/status, exact leverage hat values (design row times inverse Gram matrix times design row, summing to parameters, max/mean against twice parameters over points) over configured design (observations/maxhat/meanhat/sumhat/threshold journaled, observations exact, bad design refused named) so an agent flags design points with outsized pull on the fit before seeing outcomes, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts holm-bonferroni list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (holm-bonferroni trap, PM 2026-12-25c slice 1: list a run's journaled holm-bonferroni records — workflows holmBonferroni({name?, op, pvalues?, alpha?, probe?}) durable named configure/query/status, exact Holm-Bonferroni step-down (sorted p-values against alpha over remaining tests, monotone adjusted p-values capped at one) over configured pvalues+alpha (observations/rejected/minadjusted/maxadjusted/alpha journaled, observations exact, bad pvalues/alpha refused named) so an agent controls family-wise error across many hypotheses with more power than plain Bonferroni, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -19878,6 +19879,54 @@ async function cmdLeverageHat(args: string[]): Promise<number> {
   }
 }
 
+/** Holm-Bonferroni step-down list (PM 2026-12-25c slice 1):
+ * a run's journaled holm-bonferroni records. Flag
+ * discipline matches lineage. */
+async function cmdHolmBonferroni(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`holm-bonferroni refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listHolmBonferroni(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "holm-bonferroni": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no holm-bonferroni for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`holm-bonferroni "${e.name}" ${e.op} ${e.holmBonferroniStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -22873,6 +22922,8 @@ async function main(): Promise<number> {
         return await cmdStudentizedResidual(args);
       case "leverage-hat":
         return await cmdLeverageHat(args);
+      case "holm-bonferroni":
+        return await cmdHolmBonferroni(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
