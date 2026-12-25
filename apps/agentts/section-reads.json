@@ -1580,6 +1580,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-levene.ts"
     ],
+    "leverage-hat": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-leverage-hat.ts"
+    ],
     "lineage": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-lineage.ts"
@@ -6637,6 +6641,18 @@
       "unresolved path segments: queue.json"
     ],
     "levene": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "leverage-hat": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

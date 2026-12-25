@@ -14339,6 +14339,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.436 leverage-hat trap (PM sequence 2026-12-25b slice 7)
+
+**What.** `leverageHat({name?, op, design?, probe?})`
+durable named configure/query/status, exact leverage hat values (design row times inverse Gram matrix times design row, summing to parameters, max/mean against twice parameters over points) over configured design (observations/maxhat/meanhat/sumhat/threshold journaled, observations exact, bad design refused named) so an agent flags design points with outsized pull on the fit before seeing outcomes, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`leverage-hat-configured` / `leverage-hat-queried`
+/ `leverage-hat-status`; a SIGKILL replay returns the stored result
+exactly once). Configure design: [[1, 0], [1, 1], [1, 2], [1, 3]] journaling
+observations:4.000000|maxhat:0.700000|meanhat:0.500000|sumhat:2.000000|threshold:1.000000
+and parameters=2; query probe 1 returns observations 4.000000 exact (bad
+design, bad probe refused; query before
+configure refused). Status reports the observations/parameters or empty. Config
+carries design/result/parameters= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts leverage-hat list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LeverageHatRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-leverage-hat.ts`, section `leverage-hat`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
