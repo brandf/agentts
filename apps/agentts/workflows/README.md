@@ -16445,6 +16445,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.517 pielou-evenness trap (PM sequence 2026-12-25n slice 4)
+
+**What.** `pielouEvenness({name?, op, counts?, probe?})`
+durable named configure/query/status, exact Pielou evenness for species counts (Shannon entropy over the log of richness, natural log, with the entropy and richness) over configured counts (observations/pielou/entropy/richness journaled, observations exact, bad counts refused named) so an agent states how evenly abundance is spread across species, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`pielou-evenness-configured` / `pielou-evenness-queried`
+/ `pielou-evenness-status`; a SIGKILL replay returns the stored result
+exactly once). Configure counts: [10, 20, 30, 40] journaling
+observations:100.000000|pielou:0.923220|entropy:1.279854|richness:4.000000
+and maximumentropy=1.386294; query probe 1 returns observations 100.000000 exact (bad
+counts, bad probe refused; query before
+configure refused). Status reports the observations/maximumentropy or empty. Config
+carries counts/result/maximumentropy= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts pielou-evenness list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PielouEvennessRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-pielou-evenness.ts`, section `pielou-evenness`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

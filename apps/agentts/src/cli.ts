@@ -967,6 +967,7 @@ function usage(): never {
   agentts renyi-divergence list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (renyi-divergence trap, PM 2026-12-25n slice 1: list a run's journaled renyi-divergence records — workflows renyiDivergence({name?, op, firstdistribution?, seconddistribution?, alpha?, probe?}) durable named configure/query/status, exact Renyi divergence of order alpha from the second distribution to the first (log of the sum of p^alpha q^(1-alpha) over alpha minus one, natural log, with the sum term and both entropies) over configured firstdistribution+seconddistribution+alpha (observations/renyi/sumterm/firstentropy/secondentropy journaled, observations exact, bad firstdistribution/seconddistribution/alpha refused named) so an agent states order-weighted distribution divergence generalizing the KL limit, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts bray-curtis-dissimilarity list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (bray-curtis-dissimilarity trap, PM 2026-12-25n slice 2: list a run's journaled bray-curtis-dissimilarity records — workflows brayCurtisDissimilarity({name?, op, firstabundances?, secondabundances?, probe?}) durable named configure/query/status, exact Bray-Curtis dissimilarity between two abundance vectors (sum of absolute abundance gaps over the sum of both totals, with the numerator and denominator) over configured firstabundances+secondabundances (observations/braycurtis/numerator/denominator journaled, observations exact, bad firstabundances/secondabundances refused named) so an agent states ecological composition difference on a zero-to-one scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts canberra-distance list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (canberra-distance trap, PM 2026-12-25n slice 3: list a run's journaled canberra-distance records — workflows canberraDistance({name?, op, firstvector?, secondvector?, probe?}) durable named configure/query/status, exact Canberra distance between two positive vectors (sum of each absolute coordinate gap over the coordinate sum, with the mean and maximum terms) over configured firstvector+secondvector (observations/canberra/meanterm/maximumterm journaled, observations exact, bad firstvector/secondvector refused named) so an agent states scale-normalized coordinate disagreement, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts pielou-evenness list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (pielou-evenness trap, PM 2026-12-25n slice 4: list a run's journaled pielou-evenness records — workflows pielouEvenness({name?, op, counts?, probe?}) durable named configure/query/status, exact Pielou evenness for species counts (Shannon entropy over the log of richness, natural log, with the entropy and richness) over configured counts (observations/pielou/entropy/richness journaled, observations exact, bad counts refused named) so an agent states how evenly abundance is spread across species, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -23798,6 +23799,54 @@ async function cmdCanberraDistance(args: string[]): Promise<number> {
   }
 }
 
+/** Pielou evenness list (PM 2026-12-25n slice 4):
+ * a run's journaled pielou-evenness records. Flag
+ * discipline matches lineage. */
+async function cmdPielouEvenness(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`pielou-evenness refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listPielouEvenness(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "pielou-evenness": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no pielou-evenness for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`pielou-evenness "${e.name}" ${e.op} ${e.pielouEvennessStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -26953,6 +27002,8 @@ async function main(): Promise<number> {
         return await cmdBrayCurtisDissimilarity(args);
       case "canberra-distance":
         return await cmdCanberraDistance(args);
+      case "pielou-evenness":
+        return await cmdPielouEvenness(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
