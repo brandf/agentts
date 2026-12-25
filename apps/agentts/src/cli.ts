@@ -938,6 +938,7 @@ function usage(): never {
   agentts restricted-mean-survival list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (restricted-mean-survival trap, PM 2026-12-25i slice 7: list a run's journaled restricted-mean-survival records — workflows restrictedMeanSurvival({name?, op, times?, events?, tau?, probe?}) durable named configure/query/status, exact restricted mean survival time to a horizon tau (Kaplan-Meier step integral with right censoring, survival at tau and the events inside the horizon) over configured times+events+tau (observations/rmst/survivalattau/events/tau journaled, observations exact, bad times/events/tau refused named) so an agent states mean event-free time inside a stated horizon, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts pabak list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (pabak trap, PM 2026-12-25j slice 1: list a run's journaled pabak records — workflows pabak({name?, op, bothpositive?, firstonly?, secondonly?, bothnegative?, probe?}) durable named configure/query/status, exact prevalence-adjusted bias-adjusted kappa for two raters (twice observed agreement minus one, with the prevalence and bias indices stated) over configured bothpositive+firstonly+secondonly+bothnegative (observations/pabak/agreement/prevalenceindex/biasindex journaled, observations exact, bad bothpositive/firstonly/secondonly/bothnegative refused named) so an agent states rater agreement adjusted away from prevalence and bias effects, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts weighted-kappa list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (weighted-kappa trap, PM 2026-12-25j slice 2: list a run's journaled weighted-kappa records — workflows weightedKappa({name?, op, confusion?, probe?}) durable named configure/query/status, exact linearly weighted Cohen kappa for ordinal rater categories (distance-weighted observed agreement against the marginal-product expectation, with the exact-agreement rate) over configured confusion (observations/weightedkappa/weightedagreement/expectedagreement/categories journaled, observations exact, bad confusion refused named) so an agent states ordinal agreement where near misses count partly, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts average-precision list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (average-precision trap, PM 2026-12-25j slice 3: list a run's journaled average-precision records — workflows averagePrecision({name?, op, scores?, outcomes?, probe?}) durable named configure/query/status, exact average precision for a scored ranking (mean of precision at each positive rank, with the positive count and end precision and recall) over configured scores+outcomes (observations/averageprecision/positives/precisionatend/recallatend journaled, observations exact, bad scores/outcomes refused named) so an agent states ranking quality weighted toward early positives, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -22377,6 +22378,54 @@ async function cmdWeightedKappa(args: string[]): Promise<number> {
   }
 }
 
+/** Average precision list (PM 2026-12-25j slice 3):
+ * a run's journaled average-precision records. Flag
+ * discipline matches lineage. */
+async function cmdAveragePrecision(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`average-precision refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listAveragePrecision(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "average-precision": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no average-precision for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`average-precision "${e.name}" ${e.op} ${e.averagePrecisionStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -25474,6 +25523,8 @@ async function main(): Promise<number> {
         return await cmdPabak(args);
       case "weighted-kappa":
         return await cmdWeightedKappa(args);
+      case "average-precision":
+        return await cmdAveragePrecision(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

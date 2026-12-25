@@ -4444,6 +4444,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "average-precision",
+   "file": "tests/test-average-precision.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "average-precision trap suite (PM sequence 2026-12-25j slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
