@@ -18123,6 +18123,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.582 ricker-model trap (sequence 2026-12-25w slice 6)
+
+**What.** `rickerModel({name?, op, population?, probe?})`
+durable named configure/query/status, exact Ricker model next abundance for population parameters (abundance times the exponential of growth rate times one minus density, with the growth factor and carrying capacity) over configured population (next/growth/capacity/density journaled, next exact, bad population refused named) so an agent states next-generation abundance above the current abundance, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`ricker-model-configured` / `ricker-model-queried`
+/ `ricker-model-status`; a SIGKILL replay returns the stored result
+exactly once). Configure population: [100, 0.5, 1000] journaling
+next:156.831219|growth:1.568312|capacity:1000.000000|density:0.100000
+and increment=56.831219; query probe 1 returns next 156.831219 exact (bad
+population, bad probe refused; query before
+configure refused). Status reports the next/increment or
+empty. Config carries population/result/increment= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts ricker-model list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RickerModelRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-ricker-model.ts`, section `ricker-model`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

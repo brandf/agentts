@@ -5290,6 +5290,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "ricker-model",
+   "file": "tests/test-ricker-model.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "ricker-model trap suite (sequence 2026-12-25w slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
