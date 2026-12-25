@@ -16991,6 +16991,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.538 horn-index trap (PM sequence 2026-12-25q slice 4)
+
+**What.** `hornIndex({name?, op, groupA?, groupB?, probe?})`
+durable named configure/query/status, exact Morisita-Horn overlap index for two species count samples (twice the sum of paired count products over the summed dominances times both totals, with both totals) over configured groupA+groupB (observations/horn/totala/totalb journaled, observations exact, bad groupA/groupB refused named) so an agent states compositional overlap between two communities below identity, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`horn-index-configured` / `horn-index-queried`
+/ `horn-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groupA: [10, 20, 30, 40], groupB: [40, 30, 20, 10] journaling
+observations:200.000000|horn:0.666667|totala:100.000000|totalb:100.000000
+and dominance=0.300000; query probe 1 returns observations 200.000000 exact (bad
+groupA, groupB, bad probe refused; query before
+configure refused). Status reports the observations/dominance or empty. Config
+carries groupA/groupB/result/dominance= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts horn-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HornIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-horn-index.ts`, section `horn-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
