@@ -452,6 +452,7 @@ export const WRAPPER_NAMES = new Set([
   "pseudoRSquared",
   "giniCoefficient",
   "theilsU",
+  "studentizedResidual",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -830,6 +831,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   pseudoRSquared: ["PseudoRSquaredSpec", "PseudoRSquaredResult"],
   giniCoefficient: ["GiniCoefficientSpec", "GiniCoefficientResult"],
   theilsU: ["TheilsUSpec", "TheilsUResult"],
+  studentizedResidual: ["StudentizedResidualSpec", "StudentizedResidualResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

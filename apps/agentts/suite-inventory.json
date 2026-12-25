@@ -3967,6 +3967,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "studentized-residual",
+   "file": "tests/test-studentized-residual.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "studentized-residual trap suite (PM sequence 2026-12-25b slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
