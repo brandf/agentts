@@ -814,6 +814,7 @@ function usage(): never {
   agentts umap list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (umap trap, PM 2026-12-24r slice 2: list a run's journaled umap records — workflows umap({name?, op, points?, neighbors?, epochs?, seed?, probe?}) durable named configure/query/status, exact UMAP-style fuzzy simplicial set + deterministic seeded gradient embedding over configured points+neighbors+epochs+seed (neighbors/loss/embedding journaled, neighbors exact, bad points/neighbors/epochs/seed refused named) so an agent embeds manifold structure preserving local neighborhoods, reproducibly from a seed, with journaled cross-entropy loss and embedding, reconfigure / query-before-configure refused named)
   agentts self-organizing-map list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (self-organizing-map trap, PM 2026-12-24r slice 3: list a run's journaled self-organizing-map records — workflows selfOrganizingMap({name?, op, points?, gridWidth?, gridHeight?, iterations?, seed?, probe?}) durable named configure/query/status, exact Kohonen self-organizing map training over configured points+gridWidth+gridHeight+iterations+seed (units/error/weights journaled, units exact, bad points/gridWidth/gridHeight/iterations/seed refused named) so an agent maps scores or embeddings onto a topology-preserving grid, reproducibly from a seed, with journaled quantization error and unit weights, reconfigure / query-before-configure refused named)
   agentts independent-component-analysis list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (independent-component-analysis trap, PM 2026-12-24r slice 4: list a run's journaled independent-component-analysis records — workflows independentComponentAnalysis({name?, op, matrix?, components?, iterations?, probe?}) durable named configure/query/status, exact FastICA (whitening, tanh contrast, symmetric decorrelation) over configured matrix+components+iterations (components/contrast/sources journaled, components exact, bad matrix/components/iterations refused named) so an agent separates mixed signal sources into independent components, reproducibly with journaled contrast and source signals, reconfigure / query-before-configure refused named)
+  agentts linear-discriminant-analysis list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (linear-discriminant-analysis trap, PM 2026-12-24r slice 5: list a run's journaled linear-discriminant-analysis records — workflows linearDiscriminantAnalysis({name?, op, points?, labels?, dimensions?, probe?}) durable named configure/query/status, exact Fisher linear discriminant analysis (within/between scatter, generalized eigendecomposition) over configured points+labels+dimensions (dimensions/eigenvalues/projection journaled, dimensions exact, bad points/labels/dimensions refused named) so an agent projects labeled outcomes onto maximally separating axes, reproducibly with journaled eigenvalues and projection, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -16301,6 +16302,54 @@ async function cmdIndependentComponentAnalysis(args: string[]): Promise<number> 
   }
 }
 
+/** LinearDiscriminantAnalysis list (PM 2026-12-24r slice 5):
+ * a run's journaled linear-discriminant-analysis records. Flag
+ * discipline matches lineage. */
+async function cmdLinearDiscriminantAnalysis(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`linear-discriminant-analysis refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listLinearDiscriminantAnalysis(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "linear-discriminant-analysis": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no linear-discriminant-analysis for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`linear-discriminant-analysis "${e.name}" ${e.op} ${e.linearDiscriminantAnalysisStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -19150,6 +19199,8 @@ async function main(): Promise<number> {
         return await cmdSelfOrganizingMap(args);
       case "independent-component-analysis":
         return await cmdIndependentComponentAnalysis(args);
+      case "linear-discriminant-analysis":
+        return await cmdLinearDiscriminantAnalysis(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

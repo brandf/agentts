@@ -12481,6 +12481,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.364 linear-discriminant-analysis trap (PM sequence 2026-12-24r slice 5)
+
+**What.** `linearDiscriminantAnalysis({name?, op, points?, labels?, dimensions?, probe?})`
+durable named configure/query/status, exact Fisher linear discriminant analysis (within/between scatter, generalized eigendecomposition) over configured points+labels+dimensions (dimensions/eigenvalues/projection journaled, dimensions exact, bad points/labels/dimensions refused named) so an agent projects labeled outcomes onto maximally separating axes, reproducibly with journaled eigenvalues and projection, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`linear-discriminant-analysis-configured` / `linear-discriminant-analysis-queried`
+/ `linear-discriminant-analysis-status`; a SIGKILL replay returns the stored result
+exactly once). Configure the 9 points, labels [0,0,0,1,1,1,2,2,2], dimensions 2 journaling
+dimensions:2.000000|eigenvalues:159.441480,17.560630|projection:-0.387910,-3.029906,-0.395468,-2.359991,0.239661,-3.196399,-2.674224,1.552303,-2.681782,2.222219,-2.801325,0.934015,2.915591,1.262038,2.996966,1.971971,2.788490,0.643750
+and samples 9; query probe 1 returns dimensions 2.000000 exact (bad
+points, bad labels, bad dimensions, bad probe refused; query before
+configure refused). Status reports the dimensions/samples or empty. Config
+carries points/labels/dimensions/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts linear-discriminant-analysis list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LinearDiscriminantAnalysisRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-linear-discriminant-analysis.ts`, section `linear-discriminant-analysis`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

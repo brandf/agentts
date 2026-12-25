@@ -423,6 +423,7 @@ const TRAP_FRAME_NAMES = new Set([
   "umap",
   "selfOrganizingMap",
   "independentComponentAnalysis",
+  "linearDiscriminantAnalysis",
   "observe",
   "delegate",
   "checkpoint",
@@ -631,7 +632,7 @@ export const any: AnyFn = (globalThis as unknown as { any: AnyFn }).any;
 export const race: RaceFn = (globalThis as unknown as { race: RaceFn }).race;
 
 /** The trap types, by the string the core routes on. */
-export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron" | "logisticRegression" | "principalComponent" | "dynamicTimeWarping" | "monteCarlo" | "simulatedAnnealing" | "primMst" | "randomForest" | "supportVector" | "adaboost" | "hiddenMarkov" | "qLearning" | "thompsonSampling" | "fourierTransform" | "geneticAlgorithm" | "alphaBetaSearch" | "autocorrelation" | "ridgeRegression" | "setCover" | "articulationPoints" | "rocAuc" | "crossValidation" | "confusionMatrix" | "boyerMooreMajority" | "maxSubarray" | "manacherPalindrome" | "rangeMinimumQuery" | "linearProgramming" | "binaryHeap" | "skipList" | "treap" | "binaryLiftingLca" | "eulerianPath" | "bridges" | "chineseRemainder" | "millerRabin" | "extendedEuclid" | "modularInverse" | "sieve" | "zAlgorithm" | "avlTree" | "cuckooHashing" | "shamirSecretSharing" | "hammingCode" | "crc32" | "burrowsWheeler" | "aliasMethod" | "spaceSaving" | "rendezvousHashing" | "reedSolomon" | "arithmeticCoding" | "bTree" | "redBlackTree" | "pairingHeap" | "suffixAutomaton" | "waveletTree" | "fibonacciHeap" | "splayTree" | "kdTree" | "bytePairEncoding" | "fmIndex" | "geohash" | "lamportClock" | "intervalTree" | "radixTree" | "cartesianTree" | "binomialHeap" | "quotientFilter" | "rope" | "deltaEncoding" | "runLengthEncoding" | "lzwCompression" | "bPlusTree" | "ternarySearchTree" | "robinHoodHashing" | "linearProbing" | "persistentArray" | "countingBloomFilter" | "hilbertCurve" | "quadTree" | "pieceTable" | "eliasFanoEncoding" | "frontCoding" | "jumpConsistentHash" | "simhash" | "bm25" | "misraGries" | "countSketch" | "multiplicativeWeights" | "successiveHalving" | "gumbelTopk" | "epsilonGreedy" | "nucleusSampling" | "attention" | "particleFilter" | "pidController" | "xorFilter" | "smithWaterman" | "tfIdf" | "cosineSimilarity" | "gaussianElimination" | "needlemanWunsch" | "hierarchicalClustering" | "apriori" | "isolationForest" | "powerIteration" | "conjugateGradient" | "choleskyDecomposition" | "karatsubaMultiplication" | "strassenMultiplication" | "gaussSeidel" | "lassoRegression" | "qrDecomposition" | "gradientBoosting" | "adamOptimizer" | "mutualInformation" | "pollardRho" | "delaunayTriangulation" | "babyStepGiantStep" | "dpllSatSolver" | "newtonRaphson" | "shapleyValue" | "criticalPathMethod" | "binPacking" | "conformalPrediction" | "reciprocalRankFusion" | "isotonicRegression" | "nashEquilibrium" | "kaplanMeier" | "cubicSpline" | "haltonSequence" | "differentialEvolution" | "cusumChangepoint" | "cohensKappa" | "benjaminiHochberg" | "betweennessCentrality" | "gaussianMixture" | "kendallTau" | "localOutlierFactor" | "tabuSearch" | "spearmanCorrelation" | "wilcoxonSignedRank" | "chiSquaredTest" | "particleSwarm" | "nelderMead" | "spectralClustering" | "meanShift" | "affinityPropagation" | "gaussianProcess" | "birchClustering" | "hdbscan" | "localLinearEmbedding" | "kMedoids" | "fuzzyCMeans" | "opticsClustering" | "kernelPca" | "nonNegativeMatrixFactorization" | "latentDirichletAllocation" | "isomap" | "diffusionMap" | "truncatedSvd" | "tSne" | "umap" | "selfOrganizingMap" | "independentComponentAnalysis";
+export type TrapType = "job" | "exec" | "gate" | "sleep" | "cron" | "decide" | "run" | "artifact" | "saga" | "lifecycle" | "fanout" | "toolCall" | "handoff" | "evalHarness" | "pinVersions" | "structuredOutput" | "compactContext" | "retrieveContext" | "sandboxExec" | "modelCall" | "guardrail" | "groundedAnswer" | "approvalEscalation" | "traceSpan" | "feedback" | "agentPlan" | "retrieve" | "memoryRecall" | "budgetAlert" | "checkpoint" | "delegate" | "observe" | "retryPolicy" | "circuitBreaker" | "fallbackChain" | "consensusVote" | "reflection" | "fileWatch" | "dependencyWait" | "lineage" | "lease" | "barrier" | "priorityQueue" | "sampling" | "diff" | "assertion" | "routing" | "deduplication" | "batching" | "aggregation" | "ranking" | "joinPairs" | "windowCounter" | "semaphore" | "cache" | "paginate" | "debounce" | "fencing" | "outbox" | "featureFlag" | "schemaMigration" | "quota" | "snapshotDiff" | "vectorClock" | "leaderElection" | "merkleProof" | "blackboard" | "driftDetection" | "bloomFilter" | "hyperLogLog" | "escrow" | "auction" | "invite" | "streak" | "calibration" | "countMinSketch" | "reservoir" | "gossip" | "antiEntropy" | "twoPhaseCommit" | "logReplication" | "crdtCounter" | "bulkhead" | "tokenBucket" | "consistentHash" | "quorumRead" | "shardMap" | "minHash" | "tDigest" | "ucbBandit" | "beamSearch" | "unionFind" | "invertedIndex" | "watermark" | "mvcc" | "orSet" | "capabilityAttenuation" | "hashChainAudit" | "policyDecision" | "edfScheduler" | "weightedFairQueue" | "aStarPlanner" | "topologicalPlan" | "knapsack" | "stableMatching" | "ahoCorasick" | "trie" | "viterbi" | "pageRank" | "singleflight" | "editDistance" | "intervalScheduling" | "huffman" | "kruskal" | "kMeans" | "naiveBayes" | "kalmanFilter" | "dijkstra" | "fenwickTree" | "kmp" | "lcs" | "convexHull" | "matrixChain" | "bipartiteMatching" | "bellmanFord" | "segmentTree" | "rabinKarp" | "suffixArray" | "tarjanScc" | "maxFlow" | "assignment" | "floydWarshall" | "welford" | "linearRegression" | "decisionTree" | "minCostFlow" | "longestIncreasingSubsequence" | "closestPair" | "travelingSalesman" | "kNearestNeighbors" | "dbscan" | "exponentialSmoothing" | "markovChain" | "gradientDescent" | "graphColoring" | "perceptron" | "logisticRegression" | "principalComponent" | "dynamicTimeWarping" | "monteCarlo" | "simulatedAnnealing" | "primMst" | "randomForest" | "supportVector" | "adaboost" | "hiddenMarkov" | "qLearning" | "thompsonSampling" | "fourierTransform" | "geneticAlgorithm" | "alphaBetaSearch" | "autocorrelation" | "ridgeRegression" | "setCover" | "articulationPoints" | "rocAuc" | "crossValidation" | "confusionMatrix" | "boyerMooreMajority" | "maxSubarray" | "manacherPalindrome" | "rangeMinimumQuery" | "linearProgramming" | "binaryHeap" | "skipList" | "treap" | "binaryLiftingLca" | "eulerianPath" | "bridges" | "chineseRemainder" | "millerRabin" | "extendedEuclid" | "modularInverse" | "sieve" | "zAlgorithm" | "avlTree" | "cuckooHashing" | "shamirSecretSharing" | "hammingCode" | "crc32" | "burrowsWheeler" | "aliasMethod" | "spaceSaving" | "rendezvousHashing" | "reedSolomon" | "arithmeticCoding" | "bTree" | "redBlackTree" | "pairingHeap" | "suffixAutomaton" | "waveletTree" | "fibonacciHeap" | "splayTree" | "kdTree" | "bytePairEncoding" | "fmIndex" | "geohash" | "lamportClock" | "intervalTree" | "radixTree" | "cartesianTree" | "binomialHeap" | "quotientFilter" | "rope" | "deltaEncoding" | "runLengthEncoding" | "lzwCompression" | "bPlusTree" | "ternarySearchTree" | "robinHoodHashing" | "linearProbing" | "persistentArray" | "countingBloomFilter" | "hilbertCurve" | "quadTree" | "pieceTable" | "eliasFanoEncoding" | "frontCoding" | "jumpConsistentHash" | "simhash" | "bm25" | "misraGries" | "countSketch" | "multiplicativeWeights" | "successiveHalving" | "gumbelTopk" | "epsilonGreedy" | "nucleusSampling" | "attention" | "particleFilter" | "pidController" | "xorFilter" | "smithWaterman" | "tfIdf" | "cosineSimilarity" | "gaussianElimination" | "needlemanWunsch" | "hierarchicalClustering" | "apriori" | "isolationForest" | "powerIteration" | "conjugateGradient" | "choleskyDecomposition" | "karatsubaMultiplication" | "strassenMultiplication" | "gaussSeidel" | "lassoRegression" | "qrDecomposition" | "gradientBoosting" | "adamOptimizer" | "mutualInformation" | "pollardRho" | "delaunayTriangulation" | "babyStepGiantStep" | "dpllSatSolver" | "newtonRaphson" | "shapleyValue" | "criticalPathMethod" | "binPacking" | "conformalPrediction" | "reciprocalRankFusion" | "isotonicRegression" | "nashEquilibrium" | "kaplanMeier" | "cubicSpline" | "haltonSequence" | "differentialEvolution" | "cusumChangepoint" | "cohensKappa" | "benjaminiHochberg" | "betweennessCentrality" | "gaussianMixture" | "kendallTau" | "localOutlierFactor" | "tabuSearch" | "spearmanCorrelation" | "wilcoxonSignedRank" | "chiSquaredTest" | "particleSwarm" | "nelderMead" | "spectralClustering" | "meanShift" | "affinityPropagation" | "gaussianProcess" | "birchClustering" | "hdbscan" | "localLinearEmbedding" | "kMedoids" | "fuzzyCMeans" | "opticsClustering" | "kernelPca" | "nonNegativeMatrixFactorization" | "latentDirichletAllocation" | "isomap" | "diffusionMap" | "truncatedSvd" | "tSne" | "umap" | "selfOrganizingMap" | "independentComponentAnalysis" | "linearDiscriminantAnalysis";
 
 /**
  * Per-trap timeouts (agent heartbeat + timeout taxonomy): named
@@ -17410,6 +17411,60 @@ export function independentComponentAnalysis(
     );
   }
   return trapAndRefreshBoundLocals("independentComponentAnalysis", withTrapSite(toJsonValue(spec, "independentComponentAnalysis arg"), captureTrapSite())) as IndependentComponentAnalysisResult;
+}
+
+// ------------------------------------------------------- linear-discriminant-analysis
+/**
+ * LinearDiscriminantAnalysis trap (PM sequence 2026-12-24r slice 5): durable named configure/query/status, exact Fisher linear discriminant analysis (within/between scatter, generalized eigendecomposition) over configured points+labels+dimensions (dimensions/eigenvalues/projection journaled, dimensions exact, bad points/labels/dimensions refused named) so an agent projects labeled outcomes onto maximally separating axes, reproducibly with journaled eigenvalues and projection, reconfigure / query-before-configure refused named,
+ * host-owned and journaled.
+ * `linearDiscriminantAnalysis({name?, op, points?, labels?, dimensions?, probe?})`
+ * with op "configure" | "query" | "status". Configure the 9 points, labels [0,0,0,1,1,1,2,2,2], dimensions 2 journaling
+ * dimensions:2.000000|eigenvalues:159.441480,17.560630|projection:-0.387910,-3.029906,-0.395468,-2.359991,0.239661,-3.196399,-2.674224,1.552303,-2.681782,2.222219,-2.801325,0.934015,2.915591,1.262038,2.996966,1.971971,2.788490,0.643750
+ * and samples 9; query probe 1 returns dimensions 2.000000 exact (bad
+ * points, bad labels, bad dimensions, bad probe refused; query
+ * before configure refused). Status reports the dimensions/samples or
+ * empty. Config carries points/labels/dimensions/result/samples=
+ * entries, query history carries query=probeP:label:value entries.
+ * Journaled (`linear-discriminant-analysis-configured` / `linear-discriminant-analysis-queried` /
+ * `linear-discriminant-analysis-status`), exact across SIGKILL replay, which returns the
+ * stored result exactly once per call. Result: `{name, op, status, key,
+ * value, items, total, count, changed, config, computations}`.
+ * Queryable outside the run: `agentts linear-discriminant-analysis list <runId> [--name
+ * NAME] [--json]`. Bad op/fields, the named refusals above, fields on
+ * the wrong op, secret-named name/field, unknown fields, and
+ * direct-trap garbage refuse named `LinearDiscriminantAnalysisRefusal`, nothing
+ * journaled. Host-owned: mock included, identical.
+ */
+export interface LinearDiscriminantAnalysisSpec {
+  name?: string;
+  op: "configure" | "query" | "status";
+  points?: number[][];
+  labels?: number[];
+  dimensions?: number;
+  probe?: number;
+}
+export interface LinearDiscriminantAnalysisResult {
+  name: string;
+  op: "configure" | "query" | "status";
+  status: "configured" | "queried" | "status" | "empty";
+  key: string | null;
+  value: number | null;
+  items: string[];
+  total: number;
+  count: number;
+  changed: number;
+  config: string[];
+  computations: string[];
+}
+export function linearDiscriminantAnalysis(
+  spec: LinearDiscriminantAnalysisSpec,
+): LinearDiscriminantAnalysisResult {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+    throw new Error(
+      `linearDiscriminantAnalysis spec ${JSON.stringify(spec)} is invalid — write linearDiscriminantAnalysis({ op: "configure", points: [[0, 0], [0.6, 0.3], [-0.4, 0.5], [5, 0], [5.6, 0.3], [4.5, -0.4], [2.5, 5], [3.1, 5.4], [2, 4.6]], labels: [0, 0, 0, 1, 1, 1, 2, 2, 2], dimensions: 2 })`,
+    );
+  }
+  return trapAndRefreshBoundLocals("linearDiscriminantAnalysis", withTrapSite(toJsonValue(spec, "linearDiscriminantAnalysis arg"), captureTrapSite())) as LinearDiscriminantAnalysisResult;
 }
 
 // --------------------------------------------------------------------- job

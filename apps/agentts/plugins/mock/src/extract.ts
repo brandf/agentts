@@ -381,6 +381,7 @@ export const WRAPPER_NAMES = new Set([
   "umap",
   "selfOrganizingMap",
   "independentComponentAnalysis",
+  "linearDiscriminantAnalysis",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -688,6 +689,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   umap: ["UmapSpec", "UmapResult"],
   selfOrganizingMap: ["SelfOrganizingMapSpec", "SelfOrganizingMapResult"],
   independentComponentAnalysis: ["IndependentComponentAnalysisSpec", "IndependentComponentAnalysisResult"],
+  linearDiscriminantAnalysis: ["LinearDiscriminantAnalysisSpec", "LinearDiscriminantAnalysisResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
