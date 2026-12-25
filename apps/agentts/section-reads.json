@@ -1916,6 +1916,10 @@
       "apps/agentts/suite-inventory.json",
       "apps/agentts/tests/test-preflight.ts"
     ],
+    "press-statistic": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-press-statistic.ts"
+    ],
     "prim-mst": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-prim-mst.ts"
@@ -7633,6 +7637,18 @@
       "unresolved read arg: Bun.env.CHUNK_FILE",
       "unresolved read arg: Bun.env.REPORT",
       "unresolved read arg: Bun.env.SECTIONS_FILE"
+    ],
+    "press-statistic": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "prim-mst": [
       "dynamic read arg: c",

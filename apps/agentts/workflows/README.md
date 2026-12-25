@@ -14209,6 +14209,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.431 press-statistic trap (PM sequence 2026-12-25b slice 2)
+
+**What.** `pressStatistic({name?, op, residuals?, leverages?, probe?})`
+durable named configure/query/status, exact PRESS predicted residual sum of squares (deleted residuals residual over one minus leverage, squared and summed, against rss) over configured residuals+leverages (observations/press/rss/ratio/maxdeleted journaled, observations exact, bad residuals/leverages refused named) so an agent sizes leave-one-out prediction error without refitting, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`press-statistic-configured` / `press-statistic-queried`
+/ `press-statistic-status`; a SIGKILL replay returns the stored result
+exactly once). Configure residuals: [1, -2, 3], leverages: [0.1, 0.2, 0.5] journaling
+observations:3.000000|press:43.484568|rss:14.000000|ratio:3.106041|maxdeleted:36.000000
+and points=3; query probe 1 returns observations 3.000000 exact (bad
+residuals, leverages, bad probe refused; query before
+configure refused). Status reports the observations/points or empty. Config
+carries residuals/leverages/result/points= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts press-statistic list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PressStatisticRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-press-statistic.ts`, section `press-statistic`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

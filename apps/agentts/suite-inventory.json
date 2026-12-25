@@ -3931,6 +3931,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "press-statistic",
+   "file": "tests/test-press-statistic.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "press-statistic trap suite (PM sequence 2026-12-25b slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
