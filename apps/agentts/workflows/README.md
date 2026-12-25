@@ -11682,6 +11682,37 @@ Host-owned: the mock adapter behaves identically.
 SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
 
 
+### 1.335 gaussian-mixture trap (PM sequence 2026-12-24n slice 4)
+
+**What.** `gaussianMixture({name?, op, values?, means?, iterations?,
+probe?})` durable named configure/query/status, exact 1-D
+Gaussian-mixture EM over configured values+means+iterations (component
+means/weights/variances journaled, components exact, bad
+values/means/iterations refused named) so an agent soft-clusters scores
+or latencies reproducibly, reconfigure / query-before-configure refused
+named per name per run, host-owned and journaled
+(`gaussian-mixture-configured` / `gaussian-mixture-queried` /
+`gaussian-mixture-status`; a SIGKILL replay returns the stored result
+exactly once). Configure values -2,-1.8,-2.2,2,2.2,1.8, means -1,1,
+iterations 20 journaling
+mean1:-2.000000|mean2:2.000000|weight1:0.500000|weight2:0.500000|variance1:0.026667|variance2:0.026667
+and samples 6; query probe 1 returns mean1 -2.000000 exact (bad values,
+bad means, bad iterations, bad probe refused; query before configure
+refused). Status reports the components/samples or empty. Config carries
+values/means/iterations/result/samples= entries, query history carries
+query=probeP:label:value entries. Result: `{name, op, status, key,
+value, items, total, count, changed, config, computations}`. Queryable
+with `agentts gaussian-mixture list <runId> [--name NAME] [--json]`;
+timeline plain words. Bad op/fields, the named refusals above, fields on
+the wrong op, secret-named name/field, unknown fields, and direct-trap
+garbage refuse named `GaussianMixtureRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-gaussian-mixture.ts`, section
+`gaussian-mixture`: exact, refused named, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
