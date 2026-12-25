@@ -14807,6 +14807,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.454 cohens-w trap (PM sequence 2026-12-25e slice 4)
+
+**What.** `cohensW({name?, op, observed?, expected?, probe?})`
+durable named configure/query/status, exact Cohen w chi-square effect size (root sum of squared observed-minus-expected proportion gaps over expected, with max and mean absolute deviation) over configured observed+expected (observations/w/wsquared/maxdeviation/meandeviation journaled, observations exact, bad observed/expected refused named) so an agent sizes a categorical distribution shift on the chi-square scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`cohens-w-configured` / `cohens-w-queried`
+/ `cohens-w-status`; a SIGKILL replay returns the stored result
+exactly once). Configure observed: [0.5, 0.3, 0.2], expected: [0.4, 0.4, 0.2] journaling
+observations:3.000000|w:0.223607|wsquared:0.050000|maxdeviation:0.100000|meandeviation:0.066667
+and categories=3; query probe 1 returns observations 3.000000 exact (bad
+observed, expected, bad probe refused; query before
+configure refused). Status reports the observations/categories or empty. Config
+carries observed/expected/result/categories= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cohens-w list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CohensWRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cohens-w.ts`, section `cohens-w`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
