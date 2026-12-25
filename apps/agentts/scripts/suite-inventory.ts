@@ -605,6 +605,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-mantel-haenszel.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-egger-test.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-dersimonian-laird.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-wilson-interval.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

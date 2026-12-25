@@ -15223,6 +15223,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.470 wilson-interval trap (PM sequence 2026-12-25g slice 6)
+
+**What.** `wilsonInterval({name?, op, successes?, trials?, zvalue?, probe?})`
+durable named configure/query/status, exact Wilson score interval for a proportion (score center and half-width at the configured z, with the observed proportion) over configured successes+trials+zvalue (observations/lower/upper/proportion/center journaled, observations exact, bad successes/trials/zvalue refused named) so an agent reports a proportion interval that behaves at small counts and near the boundaries, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`wilson-interval-configured` / `wilson-interval-queried`
+/ `wilson-interval-status`; a SIGKILL replay returns the stored result
+exactly once). Configure successes: 60, trials: 100, zvalue: 1.96 journaling
+observations:100.000000|lower:0.502001|upper:0.690600|proportion:0.600000|center:0.596301
+and halfwidth=0.094300; query probe 1 returns observations 100.000000 exact (bad
+successes, trials, zvalue, bad probe refused; query before
+configure refused). Status reports the observations/halfwidth or empty. Config
+carries successes/trials/zvalue/result/halfwidth= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts wilson-interval list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `WilsonIntervalRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-wilson-interval.ts`, section `wilson-interval`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

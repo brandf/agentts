@@ -473,6 +473,7 @@ import {
   resolveMantelHaenszelTrap,
   resolveEggerTestTrap,
   resolveDersimonianLairdTrap,
+  resolveWilsonIntervalTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -17546,6 +17547,30 @@ export class Host {
       }));
   }
 
+  /** Queryable wilson-interval (PM 2026-12-25g slice 6):
+   * journaled wilson-interval-configured, wilson-interval-queried, wilson-interval-status records, optionally filtered by name. */
+  listWilsonInterval(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`wilson-interval refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`wilson-interval refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["wilson-interval-configured", "wilson-interval-queried", "wilson-interval-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        wilsonIntervalStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -22529,6 +22554,11 @@ export class Host {
         // DerSimonian-Laird random effects trap (PM 2026-12-25g slice 5):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveDersimonianLairdTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "wilsonInterval": {
+        // Wilson score interval trap (PM 2026-12-25g slice 6):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveWilsonIntervalTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
