@@ -15171,6 +15171,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.468 egger-test trap (PM sequence 2026-12-25g slice 4)
+
+**What.** `eggerTest({name?, op, effects?, standarderrors?, probe?})`
+durable named configure/query/status, exact Egger regression test for funnel-plot asymmetry (standardized effect regressed on precision, intercept with its standard error and t) over configured effects+standarderrors (observations/intercept/slope/tstatistic/standarderror journaled, observations exact, bad effects/standarderrors refused named) so an agent tests a meta-analysis for small-study effects, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`egger-test-configured` / `egger-test-queried`
+/ `egger-test-status`; a SIGKILL replay returns the stored result
+exactly once). Configure effects: [0.2, 0.5, 0.9, 1.4], standarderrors: [0.1, 0.2, 0.3, 0.5] journaling
+observations:4.000000|intercept:3.164021|slope:-0.115873|tstatistic:16.840060|standarderror:0.187887
+and rsquared=0.869473; query probe 1 returns observations 4.000000 exact (bad
+effects, standarderrors, bad probe refused; query before
+configure refused). Status reports the observations/rsquared or empty. Config
+carries effects/standarderrors/result/rsquared= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts egger-test list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `EggerTestRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-egger-test.ts`, section `egger-test`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

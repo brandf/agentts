@@ -1050,6 +1050,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-edit-distance.ts"
     ],
+    "egger-test": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-egger-test.ts"
+    ],
     "elastic-net": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-elastic-net.ts"
@@ -5661,6 +5665,18 @@
       "unresolved path segments: queue.json"
     ],
     "edit-distance": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "egger-test": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
