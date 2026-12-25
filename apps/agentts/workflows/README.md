@@ -16861,6 +16861,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.533 hartley-entropy trap (PM sequence 2026-12-25p slice 6)
+
+**What.** `hartleyEntropy({name?, op, distribution?, probe?})`
+durable named configure/query/status, exact Hartley entropy for a distribution (natural log of the support size, with the support and Shannon entropy) over configured distribution (observations/hartley/support/shannon journaled, observations exact, bad distribution refused named) so an agent states maximum possible entropy over the support, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`hartley-entropy-configured` / `hartley-entropy-queried`
+/ `hartley-entropy-status`; a SIGKILL replay returns the stored result
+exactly once). Configure distribution: [0.5, 0.3, 0.2] journaling
+observations:3.000000|hartley:1.098612|support:3.000000|shannon:1.029653
+and maximumprobability=0.500000; query probe 1 returns observations 3.000000 exact (bad
+distribution, bad probe refused; query before
+configure refused). Status reports the observations/maximumprobability or empty. Config
+carries distribution/result/maximumprobability= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts hartley-entropy list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HartleyEntropyRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-hartley-entropy.ts`, section `hartley-entropy`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
