@@ -18598,6 +18598,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.601 capital-asset-pricing-model trap (sequence 2026-12-25z slice 4)
+
+**What.** `capitalAssetPricingModel({name?, op, asset?, probe?})`
+durable named configure/query/status, exact capital asset pricing model for asset parameters (risk-free rate plus beta times market premium, with the premium and systematic excess) over configured asset (expected/premium/excess/beta journaled, expected exact, bad asset refused named) so an agent states expected return above the market return for beta above one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`capital-asset-pricing-model-configured` / `capital-asset-pricing-model-queried`
+/ `capital-asset-pricing-model-status`; a SIGKILL replay returns the stored result
+exactly once). Configure asset: [0.03, 1.2, 0.11] journaling
+expected:0.126000|premium:0.080000|excess:0.096000|beta:1.200000
+and systematicshare=0.761905; query probe 1 returns expected 0.126000 exact (bad
+asset, bad probe refused; query before
+configure refused). Status reports the expected/systematicshare or
+empty. Config carries asset/result/systematicshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts capital-asset-pricing-model list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CapitalAssetPricingModelRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-capital-asset-pricing-model.ts`, section `capital-asset-pricing-model`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
