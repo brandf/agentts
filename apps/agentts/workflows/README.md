@@ -14781,6 +14781,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.453 benjamini-yekutieli trap (PM sequence 2026-12-25e slice 3)
+
+**What.** `benjaminiYekutieli({name?, op, pvalues?, alpha?, probe?})`
+durable named configure/query/status, exact Benjamini-Yekutieli false-discovery procedure (sorted p-values against rank alpha over tests times the harmonic factor, monotone adjusted p-values capped at one) over configured pvalues+alpha (observations/rejected/minadjusted/maxadjusted/alpha journaled, observations exact, bad pvalues/alpha refused named) so an agent controls false discovery rate under arbitrary dependence between tests, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`benjamini-yekutieli-configured` / `benjamini-yekutieli-queried`
+/ `benjamini-yekutieli-status`; a SIGKILL replay returns the stored result
+exactly once). Configure pvalues: [0.01, 0.04, 0.03, 0.005], alpha: 0.05 journaling
+observations:4.000000|rejected:2.000000|minadjusted:0.041667|maxadjusted:0.083333|alpha:0.050000
+and harmonic=2.083333; query probe 1 returns observations 4.000000 exact (bad
+pvalues, alpha, bad probe refused; query before
+configure refused). Status reports the observations/harmonic or empty. Config
+carries pvalues/alpha/result/harmonic= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts benjamini-yekutieli list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BenjaminiYekutieliRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-benjamini-yekutieli.ts`, section `benjamini-yekutieli`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

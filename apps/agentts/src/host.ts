@@ -456,6 +456,7 @@ import {
   resolveCohensHTrap,
   resolveAttributableFractionTrap,
   resolvePopulationAttributableFractionTrap,
+  resolveBenjaminiYekutieliTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -17121,6 +17122,30 @@ export class Host {
       }));
   }
 
+  /** Queryable benjamini-yekutieli (PM 2026-12-25e slice 3):
+   * journaled benjamini-yekutieli-configured, benjamini-yekutieli-queried, benjamini-yekutieli-status records, optionally filtered by name. */
+  listBenjaminiYekutieli(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`benjamini-yekutieli refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`benjamini-yekutieli refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["benjamini-yekutieli-configured", "benjamini-yekutieli-queried", "benjamini-yekutieli-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        benjaminiYekutieliStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -22019,6 +22044,11 @@ export class Host {
         // Population attributable fraction trap (PM 2026-12-25e slice 2):
         // host-owned, journaled (src/agent-traps.ts).
         return resolvePopulationAttributableFractionTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "benjaminiYekutieli": {
+        // Benjamini-Yekutieli FDR trap (PM 2026-12-25e slice 3):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveBenjaminiYekutieliTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

@@ -470,6 +470,7 @@ export const WRAPPER_NAMES = new Set([
   "cohensH",
   "attributableFraction",
   "populationAttributableFraction",
+  "benjaminiYekutieli",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -866,6 +867,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   cohensH: ["CohensHSpec", "CohensHResult"],
   attributableFraction: ["AttributableFractionSpec", "AttributableFractionResult"],
   populationAttributableFraction: ["PopulationAttributableFractionSpec", "PopulationAttributableFractionResult"],
+  benjaminiYekutieli: ["BenjaminiYekutieliSpec", "BenjaminiYekutieliResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

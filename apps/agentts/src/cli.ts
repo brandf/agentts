@@ -903,6 +903,7 @@ function usage(): never {
   agentts cohens-h list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (cohens-h trap, PM 2026-12-25d slice 7: list a run's journaled cohens-h records — workflows cohensH({name?, op, proportion1?, proportion2?, probe?}) durable named configure/query/status, exact Cohen h effect size for two proportions (twice arcsine root proportion difference, with both transformed values and the raw difference) over configured proportion1+proportion2 (observations/h/phi1/phi2/difference journaled, observations exact, bad proportion1/proportion2 refused named) so an agent sizes a proportion gap on a variance-stabilized scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts attributable-fraction list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (attributable-fraction trap, PM 2026-12-25e slice 1: list a run's journaled attributable-fraction records — workflows attributableFraction({name?, op, exposedevents?, exposedtotal?, unexposedevents?, unexposedtotal?, probe?}) durable named configure/query/status, exact attributable fraction among the exposed (exposed minus unexposed event risk over exposed risk, with both risks and the risk difference) over configured exposedevents+exposedtotal+unexposedevents+unexposedtotal (observations/af/riskexposed/riskunexposed/riskdifference journaled, observations exact, bad exposedevents/exposedtotal/unexposedevents/unexposedtotal refused named) so an agent states what share of exposed cases the exposure itself accounts for, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts population-attributable-fraction list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (population-attributable-fraction trap, PM 2026-12-25e slice 2: list a run's journaled population-attributable-fraction records — workflows populationAttributableFraction({name?, op, prevalence?, relativerisk?, probe?}) durable named configure/query/status, exact Levin population attributable fraction (prevalence times relative-risk-minus-one over one plus that product, with the excess product) over configured prevalence+relativerisk (observations/paf/prevalence/relativerisk/excess journaled, observations exact, bad prevalence/relativerisk refused named) so an agent states what share of all population cases an exposure accounts for, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts benjamini-yekutieli list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (benjamini-yekutieli trap, PM 2026-12-25e slice 3: list a run's journaled benjamini-yekutieli records — workflows benjaminiYekutieli({name?, op, pvalues?, alpha?, probe?}) durable named configure/query/status, exact Benjamini-Yekutieli false-discovery procedure (sorted p-values against rank alpha over tests times the harmonic factor, monotone adjusted p-values capped at one) over configured pvalues+alpha (observations/rejected/minadjusted/maxadjusted/alpha journaled, observations exact, bad pvalues/alpha refused named) so an agent controls false discovery rate under arbitrary dependence between tests, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -20662,6 +20663,54 @@ async function cmdPopulationAttributableFraction(args: string[]): Promise<number
   }
 }
 
+/** Benjamini-Yekutieli FDR list (PM 2026-12-25e slice 3):
+ * a run's journaled benjamini-yekutieli records. Flag
+ * discipline matches lineage. */
+async function cmdBenjaminiYekutieli(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`benjamini-yekutieli refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listBenjaminiYekutieli(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "benjamini-yekutieli": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no benjamini-yekutieli for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`benjamini-yekutieli "${e.name}" ${e.op} ${e.benjaminiYekutieliStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -23689,6 +23738,8 @@ async function main(): Promise<number> {
         return await cmdAttributableFraction(args);
       case "population-attributable-fraction":
         return await cmdPopulationAttributableFraction(args);
+      case "benjamini-yekutieli":
+        return await cmdBenjaminiYekutieli(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
