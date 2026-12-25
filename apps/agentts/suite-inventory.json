@@ -4687,6 +4687,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "bray-curtis-dissimilarity",
+   "file": "tests/test-bray-curtis-dissimilarity.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "bray-curtis-dissimilarity trap suite (PM sequence 2026-12-25n slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

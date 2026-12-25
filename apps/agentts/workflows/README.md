@@ -16393,6 +16393,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.515 bray-curtis-dissimilarity trap (PM sequence 2026-12-25n slice 2)
+
+**What.** `brayCurtisDissimilarity({name?, op, firstabundances?, secondabundances?, probe?})`
+durable named configure/query/status, exact Bray-Curtis dissimilarity between two abundance vectors (sum of absolute abundance gaps over the sum of both totals, with the numerator and denominator) over configured firstabundances+secondabundances (observations/braycurtis/numerator/denominator journaled, observations exact, bad firstabundances/secondabundances refused named) so an agent states ecological composition difference on a zero-to-one scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`bray-curtis-dissimilarity-configured` / `bray-curtis-dissimilarity-queried`
+/ `bray-curtis-dissimilarity-status`; a SIGKILL replay returns the stored result
+exactly once). Configure firstabundances: [10, 0, 5, 20], secondabundances: [4, 6, 5, 10] journaling
+observations:4.000000|braycurtis:0.366667|numerator:22.000000|denominator:60.000000
+and similarity=0.633333; query probe 1 returns observations 4.000000 exact (bad
+firstabundances, secondabundances, bad probe refused; query before
+configure refused). Status reports the observations/similarity or empty. Config
+carries firstabundances/secondabundances/result/similarity= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts bray-curtis-dissimilarity list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BrayCurtisDissimilarityRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-bray-curtis-dissimilarity.ts`, section `bray-curtis-dissimilarity`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
