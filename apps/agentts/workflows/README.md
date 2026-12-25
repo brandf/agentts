@@ -12740,6 +12740,30 @@ mock adapter behaves identically.
 named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
+### 1.374 fisher-exact trap (PM sequence 2026-12-24t slice 1)
+
+**What.** `fisherExact({name?, op, a?, b?, c?, d?, probe?})`
+durable named configure/query/status, exact Fisher exact test (hypergeometric recurrence, two-sided p-value, odds and risk ratios) over configured a+b+c+d (total/oddsratio/pvalue/riskratio journaled, total exact, bad a/b/c/d refused named) so an agent tests whether a 2x2 outcome table shows association, reproducibly with journaled odds ratio, p-value and risk ratio, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`fisher-exact-configured` / `fisher-exact-queried`
+/ `fisher-exact-status`; a SIGKILL replay returns the stored result
+exactly once). Configure a 8, b 2, c 1, d 9 journaling
+total:20.000000|oddsratio:36.000000|pvalue:0.005477|riskratio:8.000000
+and samples=20; query probe 1 returns total 20.000000 exact (bad
+a, b, c, d, bad probe refused; query before
+configure refused). Status reports the total/samples or empty. Config
+carries a/b/c/d/result/samples= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts fisher-exact list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `FisherExactRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-fisher-exact.ts`, section `fisher-exact`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
 
 ## 2. Versioning and pinning
 

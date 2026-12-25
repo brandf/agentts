@@ -45681,3 +45681,166 @@ export function resolveWord2vecTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- fisher-exact
+/** One fisher-exact trap (2026-12-24t slice 1)
+ * — see agentts.ts fisherExact(). Journal-derived per
+ * name per run (fisher-exact-configured, fisher-exact-queried, fisher-exact-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveFisherExactTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "FisherExactRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`fisher-exact trap ${trapId} for run ${runId} carries a non-object spec — fisherExact is {name?, op, a?, b?, c?, d?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "a", "b", "c", "d", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `fisher-exact trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a fisher-exact trap (they would journal); nothing journaled`
+      : `fisher-exact trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`fisher-exact trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`fisher-exact trap ${trapId} name "${name}" is secret-named — name the fisher-exact, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`fisher-exact "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`fisher-exact "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const validRect = (v: any, lo: number, hi: number, rlo: number, rhi: number, clo: number, chi: number) =>
+    Array.isArray(v) && v.length >= rlo && v.length <= rhi &&
+    v.every((r: any) => validNums(r, lo, hi, clo, chi)) &&
+    v.every((r: any) => r.length === v[0].length);
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "a, b, c, d"))) return w;
+    if (!(validInt(arg.a, 1, 1000)))
+      return refuse(`fisher-exact "${name}" trap ${trapId} bad a — a is an integer 1..1000; nothing journaled`);
+    if (!(validInt(arg.b, 1, 1000)))
+      return refuse(`fisher-exact "${name}" trap ${trapId} bad b — b is an integer 1..1000; nothing journaled`);
+    if (!(validInt(arg.c, 1, 1000)))
+      return refuse(`fisher-exact "${name}" trap ${trapId} bad c — c is an integer 1..1000; nothing journaled`);
+    if (!(validInt(arg.d, 1, 1000)))
+      return refuse(`fisher-exact "${name}" trap ${trapId} bad d — d is an integer 1..1000; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("a", "b", "c", "d"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`fisher-exact "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("a", "b", "c", "d", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["fisher-exact-configured", "fisher-exact-queried", "fisher-exact-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "fisher-exact", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`fisher-exact "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => { const s = x.toFixed(6); return s === "-0.000000" ? "0.000000" : s; };
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`fisher-exact "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const a = arg.a as number;
+    const b = arg.b as number;
+    const c = arg.c as number;
+    const d = arg.d as number;
+    const r1 = a + b;
+    const r2 = c + d;
+    const col1 = a + c;
+    const n = a + b + c + d;
+    const lo = Math.max(0, col1 - r2);
+    const hi = Math.min(r1, col1);
+    const weights = [1.0];
+    for (let x = lo; x < hi; x++)
+      weights.push(weights[weights.length - 1] * ((r1 - x) / (x + 1)) * ((col1 - x) / (r2 - col1 + x + 1)));
+    const wtotal = weights.reduce((s, x) => s + x, 0);
+    const probs = weights.map((x) => x / wtotal);
+    const pobs = probs[a - lo];
+    const pvalue = probs.filter((p) => p <= pobs * (1 + 1e-12)).reduce((s, p) => s + p, 0);
+    const oddsratio = (a * d) / (b * c);
+    const riskratio = (a / (a + b)) / (c / (c + d));
+    const resultEncoded = `total:${fmt(n)}|oddsratio:${fmt(oddsratio)}|pvalue:${fmt(pvalue)}|riskratio:${fmt(riskratio)}`;
+    const extra = `samples=${n}`;
+
+    const configEntries = [`a=${arg.a}`, `b=${arg.b}`, `c=${arg.c}`, `d=${arg.d}`];
+    const firstValue = Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]);
+    const totalEntries = 4;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "fisher-exact-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`fisher-exact "${name}" trap ${trapId} query before configure — configure a, b, c, d first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`fisher-exact "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "fisher-exact-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "fisher-exact-status";
+  }
+
+  writeTrapResult(host, "fisher-exact", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}

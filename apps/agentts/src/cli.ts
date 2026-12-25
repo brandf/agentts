@@ -824,6 +824,7 @@ function usage(): never {
   agentts bayesian-optimization list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (bayesian-optimization trap, PM 2026-12-24s slice 5: list a run's journaled bayesian-optimization records — workflows bayesianOptimization({name?, op, candidates?, values?, observed?, lengthscale?, iterations?, probe?}) durable named configure/query/status, exact Bayesian optimization (GP posterior, expected-improvement acquisition) over configured candidates+values+observed+lengthscale+iterations (iterations/best/bestvalue/chosen journaled, iterations exact, bad candidates/values/observed/lengthscale/iterations refused named) so an agent chooses the next expensive evaluation, reproducibly with journaled best candidate, best value and chosen sequence, reconfigure / query-before-configure refused named)
   agentts kolmogorov-smirnov list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (kolmogorov-smirnov trap, PM 2026-12-24s slice 6: list a run's journaled kolmogorov-smirnov records — workflows kolmogorovSmirnov({name?, op, sampleA?, sampleB?, probe?}) durable named configure/query/status, exact two-sample Kolmogorov-Smirnov test (ECDF statistic, asymptotic p-value) over configured sampleA+sampleB (sizes/statistic/pvalue/critical journaled, sizes exact, bad sampleA/sampleB refused named) so an agent tests whether two outcome distributions differ, reproducibly with journaled statistic, p-value and critical value, reconfigure / query-before-configure refused named)
   agentts word2vec list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (word2vec trap, PM 2026-12-24s slice 7: list a run's journaled word2vec records — workflows word2vec({name?, op, corpus?, window?, dimensions?, negatives?, iterations?, seed?, probe?}) durable named configure/query/status, exact word2vec skip-gram negative sampling (seeded SGD) over configured corpus+window+dimensions+negatives+iterations+seed (vocabulary/loss/norm/similarity journaled, vocabulary exact, bad corpus/window/dimensions/negatives/iterations/seed refused named) so an agent learns token embeddings from a corpus, reproducibly with journaled mean loss, embedding norm and nearest-neighbor similarity, reconfigure / query-before-configure refused named)
+  agentts fisher-exact list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (fisher-exact trap, PM 2026-12-24t slice 1: list a run's journaled fisher-exact records — workflows fisherExact({name?, op, a?, b?, c?, d?, probe?}) durable named configure/query/status, exact Fisher exact test (hypergeometric recurrence, two-sided p-value, odds and risk ratios) over configured a+b+c+d (total/oddsratio/pvalue/riskratio journaled, total exact, bad a/b/c/d refused named) so an agent tests whether a 2x2 outcome table shows association, reproducibly with journaled odds ratio, p-value and risk ratio, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -16791,6 +16792,54 @@ async function cmdWord2vec(args: string[]): Promise<number> {
   }
 }
 
+/** Fisher exact list (PM 2026-12-24t slice 1):
+ * a run's journaled fisher-exact records. Flag
+ * discipline matches lineage. */
+async function cmdFisherExact(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`fisher-exact refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listFisherExact(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "fisher-exact": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no fisher-exact for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`fisher-exact "${e.name}" ${e.op} ${e.fisherExactStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -19660,6 +19709,8 @@ async function main(): Promise<number> {
         return await cmdKolmogorovSmirnov(args);
       case "word2vec":
         return await cmdWord2vec(args);
+      case "fisher-exact":
+        return await cmdFisherExact(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
