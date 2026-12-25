@@ -15743,6 +15743,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.490 f-beta trap (PM sequence 2026-12-25j slice 5)
+
+**What.** `fBeta({name?, op, truepositive?, falsepositive?, falsenegative?, truenegative?, beta?, probe?})`
+durable named configure/query/status, exact F-beta score for a classifier confusion table (beta-weighted harmonic mean of precision and recall, each stated, with accuracy) over configured truepositive+falsepositive+falsenegative+truenegative+beta (observations/fbeta/precision/recall/beta journaled, observations exact, bad truepositive/falsepositive/falsenegative/truenegative/beta refused named) so an agent states classifier quality at a chosen recall-versus-precision tradeoff, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`f-beta-configured` / `f-beta-queried`
+/ `f-beta-status`; a SIGKILL replay returns the stored result
+exactly once). Configure truepositive: 30, falsepositive: 10, falsenegative: 20, truenegative: 40, beta: 2 journaling
+observations:100.000000|fbeta:0.625000|precision:0.750000|recall:0.600000|beta:2.000000
+and accuracy=0.700000; query probe 1 returns observations 100.000000 exact (bad
+truepositive, falsepositive, falsenegative, truenegative, beta, bad probe refused; query before
+configure refused). Status reports the observations/accuracy or empty. Config
+carries truepositive/falsepositive/falsenegative/truenegative/beta/result/accuracy= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts f-beta list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `FBetaRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-f-beta.ts`, section `f-beta`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
