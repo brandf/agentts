@@ -16939,6 +16939,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.536 gleason-index trap (PM sequence 2026-12-25q slice 2)
+
+**What.** `gleasonIndex({name?, op, counts?, probe?})`
+durable named configure/query/status, exact Gleason richness index for species counts (richness minus one over the natural log of the total, with the richness and log total) over configured counts (observations/gleason/richness/logtotal journaled, observations exact, bad counts refused named) so an agent states species richness scaled by log sample size, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`gleason-index-configured` / `gleason-index-queried`
+/ `gleason-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure counts: [10, 20, 30, 40] journaling
+observations:100.000000|gleason:0.651442|richness:4.000000|logtotal:4.605170
+and meancount=25.000000; query probe 1 returns observations 100.000000 exact (bad
+counts, bad probe refused; query before
+configure refused). Status reports the observations/meancount or empty. Config
+carries counts/result/meancount= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts gleason-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `GleasonIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-gleason-index.ts`, section `gleason-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

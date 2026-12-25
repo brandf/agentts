@@ -4876,6 +4876,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "gleason-index",
+   "file": "tests/test-gleason-index.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "gleason-index trap suite (PM sequence 2026-12-25q slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
