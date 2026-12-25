@@ -342,6 +342,7 @@ export const WRAPPER_NAMES = new Set([
   "binPacking",
   "conformalPrediction",
   "reciprocalRankFusion",
+  "isotonicRegression",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -610,6 +611,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   binPacking: ["BinPackingSpec", "BinPackingResult"],
   conformalPrediction: ["ConformalPredictionSpec", "ConformalPredictionResult"],
   reciprocalRankFusion: ["ReciprocalRankFusionSpec", "ReciprocalRankFusionResult"],
+  isotonicRegression: ["IsotonicRegressionSpec", "IsotonicRegressionResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

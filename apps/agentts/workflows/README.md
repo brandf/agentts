@@ -11384,6 +11384,36 @@ direct refusals, SIGKILL cross-shift exactly-once,
 mock leg; CLI cross-process).
 
 
+### 1.325 isotonic-regression trap (PM sequence 2026-12-24m slice 1)
+
+**What.** `isotonicRegression({name?, op, values?, weights?, probe?})`
+durable named configure/query/status, exact pool-adjacent-violators
+isotonic fit over configured values+weights (fitted values journaled,
+fitted values exact, bad values/weights refused named) so an agent
+calibrates monotone scores reproducibly, reconfigure /
+query-before-configure refused named per name per run, host-owned and
+journaled (`isotonic-regression-configured` /
+`isotonic-regression-queried` / `isotonic-regression-status`; a SIGKILL
+replay returns the stored result exactly once). Configure values
+1,3,2,5,4, weights 1,1,1,1,1 journaling fitted values
+fit1:1.000000|fit2:2.500000|fit3:2.500000|fit4:4.500000|fit5:4.500000
+and blocks 3; query probe 2 returns fit2 2.500000 exact (bad values, bad
+weights, bad probe refused; query before configure refused). Status
+reports the fitted values/blocks or empty. Config carries
+values=/weights=/result=/blocks= entries, query history carries
+query=probeP:fitI:value entries. Result: `{name, op, status, key, value,
+items, total, count, changed, config, computations}`. Queryable with
+`agentts isotonic-regression list <runId> [--name NAME] [--json]`;
+timeline plain words. Bad op/fields, the named refusals above, fields on
+the wrong op, secret-named name/field, unknown fields, and direct-trap
+garbage refuse named `IsotonicRegressionRefusal`. Host-owned: the mock
+adapter behaves identically.
+
+**State.** Tested (`tests/test-isotonic-regression.ts`, section
+`isotonic-regression`: exact, refused named, hostile + direct refusals,
+SIGKILL cross-shift exactly-once, mock leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

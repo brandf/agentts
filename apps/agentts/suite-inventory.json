@@ -2977,6 +2977,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "isotonic-regression",
+   "file": "tests/test-isotonic-regression.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "isotonic-regression trap suite (PM sequence 2026-12-24m slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

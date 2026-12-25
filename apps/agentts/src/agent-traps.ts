@@ -36680,3 +36680,152 @@ export function resolveReciprocalRankFusionTrap(
   host.journalEvent(runId, { event, runId, trapId, ...value });
   return { value };
 }
+
+
+// ------------------------------------------------------- isotonic-regression
+/** One isotonic-regression trap (2026-12-24m slice 1)
+ * — see agentts.ts isotonicRegression(). Journal-derived per
+ * name per run (isotonic-regression-configured, isotonic-regression-queried, isotonic-regression-status), exact
+ * across SIGKILL; replay returns the stored result
+ * exactly once per call. */
+export function resolveIsotonicRegressionTrap(
+  host: AgentTrapHost, runId: string, trapId: string, arg: any,
+): TrapAnswer {
+  const refuse = (message: string): TrapAnswer => ({ throw: { name: "IsotonicRegressionRefusal", message } });
+  if (!arg || typeof arg !== "object" || Array.isArray(arg)) {
+    return refuse(`isotonic-regression trap ${trapId} for run ${runId} carries a non-object spec — isotonicRegression is {name?, op, values?, weights?, probe?}; nothing journaled`);
+  }
+  const allowed = ["name", "op", "values", "weights", "probe"];
+  const bad = unknownField(arg, allowed);
+  if (bad) {
+    return refuse(isSecretStateKey(bad)
+      ? `isotonic-regression trap ${trapId} for run ${runId} carries secret-named field "${bad}" — secrets never cross a isotonic-regression trap (they would journal); nothing journaled`
+      : `isotonic-regression trap ${trapId} for run ${runId} carries unknown field "${bad}" — allowed fields are ${allowed.join(", ")}; nothing journaled`);
+  }
+  const name = arg.name === undefined ? "default" : arg.name;
+  if (typeof name !== "string" || name.length > 64 || !AGENT_NAME_RE.test(name)) {
+    return refuse(`isotonic-regression trap ${trapId} name must match ${AGENT_NAME_RE} and be at most 64 chars; nothing journaled`);
+  }
+  if (isSecretStateKey(name)) {
+    return refuse(`isotonic-regression trap ${trapId} name "${name}" is secret-named — name the isotonic-regression, never a credential; nothing journaled`);
+  }
+  const op = arg.op;
+  if (!["configure", "query", "status"].includes(op)) {
+    return refuse(`isotonic-regression "${name}" trap ${trapId} carries op ${JSON.stringify(op)?.slice(0, 40)} — op must be one of ["configure", "query", "status"]; nothing journaled`);
+  }
+  const validName = (v: any) => typeof v === "string" &&
+    v.length <= 64 && AGENT_NAME_RE.test(v) && !isSecretStateKey(v);
+  const validInt = (v: any, lo: number, hi: number) =>
+    Number.isInteger(v) && v >= lo && v <= hi;
+  const validNames = (v: any, lo: number, hi: number) => Array.isArray(v) &&
+    v.length >= lo && v.length <= hi && v.every(validName) &&
+    new Set(v).size === v.length;
+  const wrongOp = (present: string[], takes: string) =>
+    present.length ? refuse(`isotonic-regression "${name}" trap ${trapId} ${op} carries ${present.join("/")} — ${op} takes ${takes}; nothing journaled`) : null;
+  const present = (...fs: string[]) => fs.filter((f) => arg[f] !== undefined);
+  let w: TrapAnswer | null;
+  const validWord = (v: any) => typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+  const validNum = (v: any, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+  const validNums = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((x: any) => validNum(x, lo, hi));
+  const validMatrix = (v: any, lo: number, hi: number, nlo: number, nhi: number) =>
+    Array.isArray(v) && v.length >= nlo && v.length <= nhi &&
+    v.every((r: any) => validNums(r, lo, hi, v.length, v.length));
+  const encodeMatrix = (m: number[][]) => m.map((r) => r.join(",")).join("/");
+
+  if (op === "configure") {
+    if ((w = wrongOp(present("probe"), "values/weights"))) return w;
+    if (!validNums(arg.values, -1000000, 1000000, 2, 32))
+      return refuse(`isotonic-regression "${name}" trap ${trapId} bad values — values are 2..32 finite numbers -1000000..1000000; nothing journaled`);
+    if (!validNums(arg.weights, 0, 1000000, 2, 32) ||
+        (arg.weights as number[]).some((x) => x <= 0) ||
+        (arg.weights as number[]).length !== (arg.values as number[]).length)
+      return refuse(`isotonic-regression "${name}" trap ${trapId} bad weights — weights are positive finite numbers, one per value; nothing journaled`);
+  }
+  if (op === "query") {
+    if ((w = wrongOp(present("values", "weights"), "probe"))) return w;
+    if (!validInt(arg.probe, 1, 32))
+      return refuse(`isotonic-regression "${name}" trap ${trapId} bad probe — probe is an integer rank 1..32; nothing journaled`);
+  }
+  if (op === "status") {
+    if ((w = wrongOp(present("values", "weights", "probe"), "no fields"))) return w;
+  }
+
+  const journal = host.journal(runId);
+  const events = ["isotonic-regression-configured", "isotonic-regression-queried", "isotonic-regression-status"];
+  if (journal.some((e) => events.includes(e.event) && e.trapId === trapId)) {
+    try {
+      const stored = readTrapResult(host, "isotonic-regression", runId, trapId);
+      if (stored) return { value: stored };
+    } catch (e) {
+      return refuse(e instanceof Error ? e.message : String(e));
+    }
+    return refuse(`isotonic-regression "${name}" trap ${trapId} for run ${runId} journaled a record but its result store entry is missing — refusing to re-decide; nothing journaled`);
+  }
+  const last = [...journal].reverse().find((e) => events.includes(e.event) && e.name === name);
+  let value: any; let event: string;
+  let state: string[] = [...((last?.config ?? []) as string[])];
+  let history: string[] = [...((last?.computations ?? []) as string[])];
+  const base = (status: string, key: string | null, value: number | null,
+    items: string[], changed: number, total = state.length) => ({ name, op, status, key, value, items,
+    total, count: history.length, changed,
+    config: [...state], computations: [...history] });
+  const fmt = (x: number) => x.toFixed(6);
+  const resultOf = () => state.find((e) => e.startsWith("result="))!.slice("result=".length);
+  const extrasOf = () => state.filter((e) => !e.startsWith("result=")).slice(-1);
+
+  if (op === "configure") {
+    if (state.length)
+      return refuse(`isotonic-regression "${name}" trap ${trapId} reconfigure refused — "${name}" is already configured; nothing journaled`);
+
+    const values = arg.values as number[]; const weights = arg.weights as number[];
+    const blocks: { sum: number; weight: number; count: number }[] = [];
+    values.forEach((v, i) => {
+      blocks.push({ sum: weights[i] * v, weight: weights[i], count: 1 });
+      while (blocks.length >= 2 &&
+          blocks[blocks.length - 2].sum / blocks[blocks.length - 2].weight >
+          blocks[blocks.length - 1].sum / blocks[blocks.length - 1].weight) {
+        const b = blocks.pop()!; const a = blocks.pop()!;
+        blocks.push({ sum: a.sum + b.sum, weight: a.weight + b.weight, count: a.count + b.count });
+      }
+    });
+    const fitted: number[] = [];
+    for (const b of blocks) for (let i = 0; i < b.count; i++) fitted.push(b.sum / b.weight);
+    const resultEncoded = fitted.map((v, i) => `fit${i + 1}:${fmt(v)}`).join("|");
+    const extra = `blocks=${blocks.length}`;
+    const configEntries = [`values=${values.join(",")}`, `weights=${weights.join(",")}`];
+    const firstValue = Number(fmt(fitted[0])); const totalEntries = fitted.length;
+    state = [...configEntries, `result=${resultEncoded}`, extra];
+    value = base("configured", `result=${resultEncoded}`, firstValue,
+      [`result=${resultEncoded}`, extra], 1, totalEntries);
+    event = "isotonic-regression-configured";
+  } else if (op === "query") {
+    if (!state.length)
+      return refuse(`isotonic-regression "${name}" trap ${trapId} query before configure — configure values/weights first; nothing journaled`);
+    const entries = resultOf().split("|");
+    if ((arg.probe as number) > entries.length)
+      return refuse(`isotonic-regression "${name}" trap ${trapId} bad probe — probe ${arg.probe} exceeds ${entries.length} configured entries; nothing journaled`);
+    const entry = entries[(arg.probe as number) - 1];
+    const entryLabel = entry.slice(0, entry.indexOf(":"));
+    const entryValue = entry.slice(entry.indexOf(":") + 1);
+    history.push(`query=probe${arg.probe}:${entryLabel}:${entryValue}`);
+    value = base("queried", `probe=${arg.probe}`, Number(entryValue.split(",")[0]),
+      [`probe=${arg.probe}`, `${entryLabel}=${entryValue}`], 1, 2);
+    event = "isotonic-regression-queried";
+  } else {
+    if (!state.length) value = base("empty", null, 0, [], 0);
+    else {
+      const resultEncoded = resultOf();
+      value = base("status", `result=${resultEncoded}`,
+        Number(resultEncoded.split("|")[0].split(":")[1].split(",")[0]),
+        [`result=${resultEncoded}`, ...extrasOf()], 0, 2);
+    }
+    event = "isotonic-regression-status";
+  }
+
+  writeTrapResult(host, "isotonic-regression", runId, trapId, value);
+  host.journalEvent(runId, { event, runId, trapId, ...value });
+  return { value };
+}
