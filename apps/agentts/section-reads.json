@@ -797,6 +797,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-cohens-f.ts"
     ],
+    "cohens-h": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-cohens-h.ts"
+    ],
     "cohens-kappa": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-cohens-kappa.ts"
@@ -4844,6 +4848,18 @@
       "unresolved path segments: queue.json"
     ],
     "cohens-f": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "cohens-h": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

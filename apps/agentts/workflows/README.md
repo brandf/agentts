@@ -14703,6 +14703,32 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+
+### 1.450 cohens-h trap (PM sequence 2026-12-25d slice 7)
+
+**What.** `cohensH({name?, op, proportion1?, proportion2?, probe?})`
+durable named configure/query/status, exact Cohen h effect size for two proportions (twice arcsine root proportion difference, with both transformed values and the raw difference) over configured proportion1+proportion2 (observations/h/phi1/phi2/difference journaled, observations exact, bad proportion1/proportion2 refused named) so an agent sizes a proportion gap on a variance-stabilized scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`cohens-h-configured` / `cohens-h-queried`
+/ `cohens-h-status`; a SIGKILL replay returns the stored result
+exactly once). Configure proportion1: 0.6, proportion2: 0.4 journaling
+observations:2.000000|h:0.402716|phi1:1.772154|phi2:1.369438|difference:0.200000
+and absh=0.402716; query probe 1 returns observations 2.000000 exact (bad
+proportion1, proportion2, bad probe refused; query before
+configure refused). Status reports the observations/absh or empty. Config
+carries proportion1/proportion2/result/absh= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cohens-h list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CohensHRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cohens-h.ts`, section `cohens-h`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -900,6 +900,7 @@ function usage(): never {
   agentts diagnostic-odds-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (diagnostic-odds-ratio trap, PM 2026-12-25d slice 4: list a run's journaled diagnostic-odds-ratio records — workflows diagnosticOddsRatio({name?, op, truepositives?, falsepositives?, truenegatives?, falsenegatives?, probe?}) durable named configure/query/status, exact diagnostic odds ratio (true-positive times true-negative over false-positive times false-negative, with sensitivity/specificity/positive predictive value) over configured truepositives+falsepositives+truenegatives+falsenegatives (observations/dor/sensitivity/specificity/ppv journaled, observations exact, bad truepositives/falsepositives/truenegatives/falsenegatives refused named) so an agent summarizes a diagnostic test discrimination in one odds number, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts risk-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (risk-ratio trap, PM 2026-12-25d slice 5: list a run's journaled risk-ratio records — workflows riskRatio({name?, op, exposedevents?, exposedtotal?, unexposedevents?, unexposedtotal?, probe?}) durable named configure/query/status, exact risk ratio (exposed event risk over unexposed event risk, with both risks and the risk difference) over configured exposedevents+exposedtotal+unexposedevents+unexposedtotal (observations/riskratio/riskexposed/riskunexposed/riskdifference journaled, observations exact, bad exposedevents/exposedtotal/unexposedevents/unexposedtotal refused named) so an agent sizes how much an exposure multiplies event risk, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts number-needed-to-treat list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (number-needed-to-treat trap, PM 2026-12-25d slice 6: list a run's journaled number-needed-to-treat records — workflows numberNeededToTreat({name?, op, controlevents?, controltotal?, treatmentevents?, treatmenttotal?, probe?}) durable named configure/query/status, exact number needed to treat (reciprocal of control minus treatment event rate, with absolute and relative risk reduction and control event rate) over configured controlevents+controltotal+treatmentevents+treatmenttotal (observations/nnt/arr/rrr/cer journaled, observations exact, bad controlevents/controltotal/treatmentevents/treatmenttotal refused named) so an agent states how many patients to treat to prevent one event, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts cohens-h list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (cohens-h trap, PM 2026-12-25d slice 7: list a run's journaled cohens-h records — workflows cohensH({name?, op, proportion1?, proportion2?, probe?}) durable named configure/query/status, exact Cohen h effect size for two proportions (twice arcsine root proportion difference, with both transformed values and the raw difference) over configured proportion1+proportion2 (observations/h/phi1/phi2/difference journaled, observations exact, bad proportion1/proportion2 refused named) so an agent sizes a proportion gap on a variance-stabilized scale, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -20515,6 +20516,54 @@ async function cmdNumberNeededToTreat(args: string[]): Promise<number> {
   }
 }
 
+/** Cohen h proportion effect list (PM 2026-12-25d slice 7):
+ * a run's journaled cohens-h records. Flag
+ * discipline matches lineage. */
+async function cmdCohensH(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`cohens-h refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listCohensH(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "cohens-h": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no cohens-h for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`cohens-h "${e.name}" ${e.op} ${e.cohensHStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -23536,6 +23585,8 @@ async function main(): Promise<number> {
         return await cmdRiskRatio(args);
       case "number-needed-to-treat":
         return await cmdNumberNeededToTreat(args);
+      case "cohens-h":
+        return await cmdCohensH(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
