@@ -21923,6 +21923,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.734 acquisition-cost-ratio trap (sequence 2026-12-25as slice 4)
+
+**What.** `acquisitionCostRatio({name?, op, acquisitioncostfigures?, probe?})`
+durable named configure/query/status, exact Acquisition cost ratio for acquisitioncostfigures parameters (acquisition costs over new business premium, with agent acquisition costs over that new business premium) over configured acquisitioncostfigures (acquisitioncostratio/acquisitioncosts/newbusinesspremium/agentacquisitioncosts journaled, acquisitioncostratio exact, bad acquisitioncostfigures refused named) so an agent states a Acquisition cost ratio of seventeen percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`acquisition-cost-ratio-configured` / `acquisition-cost-ratio-queried`
+/ `acquisition-cost-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure acquisitioncostfigures: [170, 1000, 110] journaling
+acquisitioncostratio:0.170000|acquisitioncosts:170.000000|newbusinesspremium:1000.000000|agentacquisitioncosts:110.000000
+and agentacquisitiontonew=0.110000; query probe 1 returns acquisitioncostratio 0.170000 exact (bad
+acquisitioncostfigures, bad probe refused; query before
+configure refused). Status reports the acquisitioncostratio/agentacquisitiontonew or
+empty. Config carries acquisitioncostfigures/result/agentacquisitiontonew= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts acquisition-cost-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AcquisitionCostRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-acquisition-cost-ratio.ts`, section `acquisition-cost-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

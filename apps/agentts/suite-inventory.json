@@ -6658,6 +6658,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "acquisition-cost-ratio",
+   "file": "tests/test-acquisition-cost-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "acquisition-cost-ratio trap suite (sequence 2026-12-25as slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
