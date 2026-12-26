@@ -24523,6 +24523,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.838 compressibility-ratio trap (sequence 2026-12-25bh slice 3)
+
+**What.** `compressibilityRatio({name?, op, compressibilityfigures?, probe?})`
+durable named configure/query/status, exact Compressibility ratio for compressibilityfigures parameters (compressible blocks over total blocks, with shrunk blocks over those total blocks) over configured compressibilityfigures (compressibilityratio/compressibleblocks/totalblocks/shrunkblocks journaled, compressibilityratio exact, bad compressibilityfigures refused named) so an agent states a Compressibility ratio of sixty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`compressibility-ratio-configured` / `compressibility-ratio-queried`
+/ `compressibility-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure compressibilityfigures: [680, 1000, 430] journaling
+compressibilityratio:0.680000|compressibleblocks:680.000000|totalblocks:1000.000000|shrunkblocks:430.000000
+and shrunktototal=0.430000; query probe 1 returns compressibilityratio 0.680000 exact (bad
+compressibilityfigures, bad probe refused; query before
+configure refused). Status reports the compressibilityratio/shrunktototal or
+empty. Config carries compressibilityfigures/result/shrunktototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts compressibility-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CompressibilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-compressibility-ratio.ts`, section `compressibility-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
