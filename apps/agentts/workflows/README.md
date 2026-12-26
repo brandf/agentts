@@ -22098,6 +22098,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.741 renewal-ratio trap (sequence 2026-12-25at slice 4)
+
+**What.** `renewalRatio({name?, op, renewalfigures?, probe?})`
+durable named configure/query/status, exact Renewal ratio for renewalfigures parameters (renewed policies over expiring policies, with early renewals over those expiring policies) over configured renewalfigures (renewalratio/renewedpolicies/expiringpolicies/earlyrenewals journaled, renewalratio exact, bad renewalfigures refused named) so an agent states a Renewal ratio of eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`renewal-ratio-configured` / `renewal-ratio-queried`
+/ `renewal-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure renewalfigures: [840, 1000, 700] journaling
+renewalratio:0.840000|renewedpolicies:840.000000|expiringpolicies:1000.000000|earlyrenewals:700.000000
+and earlytoexpiring=0.700000; query probe 1 returns renewalratio 0.840000 exact (bad
+renewalfigures, bad probe refused; query before
+configure refused). Status reports the renewalratio/earlytoexpiring or
+empty. Config carries renewalfigures/result/earlytoexpiring= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts renewal-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RenewalRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-renewal-ratio.ts`, section `renewal-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
