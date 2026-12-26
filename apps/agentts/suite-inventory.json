@@ -6793,6 +6793,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "endorsement-ratio",
+   "file": "tests/test-endorsement-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "endorsement-ratio trap suite (sequence 2026-12-25au slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

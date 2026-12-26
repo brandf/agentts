@@ -22298,6 +22298,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.749 endorsement-ratio trap (sequence 2026-12-25au slice 5)
+
+**What.** `endorsementRatio({name?, op, endorsementfigures?, probe?})`
+durable named configure/query/status, exact Endorsement ratio for endorsementfigures parameters (endorsed policies over active policies, with midterm endorsements over those active policies) over configured endorsementfigures (endorsementratio/endorsedpolicies/activepolicies/midtermendorsements journaled, endorsementratio exact, bad endorsementfigures refused named) so an agent states a Endorsement ratio of twenty three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`endorsement-ratio-configured` / `endorsement-ratio-queried`
+/ `endorsement-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure endorsementfigures: [230, 1000, 170] journaling
+endorsementratio:0.230000|endorsedpolicies:230.000000|activepolicies:1000.000000|midtermendorsements:170.000000
+and midtermtoactive=0.170000; query probe 1 returns endorsementratio 0.230000 exact (bad
+endorsementfigures, bad probe refused; query before
+configure refused). Status reports the endorsementratio/midtermtoactive or
+empty. Config carries endorsementfigures/result/midtermtoactive= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts endorsement-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `EndorsementRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-endorsement-ratio.ts`, section `endorsement-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

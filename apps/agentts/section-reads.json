@@ -1422,6 +1422,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-elias-fano-encoding.ts"
     ],
+    "endorsement-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-endorsement-ratio.ts"
+    ],
     "enterprise-value-multiple": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-enterprise-value-multiple.ts"
@@ -7901,6 +7905,18 @@
       "unresolved path segments: queue.json"
     ],
     "elias-fano-encoding": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "endorsement-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
