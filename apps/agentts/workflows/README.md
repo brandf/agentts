@@ -24098,6 +24098,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.821 substitutability-ratio trap (sequence 2026-12-25be slice 7)
+
+**What.** `substitutabilityRatio({name?, op, substitutabilityfigures?, probe?})`
+durable named configure/query/status, exact Substitutability ratio for substitutabilityfigures parameters (substitutable providers over total providers, with compatible providers over those total providers) over configured substitutabilityfigures (substitutabilityratio/substitutableproviders/totalproviders/compatibleproviders journaled, substitutabilityratio exact, bad substitutabilityfigures refused named) so an agent states a Substitutability ratio of seventy percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`substitutability-ratio-configured` / `substitutability-ratio-queried`
+/ `substitutability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure substitutabilityfigures: [700, 1000, 510] journaling
+substitutabilityratio:0.700000|substitutableproviders:700.000000|totalproviders:1000.000000|compatibleproviders:510.000000
+and compatibletototal=0.510000; query probe 1 returns substitutabilityratio 0.700000 exact (bad
+substitutabilityfigures, bad probe refused; query before
+configure refused). Status reports the substitutabilityratio/compatibletototal or
+empty. Config carries substitutabilityfigures/result/compatibletototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts substitutability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SubstitutabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-substitutability-ratio.ts`, section `substitutability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
