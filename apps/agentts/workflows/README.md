@@ -18923,6 +18923,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.614 ulcer-index trap (sequence 2026-12-25ab slice 3)
+
+**What.** `ulcerIndex({name?, op, depths?, probe?})`
+durable named configure/query/status, exact Ulcer index for depths parameters (root mean square of the drawdown depths in percent, with the mean square and depth variance) over configured depths (ulcer/meansquare/maximum/minimum journaled, ulcer exact, bad depths refused named) so an agent states an Ulcer index between the mean depth and the maximum depth, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`ulcer-index-configured` / `ulcer-index-queried`
+/ `ulcer-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure depths: [10, 20] journaling
+ulcer:15.811388|meansquare:250.000000|maximum:20.000000|minimum:10.000000
+and depthvariance=25.000000; query probe 1 returns ulcer 15.811388 exact (bad
+depths, bad probe refused; query before
+configure refused). Status reports the ulcer/depthvariance or
+empty. Config carries depths/result/depthvariance= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts ulcer-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `UlcerIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-ulcer-index.ts`, section `ulcer-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

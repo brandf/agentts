@@ -5578,6 +5578,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "ulcer-index",
+   "file": "tests/test-ulcer-index.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "ulcer-index trap suite (sequence 2026-12-25ab slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
