@@ -6100,6 +6100,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "dividend-coverage",
+   "file": "tests/test-dividend-coverage.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "dividend-coverage trap suite (sequence 2026-12-25aj slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

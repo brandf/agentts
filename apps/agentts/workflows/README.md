@@ -20373,6 +20373,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.672 dividend-coverage trap (sequence 2026-12-25aj slice 5)
+
+**What.** `dividendCoverage({name?, op, divcoverfigures?, probe?})`
+durable named configure/query/status, exact Dividend coverage for divcoverfigures parameters (earnings per share over dividend per share, with dividend per share over share price) over configured divcoverfigures (dividendcoverage/eps/dividendpershare/price journaled, dividendcoverage exact, bad divcoverfigures refused named) so an agent states a Dividend coverage of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`dividend-coverage-configured` / `dividend-coverage-queried`
+/ `dividend-coverage-status`; a SIGKILL replay returns the stored result
+exactly once). Configure divcoverfigures: [6, 2, 60] journaling
+dividendcoverage:3.000000|eps:6.000000|dividendpershare:2.000000|price:60.000000
+and dividendpriceyield=0.033333; query probe 1 returns dividendcoverage 3.000000 exact (bad
+divcoverfigures, bad probe refused; query before
+configure refused). Status reports the dividendcoverage/dividendpriceyield or
+empty. Config carries divcoverfigures/result/dividendpriceyield= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts dividend-coverage list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DividendCoverageRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-dividend-coverage.ts`, section `dividend-coverage`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
