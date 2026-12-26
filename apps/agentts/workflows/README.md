@@ -21498,6 +21498,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.717 retention-ratio trap (sequence 2026-12-25aq slice 1)
+
+**What.** `retentionRatio({name?, op, retentionfigures?, probe?})`
+durable named configure/query/status, exact Retention ratio for retentionfigures parameters (retained premium over gross written premium, with direct premium over that gross written premium) over configured retentionfigures (retentionratio/retainedpremium/grosswrittenpremium/directpremium journaled, retentionratio exact, bad retentionfigures refused named) so an agent states a Retention ratio of seventy five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`retention-ratio-configured` / `retention-ratio-queried`
+/ `retention-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure retentionfigures: [750, 1000, 500] journaling
+retentionratio:0.750000|retainedpremium:750.000000|grosswrittenpremium:1000.000000|directpremium:500.000000
+and directtogrosspremium=0.500000; query probe 1 returns retentionratio 0.750000 exact (bad
+retentionfigures, bad probe refused; query before
+configure refused). Status reports the retentionratio/directtogrosspremium or
+empty. Config carries retentionfigures/result/directtogrosspremium= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts retention-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RetentionRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-retention-ratio.ts`, section `retention-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

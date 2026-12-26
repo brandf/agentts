@@ -6505,6 +6505,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "retention-ratio",
+   "file": "tests/test-retention-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "retention-ratio trap suite (sequence 2026-12-25aq slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

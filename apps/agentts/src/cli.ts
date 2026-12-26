@@ -1167,6 +1167,7 @@ function usage(): never {
   agentts premium-to-surplus-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (premium-to-surplus-ratio trap, sequence 2026-12-25ap slice 5: list a run's journaled premium-to-surplus-ratio records — workflows premiumToSurplusRatio({name?, op, premiumsurplusfigures?, probe?}) durable named configure/query/status, exact Premium to surplus ratio for premiumsurplusfigures parameters (net written premium over policyholder surplus, with retained premium over that surplus) over configured premiumsurplusfigures (premiumtosurplusratio/netpremium/surplus/retainedpremium journaled, premiumtosurplusratio exact, bad premiumsurplusfigures refused named) so an agent states a Premium to surplus ratio of eighty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts reserves-to-premium-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (reserves-to-premium-ratio trap, sequence 2026-12-25ap slice 6: list a run's journaled reserves-to-premium-ratio records — workflows reservesToPremiumRatio({name?, op, reservespremiumfigures?, probe?}) durable named configure/query/status, exact Reserves to premium ratio for reservespremiumfigures parameters (loss reserves over earned premium, with case reserves over that earned premium) over configured reservespremiumfigures (reservestopremiumratio/lossreserves/earnedpremium/casereserves journaled, reservestopremiumratio exact, bad reservespremiumfigures refused named) so an agent states a Reserves to premium ratio of eighty five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts ceded-premium-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (ceded-premium-ratio trap, sequence 2026-12-25ap slice 7: list a run's journaled ceded-premium-ratio records — workflows cededPremiumRatio({name?, op, cededfigures?, probe?}) durable named configure/query/status, exact Ceded premium ratio for cededfigures parameters (ceded premium over gross written premium, with facultative premium over that gross premium) over configured cededfigures (cededpremiumratio/cededpremium/grosspremium/facultativepremium journaled, cededpremiumratio exact, bad cededfigures refused named) so an agent states a Ceded premium ratio of twenty five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts retention-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (retention-ratio trap, sequence 2026-12-25aq slice 1: list a run's journaled retention-ratio records — workflows retentionRatio({name?, op, retentionfigures?, probe?}) durable named configure/query/status, exact Retention ratio for retentionfigures parameters (retained premium over gross written premium, with direct premium over that gross written premium) over configured retentionfigures (retentionratio/retainedpremium/grosswrittenpremium/directpremium journaled, retentionratio exact, bad retentionfigures refused named) so an agent states a Retention ratio of seventy five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -33598,6 +33599,54 @@ async function cmdCededPremiumRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Retention ratio list (sequence 2026-12-25aq slice 1):
+ * a run's journaled retention-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdRetentionRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`retention-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listRetentionRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "retention-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no retention-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`retention-ratio "${e.name}" ${e.op} ${e.retentionRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -37153,6 +37202,8 @@ async function main(): Promise<number> {
         return await cmdReservesToPremiumRatio(args);
       case "ceded-premium-ratio":
         return await cmdCededPremiumRatio(args);
+      case "retention-ratio":
+        return await cmdRetentionRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
