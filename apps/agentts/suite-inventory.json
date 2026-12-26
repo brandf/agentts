@@ -7738,6 +7738,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "exportability-ratio",
+   "file": "tests/test-exportability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "exportability-ratio trap suite (sequence 2026-12-25bj slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
