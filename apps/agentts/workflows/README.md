@@ -19598,6 +19598,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.641 asset-turnover trap (sequence 2026-12-25af slice 2)
+
+**What.** `assetTurnover({name?, op, revenueassets?, probe?})`
+durable named configure/query/status, exact Asset turnover for revenueassets parameters (revenue over total assets, with the net-income share of assets) over configured revenueassets (assetturnover/revenue/assets/netincome journaled, assetturnover exact, bad revenueassets refused named) so an agent states an Asset turnover above one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`asset-turnover-configured` / `asset-turnover-queried`
+/ `asset-turnover-status`; a SIGKILL replay returns the stored result
+exactly once). Configure revenueassets: [300, 200, 60] journaling
+assetturnover:1.500000|revenue:300.000000|assets:200.000000|netincome:60.000000
+and netincomeshare=0.300000; query probe 1 returns assetturnover 1.500000 exact (bad
+revenueassets, bad probe refused; query before
+configure refused). Status reports the assetturnover/netincomeshare or
+empty. Config carries revenueassets/result/netincomeshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts asset-turnover list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AssetTurnoverRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-asset-turnover.ts`, section `asset-turnover`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

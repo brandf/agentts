@@ -658,6 +658,7 @@ export const WRAPPER_NAMES = new Set([
   "debtRatio",
   "dividendPayout",
   "netMargin",
+  "assetTurnover",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1242,6 +1243,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   debtRatio: ["DebtRatioSpec", "DebtRatioResult"],
   dividendPayout: ["DividendPayoutSpec", "DividendPayoutResult"],
   netMargin: ["NetMarginSpec", "NetMarginResult"],
+  assetTurnover: ["AssetTurnoverSpec", "AssetTurnoverResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
