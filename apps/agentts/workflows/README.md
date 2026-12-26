@@ -20398,6 +20398,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.673 capex-to-sales trap (sequence 2026-12-25aj slice 6)
+
+**What.** `capexToSales({name?, op, capexsalesfigures?, probe?})`
+durable named configure/query/status, exact Capex to sales for capexsalesfigures parameters (capital expenditure over sales, with depreciation over that capital expenditure) over configured capexsalesfigures (capextosales/capex/sales/depreciation journaled, capextosales exact, bad capexsalesfigures refused named) so an agent states a Capex to sales of ten percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`capex-to-sales-configured` / `capex-to-sales-queried`
+/ `capex-to-sales-status`; a SIGKILL replay returns the stored result
+exactly once). Configure capexsalesfigures: [80, 800, 40] journaling
+capextosales:0.100000|capex:80.000000|sales:800.000000|depreciation:40.000000
+and depreciationtocapex=0.500000; query probe 1 returns capextosales 0.100000 exact (bad
+capexsalesfigures, bad probe refused; query before
+configure refused). Status reports the capextosales/depreciationtocapex or
+empty. Config carries capexsalesfigures/result/depreciationtocapex= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts capex-to-sales list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CapexToSalesRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-capex-to-sales.ts`, section `capex-to-sales`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
