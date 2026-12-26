@@ -19048,6 +19048,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.619 gain-to-pain-ratio trap (sequence 2026-12-25ac slice 1)
+
+**What.** `gainToPainRatio({name?, op, returns?, probe?})`
+durable named configure/query/status, exact Gain-to-pain ratio for returns parameters (total gains over total loss magnitude, with the net return and gain share) over configured returns (gainpain/net/losses/gains journaled, gainpain exact, bad returns refused named) so an agent states a Gain-to-pain ratio above two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`gain-to-pain-ratio-configured` / `gain-to-pain-ratio-queried`
+/ `gain-to-pain-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure returns: [0.3, 0.12] journaling
+gainpain:2.500000|net:0.180000|losses:0.120000|gains:0.300000
+and gainshare=0.714286; query probe 1 returns gainpain 2.500000 exact (bad
+returns, bad probe refused; query before
+configure refused). Status reports the gainpain/gainshare or
+empty. Config carries returns/result/gainshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts gain-to-pain-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `GainToPainRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-gain-to-pain-ratio.ts`, section `gain-to-pain-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
