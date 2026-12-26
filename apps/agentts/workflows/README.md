@@ -21673,6 +21673,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.724 unearned-premium-ratio trap (sequence 2026-12-25ar slice 1)
+
+**What.** `unearnedPremiumRatio({name?, op, unearnedpremiumfigures?, probe?})`
+durable named configure/query/status, exact Unearned premium ratio for unearnedpremiumfigures parameters (unearned premium over gross written premium, with direct unearned premium over that gross written premium) over configured unearnedpremiumfigures (unearnedpremiumratio/unearnedpremium/grosswrittenpremium/directunearnedpremium journaled, unearnedpremiumratio exact, bad unearnedpremiumfigures refused named) so an agent states a Unearned premium ratio of twenty five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`unearned-premium-ratio-configured` / `unearned-premium-ratio-queried`
+/ `unearned-premium-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure unearnedpremiumfigures: [250, 1000, 150] journaling
+unearnedpremiumratio:0.250000|unearnedpremium:250.000000|grosswrittenpremium:1000.000000|directunearnedpremium:150.000000
+and directunearnedtogross=0.150000; query probe 1 returns unearnedpremiumratio 0.250000 exact (bad
+unearnedpremiumfigures, bad probe refused; query before
+configure refused). Status reports the unearnedpremiumratio/directunearnedtogross or
+empty. Config carries unearnedpremiumfigures/result/directunearnedtogross= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts unearned-premium-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `UnearnedPremiumRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-unearned-premium-ratio.ts`, section `unearned-premium-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
