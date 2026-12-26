@@ -19873,6 +19873,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.652 free-cash-flow-yield trap (sequence 2026-12-25ag slice 6)
+
+**What.** `freeCashFlowYield({name?, op, cashflowfigures?, probe?})`
+durable named configure/query/status, exact Free cash flow yield for cashflowfigures parameters (free cash flow over market capitalization, with capital expenditure over free cash flow) over configured cashflowfigures (freecashflowyield/freecashflow/marketcap/capex journaled, freecashflowyield exact, bad cashflowfigures refused named) so an agent states a Free cash flow yield of ten percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`free-cash-flow-yield-configured` / `free-cash-flow-yield-queried`
+/ `free-cash-flow-yield-status`; a SIGKILL replay returns the stored result
+exactly once). Configure cashflowfigures: [16, 160, 8] journaling
+freecashflowyield:0.100000|freecashflow:16.000000|marketcap:160.000000|capex:8.000000
+and capextofcf=0.500000; query probe 1 returns freecashflowyield 0.100000 exact (bad
+cashflowfigures, bad probe refused; query before
+configure refused). Status reports the freecashflowyield/capextofcf or
+empty. Config carries cashflowfigures/result/capextofcf= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts free-cash-flow-yield list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `FreeCashFlowYieldRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-free-cash-flow-yield.ts`, section `free-cash-flow-yield`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
