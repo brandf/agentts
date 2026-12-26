@@ -1207,6 +1207,7 @@ function usage(): never {
   agentts survey-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (survey-ratio trap, sequence 2026-12-25av slice 3: list a run's journaled survey-ratio records — workflows surveyRatio({name?, op, surveyfigures?, probe?}) durable named configure/query/status, exact Survey ratio for surveyfigures parameters (surveyed accounts over target accounts, with completed surveys over those target accounts) over configured surveyfigures (surveyratio/surveyedaccounts/targetaccounts/completedsurveys journaled, surveyratio exact, bad surveyfigures refused named) so an agent states a Survey ratio of twenty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts loss-control-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (loss-control-ratio trap, sequence 2026-12-25av slice 4: list a run's journaled loss-control-ratio records — workflows lossControlRatio({name?, op, losscontrolfigures?, probe?}) durable named configure/query/status, exact Loss control ratio for losscontrolfigures parameters (controlled risks over flagged risks, with verified controls over those flagged risks) over configured losscontrolfigures (losscontrolratio/controlledrisks/flaggedrisks/verifiedcontrols journaled, losscontrolratio exact, bad losscontrolfigures refused named) so an agent states a Loss control ratio of fifty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts premium-audit-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (premium-audit-ratio trap, sequence 2026-12-25av slice 5: list a run's journaled premium-audit-ratio records — workflows premiumAuditRatio({name?, op, premiumauditfigures?, probe?}) durable named configure/query/status, exact Premium audit ratio for premiumauditfigures parameters (adjusted premiums over audited premiums, with additional premiums over those audited premiums) over configured premiumauditfigures (premiumauditratio/adjustedpremiums/auditedpremiums/additionalpremiums journaled, premiumauditratio exact, bad premiumauditfigures refused named) so an agent states a Premium audit ratio of thirty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts safety-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (safety-ratio trap, sequence 2026-12-25av slice 6: list a run's journaled safety-ratio records — workflows safetyRatio({name?, op, safetyfigures?, probe?}) durable named configure/query/status, exact Safety ratio for safetyfigures parameters (compliant sites over inspected sites, with certified sites over those inspected sites) over configured safetyfigures (safetyratio/compliantsites/inspectedsites/certifiedsites journaled, safetyratio exact, bad safetyfigures refused named) so an agent states a Safety ratio of sixty one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -35558,6 +35559,54 @@ async function cmdPremiumAuditRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Safety ratio list (sequence 2026-12-25av slice 6):
+ * a run's journaled safety-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdSafetyRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`safety-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listSafetyRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "safety-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no safety-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`safety-ratio "${e.name}" ${e.op} ${e.safetyRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -39193,6 +39242,8 @@ async function main(): Promise<number> {
         return await cmdLossControlRatio(args);
       case "premium-audit-ratio":
         return await cmdPremiumAuditRatio(args);
+      case "safety-ratio":
+        return await cmdSafetyRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
