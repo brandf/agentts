@@ -21723,6 +21723,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.726 salvage-subrogation-ratio trap (sequence 2026-12-25ar slice 3)
+
+**What.** `salvageSubrogationRatio({name?, op, salvagesubrogationfigures?, probe?})`
+durable named configure/query/status, exact Salvage subrogation ratio for salvagesubrogationfigures parameters (salvage and subrogation recoveries over incurred losses, with subrogation recoveries over those incurred losses) over configured salvagesubrogationfigures (salvagesubrogationratio/salvageandsubrogation/incurredlosses/subrogationrecoveries journaled, salvagesubrogationratio exact, bad salvagesubrogationfigures refused named) so an agent states a Salvage subrogation ratio of six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`salvage-subrogation-ratio-configured` / `salvage-subrogation-ratio-queried`
+/ `salvage-subrogation-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure salvagesubrogationfigures: [60, 1000, 25] journaling
+salvagesubrogationratio:0.060000|salvageandsubrogation:60.000000|incurredlosses:1000.000000|subrogationrecoveries:25.000000
+and subrogationtoincurredlosses=0.025000; query probe 1 returns salvagesubrogationratio 0.060000 exact (bad
+salvagesubrogationfigures, bad probe refused; query before
+configure refused). Status reports the salvagesubrogationratio/subrogationtoincurredlosses or
+empty. Config carries salvagesubrogationfigures/result/subrogationtoincurredlosses= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts salvage-subrogation-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SalvageSubrogationRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-salvage-subrogation-ratio.ts`, section `salvage-subrogation-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

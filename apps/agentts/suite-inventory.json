@@ -6586,6 +6586,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "salvage-subrogation-ratio",
+   "file": "tests/test-salvage-subrogation-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "salvage-subrogation-ratio trap suite (sequence 2026-12-25ar slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

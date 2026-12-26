@@ -1176,6 +1176,7 @@ function usage(): never {
   agentts policyholder-surplus-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (policyholder-surplus-ratio trap, sequence 2026-12-25aq slice 7: list a run's journaled policyholder-surplus-ratio records — workflows policyholderSurplusRatio({name?, op, policyholdersurplusfigures?, probe?}) durable named configure/query/status, exact Policyholder surplus ratio for policyholdersurplusfigures parameters (policyholder surplus over total assets, with retained surplus over those total assets) over configured policyholdersurplusfigures (policyholdersurplusratio/policyholdersurplus/totalassets/retainedsurplus journaled, policyholdersurplusratio exact, bad policyholdersurplusfigures refused named) so an agent states a Policyholder surplus ratio of forty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts unearned-premium-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (unearned-premium-ratio trap, sequence 2026-12-25ar slice 1: list a run's journaled unearned-premium-ratio records — workflows unearnedPremiumRatio({name?, op, unearnedpremiumfigures?, probe?}) durable named configure/query/status, exact Unearned premium ratio for unearnedpremiumfigures parameters (unearned premium over gross written premium, with direct unearned premium over that gross written premium) over configured unearnedpremiumfigures (unearnedpremiumratio/unearnedpremium/grosswrittenpremium/directunearnedpremium journaled, unearnedpremiumratio exact, bad unearnedpremiumfigures refused named) so an agent states a Unearned premium ratio of twenty five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts agents-balance-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (agents-balance-ratio trap, sequence 2026-12-25ar slice 2: list a run's journaled agents-balance-ratio records — workflows agentsBalanceRatio({name?, op, agentsbalancefigures?, probe?}) durable named configure/query/status, exact Agents balance ratio for agentsbalancefigures parameters (agents balances over admitted assets, with current agents balances over those admitted assets) over configured agentsbalancefigures (agentsbalanceratio/agentsbalances/admittedassets/currentagentsbalances journaled, agentsbalanceratio exact, bad agentsbalancefigures refused named) so an agent states a Agents balance ratio of nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts salvage-subrogation-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (salvage-subrogation-ratio trap, sequence 2026-12-25ar slice 3: list a run's journaled salvage-subrogation-ratio records — workflows salvageSubrogationRatio({name?, op, salvagesubrogationfigures?, probe?}) durable named configure/query/status, exact Salvage subrogation ratio for salvagesubrogationfigures parameters (salvage and subrogation recoveries over incurred losses, with subrogation recoveries over those incurred losses) over configured salvagesubrogationfigures (salvagesubrogationratio/salvageandsubrogation/incurredlosses/subrogationrecoveries journaled, salvagesubrogationratio exact, bad salvagesubrogationfigures refused named) so an agent states a Salvage subrogation ratio of six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -34039,6 +34040,54 @@ async function cmdAgentsBalanceRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Salvage subrogation ratio list (sequence 2026-12-25ar slice 3):
+ * a run's journaled salvage-subrogation-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdSalvageSubrogationRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`salvage-subrogation-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listSalvageSubrogationRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "salvage-subrogation-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no salvage-subrogation-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`salvage-subrogation-ratio "${e.name}" ${e.op} ${e.salvageSubrogationRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -37612,6 +37661,8 @@ async function main(): Promise<number> {
         return await cmdUnearnedPremiumRatio(args);
       case "agents-balance-ratio":
         return await cmdAgentsBalanceRatio(args);
+      case "salvage-subrogation-ratio":
+        return await cmdSalvageSubrogationRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
