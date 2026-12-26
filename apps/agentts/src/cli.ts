@@ -1217,6 +1217,7 @@ function usage(): never {
   agentts resolution-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (resolution-ratio trap, sequence 2026-12-25aw slice 6: list a run's journaled resolution-ratio records — workflows resolutionRatio({name?, op, resolutionfigures?, probe?}) durable named configure/query/status, exact Resolution ratio for resolutionfigures parameters (resolved cases over reported cases, with verified cases over those reported cases) over configured resolutionfigures (resolutionratio/resolvedcases/reportedcases/verifiedcases journaled, resolutionratio exact, bad resolutionfigures refused named) so an agent states a Resolution ratio of eighty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts remediation-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (remediation-ratio trap, sequence 2026-12-25aw slice 7: list a run's journaled remediation-ratio records — workflows remediationRatio({name?, op, remediationfigures?, probe?}) durable named configure/query/status, exact Remediation ratio for remediationfigures parameters (remediated findings over total findings, with closed findings over those total findings) over configured remediationfigures (remediationratio/remediatedfindings/totalfindings/closedfindings journaled, remediationratio exact, bad remediationfigures refused named) so an agent states a Remediation ratio of forty five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts onboarding-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (onboarding-ratio trap, sequence 2026-12-25ax slice 1: list a run's journaled onboarding-ratio records — workflows onboardingRatio({name?, op, onboardingfigures?, probe?}) durable named configure/query/status, exact Onboarding ratio for onboardingfigures parameters (completed hires over total hires, with verified hires over those total hires) over configured onboardingfigures (onboardingratio/completedhires/totalhires/verifiedhires journaled, onboardingratio exact, bad onboardingfigures refused named) so an agent states a Onboarding ratio of seventy two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts attrition-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (attrition-ratio trap, sequence 2026-12-25ax slice 2: list a run's journaled attrition-ratio records — workflows attritionRatio({name?, op, attritionfigures?, probe?}) durable named configure/query/status, exact Attrition ratio for attritionfigures parameters (departed staff over average staff, with voluntary departures over that average staff) over configured attritionfigures (attritionratio/departedstaff/averagestaff/voluntarydepartures journaled, attritionratio exact, bad attritionfigures refused named) so an agent states a Attrition ratio of fourteen percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -36048,6 +36049,54 @@ async function cmdOnboardingRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Attrition ratio list (sequence 2026-12-25ax slice 2):
+ * a run's journaled attrition-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdAttritionRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`attrition-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listAttritionRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "attrition-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no attrition-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`attrition-ratio "${e.name}" ${e.op} ${e.attritionRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -39703,6 +39752,8 @@ async function main(): Promise<number> {
         return await cmdRemediationRatio(args);
       case "onboarding-ratio":
         return await cmdOnboardingRatio(args);
+      case "attrition-ratio":
+        return await cmdAttritionRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

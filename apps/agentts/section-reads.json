@@ -150,6 +150,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-attributable-fraction.ts"
     ],
+    "attrition-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-attrition-ratio.ts"
+    ],
     "auction": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-auction.ts"
@@ -4317,6 +4321,18 @@
       "unresolved path segments: queue.json"
     ],
     "attributable-fraction": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "attrition-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

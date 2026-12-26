@@ -22748,6 +22748,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.767 attrition-ratio trap (sequence 2026-12-25ax slice 2)
+
+**What.** `attritionRatio({name?, op, attritionfigures?, probe?})`
+durable named configure/query/status, exact Attrition ratio for attritionfigures parameters (departed staff over average staff, with voluntary departures over that average staff) over configured attritionfigures (attritionratio/departedstaff/averagestaff/voluntarydepartures journaled, attritionratio exact, bad attritionfigures refused named) so an agent states a Attrition ratio of fourteen percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`attrition-ratio-configured` / `attrition-ratio-queried`
+/ `attrition-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure attritionfigures: [140, 1000, 90] journaling
+attritionratio:0.140000|departedstaff:140.000000|averagestaff:1000.000000|voluntarydepartures:90.000000
+and voluntarytoaverage=0.090000; query probe 1 returns attritionratio 0.140000 exact (bad
+attritionfigures, bad probe refused; query before
+configure refused). Status reports the attritionratio/voluntarytoaverage or
+empty. Config carries attritionfigures/result/voluntarytoaverage= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts attrition-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AttritionRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-attrition-ratio.ts`, section `attrition-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
