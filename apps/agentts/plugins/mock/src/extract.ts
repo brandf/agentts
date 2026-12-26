@@ -644,6 +644,7 @@ export const WRAPPER_NAMES = new Set([
   "diversificationRatio",
   "effectiveNumberAssets",
   "activeShare",
+  "trackingError",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1214,6 +1215,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   diversificationRatio: ["DiversificationRatioSpec", "DiversificationRatioResult"],
   effectiveNumberAssets: ["EffectiveNumberAssetsSpec", "EffectiveNumberAssetsResult"],
   activeShare: ["ActiveShareSpec", "ActiveShareResult"],
+  trackingError: ["TrackingErrorSpec", "TrackingErrorResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

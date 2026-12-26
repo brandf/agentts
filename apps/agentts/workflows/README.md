@@ -19248,6 +19248,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.627 tracking-error trap (sequence 2026-12-25ad slice 2)
+
+**What.** `trackingError({name?, op, trackinginputs?, probe?})`
+durable named configure/query/status, exact Tracking error for trackinginputs parameters (excess-return volatility, with the information ratio and tracking variance) over configured trackinginputs (tracking/information/excess/benchmark journaled, tracking exact, bad trackinginputs refused named) so an agent states an information ratio of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`tracking-error-configured` / `tracking-error-queried`
+/ `tracking-error-status`; a SIGKILL replay returns the stored result
+exactly once). Configure trackinginputs: [0.06, 0.03, 0.02] journaling
+tracking:0.030000|information:2.000000|excess:0.060000|benchmark:0.020000
+and trackingvariance=0.000900; query probe 1 returns tracking 0.030000 exact (bad
+trackinginputs, bad probe refused; query before
+configure refused). Status reports the tracking/trackingvariance or
+empty. Config carries trackinginputs/result/trackingvariance= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts tracking-error list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `TrackingErrorRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-tracking-error.ts`, section `tracking-error`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
