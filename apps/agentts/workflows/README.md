@@ -19373,6 +19373,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.632 portfolio-turnover trap (sequence 2026-12-25ad slice 7)
+
+**What.** `portfolioTurnover({name?, op, tradedassets?, probe?})`
+durable named configure/query/status, exact Portfolio turnover for tradedassets parameters (traded value over average assets, with the trading-cost share) over configured tradedassets (turnover/traded/averageassets/costs journaled, turnover exact, bad tradedassets refused named) so an agent states a Portfolio turnover below one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`portfolio-turnover-configured` / `portfolio-turnover-queried`
+/ `portfolio-turnover-status`; a SIGKILL replay returns the stored result
+exactly once). Configure tradedassets: [60, 100, 20] journaling
+turnover:0.600000|traded:60.000000|averageassets:100.000000|costs:20.000000
+and costshare=0.333333; query probe 1 returns turnover 0.600000 exact (bad
+tradedassets, bad probe refused; query before
+configure refused). Status reports the turnover/costshare or
+empty. Config carries tradedassets/result/costshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts portfolio-turnover list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PortfolioTurnoverRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-portfolio-turnover.ts`, section `portfolio-turnover`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
