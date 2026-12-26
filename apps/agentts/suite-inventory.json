@@ -7135,6 +7135,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "scalability-ratio",
+   "file": "tests/test-scalability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "scalability-ratio trap suite (sequence 2026-12-25ba slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
