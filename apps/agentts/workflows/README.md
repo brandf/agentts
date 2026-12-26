@@ -22673,6 +22673,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.764 resolution-ratio trap (sequence 2026-12-25aw slice 6)
+
+**What.** `resolutionRatio({name?, op, resolutionfigures?, probe?})`
+durable named configure/query/status, exact Resolution ratio for resolutionfigures parameters (resolved cases over reported cases, with verified cases over those reported cases) over configured resolutionfigures (resolutionratio/resolvedcases/reportedcases/verifiedcases journaled, resolutionratio exact, bad resolutionfigures refused named) so an agent states a Resolution ratio of eighty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`resolution-ratio-configured` / `resolution-ratio-queried`
+/ `resolution-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure resolutionfigures: [820, 1000, 690] journaling
+resolutionratio:0.820000|resolvedcases:820.000000|reportedcases:1000.000000|verifiedcases:690.000000
+and verifiedtoreported=0.690000; query probe 1 returns resolutionratio 0.820000 exact (bad
+resolutionfigures, bad probe refused; query before
+configure refused). Status reports the resolutionratio/verifiedtoreported or
+empty. Config carries resolutionfigures/result/verifiedtoreported= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts resolution-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ResolutionRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-resolution-ratio.ts`, section `resolution-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

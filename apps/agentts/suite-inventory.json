@@ -6928,6 +6928,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "resolution-ratio",
+   "file": "tests/test-resolution-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "resolution-ratio trap suite (sequence 2026-12-25aw slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
