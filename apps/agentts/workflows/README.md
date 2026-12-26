@@ -22373,6 +22373,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.752 audit-ratio trap (sequence 2026-12-25av slice 1)
+
+**What.** `auditRatio({name?, op, auditfigures?, probe?})`
+durable named configure/query/status, exact Audit ratio for auditfigures parameters (audited policies over eligible policies, with field audits over those eligible policies) over configured auditfigures (auditratio/auditedpolicies/eligiblepolicies/fieldaudits journaled, auditratio exact, bad auditfigures refused named) so an agent states a Audit ratio of thirty seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`audit-ratio-configured` / `audit-ratio-queried`
+/ `audit-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure auditfigures: [370, 1000, 260] journaling
+auditratio:0.370000|auditedpolicies:370.000000|eligiblepolicies:1000.000000|fieldaudits:260.000000
+and fieldtoeligible=0.260000; query probe 1 returns auditratio 0.370000 exact (bad
+auditfigures, bad probe refused; query before
+configure refused). Status reports the auditratio/fieldtoeligible or
+empty. Config carries auditfigures/result/fieldtoeligible= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts audit-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AuditRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-audit-ratio.ts`, section `audit-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
