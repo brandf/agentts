@@ -689,6 +689,7 @@ import {
   resolveLoanToValueRatioTrap,
   resolveLoanToDepositRatioTrap,
   resolveCapitalAdequacyRatioTrap,
+  resolveLiquidityCoverageRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -22946,6 +22947,30 @@ export class Host {
       }));
   }
 
+  /** Queryable liquidity-coverage-ratio (sequence 2026-12-25al slice 5):
+   * journaled liquidity-coverage-ratio-configured, liquidity-coverage-ratio-queried, liquidity-coverage-ratio-status records, optionally filtered by name. */
+  listLiquidityCoverageRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`liquidity-coverage-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`liquidity-coverage-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["liquidity-coverage-ratio-configured", "liquidity-coverage-ratio-queried", "liquidity-coverage-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        liquidityCoverageRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -29009,6 +29034,11 @@ export class Host {
         // Capital adequacy ratio trap (sequence 2026-12-25al slice 4):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveCapitalAdequacyRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "liquidityCoverageRatio": {
+        // Liquidity coverage ratio trap (sequence 2026-12-25al slice 5):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveLiquidityCoverageRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

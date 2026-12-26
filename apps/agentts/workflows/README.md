@@ -20723,6 +20723,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.686 liquidity-coverage-ratio trap (sequence 2026-12-25al slice 5)
+
+**What.** `liquidityCoverageRatio({name?, op, lcrfigures?, probe?})`
+durable named configure/query/status, exact Liquidity coverage ratio for lcrfigures parameters (high quality liquid assets over net cash outflows, with inflows over those outflows) over configured lcrfigures (liquiditycoverageratio/liquidassets/outflows/inflows journaled, liquiditycoverageratio exact, bad lcrfigures refused named) so an agent states a Liquidity coverage ratio of one and a half, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`liquidity-coverage-ratio-configured` / `liquidity-coverage-ratio-queried`
+/ `liquidity-coverage-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure lcrfigures: [150, 100, 50] journaling
+liquiditycoverageratio:1.500000|liquidassets:150.000000|outflows:100.000000|inflows:50.000000
+and inflowstooutflows=0.500000; query probe 1 returns liquiditycoverageratio 1.500000 exact (bad
+lcrfigures, bad probe refused; query before
+configure refused). Status reports the liquiditycoverageratio/inflowstooutflows or
+empty. Config carries lcrfigures/result/inflowstooutflows= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts liquidity-coverage-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LiquidityCoverageRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-liquidity-coverage-ratio.ts`, section `liquidity-coverage-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
