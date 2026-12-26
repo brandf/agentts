@@ -23573,6 +23573,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.800 installability-ratio trap (sequence 2026-12-25bb slice 7)
+
+**What.** `installabilityRatio({name?, op, installabilityfigures?, probe?})`
+durable named configure/query/status, exact Installability ratio for installabilityfigures parameters (installable packages over total packages, with signed packages over those total packages) over configured installabilityfigures (installabilityratio/installablepackages/totalpackages/signedpackages journaled, installabilityratio exact, bad installabilityfigures refused named) so an agent states a Installability ratio of eighty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`installability-ratio-configured` / `installability-ratio-queried`
+/ `installability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure installabilityfigures: [890, 1000, 780] journaling
+installabilityratio:0.890000|installablepackages:890.000000|totalpackages:1000.000000|signedpackages:780.000000
+and signedtototal=0.780000; query probe 1 returns installabilityratio 0.890000 exact (bad
+installabilityfigures, bad probe refused; query before
+configure refused). Status reports the installabilityratio/signedtototal or
+empty. Config carries installabilityfigures/result/signedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts installability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `InstallabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-installability-ratio.ts`, section `installability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
