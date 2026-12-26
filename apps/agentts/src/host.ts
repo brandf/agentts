@@ -740,6 +740,7 @@ import {
   resolveAcquisitionCostRatioTrap,
   resolveClaimsSettlementRatioTrap,
   resolveReinsuranceDependenceRatioTrap,
+  resolveInvestmentYieldRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -24221,6 +24222,30 @@ export class Host {
       }));
   }
 
+  /** Queryable investment-yield-ratio (sequence 2026-12-25as slice 7):
+   * journaled investment-yield-ratio-configured, investment-yield-ratio-queried, investment-yield-ratio-status records, optionally filtered by name. */
+  listInvestmentYieldRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`investment-yield-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`investment-yield-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["investment-yield-ratio-configured", "investment-yield-ratio-queried", "investment-yield-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        investmentYieldRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -30539,6 +30564,11 @@ export class Host {
         // Reinsurance dependence ratio trap (sequence 2026-12-25as slice 6):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveReinsuranceDependenceRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "investmentYieldRatio": {
+        // Investment yield ratio trap (sequence 2026-12-25as slice 7):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveInvestmentYieldRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

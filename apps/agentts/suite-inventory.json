@@ -6685,6 +6685,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "investment-yield-ratio",
+   "file": "tests/test-investment-yield-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "investment-yield-ratio trap suite (sequence 2026-12-25as slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
