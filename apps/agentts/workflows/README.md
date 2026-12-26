@@ -22998,6 +22998,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.777 accuracy-ratio trap (sequence 2026-12-25ay slice 5)
+
+**What.** `accuracyRatio({name?, op, accuracyfigures?, probe?})`
+durable named configure/query/status, exact Accuracy ratio for accuracyfigures parameters (correct predictions over total predictions, with confident predictions over those total predictions) over configured accuracyfigures (accuracyratio/correctpredictions/totalpredictions/confidentpredictions journaled, accuracyratio exact, bad accuracyfigures refused named) so an agent states a Accuracy ratio of ninety three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`accuracy-ratio-configured` / `accuracy-ratio-queried`
+/ `accuracy-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure accuracyfigures: [930, 1000, 870] journaling
+accuracyratio:0.930000|correctpredictions:930.000000|totalpredictions:1000.000000|confidentpredictions:870.000000
+and confidenttototal=0.870000; query probe 1 returns accuracyratio 0.930000 exact (bad
+accuracyfigures, bad probe refused; query before
+configure refused). Status reports the accuracyratio/confidenttototal or
+empty. Config carries accuracyfigures/result/confidenttototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts accuracy-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AccuracyRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-accuracy-ratio.ts`, section `accuracy-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

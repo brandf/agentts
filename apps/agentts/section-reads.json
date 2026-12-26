@@ -6,6 +6,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-a-star-planner.ts"
     ],
+    "accuracy-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-accuracy-ratio.ts"
+    ],
     "ace-richness": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-ace-richness.ts"
@@ -3927,6 +3931,18 @@
   },
   "scratch": {
     "a-star-planner": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "accuracy-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
