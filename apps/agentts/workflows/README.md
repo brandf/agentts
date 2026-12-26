@@ -19648,6 +19648,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.643 receivables-turnover trap (sequence 2026-12-25af slice 4)
+
+**What.** `receivablesTurnover({name?, op, creditfigures?, probe?})`
+durable named configure/query/status, exact Receivables turnover for creditfigures parameters (credit sales over average receivables, with the allowance share of receivables) over configured creditfigures (receivablesturnover/creditsales/receivables/allowance journaled, receivablesturnover exact, bad creditfigures refused named) so an agent states a Receivables turnover of four, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`receivables-turnover-configured` / `receivables-turnover-queried`
+/ `receivables-turnover-status`; a SIGKILL replay returns the stored result
+exactly once). Configure creditfigures: [360, 90, 45] journaling
+receivablesturnover:4.000000|creditsales:360.000000|receivables:90.000000|allowance:45.000000
+and allowanceshare=0.500000; query probe 1 returns receivablesturnover 4.000000 exact (bad
+creditfigures, bad probe refused; query before
+configure refused). Status reports the receivablesturnover/allowanceshare or
+empty. Config carries creditfigures/result/allowanceshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts receivables-turnover list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ReceivablesTurnoverRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-receivables-turnover.ts`, section `receivables-turnover`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
