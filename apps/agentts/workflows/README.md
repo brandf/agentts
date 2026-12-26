@@ -23723,6 +23723,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.806 flexibility-ratio trap (sequence 2026-12-25bc slice 6)
+
+**What.** `flexibilityRatio({name?, op, flexibilityfigures?, probe?})`
+durable named configure/query/status, exact Flexibility ratio for flexibilityfigures parameters (flexible workflows over total workflows, with tunable workflows over those total workflows) over configured flexibilityfigures (flexibilityratio/flexibleworkflows/totalworkflows/tunableworkflows journaled, flexibilityratio exact, bad flexibilityfigures refused named) so an agent states a Flexibility ratio of seventy two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`flexibility-ratio-configured` / `flexibility-ratio-queried`
+/ `flexibility-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure flexibilityfigures: [720, 1000, 580] journaling
+flexibilityratio:0.720000|flexibleworkflows:720.000000|totalworkflows:1000.000000|tunableworkflows:580.000000
+and tunabletototal=0.580000; query probe 1 returns flexibilityratio 0.720000 exact (bad
+flexibilityfigures, bad probe refused; query before
+configure refused). Status reports the flexibilityratio/tunabletototal or
+empty. Config carries flexibilityfigures/result/tunabletototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts flexibility-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `FlexibilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-flexibility-ratio.ts`, section `flexibility-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -7306,6 +7306,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "flexibility-ratio",
+   "file": "tests/test-flexibility-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "flexibility-ratio trap suite (sequence 2026-12-25bc slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
