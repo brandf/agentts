@@ -24648,6 +24648,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.843 sortability-ratio trap (sequence 2026-12-25bi slice 1)
+
+**What.** `sortabilityRatio({name?, op, sortabilityfigures?, probe?})`
+durable named configure/query/status, exact Sortability ratio for sortabilityfigures parameters (sortable columns over total columns, with sorted columns over those total columns) over configured sortabilityfigures (sortabilityratio/sortablecolumns/totalcolumns/sortedcolumns journaled, sortabilityratio exact, bad sortabilityfigures refused named) so an agent states a Sortability ratio of eighty seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`sortability-ratio-configured` / `sortability-ratio-queried`
+/ `sortability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure sortabilityfigures: [870, 1000, 640] journaling
+sortabilityratio:0.870000|sortablecolumns:870.000000|totalcolumns:1000.000000|sortedcolumns:640.000000
+and sortedtototal=0.640000; query probe 1 returns sortabilityratio 0.870000 exact (bad
+sortabilityfigures, bad probe refused; query before
+configure refused). Status reports the sortabilityratio/sortedtototal or
+empty. Config carries sortabilityfigures/result/sortedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts sortability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SortabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-sortability-ratio.ts`, section `sortability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
