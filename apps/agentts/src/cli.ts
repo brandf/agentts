@@ -1068,6 +1068,7 @@ function usage(): never {
   agentts pain-index list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (pain-index trap, sequence 2026-12-25ab slice 4: list a run's journaled pain-index records — workflows painIndex({name?, op, paindepths?, probe?}) durable named configure/query/status, exact Pain index for paindepths parameters (mean of the drawdown depths in percent, with the total depth and depth range) over configured paindepths (pain/total/maximum/minimum journaled, pain exact, bad paindepths refused named) so an agent states a Pain index below the maximum depth, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts sterling-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (sterling-ratio trap, sequence 2026-12-25ab slice 5: list a run's journaled sterling-ratio records — workflows sterlingRatio({name?, op, annual?, probe?}) durable named configure/query/status, exact Sterling ratio for annual parameters (return minus risk-free rate over average maximum drawdown less ten percent, with the excess return and drawdown share) over configured annual (sterling/excess/adjusted/drawdown journaled, sterling exact, bad annual refused named) so an agent states a Sterling ratio above one, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts burke-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (burke-ratio trap, sequence 2026-12-25ab slice 6: list a run's journaled burke-ratio records — workflows burkeRatio({name?, op, drawdowns?, probe?}) durable named configure/query/status, exact Burke ratio for drawdowns parameters (return minus risk-free rate over the root sum of squared drawdowns, with the excess return and maximum drawdown) over configured drawdowns (burke/excess/root/squares journaled, burke exact, bad drawdowns refused named) so an agent states a Burke ratio above one, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts martin-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (martin-ratio trap, sequence 2026-12-25ab slice 7: list a run's journaled martin-ratio records — workflows martinRatio({name?, op, ulcerdepths?, probe?}) durable named configure/query/status, exact Martin ratio for ulcerdepths parameters (return minus risk-free rate over the Ulcer index as a fraction, with the excess return and mean square depth) over configured ulcerdepths (martin/excess/ulcer/riskfree journaled, martin exact, bad ulcerdepths refused named) so an agent states a positive Martin ratio below one, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -28747,6 +28748,54 @@ async function cmdBurkeRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Martin ratio list (sequence 2026-12-25ab slice 7):
+ * a run's journaled martin-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdMartinRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`martin-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listMartinRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "martin-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no martin-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`martin-ratio "${e.name}" ${e.op} ${e.martinRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -32104,6 +32153,8 @@ async function main(): Promise<number> {
         return await cmdSterlingRatio(args);
       case "burke-ratio":
         return await cmdBurkeRatio(args);
+      case "martin-ratio":
+        return await cmdMartinRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

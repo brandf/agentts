@@ -19023,6 +19023,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.618 martin-ratio trap (sequence 2026-12-25ab slice 7)
+
+**What.** `martinRatio({name?, op, ulcerdepths?, probe?})`
+durable named configure/query/status, exact Martin ratio for ulcerdepths parameters (return minus risk-free rate over the Ulcer index as a fraction, with the excess return and mean square depth) over configured ulcerdepths (martin/excess/ulcer/riskfree journaled, martin exact, bad ulcerdepths refused named) so an agent states a positive Martin ratio below one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`martin-ratio-configured` / `martin-ratio-queried`
+/ `martin-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure ulcerdepths: [0.18, 0.03, 10, 20] journaling
+martin:0.948683|excess:0.150000|ulcer:15.811388|riskfree:0.030000
+and meansquare=250.000000; query probe 1 returns martin 0.948683 exact (bad
+ulcerdepths, bad probe refused; query before
+configure refused). Status reports the martin/meansquare or
+empty. Config carries ulcerdepths/result/meansquare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts martin-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MartinRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-martin-ratio.ts`, section `martin-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -5614,6 +5614,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "martin-ratio",
+   "file": "tests/test-martin-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "martin-ratio trap suite (sequence 2026-12-25ab slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
