@@ -2560,6 +2560,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-quantile-regression.ts"
     ],
+    "quick-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-quick-ratio.ts"
+    ],
     "quorum-read": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-quorum-read.ts"
@@ -10347,6 +10351,18 @@
       "unresolved path segments: queue.json"
     ],
     "quantile-regression": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "quick-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

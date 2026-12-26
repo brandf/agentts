@@ -19298,6 +19298,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.629 quick-ratio trap (sequence 2026-12-25ad slice 4)
+
+**What.** `quickRatio({name?, op, liquidassets?, probe?})`
+durable named configure/query/status, exact Quick ratio for liquidassets parameters (cash plus receivables over current liabilities, with the cash share of liquid assets) over configured liquidassets (quick/liquid/liabilities/cash journaled, quick exact, bad liquidassets refused named) so an agent states a Quick ratio above one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`quick-ratio-configured` / `quick-ratio-queried`
+/ `quick-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure liquidassets: [90, 90, 120] journaling
+quick:1.500000|liquid:180.000000|liabilities:120.000000|cash:90.000000
+and cashshare=0.500000; query probe 1 returns quick 1.500000 exact (bad
+liquidassets, bad probe refused; query before
+configure refused). Status reports the quick/cashshare or
+empty. Config carries liquidassets/result/cashshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts quick-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `QuickRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-quick-ratio.ts`, section `quick-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
