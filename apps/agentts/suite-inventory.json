@@ -7720,6 +7720,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "shareability-ratio",
+   "file": "tests/test-shareability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "shareability-ratio trap suite (sequence 2026-12-25bj slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
