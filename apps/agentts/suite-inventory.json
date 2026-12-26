@@ -7000,6 +7000,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "delivery-ratio",
+   "file": "tests/test-delivery-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "delivery-ratio trap suite (sequence 2026-12-25ax slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

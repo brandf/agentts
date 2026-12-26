@@ -22873,6 +22873,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.772 delivery-ratio trap (sequence 2026-12-25ax slice 7)
+
+**What.** `deliveryRatio({name?, op, deliveryfigures?, probe?})`
+durable named configure/query/status, exact Delivery ratio for deliveryfigures parameters (delivered orders over total orders, with ontime orders over those total orders) over configured deliveryfigures (deliveryratio/deliveredorders/totalorders/ontimeorders journaled, deliveryratio exact, bad deliveryfigures refused named) so an agent states a Delivery ratio of ninety four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`delivery-ratio-configured` / `delivery-ratio-queried`
+/ `delivery-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure deliveryfigures: [940, 1000, 880] journaling
+deliveryratio:0.940000|deliveredorders:940.000000|totalorders:1000.000000|ontimeorders:880.000000
+and ontimetototal=0.880000; query probe 1 returns deliveryratio 0.940000 exact (bad
+deliveryfigures, bad probe refused; query before
+configure refused). Status reports the deliveryratio/ontimetototal or
+empty. Config carries deliveryfigures/result/ontimetototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts delivery-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DeliveryRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-delivery-ratio.ts`, section `delivery-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
