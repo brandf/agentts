@@ -19073,6 +19073,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.620 rachev-ratio trap (sequence 2026-12-25ac slice 2)
+
+**What.** `rachevRatio({name?, op, tails?, probe?})`
+durable named configure/query/status, exact Rachev ratio for tails parameters (expected tail gain over expected tail loss magnitude, with the net tail and tail-gain share) over configured tails (rachev/net/tailloss/tailgain journaled, rachev exact, bad tails refused named) so an agent states a Rachev ratio of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`rachev-ratio-configured` / `rachev-ratio-queried`
+/ `rachev-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure tails: [0.18, 0.09] journaling
+rachev:2.000000|net:0.090000|tailloss:0.090000|tailgain:0.180000
+and tailshare=0.666667; query probe 1 returns rachev 2.000000 exact (bad
+tails, bad probe refused; query before
+configure refused). Status reports the rachev/tailshare or
+empty. Config carries tails/result/tailshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts rachev-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RachevRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-rachev-ratio.ts`, section `rachev-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

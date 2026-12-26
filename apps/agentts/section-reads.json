@@ -2552,6 +2552,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-rabin-karp.ts"
     ],
+    "rachev-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-rachev-ratio.ts"
+    ],
     "radix-tree": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-radix-tree.ts"
@@ -10287,6 +10291,18 @@
       "unresolved path segments: queue.json"
     ],
     "rabin-karp": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "rachev-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
