@@ -21198,6 +21198,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.705 priority-sector-lending-ratio trap (sequence 2026-12-25ao slice 3)
+
+**What.** `prioritySectorLendingRatio({name?, op, pslfigures?, probe?})`
+durable named configure/query/status, exact Priority sector lending ratio for pslfigures parameters (priority sector loans over adjusted net bank credit, with agriculture loans over that adjusted credit) over configured pslfigures (prioritysectorlendingratio/priorityloans/adjustedcredit/agricultureloans journaled, prioritysectorlendingratio exact, bad pslfigures refused named) so an agent states a Priority sector lending ratio of forty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`priority-sector-lending-ratio-configured` / `priority-sector-lending-ratio-queried`
+/ `priority-sector-lending-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure pslfigures: [400, 1000, 150] journaling
+prioritysectorlendingratio:0.400000|priorityloans:400.000000|adjustedcredit:1000.000000|agricultureloans:150.000000
+and agriculturetoadjustedcredit=0.150000; query probe 1 returns prioritysectorlendingratio 0.400000 exact (bad
+pslfigures, bad probe refused; query before
+configure refused). Status reports the prioritysectorlendingratio/agriculturetoadjustedcredit or
+empty. Config carries pslfigures/result/agriculturetoadjustedcredit= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts priority-sector-lending-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PrioritySectorLendingRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-priority-sector-lending-ratio.ts`, section `priority-sector-lending-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

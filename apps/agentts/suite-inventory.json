@@ -6397,6 +6397,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "priority-sector-lending-ratio",
+   "file": "tests/test-priority-sector-lending-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "priority-sector-lending-ratio trap suite (sequence 2026-12-25ao slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
