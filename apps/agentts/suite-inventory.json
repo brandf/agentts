@@ -6622,6 +6622,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "persistency-ratio",
+   "file": "tests/test-persistency-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "persistency-ratio trap suite (sequence 2026-12-25ar slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
