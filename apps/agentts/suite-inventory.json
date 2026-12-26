@@ -6199,6 +6199,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "loan-to-value-ratio",
+   "file": "tests/test-loan-to-value-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "loan-to-value-ratio trap suite (sequence 2026-12-25al slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

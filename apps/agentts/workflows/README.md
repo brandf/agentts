@@ -20648,6 +20648,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.683 loan-to-value-ratio trap (sequence 2026-12-25al slice 2)
+
+**What.** `loanToValueRatio({name?, op, ltvfigures?, probe?})`
+durable named configure/query/status, exact Loan to value ratio for ltvfigures parameters (loan over collateral value, with down payment over that value) over configured ltvfigures (loantovalueratio/loan/value/downpayment journaled, loantovalueratio exact, bad ltvfigures refused named) so an agent states a Loan to value ratio of eighty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`loan-to-value-ratio-configured` / `loan-to-value-ratio-queried`
+/ `loan-to-value-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure ltvfigures: [800, 1000, 200] journaling
+loantovalueratio:0.800000|loan:800.000000|value:1000.000000|downpayment:200.000000
+and downpaymenttovalue=0.200000; query probe 1 returns loantovalueratio 0.800000 exact (bad
+ltvfigures, bad probe refused; query before
+configure refused). Status reports the loantovalueratio/downpaymenttovalue or
+empty. Config carries ltvfigures/result/downpaymenttovalue= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts loan-to-value-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LoanToValueRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-loan-to-value-ratio.ts`, section `loan-to-value-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
