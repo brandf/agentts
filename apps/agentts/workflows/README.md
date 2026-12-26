@@ -21973,6 +21973,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.736 reinsurance-dependence-ratio trap (sequence 2026-12-25as slice 6)
+
+**What.** `reinsuranceDependenceRatio({name?, op, reinsurancedependencefigures?, probe?})`
+durable named configure/query/status, exact Reinsurance dependence ratio for reinsurancedependencefigures parameters (ceded reserves over gross reserves, with affiliate ceded reserves over those gross reserves) over configured reinsurancedependencefigures (reinsurancedependenceratio/cededreserves/grossreserves/affiliatecededreserves journaled, reinsurancedependenceratio exact, bad reinsurancedependencefigures refused named) so an agent states a Reinsurance dependence ratio of thirty one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`reinsurance-dependence-ratio-configured` / `reinsurance-dependence-ratio-queried`
+/ `reinsurance-dependence-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure reinsurancedependencefigures: [310, 1000, 200] journaling
+reinsurancedependenceratio:0.310000|cededreserves:310.000000|grossreserves:1000.000000|affiliatecededreserves:200.000000
+and affiliatecededtogross=0.200000; query probe 1 returns reinsurancedependenceratio 0.310000 exact (bad
+reinsurancedependencefigures, bad probe refused; query before
+configure refused). Status reports the reinsurancedependenceratio/affiliatecededtogross or
+empty. Config carries reinsurancedependencefigures/result/affiliatecededtogross= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts reinsurance-dependence-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ReinsuranceDependenceRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-reinsurance-dependence-ratio.ts`, section `reinsurance-dependence-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
