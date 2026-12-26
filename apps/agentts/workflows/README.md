@@ -20673,6 +20673,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.684 loan-to-deposit-ratio trap (sequence 2026-12-25al slice 3)
+
+**What.** `loanToDepositRatio({name?, op, ldrfigures?, probe?})`
+durable named configure/query/status, exact Loan to deposit ratio for ldrfigures parameters (loans over deposits, with reserves over those deposits) over configured ldrfigures (loantodepositratio/loans/deposits/reserves journaled, loantodepositratio exact, bad ldrfigures refused named) so an agent states a Loan to deposit ratio of ninety percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`loan-to-deposit-ratio-configured` / `loan-to-deposit-ratio-queried`
+/ `loan-to-deposit-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure ldrfigures: [900, 1000, 100] journaling
+loantodepositratio:0.900000|loans:900.000000|deposits:1000.000000|reserves:100.000000
+and reservestodeposits=0.100000; query probe 1 returns loantodepositratio 0.900000 exact (bad
+ldrfigures, bad probe refused; query before
+configure refused). Status reports the loantodepositratio/reservestodeposits or
+empty. Config carries ldrfigures/result/reservestodeposits= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts loan-to-deposit-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LoanToDepositRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-loan-to-deposit-ratio.ts`, section `loan-to-deposit-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

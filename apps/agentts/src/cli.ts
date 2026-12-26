@@ -1134,6 +1134,7 @@ function usage(): never {
   agentts sales-per-employee list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (sales-per-employee trap, sequence 2026-12-25ak slice 7: list a run's journaled sales-per-employee records — workflows salesPerEmployee({name?, op, salesemployeefigures?, probe?}) durable named configure/query/status, exact Sales per employee for salesemployeefigures parameters (sales over employees, with profit over that sales) over configured salesemployeefigures (salesperemployee/sales/employees/profit journaled, salesperemployee exact, bad salesemployeefigures refused named) so an agent states a Sales per employee of forty, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts profit-per-employee list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (profit-per-employee trap, sequence 2026-12-25al slice 1: list a run's journaled profit-per-employee records — workflows profitPerEmployee({name?, op, profitemployeefigures?, probe?}) durable named configure/query/status, exact Profit per employee for profitemployeefigures parameters (profit over employees, with sales over that profit) over configured profitemployeefigures (profitperemployee/profit/employees/sales journaled, profitperemployee exact, bad profitemployeefigures refused named) so an agent states a Profit per employee of eight, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts loan-to-value-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (loan-to-value-ratio trap, sequence 2026-12-25al slice 2: list a run's journaled loan-to-value-ratio records — workflows loanToValueRatio({name?, op, ltvfigures?, probe?}) durable named configure/query/status, exact Loan to value ratio for ltvfigures parameters (loan over collateral value, with down payment over that value) over configured ltvfigures (loantovalueratio/loan/value/downpayment journaled, loantovalueratio exact, bad ltvfigures refused named) so an agent states a Loan to value ratio of eighty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts loan-to-deposit-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (loan-to-deposit-ratio trap, sequence 2026-12-25al slice 3: list a run's journaled loan-to-deposit-ratio records — workflows loanToDepositRatio({name?, op, ldrfigures?, probe?}) durable named configure/query/status, exact Loan to deposit ratio for ldrfigures parameters (loans over deposits, with reserves over those deposits) over configured ldrfigures (loantodepositratio/loans/deposits/reserves journaled, loantodepositratio exact, bad ldrfigures refused named) so an agent states a Loan to deposit ratio of ninety percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -31981,6 +31982,54 @@ async function cmdLoanToValueRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Loan to deposit ratio list (sequence 2026-12-25al slice 3):
+ * a run's journaled loan-to-deposit-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdLoanToDepositRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`loan-to-deposit-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listLoanToDepositRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "loan-to-deposit-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no loan-to-deposit-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`loan-to-deposit-ratio "${e.name}" ${e.op} ${e.loanToDepositRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -35470,6 +35519,8 @@ async function main(): Promise<number> {
         return await cmdProfitPerEmployee(args);
       case "loan-to-value-ratio":
         return await cmdLoanToValueRatio(args);
+      case "loan-to-deposit-ratio":
+        return await cmdLoanToDepositRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
