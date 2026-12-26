@@ -5488,6 +5488,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "erlang-b-blocking",
+   "file": "tests/test-erlang-b-blocking.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "erlang-b-blocking trap suite (sequence 2026-12-25z slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

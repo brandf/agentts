@@ -18673,6 +18673,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.604 erlang-b-blocking trap (sequence 2026-12-25z slice 7)
+
+**What.** `erlangBBlocking({name?, op, traffic?, probe?})`
+durable named configure/query/status, exact Erlang B blocking for traffic parameters (blocking recursion over servers, with carried traffic and per-server utilization) over configured traffic (blocking/carried/utilization/offered journaled, blocking exact, bad traffic refused named) so an agent states blocking strictly between zero and one with carried below offered, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`erlang-b-blocking-configured` / `erlang-b-blocking-queried`
+/ `erlang-b-blocking-status`; a SIGKILL replay returns the stored result
+exactly once). Configure traffic: [2, 3] journaling
+blocking:0.210526|carried:1.578947|utilization:0.526316|offered:2.000000
+and losttraffic=0.421053; query probe 1 returns blocking 0.210526 exact (bad
+traffic, bad probe refused; query before
+configure refused). Status reports the blocking/losttraffic or
+empty. Config carries traffic/result/losttraffic= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts erlang-b-blocking list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ErlangBBlockingRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-erlang-b-blocking.ts`, section `erlang-b-blocking`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
