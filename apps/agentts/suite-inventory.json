@@ -7648,6 +7648,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "rankability-ratio",
+   "file": "tests/test-rankability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "rankability-ratio trap suite (sequence 2026-12-25bi slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
