@@ -5875,6 +5875,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "price-book",
+   "file": "tests/test-price-book.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "price-book trap suite (sequence 2026-12-25ag slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

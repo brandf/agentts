@@ -19748,6 +19748,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.647 price-book trap (sequence 2026-12-25ag slice 1)
+
+**What.** `priceBook({name?, op, bookfigures?, probe?})`
+durable named configure/query/status, exact Price-book for bookfigures parameters (share price over book value per share, with dividend over book value) over configured bookfigures (pricebook/price/bookvalue/dividend journaled, pricebook exact, bad bookfigures refused named) so an agent states a Price-book multiple of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`price-book-configured` / `price-book-queried`
+/ `price-book-status`; a SIGKILL replay returns the stored result
+exactly once). Configure bookfigures: [90, 30, 12] journaling
+pricebook:3.000000|price:90.000000|bookvalue:30.000000|dividend:12.000000
+and dividendtobook=0.400000; query probe 1 returns pricebook 3.000000 exact (bad
+bookfigures, bad probe refused; query before
+configure refused). Status reports the pricebook/dividendtobook or
+empty. Config carries bookfigures/result/dividendtobook= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts price-book list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PriceBookRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-price-book.ts`, section `price-book`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
