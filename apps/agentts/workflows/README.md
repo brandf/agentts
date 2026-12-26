@@ -23773,6 +23773,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.808 understandability-ratio trap (sequence 2026-12-25bd slice 1)
+
+**What.** `understandabilityRatio({name?, op, understandabilityfigures?, probe?})`
+durable named configure/query/status, exact Understandability ratio for understandabilityfigures parameters (understandable modules over all modules, with explained modules over those all modules) over configured understandabilityfigures (understandabilityratio/understandablemodules/allmodules/explainedmodules journaled, understandabilityratio exact, bad understandabilityfigures refused named) so an agent states a Understandability ratio of eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`understandability-ratio-configured` / `understandability-ratio-queried`
+/ `understandability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure understandabilityfigures: [840, 1000, 690] journaling
+understandabilityratio:0.840000|understandablemodules:840.000000|allmodules:1000.000000|explainedmodules:690.000000
+and explainedtototal=0.690000; query probe 1 returns understandabilityratio 0.840000 exact (bad
+understandabilityfigures, bad probe refused; query before
+configure refused). Status reports the understandabilityratio/explainedtototal or
+empty. Config carries understandabilityfigures/result/explainedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts understandability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `UnderstandabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-understandability-ratio.ts`, section `understandability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

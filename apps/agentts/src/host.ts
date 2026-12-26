@@ -811,6 +811,7 @@ import {
   resolveCompatibilityRatioTrap,
   resolveFlexibilityRatioTrap,
   resolveAdaptabilityRatioTrap,
+  resolveUnderstandabilityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -25996,6 +25997,30 @@ export class Host {
       }));
   }
 
+  /** Queryable understandability-ratio (sequence 2026-12-25bd slice 1):
+   * journaled understandability-ratio-configured, understandability-ratio-queried, understandability-ratio-status records, optionally filtered by name. */
+  listUnderstandabilityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`understandability-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`understandability-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["understandability-ratio-configured", "understandability-ratio-queried", "understandability-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        understandabilityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -32669,6 +32694,11 @@ export class Host {
         // Adaptability ratio trap (sequence 2026-12-25bc slice 7):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveAdaptabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "understandabilityRatio": {
+        // Understandability ratio trap (sequence 2026-12-25bd slice 1):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveUnderstandabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
