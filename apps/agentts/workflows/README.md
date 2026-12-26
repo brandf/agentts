@@ -22448,6 +22448,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.755 loss-control-ratio trap (sequence 2026-12-25av slice 4)
+
+**What.** `lossControlRatio({name?, op, losscontrolfigures?, probe?})`
+durable named configure/query/status, exact Loss control ratio for losscontrolfigures parameters (controlled risks over flagged risks, with verified controls over those flagged risks) over configured losscontrolfigures (losscontrolratio/controlledrisks/flaggedrisks/verifiedcontrols journaled, losscontrolratio exact, bad losscontrolfigures refused named) so an agent states a Loss control ratio of fifty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`loss-control-ratio-configured` / `loss-control-ratio-queried`
+/ `loss-control-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure losscontrolfigures: [520, 1000, 410] journaling
+losscontrolratio:0.520000|controlledrisks:520.000000|flaggedrisks:1000.000000|verifiedcontrols:410.000000
+and verifiedtoflagged=0.410000; query probe 1 returns losscontrolratio 0.520000 exact (bad
+losscontrolfigures, bad probe refused; query before
+configure refused). Status reports the losscontrolratio/verifiedtoflagged or
+empty. Config carries losscontrolfigures/result/verifiedtoflagged= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts loss-control-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LossControlRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-loss-control-ratio.ts`, section `loss-control-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
