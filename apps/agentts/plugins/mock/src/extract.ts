@@ -858,6 +858,7 @@ export const WRAPPER_NAMES = new Set([
   "compressibilityRatio",
   "deduplicabilityRatio",
   "indexabilityRatio",
+  "queryabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1642,6 +1643,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   compressibilityRatio: ["CompressibilityRatioSpec", "CompressibilityRatioResult"],
   deduplicabilityRatio: ["DeduplicabilityRatioSpec", "DeduplicabilityRatioResult"],
   indexabilityRatio: ["IndexabilityRatioSpec", "IndexabilityRatioResult"],
+  queryabilityRatio: ["QueryabilityRatioSpec", "QueryabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
