@@ -7387,6 +7387,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "debuggability-ratio",
+   "file": "tests/test-debuggability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "debuggability-ratio trap suite (sequence 2026-12-25be slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
