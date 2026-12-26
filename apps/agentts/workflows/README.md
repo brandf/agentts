@@ -19823,6 +19823,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.650 debt-service-coverage trap (sequence 2026-12-25ag slice 4)
+
+**What.** `debtServiceCoverage({name?, op, coveragefigures?, probe?})`
+durable named configure/query/status, exact Debt service coverage for coveragefigures parameters (net operating income over debt service, with the interest share of debt service) over configured coveragefigures (debtservicecoverage/noi/debtservice/interest journaled, debtservicecoverage exact, bad coveragefigures refused named) so an agent states a Debt service coverage of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`debt-service-coverage-configured` / `debt-service-coverage-queried`
+/ `debt-service-coverage-status`; a SIGKILL replay returns the stored result
+exactly once). Configure coveragefigures: [180, 60, 30] journaling
+debtservicecoverage:3.000000|noi:180.000000|debtservice:60.000000|interest:30.000000
+and interestshare=0.500000; query probe 1 returns debtservicecoverage 3.000000 exact (bad
+coveragefigures, bad probe refused; query before
+configure refused). Status reports the debtservicecoverage/interestshare or
+empty. Config carries coveragefigures/result/interestshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts debt-service-coverage list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DebtServiceCoverageRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-debt-service-coverage.ts`, section `debt-service-coverage`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
