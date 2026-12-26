@@ -3061,6 +3061,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-reinsurance-recoverable-ratio.ts"
     ],
+    "remediation-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-remediation-ratio.ts"
+    ],
     "rendezvous-hashing": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-rendezvous-hashing.ts"
@@ -12402,6 +12406,18 @@
       "unresolved path segments: queue.json"
     ],
     "reinsurance-recoverable-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "remediation-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

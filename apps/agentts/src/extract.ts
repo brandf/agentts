@@ -782,6 +782,7 @@ export const WRAPPER_NAMES = new Set([
   "backlogRatio",
   "escalationRatio",
   "resolutionRatio",
+  "remediationRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1490,6 +1491,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   backlogRatio: ["BacklogRatioSpec", "BacklogRatioResult"],
   escalationRatio: ["EscalationRatioSpec", "EscalationRatioResult"],
   resolutionRatio: ["ResolutionRatioSpec", "ResolutionRatioResult"],
+  remediationRatio: ["RemediationRatioSpec", "RemediationRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
