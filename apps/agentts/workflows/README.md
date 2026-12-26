@@ -20348,6 +20348,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.671 retained-earnings-ratio trap (sequence 2026-12-25aj slice 4)
+
+**What.** `retainedEarningsRatio({name?, op, retainedfigures?, probe?})`
+durable named configure/query/status, exact Retained earnings ratio for retainedfigures parameters (retained earnings over assets, with dividends over those retained earnings) over configured retainedfigures (retainedearningsratio/retainedearnings/assets/dividends journaled, retainedearningsratio exact, bad retainedfigures refused named) so an agent states a Retained earnings ratio of thirty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`retained-earnings-ratio-configured` / `retained-earnings-ratio-queried`
+/ `retained-earnings-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure retainedfigures: [300, 1000, 50] journaling
+retainedearningsratio:0.300000|retainedearnings:300.000000|assets:1000.000000|dividends:50.000000
+and dividendtoretained=0.166667; query probe 1 returns retainedearningsratio 0.300000 exact (bad
+retainedfigures, bad probe refused; query before
+configure refused). Status reports the retainedearningsratio/dividendtoretained or
+empty. Config carries retainedfigures/result/dividendtoretained= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts retained-earnings-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RetainedEarningsRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-retained-earnings-ratio.ts`, section `retained-earnings-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -806,6 +806,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-altman-z-score.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-cash-flow-to-debt.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-debt-to-capital.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-retained-earnings-ratio.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

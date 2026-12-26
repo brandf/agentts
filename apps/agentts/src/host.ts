@@ -674,6 +674,7 @@ import {
   resolveAltmanZScoreTrap,
   resolveCashFlowToDebtTrap,
   resolveDebtToCapitalTrap,
+  resolveRetainedEarningsRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -22571,6 +22572,30 @@ export class Host {
       }));
   }
 
+  /** Queryable retained-earnings-ratio (sequence 2026-12-25aj slice 4):
+   * journaled retained-earnings-ratio-configured, retained-earnings-ratio-queried, retained-earnings-ratio-status records, optionally filtered by name. */
+  listRetainedEarningsRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`retained-earnings-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`retained-earnings-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["retained-earnings-ratio-configured", "retained-earnings-ratio-queried", "retained-earnings-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        retainedEarningsRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -28559,6 +28584,11 @@ export class Host {
         // Debt to capital trap (sequence 2026-12-25aj slice 3):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveDebtToCapitalTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "retainedEarningsRatio": {
+        // Retained earnings ratio trap (sequence 2026-12-25aj slice 4):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveRetainedEarningsRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
