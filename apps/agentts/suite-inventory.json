@@ -7243,6 +7243,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "learnability-ratio",
+   "file": "tests/test-learnability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "learnability-ratio trap suite (sequence 2026-12-25bb slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

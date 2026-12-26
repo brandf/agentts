@@ -23548,6 +23548,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.799 learnability-ratio trap (sequence 2026-12-25bb slice 6)
+
+**What.** `learnabilityRatio({name?, op, learnabilityfigures?, probe?})`
+durable named configure/query/status, exact Learnability ratio for learnabilityfigures parameters (learnable tasks over total tasks, with guided tasks over those total tasks) over configured learnabilityfigures (learnabilityratio/learnabletasks/totaltasks/guidedtasks journaled, learnabilityratio exact, bad learnabilityfigures refused named) so an agent states a Learnability ratio of seventy five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`learnability-ratio-configured` / `learnability-ratio-queried`
+/ `learnability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure learnabilityfigures: [750, 1000, 610] journaling
+learnabilityratio:0.750000|learnabletasks:750.000000|totaltasks:1000.000000|guidedtasks:610.000000
+and guidedtototal=0.610000; query probe 1 returns learnabilityratio 0.750000 exact (bad
+learnabilityfigures, bad probe refused; query before
+configure refused). Status reports the learnabilityratio/guidedtototal or
+empty. Config carries learnabilityfigures/result/guidedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts learnability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LearnabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-learnability-ratio.ts`, section `learnability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
