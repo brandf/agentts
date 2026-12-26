@@ -6703,6 +6703,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "incurred-loss-ratio",
+   "file": "tests/test-incurred-loss-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "incurred-loss-ratio trap suite (sequence 2026-12-25at slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -22048,6 +22048,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.739 incurred-loss-ratio trap (sequence 2026-12-25at slice 2)
+
+**What.** `incurredLossRatio({name?, op, incurredlossfigures?, probe?})`
+durable named configure/query/status, exact Incurred loss ratio for incurredlossfigures parameters (incurred losses over earned premium, with paid losses over that earned premium) over configured incurredlossfigures (incurredlossratio/incurredlosses/earnedpremium/paidlosses journaled, incurredlossratio exact, bad incurredlossfigures refused named) so an agent states a Incurred loss ratio of sixty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`incurred-loss-ratio-configured` / `incurred-loss-ratio-queried`
+/ `incurred-loss-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure incurredlossfigures: [680, 1000, 520] journaling
+incurredlossratio:0.680000|incurredlosses:680.000000|earnedpremium:1000.000000|paidlosses:520.000000
+and paidtoearned=0.520000; query probe 1 returns incurredlossratio 0.680000 exact (bad
+incurredlossfigures, bad probe refused; query before
+configure refused). Status reports the incurredlossratio/paidtoearned or
+empty. Config carries incurredlossfigures/result/paidtoearned= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts incurred-loss-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `IncurredLossRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-incurred-loss-ratio.ts`, section `incurred-loss-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
