@@ -23798,6 +23798,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.809 controllability-ratio trap (sequence 2026-12-25bd slice 2)
+
+**What.** `controllabilityRatio({name?, op, controllabilityfigures?, probe?})`
+durable named configure/query/status, exact Controllability ratio for controllabilityfigures parameters (controllable actuators over total actuators, with calibrated actuators over those total actuators) over configured controllabilityfigures (controllabilityratio/controllableactuators/totalactuators/calibratedactuators journaled, controllabilityratio exact, bad controllabilityfigures refused named) so an agent states a Controllability ratio of eighty one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`controllability-ratio-configured` / `controllability-ratio-queried`
+/ `controllability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure controllabilityfigures: [810, 1000, 660] journaling
+controllabilityratio:0.810000|controllableactuators:810.000000|totalactuators:1000.000000|calibratedactuators:660.000000
+and calibratedtototal=0.660000; query probe 1 returns controllabilityratio 0.810000 exact (bad
+controllabilityfigures, bad probe refused; query before
+configure refused). Status reports the controllabilityratio/calibratedtototal or
+empty. Config carries controllabilityfigures/result/calibratedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts controllability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ControllabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-controllability-ratio.ts`, section `controllability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

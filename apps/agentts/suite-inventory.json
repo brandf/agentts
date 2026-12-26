@@ -7333,6 +7333,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "controllability-ratio",
+   "file": "tests/test-controllability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "controllability-ratio trap suite (sequence 2026-12-25bd slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
