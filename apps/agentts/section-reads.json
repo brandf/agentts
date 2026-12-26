@@ -1462,6 +1462,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-elastic-net.ts"
     ],
+    "elasticity-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-elasticity-ratio.ts"
+    ],
     "elias-fano-encoding": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-elias-fano-encoding.ts"
@@ -8177,6 +8181,18 @@
       "unresolved path segments: queue.json"
     ],
     "elastic-net": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "elasticity-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

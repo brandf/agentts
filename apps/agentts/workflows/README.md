@@ -23273,6 +23273,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.788 elasticity-ratio trap (sequence 2026-12-25ba slice 2)
+
+**What.** `elasticityRatio({name?, op, elasticityfigures?, probe?})`
+durable named configure/query/status, exact Elasticity ratio for elasticityfigures parameters (elastic nodes over total nodes, with provisioned nodes over those total nodes) over configured elasticityfigures (elasticityratio/elasticnodes/totalnodes/provisionednodes journaled, elasticityratio exact, bad elasticityfigures refused named) so an agent states a Elasticity ratio of eighty one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`elasticity-ratio-configured` / `elasticity-ratio-queried`
+/ `elasticity-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure elasticityfigures: [810, 1000, 700] journaling
+elasticityratio:0.810000|elasticnodes:810.000000|totalnodes:1000.000000|provisionednodes:700.000000
+and provisionedtototal=0.700000; query probe 1 returns elasticityratio 0.810000 exact (bad
+elasticityfigures, bad probe refused; query before
+configure refused). Status reports the elasticityratio/provisionedtototal or
+empty. Config carries elasticityfigures/result/provisionedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts elasticity-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ElasticityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-elasticity-ratio.ts`, section `elasticity-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
