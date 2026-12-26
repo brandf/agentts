@@ -665,6 +665,7 @@ import {
   resolvePretaxMarginTrap,
   resolveTangibleBookValueTrap,
   resolveEnterpriseValueMultipleTrap,
+  resolvePriceToCashFlowTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -22346,6 +22347,30 @@ export class Host {
       }));
   }
 
+  /** Queryable price-to-cash-flow (sequence 2026-12-25ai slice 2):
+   * journaled price-to-cash-flow-configured, price-to-cash-flow-queried, price-to-cash-flow-status records, optionally filtered by name. */
+  listPriceToCashFlow(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`price-to-cash-flow refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`price-to-cash-flow refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["price-to-cash-flow-configured", "price-to-cash-flow-queried", "price-to-cash-flow-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        priceToCashFlowStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -28289,6 +28314,11 @@ export class Host {
         // Enterprise value multiple trap (sequence 2026-12-25ai slice 1):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveEnterpriseValueMultipleTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "priceToCashFlow": {
+        // Price to cash flow trap (sequence 2026-12-25ai slice 2):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolvePriceToCashFlowTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

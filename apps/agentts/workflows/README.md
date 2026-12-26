@@ -20123,6 +20123,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.662 price-to-cash-flow trap (sequence 2026-12-25ai slice 2)
+
+**What.** `priceToCashFlow({name?, op, pricecashfigures?, probe?})`
+durable named configure/query/status, exact Price to cash flow for pricecashfigures parameters (share price over cash flow per share, with earnings per share over that price) over configured pricecashfigures (pricetocashflow/price/cashflowpershare/eps journaled, pricetocashflow exact, bad pricecashfigures refused named) so an agent states a Price to cash flow of six, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`price-to-cash-flow-configured` / `price-to-cash-flow-queried`
+/ `price-to-cash-flow-status`; a SIGKILL replay returns the stored result
+exactly once). Configure pricecashfigures: [60, 10, 4] journaling
+pricetocashflow:6.000000|price:60.000000|cashflowpershare:10.000000|eps:4.000000
+and epsshare=0.066667; query probe 1 returns pricetocashflow 6.000000 exact (bad
+pricecashfigures, bad probe refused; query before
+configure refused). Status reports the pricetocashflow/epsshare or
+empty. Config carries pricecashfigures/result/epsshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts price-to-cash-flow list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PriceToCashFlowRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-price-to-cash-flow.ts`, section `price-to-cash-flow`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

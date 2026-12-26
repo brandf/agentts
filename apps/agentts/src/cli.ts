@@ -1112,6 +1112,7 @@ function usage(): never {
   agentts pretax-margin list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (pretax-margin trap, sequence 2026-12-25ah slice 6: list a run's journaled pretax-margin records — workflows pretaxMargin({name?, op, pretaxfigures?, probe?}) durable named configure/query/status, exact Pretax margin for pretaxfigures parameters (pretax income over revenue, with tax over that pretax income) over configured pretaxfigures (pretaxmargin/pretaxincome/revenue/tax journaled, pretaxmargin exact, bad pretaxfigures refused named) so an agent states a Pretax margin of twenty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts tangible-book-value list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (tangible-book-value trap, sequence 2026-12-25ah slice 7: list a run's journaled tangible-book-value records — workflows tangibleBookValue({name?, op, tangiblefigures?, probe?}) durable named configure/query/status, exact Tangible book value for tangiblefigures parameters (shareholders equity minus intangible assets over shares outstanding, with intangibles over that equity) over configured tangiblefigures (tangiblebookvalue/equity/intangibles/shares journaled, tangiblebookvalue exact, bad tangiblefigures refused named) so an agent states a Tangible book value per share of eight, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts enterprise-value-multiple list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (enterprise-value-multiple trap, sequence 2026-12-25ai slice 1: list a run's journaled enterprise-value-multiple records — workflows enterpriseValueMultiple({name?, op, evfigures?, probe?}) durable named configure/query/status, exact Enterprise value multiple for evfigures parameters (enterprise value over earnings before interest tax depreciation and amortization, with debt over that enterprise value) over configured evfigures (enterprisevaluemultiple/enterprisevalue/ebitda/debt journaled, enterprisevaluemultiple exact, bad evfigures refused named) so an agent states an Enterprise value multiple of nine, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts price-to-cash-flow list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (price-to-cash-flow trap, sequence 2026-12-25ai slice 2: list a run's journaled price-to-cash-flow records — workflows priceToCashFlow({name?, op, pricecashfigures?, probe?}) durable named configure/query/status, exact Price to cash flow for pricecashfigures parameters (share price over cash flow per share, with earnings per share over that price) over configured pricecashfigures (pricetocashflow/price/cashflowpershare/eps journaled, pricetocashflow exact, bad pricecashfigures refused named) so an agent states a Price to cash flow of six, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -30903,6 +30904,54 @@ async function cmdEnterpriseValueMultiple(args: string[]): Promise<number> {
   }
 }
 
+/** Price to cash flow list (sequence 2026-12-25ai slice 2):
+ * a run's journaled price-to-cash-flow records. Flag
+ * discipline matches lineage. */
+async function cmdPriceToCashFlow(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`price-to-cash-flow refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listPriceToCashFlow(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "price-to-cash-flow": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no price-to-cash-flow for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`price-to-cash-flow "${e.name}" ${e.op} ${e.priceToCashFlowStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -34348,6 +34397,8 @@ async function main(): Promise<number> {
         return await cmdTangibleBookValue(args);
       case "enterprise-value-multiple":
         return await cmdEnterpriseValueMultiple(args);
+      case "price-to-cash-flow":
+        return await cmdPriceToCashFlow(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

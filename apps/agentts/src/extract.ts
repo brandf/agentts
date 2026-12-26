@@ -679,6 +679,7 @@ export const WRAPPER_NAMES = new Set([
   "pretaxMargin",
   "tangibleBookValue",
   "enterpriseValueMultiple",
+  "priceToCashFlow",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1284,6 +1285,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   pretaxMargin: ["PretaxMarginSpec", "PretaxMarginResult"],
   tangibleBookValue: ["TangibleBookValueSpec", "TangibleBookValueResult"],
   enterpriseValueMultiple: ["EnterpriseValueMultipleSpec", "EnterpriseValueMultipleResult"],
+  priceToCashFlow: ["PriceToCashFlowSpec", "PriceToCashFlowResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
