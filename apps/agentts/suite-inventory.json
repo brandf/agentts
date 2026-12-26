@@ -5956,6 +5956,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "book-value-per-share",
+   "file": "tests/test-book-value-per-share.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "book-value-per-share trap suite (sequence 2026-12-25ah slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

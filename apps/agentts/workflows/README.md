@@ -19973,6 +19973,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.656 book-value-per-share trap (sequence 2026-12-25ah slice 3)
+
+**What.** `bookValuePerShare({name?, op, equityfigures?, probe?})`
+durable named configure/query/status, exact Book value per share for equityfigures parameters (shareholders equity over shares outstanding, with retained earnings over that equity) over configured equityfigures (bookvaluepershare/equity/shares/retained journaled, bookvaluepershare exact, bad equityfigures refused named) so an agent states a Book value per share of four, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`book-value-per-share-configured` / `book-value-per-share-queried`
+/ `book-value-per-share-status`; a SIGKILL replay returns the stored result
+exactly once). Configure equityfigures: [480, 120, 240] journaling
+bookvaluepershare:4.000000|equity:480.000000|shares:120.000000|retained:240.000000
+and retainedtoequity=0.500000; query probe 1 returns bookvaluepershare 4.000000 exact (bad
+equityfigures, bad probe refused; query before
+configure refused). Status reports the bookvaluepershare/retainedtoequity or
+empty. Config carries equityfigures/result/retainedtoequity= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts book-value-per-share list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BookValuePerShareRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-book-value-per-share.ts`, section `book-value-per-share`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

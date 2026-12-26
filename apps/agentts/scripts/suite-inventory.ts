@@ -791,6 +791,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-return-on-invested-capital.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-ebitda-margin.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-return-on-capital-employed.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-book-value-per-share.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],
