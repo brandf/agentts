@@ -5893,6 +5893,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "earnings-yield",
+   "file": "tests/test-earnings-yield.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "earnings-yield trap suite (sequence 2026-12-25ag slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -666,6 +666,7 @@ export const WRAPPER_NAMES = new Set([
   "dividendYield",
   "priceBook",
   "priceSales",
+  "earningsYield",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1258,6 +1259,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   dividendYield: ["DividendYieldSpec", "DividendYieldResult"],
   priceBook: ["PriceBookSpec", "PriceBookResult"],
   priceSales: ["PriceSalesSpec", "PriceSalesResult"],
+  earningsYield: ["EarningsYieldSpec", "EarningsYieldResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

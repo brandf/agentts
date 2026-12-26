@@ -19798,6 +19798,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.649 earnings-yield trap (sequence 2026-12-25ag slice 3)
+
+**What.** `earningsYield({name?, op, earningsfigures?, probe?})`
+durable named configure/query/status, exact Earnings yield for earningsfigures parameters (earnings per share over share price, with dividend over earnings per share) over configured earningsfigures (earningsyield/eps/price/dividend journaled, earningsyield exact, bad earningsfigures refused named) so an agent states an Earnings yield of ten percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`earnings-yield-configured` / `earnings-yield-queried`
+/ `earnings-yield-status`; a SIGKILL replay returns the stored result
+exactly once). Configure earningsfigures: [8, 80, 4] journaling
+earningsyield:0.100000|eps:8.000000|price:80.000000|dividend:4.000000
+and dividendtoeps=0.500000; query probe 1 returns earningsyield 0.100000 exact (bad
+earningsfigures, bad probe refused; query before
+configure refused). Status reports the earningsyield/dividendtoeps or
+empty. Config carries earningsfigures/result/dividendtoeps= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts earnings-yield list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `EarningsYieldRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-earnings-yield.ts`, section `earnings-yield`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
