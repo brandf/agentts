@@ -20098,6 +20098,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.661 enterprise-value-multiple trap (sequence 2026-12-25ai slice 1)
+
+**What.** `enterpriseValueMultiple({name?, op, evfigures?, probe?})`
+durable named configure/query/status, exact Enterprise value multiple for evfigures parameters (enterprise value over earnings before interest tax depreciation and amortization, with debt over that enterprise value) over configured evfigures (enterprisevaluemultiple/enterprisevalue/ebitda/debt journaled, enterprisevaluemultiple exact, bad evfigures refused named) so an agent states an Enterprise value multiple of nine, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`enterprise-value-multiple-configured` / `enterprise-value-multiple-queried`
+/ `enterprise-value-multiple-status`; a SIGKILL replay returns the stored result
+exactly once). Configure evfigures: [900, 100, 300] journaling
+enterprisevaluemultiple:9.000000|enterprisevalue:900.000000|ebitda:100.000000|debt:300.000000
+and debttoev=0.333333; query probe 1 returns enterprisevaluemultiple 9.000000 exact (bad
+evfigures, bad probe refused; query before
+configure refused). Status reports the enterprisevaluemultiple/debttoev or
+empty. Config carries evfigures/result/debttoev= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts enterprise-value-multiple list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `EnterpriseValueMultipleRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-enterprise-value-multiple.ts`, section `enterprise-value-multiple`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

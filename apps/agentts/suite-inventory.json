@@ -6001,6 +6001,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "enterprise-value-multiple",
+   "file": "tests/test-enterprise-value-multiple.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "enterprise-value-multiple trap suite (sequence 2026-12-25ai slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
