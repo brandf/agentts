@@ -20748,6 +20748,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.687 net-interest-margin trap (sequence 2026-12-25al slice 6)
+
+**What.** `netInterestMargin({name?, op, nimfigures?, probe?})`
+durable named configure/query/status, exact Net interest margin for nimfigures parameters (net interest income over average earning assets, with fee income over those assets) over configured nimfigures (netinterestmargin/netinterestincome/earningassets/feeincome journaled, netinterestmargin exact, bad nimfigures refused named) so an agent states a Net interest margin of five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`net-interest-margin-configured` / `net-interest-margin-queried`
+/ `net-interest-margin-status`; a SIGKILL replay returns the stored result
+exactly once). Configure nimfigures: [50, 1000, 20] journaling
+netinterestmargin:0.050000|netinterestincome:50.000000|earningassets:1000.000000|feeincome:20.000000
+and feeincometoassets=0.020000; query probe 1 returns netinterestmargin 0.050000 exact (bad
+nimfigures, bad probe refused; query before
+configure refused). Status reports the netinterestmargin/feeincometoassets or
+empty. Config carries nimfigures/result/feeincometoassets= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts net-interest-margin list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `NetInterestMarginRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-net-interest-margin.ts`, section `net-interest-margin`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
