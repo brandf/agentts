@@ -678,6 +678,7 @@ import {
   resolveDividendCoverageTrap,
   resolveCapexToSalesTrap,
   resolveSalesToWorkingCapitalTrap,
+  resolveDaysSalesOutstandingTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -22671,6 +22672,30 @@ export class Host {
       }));
   }
 
+  /** Queryable days-sales-outstanding (sequence 2026-12-25ak slice 1):
+   * journaled days-sales-outstanding-configured, days-sales-outstanding-queried, days-sales-outstanding-status records, optionally filtered by name. */
+  listDaysSalesOutstanding(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`days-sales-outstanding refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`days-sales-outstanding refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["days-sales-outstanding-configured", "days-sales-outstanding-queried", "days-sales-outstanding-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        daysSalesOutstandingStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -28679,6 +28704,11 @@ export class Host {
         // Sales to working capital trap (sequence 2026-12-25aj slice 7):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveSalesToWorkingCapitalTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "daysSalesOutstanding": {
+        // Days sales outstanding trap (sequence 2026-12-25ak slice 1):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveDaysSalesOutstandingTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

@@ -20448,6 +20448,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.675 days-sales-outstanding trap (sequence 2026-12-25ak slice 1)
+
+**What.** `daysSalesOutstanding({name?, op, dsofigures?, probe?})`
+durable named configure/query/status, exact Days sales outstanding for dsofigures parameters (receivables over sales times 365, with cash over that sales) over configured dsofigures (dayssalesoutstanding/receivables/sales/cash journaled, dayssalesoutstanding exact, bad dsofigures refused named) so an agent states a Days sales outstanding of thirty six and a half, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`days-sales-outstanding-configured` / `days-sales-outstanding-queried`
+/ `days-sales-outstanding-status`; a SIGKILL replay returns the stored result
+exactly once). Configure dsofigures: [100, 1000, 50] journaling
+dayssalesoutstanding:36.500000|receivables:100.000000|sales:1000.000000|cash:50.000000
+and cashtosales=0.050000; query probe 1 returns dayssalesoutstanding 36.500000 exact (bad
+dsofigures, bad probe refused; query before
+configure refused). Status reports the dayssalesoutstanding/cashtosales or
+empty. Config carries dsofigures/result/cashtosales= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts days-sales-outstanding list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DaysSalesOutstandingRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-days-sales-outstanding.ts`, section `days-sales-outstanding`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
