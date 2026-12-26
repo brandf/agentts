@@ -5767,6 +5767,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "operating-margin",
+   "file": "tests/test-operating-margin.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "operating-margin trap suite (sequence 2026-12-25ae slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

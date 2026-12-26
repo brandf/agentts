@@ -19448,6 +19448,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.635 operating-margin trap (sequence 2026-12-25ae slice 3)
+
+**What.** `operatingMargin({name?, op, operatingfigures?, probe?})`
+durable named configure/query/status, exact Operating margin for operatingfigures parameters (operating income over revenue, with the interest share of operating income) over configured operatingfigures (operatingmargin/operatingincome/revenue/interest journaled, operatingmargin exact, bad operatingfigures refused named) so an agent states an Operating margin of one quarter, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`operating-margin-configured` / `operating-margin-queried`
+/ `operating-margin-status`; a SIGKILL replay returns the stored result
+exactly once). Configure operatingfigures: [200, 50, 10] journaling
+operatingmargin:0.250000|operatingincome:50.000000|revenue:200.000000|interest:10.000000
+and interestshare=0.200000; query probe 1 returns operatingmargin 0.250000 exact (bad
+operatingfigures, bad probe refused; query before
+configure refused). Status reports the operatingmargin/interestshare or
+empty. Config carries operatingfigures/result/interestshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts operating-margin list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `OperatingMarginRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-operating-margin.ts`, section `operating-margin`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
