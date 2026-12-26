@@ -19773,6 +19773,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.648 price-sales trap (sequence 2026-12-25ag slice 2)
+
+**What.** `priceSales({name?, op, salesfigures?, probe?})`
+durable named configure/query/status, exact Price-sales for salesfigures parameters (share price over sales per share, with net income over sales) over configured salesfigures (pricesales/price/sales/netincome journaled, pricesales exact, bad salesfigures refused named) so an agent states a Price-sales multiple of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`price-sales-configured` / `price-sales-queried`
+/ `price-sales-status`; a SIGKILL replay returns the stored result
+exactly once). Configure salesfigures: [75, 25, 15] journaling
+pricesales:3.000000|price:75.000000|sales:25.000000|netincome:15.000000
+and incometosales=0.600000; query probe 1 returns pricesales 3.000000 exact (bad
+salesfigures, bad probe refused; query before
+configure refused). Status reports the pricesales/incometosales or
+empty. Config carries salesfigures/result/incometosales= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts price-sales list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PriceSalesRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-price-sales.ts`, section `price-sales`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

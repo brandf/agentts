@@ -5884,6 +5884,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "price-sales",
+   "file": "tests/test-price-sales.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "price-sales trap suite (sequence 2026-12-25ag slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
