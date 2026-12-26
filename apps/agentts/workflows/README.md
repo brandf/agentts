@@ -19198,6 +19198,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.625 effective-number-assets trap (sequence 2026-12-25ac slice 7)
+
+**What.** `effectiveNumberAssets({name?, op, weights?, probe?})`
+durable named configure/query/status, exact Effective number of assets for weights parameters (reciprocal of the sum of squared portfolio weights, with the concentration and top-two share) over configured weights (effective/concentration/maximum/minimum journaled, effective exact, bad weights refused named) so an agent states an effective asset count below the nominal three, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`effective-number-assets-configured` / `effective-number-assets-queried`
+/ `effective-number-assets-status`; a SIGKILL replay returns the stored result
+exactly once). Configure weights: [0.5, 0.3, 0.2] journaling
+effective:2.631579|concentration:0.380000|maximum:0.500000|minimum:0.200000
+and top2share=0.800000; query probe 1 returns effective 2.631579 exact (bad
+weights, bad probe refused; query before
+configure refused). Status reports the effective/top2share or
+empty. Config carries weights/result/top2share= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts effective-number-assets list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `EffectiveNumberAssetsRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-effective-number-assets.ts`, section `effective-number-assets`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
