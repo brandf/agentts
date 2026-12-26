@@ -21748,6 +21748,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.727 policy-loan-ratio trap (sequence 2026-12-25ar slice 4)
+
+**What.** `policyLoanRatio({name?, op, policyloanfigures?, probe?})`
+durable named configure/query/status, exact Policy loan ratio for policyloanfigures parameters (policy loans over total assets, with current policy loans over those total assets) over configured policyloanfigures (policyloanratio/policyloans/totalassets/currentpolicyloans journaled, policyloanratio exact, bad policyloanfigures refused named) so an agent states a Policy loan ratio of eighteen percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`policy-loan-ratio-configured` / `policy-loan-ratio-queried`
+/ `policy-loan-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure policyloanfigures: [180, 1000, 120] journaling
+policyloanratio:0.180000|policyloans:180.000000|totalassets:1000.000000|currentpolicyloans:120.000000
+and currentpolicyloanstototalassets=0.120000; query probe 1 returns policyloanratio 0.180000 exact (bad
+policyloanfigures, bad probe refused; query before
+configure refused). Status reports the policyloanratio/currentpolicyloanstototalassets or
+empty. Config carries policyloanfigures/result/currentpolicyloanstototalassets= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts policy-loan-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PolicyLoanRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-policy-loan-ratio.ts`, section `policy-loan-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

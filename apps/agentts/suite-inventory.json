@@ -6595,6 +6595,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "policy-loan-ratio",
+   "file": "tests/test-policy-loan-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "policy-loan-ratio trap suite (sequence 2026-12-25ar slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
