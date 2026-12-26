@@ -19098,6 +19098,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.621 upside-potential-ratio trap (sequence 2026-12-25ac slice 3)
+
+**What.** `upsidePotentialRatio({name?, op, potential?, probe?})`
+durable named configure/query/status, exact Upside-potential ratio for potential parameters (upside potential over downside deviation, with the spread and downside variance) over configured potential (upside/spread/deviation/target journaled, upside exact, bad potential refused named) so an agent states an Upside-potential ratio above one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`upside-potential-ratio-configured` / `upside-potential-ratio-queried`
+/ `upside-potential-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure potential: [0.15, 0.1, 0.04] journaling
+upside:1.500000|spread:0.050000|deviation:0.100000|target:0.040000
+and downsidevariance=0.010000; query probe 1 returns upside 1.500000 exact (bad
+potential, bad probe refused; query before
+configure refused). Status reports the upside/downsidevariance or
+empty. Config carries potential/result/downsidevariance= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts upside-potential-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `UpsidePotentialRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-upside-potential-ratio.ts`, section `upside-potential-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

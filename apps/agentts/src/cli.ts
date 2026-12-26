@@ -1071,6 +1071,7 @@ function usage(): never {
   agentts martin-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (martin-ratio trap, sequence 2026-12-25ab slice 7: list a run's journaled martin-ratio records — workflows martinRatio({name?, op, ulcerdepths?, probe?}) durable named configure/query/status, exact Martin ratio for ulcerdepths parameters (return minus risk-free rate over the Ulcer index as a fraction, with the excess return and mean square depth) over configured ulcerdepths (martin/excess/ulcer/riskfree journaled, martin exact, bad ulcerdepths refused named) so an agent states a positive Martin ratio below one, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts gain-to-pain-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (gain-to-pain-ratio trap, sequence 2026-12-25ac slice 1: list a run's journaled gain-to-pain-ratio records — workflows gainToPainRatio({name?, op, returns?, probe?}) durable named configure/query/status, exact Gain-to-pain ratio for returns parameters (total gains over total loss magnitude, with the net return and gain share) over configured returns (gainpain/net/losses/gains journaled, gainpain exact, bad returns refused named) so an agent states a Gain-to-pain ratio above two, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts rachev-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (rachev-ratio trap, sequence 2026-12-25ac slice 2: list a run's journaled rachev-ratio records — workflows rachevRatio({name?, op, tails?, probe?}) durable named configure/query/status, exact Rachev ratio for tails parameters (expected tail gain over expected tail loss magnitude, with the net tail and tail-gain share) over configured tails (rachev/net/tailloss/tailgain journaled, rachev exact, bad tails refused named) so an agent states a Rachev ratio of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts upside-potential-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (upside-potential-ratio trap, sequence 2026-12-25ac slice 3: list a run's journaled upside-potential-ratio records — workflows upsidePotentialRatio({name?, op, potential?, probe?}) durable named configure/query/status, exact Upside-potential ratio for potential parameters (upside potential over downside deviation, with the spread and downside variance) over configured potential (upside/spread/deviation/target journaled, upside exact, bad potential refused named) so an agent states an Upside-potential ratio above one, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -28894,6 +28895,54 @@ async function cmdRachevRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Upside-potential ratio list (sequence 2026-12-25ac slice 3):
+ * a run's journaled upside-potential-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdUpsidePotentialRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`upside-potential-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listUpsidePotentialRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "upside-potential-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no upside-potential-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`upside-potential-ratio "${e.name}" ${e.op} ${e.upsidePotentialRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -32257,6 +32306,8 @@ async function main(): Promise<number> {
         return await cmdGainToPainRatio(args);
       case "rachev-ratio":
         return await cmdRachevRatio(args);
+      case "upside-potential-ratio":
+        return await cmdUpsidePotentialRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
