@@ -21223,6 +21223,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.706 credit-deposit-ratio trap (sequence 2026-12-25ao slice 4)
+
+**What.** `creditDepositRatio({name?, op, creddepfigures?, probe?})`
+durable named configure/query/status, exact Credit deposit ratio for creddepfigures parameters (total credit over total deposits, with retail credit over those total deposits) over configured creddepfigures (creditdepositratio/totalcredit/totaldeposits/retailcredit journaled, creditdepositratio exact, bad creddepfigures refused named) so an agent states a Credit deposit ratio of seventy five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`credit-deposit-ratio-configured` / `credit-deposit-ratio-queried`
+/ `credit-deposit-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure creddepfigures: [750, 1000, 100] journaling
+creditdepositratio:0.750000|totalcredit:750.000000|totaldeposits:1000.000000|retailcredit:100.000000
+and retailtototaldeposits=0.100000; query probe 1 returns creditdepositratio 0.750000 exact (bad
+creddepfigures, bad probe refused; query before
+configure refused). Status reports the creditdepositratio/retailtototaldeposits or
+empty. Config carries creddepfigures/result/retailtototaldeposits= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts credit-deposit-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CreditDepositRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-credit-deposit-ratio.ts`, section `credit-deposit-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
