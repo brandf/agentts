@@ -23123,6 +23123,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.782 maintainability-ratio trap (sequence 2026-12-25az slice 3)
+
+**What.** `maintainabilityRatio({name?, op, maintainabilityfigures?, probe?})`
+durable named configure/query/status, exact Maintainability ratio for maintainabilityfigures parameters (maintainable modules over total modules, with documented modules over those total modules) over configured maintainabilityfigures (maintainabilityratio/maintainablemodules/totalmodules/documentedmodules journaled, maintainabilityratio exact, bad maintainabilityfigures refused named) so an agent states a Maintainability ratio of eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`maintainability-ratio-configured` / `maintainability-ratio-queried`
+/ `maintainability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure maintainabilityfigures: [840, 1000, 760] journaling
+maintainabilityratio:0.840000|maintainablemodules:840.000000|totalmodules:1000.000000|documentedmodules:760.000000
+and documentedtototal=0.760000; query probe 1 returns maintainabilityratio 0.840000 exact (bad
+maintainabilityfigures, bad probe refused; query before
+configure refused). Status reports the maintainabilityratio/documentedtototal or
+empty. Config carries maintainabilityfigures/result/documentedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts maintainability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MaintainabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-maintainability-ratio.ts`, section `maintainability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
