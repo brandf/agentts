@@ -23448,6 +23448,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.795 monitorability-ratio trap (sequence 2026-12-25bb slice 2)
+
+**What.** `monitorabilityRatio({name?, op, monitorabilityfigures?, probe?})`
+durable named configure/query/status, exact Monitorability ratio for monitorabilityfigures parameters (monitored services over total services, with alerted services over those total services) over configured monitorabilityfigures (monitorabilityratio/monitoredservices/totalservices/alertedservices journaled, monitorabilityratio exact, bad monitorabilityfigures refused named) so an agent states a Monitorability ratio of eighty seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`monitorability-ratio-configured` / `monitorability-ratio-queried`
+/ `monitorability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure monitorabilityfigures: [870, 1000, 760] journaling
+monitorabilityratio:0.870000|monitoredservices:870.000000|totalservices:1000.000000|alertedservices:760.000000
+and alertedtototal=0.760000; query probe 1 returns monitorabilityratio 0.870000 exact (bad
+monitorabilityfigures, bad probe refused; query before
+configure refused). Status reports the monitorabilityratio/alertedtototal or
+empty. Config carries monitorabilityfigures/result/alertedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts monitorability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MonitorabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-monitorability-ratio.ts`, section `monitorability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -7207,6 +7207,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "monitorability-ratio",
+   "file": "tests/test-monitorability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "monitorability-ratio trap suite (sequence 2026-12-25bb slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
