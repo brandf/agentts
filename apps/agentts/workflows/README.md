@@ -18973,6 +18973,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.616 sterling-ratio trap (sequence 2026-12-25ab slice 5)
+
+**What.** `sterlingRatio({name?, op, annual?, probe?})`
+durable named configure/query/status, exact Sterling ratio for annual parameters (return minus risk-free rate over average maximum drawdown less ten percent, with the excess return and drawdown share) over configured annual (sterling/excess/adjusted/drawdown journaled, sterling exact, bad annual refused named) so an agent states a Sterling ratio above one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`sterling-ratio-configured` / `sterling-ratio-queried`
+/ `sterling-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure annual: [0.21, 0.03, 0.25] journaling
+sterling:1.200000|excess:0.180000|adjusted:0.150000|drawdown:0.250000
+and drawdownshare=1.190476; query probe 1 returns sterling 1.200000 exact (bad
+annual, bad probe refused; query before
+configure refused). Status reports the sterling/drawdownshare or
+empty. Config carries annual/result/drawdownshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts sterling-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SterlingRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-sterling-ratio.ts`, section `sterling-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
