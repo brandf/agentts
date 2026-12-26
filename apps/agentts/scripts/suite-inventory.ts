@@ -834,6 +834,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-return-on-average-equity.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-cost-of-funds.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-yield-on-earning-assets.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-deposit-beta.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

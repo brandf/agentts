@@ -6343,6 +6343,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "deposit-beta",
+   "file": "tests/test-deposit-beta.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "deposit-beta trap suite (sequence 2026-12-25an slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

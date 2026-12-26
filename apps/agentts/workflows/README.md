@@ -21048,6 +21048,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.699 deposit-beta trap (sequence 2026-12-25an slice 4)
+
+**What.** `depositBeta({name?, op, dbetafigures?, probe?})`
+durable named configure/query/status, exact Deposit beta for dbetafigures parameters (deposit rate change over policy rate change, with the lagged deposit change over that policy change) over configured dbetafigures (depositbeta/depositratechange/policyratechange/laggedchange journaled, depositbeta exact, bad dbetafigures refused named) so an agent states a Deposit beta of zero point four, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`deposit-beta-configured` / `deposit-beta-queried`
+/ `deposit-beta-status`; a SIGKILL replay returns the stored result
+exactly once). Configure dbetafigures: [40, 100, 25] journaling
+depositbeta:0.400000|depositratechange:40.000000|policyratechange:100.000000|laggedchange:25.000000
+and laggedtopolicychange=0.250000; query probe 1 returns depositbeta 0.400000 exact (bad
+dbetafigures, bad probe refused; query before
+configure refused). Status reports the depositbeta/laggedtopolicychange or
+empty. Config carries dbetafigures/result/laggedtopolicychange= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts deposit-beta list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DepositBetaRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-deposit-beta.ts`, section `deposit-beta`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
