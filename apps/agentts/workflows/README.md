@@ -24798,6 +24798,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.849 browsability-ratio trap (sequence 2026-12-25bi slice 7)
+
+**What.** `browsabilityRatio({name?, op, browsabilityfigures?, probe?})`
+durable named configure/query/status, exact Browsability ratio for browsabilityfigures parameters (browsable pages over total pages, with linked pages over those total pages) over configured browsabilityfigures (browsabilityratio/browsablepages/totalpages/linkedpages journaled, browsabilityratio exact, bad browsabilityfigures refused named) so an agent states a Browsability ratio of seventy eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`browsability-ratio-configured` / `browsability-ratio-queried`
+/ `browsability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure browsabilityfigures: [780, 1000, 560] journaling
+browsabilityratio:0.780000|browsablepages:780.000000|totalpages:1000.000000|linkedpages:560.000000
+and linkedtototal=0.560000; query probe 1 returns browsabilityratio 0.780000 exact (bad
+browsabilityfigures, bad probe refused; query before
+configure refused). Status reports the browsabilityratio/linkedtototal or
+empty. Config carries browsabilityfigures/result/linkedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts browsability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BrowsabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-browsability-ratio.ts`, section `browsability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
