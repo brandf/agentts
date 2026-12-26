@@ -1084,6 +1084,7 @@ function usage(): never {
   agentts return-on-equity list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (return-on-equity trap, sequence 2026-12-25ad slice 6: list a run's journaled return-on-equity records — workflows returnOnEquity({name?, op, equitybase?, probe?}) durable named configure/query/status, exact Return on equity for equitybase parameters (net income over equity, with the equity multiplier) over configured equitybase (roe/netincome/equity/assets journaled, roe exact, bad equitybase refused named) so an agent states a Return on equity above ten percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts portfolio-turnover list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (portfolio-turnover trap, sequence 2026-12-25ad slice 7: list a run's journaled portfolio-turnover records — workflows portfolioTurnover({name?, op, tradedassets?, probe?}) durable named configure/query/status, exact Portfolio turnover for tradedassets parameters (traded value over average assets, with the trading-cost share) over configured tradedassets (turnover/traded/averageassets/costs journaled, turnover exact, bad tradedassets refused named) so an agent states a Portfolio turnover below one, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts return-on-assets list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (return-on-assets trap, sequence 2026-12-25ae slice 1: list a run's journaled return-on-assets records — workflows returnOnAssets({name?, op, assetreturns?, probe?}) durable named configure/query/status, exact Return on assets for assetreturns parameters (net income over total assets, with the revenue share of assets) over configured assetreturns (roa/netincome/assets/revenue journaled, roa exact, bad assetreturns refused named) so an agent states a Return on assets above ten percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts gross-margin list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (gross-margin trap, sequence 2026-12-25ae slice 2: list a run's journaled gross-margin records — workflows grossMargin({name?, op, salesfigures?, probe?}) durable named configure/query/status, exact Gross margin for salesfigures parameters (revenue minus cost of goods sold over revenue, with the operating-expense share of revenue) over configured salesfigures (grossmargin/grossprofit/revenue/cogs journaled, grossmargin exact, bad salesfigures refused named) so an agent states a Gross margin below one half, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -29531,6 +29532,54 @@ async function cmdReturnOnAssets(args: string[]): Promise<number> {
   }
 }
 
+/** Gross margin list (sequence 2026-12-25ae slice 2):
+ * a run's journaled gross-margin records. Flag
+ * discipline matches lineage. */
+async function cmdGrossMargin(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`gross-margin refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listGrossMargin(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "gross-margin": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no gross-margin for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`gross-margin "${e.name}" ${e.op} ${e.grossMarginStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -32920,6 +32969,8 @@ async function main(): Promise<number> {
         return await cmdPortfolioTurnover(args);
       case "return-on-assets":
         return await cmdReturnOnAssets(args);
+      case "gross-margin":
+        return await cmdGrossMargin(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

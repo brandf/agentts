@@ -19423,6 +19423,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.634 gross-margin trap (sequence 2026-12-25ae slice 2)
+
+**What.** `grossMargin({name?, op, salesfigures?, probe?})`
+durable named configure/query/status, exact Gross margin for salesfigures parameters (revenue minus cost of goods sold over revenue, with the operating-expense share of revenue) over configured salesfigures (grossmargin/grossprofit/revenue/cogs journaled, grossmargin exact, bad salesfigures refused named) so an agent states a Gross margin below one half, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`gross-margin-configured` / `gross-margin-queried`
+/ `gross-margin-status`; a SIGKILL replay returns the stored result
+exactly once). Configure salesfigures: [200, 120, 30] journaling
+grossmargin:0.400000|grossprofit:80.000000|revenue:200.000000|cogs:120.000000
+and opexshare=0.150000; query probe 1 returns grossmargin 0.400000 exact (bad
+salesfigures, bad probe refused; query before
+configure refused). Status reports the grossmargin/opexshare or
+empty. Config carries salesfigures/result/opexshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts gross-margin list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `GrossMarginRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-gross-margin.ts`, section `gross-margin`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -651,6 +651,7 @@ export const WRAPPER_NAMES = new Set([
   "returnOnEquity",
   "portfolioTurnover",
   "returnOnAssets",
+  "grossMargin",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1228,6 +1229,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   returnOnEquity: ["ReturnOnEquitySpec", "ReturnOnEquityResult"],
   portfolioTurnover: ["PortfolioTurnoverSpec", "PortfolioTurnoverResult"],
   returnOnAssets: ["ReturnOnAssetsSpec", "ReturnOnAssetsResult"],
+  grossMargin: ["GrossMarginSpec", "GrossMarginResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

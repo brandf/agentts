@@ -5758,6 +5758,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "gross-margin",
+   "file": "tests/test-gross-margin.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "gross-margin trap suite (sequence 2026-12-25ae slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
