@@ -21898,6 +21898,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.733 commission-ratio trap (sequence 2026-12-25as slice 3)
+
+**What.** `commissionRatio({name?, op, commissionfigures?, probe?})`
+durable named configure/query/status, exact Commission ratio for commissionfigures parameters (commissions paid over gross premium, with renewal commissions over that gross premium) over configured commissionfigures (commissionratio/commissionspaid/grosspremium/renewalcommissions journaled, commissionratio exact, bad commissionfigures refused named) so an agent states a Commission ratio of twenty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`commission-ratio-configured` / `commission-ratio-queried`
+/ `commission-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure commissionfigures: [220, 1000, 150] journaling
+commissionratio:0.220000|commissionspaid:220.000000|grosspremium:1000.000000|renewalcommissions:150.000000
+and renewalcommissionstogross=0.150000; query probe 1 returns commissionratio 0.220000 exact (bad
+commissionfigures, bad probe refused; query before
+configure refused). Status reports the commissionratio/renewalcommissionstogross or
+empty. Config carries commissionfigures/result/renewalcommissionstogross= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts commission-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CommissionRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-commission-ratio.ts`, section `commission-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
