@@ -23998,6 +23998,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.817 restartability-ratio trap (sequence 2026-12-25be slice 3)
+
+**What.** `restartabilityRatio({name?, op, restartabilityfigures?, probe?})`
+durable named configure/query/status, exact Restartability ratio for restartabilityfigures parameters (restartable jobs over total jobs, with checkpointed jobs over those total jobs) over configured restartabilityfigures (restartabilityratio/restartablejobs/totaljobs/checkpointedjobs journaled, restartabilityratio exact, bad restartabilityfigures refused named) so an agent states a Restartability ratio of eighty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`restartability-ratio-configured` / `restartability-ratio-queried`
+/ `restartability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure restartabilityfigures: [880, 1000, 740] journaling
+restartabilityratio:0.880000|restartablejobs:880.000000|totaljobs:1000.000000|checkpointedjobs:740.000000
+and checkpointedtototal=0.740000; query probe 1 returns restartabilityratio 0.880000 exact (bad
+restartabilityfigures, bad probe refused; query before
+configure refused). Status reports the restartabilityratio/checkpointedtototal or
+empty. Config carries restartabilityfigures/result/checkpointedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts restartability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RestartabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-restartability-ratio.ts`, section `restartability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
