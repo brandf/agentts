@@ -20848,6 +20848,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.691 net-stable-funding-ratio trap (sequence 2026-12-25am slice 3)
+
+**What.** `netStableFundingRatio({name?, op, nsfrfigures?, probe?})`
+durable named configure/query/status, exact Net stable funding ratio for nsfrfigures parameters (available stable funding over required stable funding, with equity over that stable funding) over configured nsfrfigures (netstablefundingratio/stablefunding/requiredfunding/equity journaled, netstablefundingratio exact, bad nsfrfigures refused named) so an agent states a Net stable funding ratio of one point one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`net-stable-funding-ratio-configured` / `net-stable-funding-ratio-queried`
+/ `net-stable-funding-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure nsfrfigures: [1100, 1000, 200] journaling
+netstablefundingratio:1.100000|stablefunding:1100.000000|requiredfunding:1000.000000|equity:200.000000
+and equitytostablefunding=0.181818; query probe 1 returns netstablefundingratio 1.100000 exact (bad
+nsfrfigures, bad probe refused; query before
+configure refused). Status reports the netstablefundingratio/equitytostablefunding or
+empty. Config carries nsfrfigures/result/equitytostablefunding= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts net-stable-funding-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `NetStableFundingRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-net-stable-funding-ratio.ts`, section `net-stable-funding-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
