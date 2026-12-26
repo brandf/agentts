@@ -6415,6 +6415,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "investment-deposit-ratio",
+   "file": "tests/test-investment-deposit-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "investment-deposit-ratio trap suite (sequence 2026-12-25ao slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

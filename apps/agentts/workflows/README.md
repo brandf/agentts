@@ -21248,6 +21248,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.707 investment-deposit-ratio trap (sequence 2026-12-25ao slice 5)
+
+**What.** `investmentDepositRatio({name?, op, invdepfigures?, probe?})`
+durable named configure/query/status, exact Investment deposit ratio for invdepfigures parameters (total investments over total deposits, with government investments over those total deposits) over configured invdepfigures (investmentdepositratio/investments/totaldeposits/govtinvestments journaled, investmentdepositratio exact, bad invdepfigures refused named) so an agent states a Investment deposit ratio of thirty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`investment-deposit-ratio-configured` / `investment-deposit-ratio-queried`
+/ `investment-deposit-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure invdepfigures: [300, 1000, 120] journaling
+investmentdepositratio:0.300000|investments:300.000000|totaldeposits:1000.000000|govtinvestments:120.000000
+and govtinvestmentstodeposits=0.120000; query probe 1 returns investmentdepositratio 0.300000 exact (bad
+invdepfigures, bad probe refused; query before
+configure refused). Status reports the investmentdepositratio/govtinvestmentstodeposits or
+empty. Config carries invdepfigures/result/govtinvestmentstodeposits= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts investment-deposit-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `InvestmentDepositRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-investment-deposit-ratio.ts`, section `investment-deposit-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
