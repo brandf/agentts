@@ -23648,6 +23648,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.803 reproducibility-ratio trap (sequence 2026-12-25bc slice 3)
+
+**What.** `reproducibilityRatio({name?, op, reproducibilityfigures?, probe?})`
+durable named configure/query/status, exact Reproducibility ratio for reproducibilityfigures parameters (reproducible builds over total builds, with pinned builds over those total builds) over configured reproducibilityfigures (reproducibilityratio/reproduciblebuilds/totalbuilds/pinnedbuilds journaled, reproducibilityratio exact, bad reproducibilityfigures refused named) so an agent states a Reproducibility ratio of ninety one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`reproducibility-ratio-configured` / `reproducibility-ratio-queried`
+/ `reproducibility-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure reproducibilityfigures: [910, 1000, 830] journaling
+reproducibilityratio:0.910000|reproduciblebuilds:910.000000|totalbuilds:1000.000000|pinnedbuilds:830.000000
+and pinnedtototal=0.830000; query probe 1 returns reproducibilityratio 0.910000 exact (bad
+reproducibilityfigures, bad probe refused; query before
+configure refused). Status reports the reproducibilityratio/pinnedtototal or
+empty. Config carries reproducibilityfigures/result/pinnedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts reproducibility-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ReproducibilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-reproducibility-ratio.ts`, section `reproducibility-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

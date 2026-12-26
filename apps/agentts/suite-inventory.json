@@ -7279,6 +7279,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "reproducibility-ratio",
+   "file": "tests/test-reproducibility-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "reproducibility-ratio trap suite (sequence 2026-12-25bc slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
