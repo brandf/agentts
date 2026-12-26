@@ -5722,6 +5722,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "debt-equity-ratio",
+   "file": "tests/test-debt-equity-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "debt-equity-ratio trap suite (sequence 2026-12-25ad slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

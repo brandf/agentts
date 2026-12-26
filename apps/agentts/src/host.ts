@@ -633,6 +633,7 @@ import {
   resolveTrackingErrorTrap,
   resolveCurrentRatioTrap,
   resolveQuickRatioTrap,
+  resolveDebtEquityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -21546,6 +21547,30 @@ export class Host {
       }));
   }
 
+  /** Queryable debt-equity-ratio (sequence 2026-12-25ad slice 5):
+   * journaled debt-equity-ratio-configured, debt-equity-ratio-queried, debt-equity-ratio-status records, optionally filtered by name. */
+  listDebtEquityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`debt-equity-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`debt-equity-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["debt-equity-ratio-configured", "debt-equity-ratio-queried", "debt-equity-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        debtEquityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -27329,6 +27354,11 @@ export class Host {
         // Quick ratio trap (sequence 2026-12-25ad slice 4):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveQuickRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "debtEquityRatio": {
+        // Debt-equity ratio trap (sequence 2026-12-25ad slice 5):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveDebtEquityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
