@@ -838,6 +838,7 @@ import {
   resolveCacheabilityRatioTrap,
   resolveBatchabilityRatioTrap,
   resolveStreamabilityRatioTrap,
+  resolveParallelizabilityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -26671,6 +26672,30 @@ export class Host {
       }));
   }
 
+  /** Queryable parallelizability-ratio (sequence 2026-12-25bg slice 7):
+   * journaled parallelizability-ratio-configured, parallelizability-ratio-queried, parallelizability-ratio-status records, optionally filtered by name. */
+  listParallelizabilityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`parallelizability-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`parallelizability-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["parallelizability-ratio-configured", "parallelizability-ratio-queried", "parallelizability-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        parallelizabilityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -33479,6 +33504,11 @@ export class Host {
         // Streamability ratio trap (sequence 2026-12-25bg slice 6):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveStreamabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "parallelizabilityRatio": {
+        // Parallelizability ratio trap (sequence 2026-12-25bg slice 7):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveParallelizabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

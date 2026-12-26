@@ -24448,6 +24448,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.835 parallelizability-ratio trap (sequence 2026-12-25bg slice 7)
+
+**What.** `parallelizabilityRatio({name?, op, parallelizabilityfigures?, probe?})`
+durable named configure/query/status, exact Parallelizability ratio for parallelizabilityfigures parameters (parallelizable steps over total steps, with concurrent steps over those total steps) over configured parallelizabilityfigures (parallelizabilityratio/parallelizablesteps/totalsteps/concurrentsteps journaled, parallelizabilityratio exact, bad parallelizabilityfigures refused named) so an agent states a Parallelizability ratio of sixty five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`parallelizability-ratio-configured` / `parallelizability-ratio-queried`
+/ `parallelizability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure parallelizabilityfigures: [650, 1000, 420] journaling
+parallelizabilityratio:0.650000|parallelizablesteps:650.000000|totalsteps:1000.000000|concurrentsteps:420.000000
+and concurrenttototal=0.420000; query probe 1 returns parallelizabilityratio 0.650000 exact (bad
+parallelizabilityfigures, bad probe refused; query before
+configure refused). Status reports the parallelizabilityratio/concurrenttototal or
+empty. Config carries parallelizabilityfigures/result/concurrenttototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts parallelizability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ParallelizabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-parallelizability-ratio.ts`, section `parallelizability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
