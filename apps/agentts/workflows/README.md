@@ -21948,6 +21948,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.735 claims-settlement-ratio trap (sequence 2026-12-25as slice 5)
+
+**What.** `claimsSettlementRatio({name?, op, claimssettlementfigures?, probe?})`
+durable named configure/query/status, exact Claims settlement ratio for claimssettlementfigures parameters (settled claims over reported claims, with fast settled claims over those reported claims) over configured claimssettlementfigures (claimssettlementratio/settledclaims/reportedclaims/fastsettledclaims journaled, claimssettlementratio exact, bad claimssettlementfigures refused named) so an agent states a Claims settlement ratio of eighty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`claims-settlement-ratio-configured` / `claims-settlement-ratio-queried`
+/ `claims-settlement-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure claimssettlementfigures: [860, 1000, 700] journaling
+claimssettlementratio:0.860000|settledclaims:860.000000|reportedclaims:1000.000000|fastsettledclaims:700.000000
+and fastsettledtoreported=0.700000; query probe 1 returns claimssettlementratio 0.860000 exact (bad
+claimssettlementfigures, bad probe refused; query before
+configure refused). Status reports the claimssettlementratio/fastsettledtoreported or
+empty. Config carries claimssettlementfigures/result/fastsettledtoreported= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts claims-settlement-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ClaimsSettlementRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-claims-settlement-ratio.ts`, section `claims-settlement-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

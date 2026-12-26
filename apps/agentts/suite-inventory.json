@@ -6667,6 +6667,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "claims-settlement-ratio",
+   "file": "tests/test-claims-settlement-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "claims-settlement-ratio trap suite (sequence 2026-12-25as slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

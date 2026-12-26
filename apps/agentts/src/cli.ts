@@ -1185,6 +1185,7 @@ function usage(): never {
   agentts morbidity-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (morbidity-ratio trap, sequence 2026-12-25as slice 2: list a run's journaled morbidity-ratio records — workflows morbidityRatio({name?, op, morbidityfigures?, probe?}) durable named configure/query/status, exact Morbidity ratio for morbidityfigures parameters (illness cases over insured lives, with chronic cases over those insured lives) over configured morbidityfigures (morbidityratio/illnesscases/insuredlives/chroniccases journaled, morbidityratio exact, bad morbidityfigures refused named) so an agent states a Morbidity ratio of thirteen percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts commission-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (commission-ratio trap, sequence 2026-12-25as slice 3: list a run's journaled commission-ratio records — workflows commissionRatio({name?, op, commissionfigures?, probe?}) durable named configure/query/status, exact Commission ratio for commissionfigures parameters (commissions paid over gross premium, with renewal commissions over that gross premium) over configured commissionfigures (commissionratio/commissionspaid/grosspremium/renewalcommissions journaled, commissionratio exact, bad commissionfigures refused named) so an agent states a Commission ratio of twenty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts acquisition-cost-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (acquisition-cost-ratio trap, sequence 2026-12-25as slice 4: list a run's journaled acquisition-cost-ratio records — workflows acquisitionCostRatio({name?, op, acquisitioncostfigures?, probe?}) durable named configure/query/status, exact Acquisition cost ratio for acquisitioncostfigures parameters (acquisition costs over new business premium, with agent acquisition costs over that new business premium) over configured acquisitioncostfigures (acquisitioncostratio/acquisitioncosts/newbusinesspremium/agentacquisitioncosts journaled, acquisitioncostratio exact, bad acquisitioncostfigures refused named) so an agent states a Acquisition cost ratio of seventeen percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts claims-settlement-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (claims-settlement-ratio trap, sequence 2026-12-25as slice 5: list a run's journaled claims-settlement-ratio records — workflows claimsSettlementRatio({name?, op, claimssettlementfigures?, probe?}) durable named configure/query/status, exact Claims settlement ratio for claimssettlementfigures parameters (settled claims over reported claims, with fast settled claims over those reported claims) over configured claimssettlementfigures (claimssettlementratio/settledclaims/reportedclaims/fastsettledclaims journaled, claimssettlementratio exact, bad claimssettlementfigures refused named) so an agent states a Claims settlement ratio of eighty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -34480,6 +34481,54 @@ async function cmdAcquisitionCostRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Claims settlement ratio list (sequence 2026-12-25as slice 5):
+ * a run's journaled claims-settlement-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdClaimsSettlementRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`claims-settlement-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listClaimsSettlementRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "claims-settlement-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no claims-settlement-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`claims-settlement-ratio "${e.name}" ${e.op} ${e.claimsSettlementRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -38071,6 +38120,8 @@ async function main(): Promise<number> {
         return await cmdCommissionRatio(args);
       case "acquisition-cost-ratio":
         return await cmdAcquisitionCostRatio(args);
+      case "claims-settlement-ratio":
+        return await cmdClaimsSettlementRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
