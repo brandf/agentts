@@ -19398,6 +19398,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.633 return-on-assets trap (sequence 2026-12-25ae slice 1)
+
+**What.** `returnOnAssets({name?, op, assetreturns?, probe?})`
+durable named configure/query/status, exact Return on assets for assetreturns parameters (net income over total assets, with the revenue share of assets) over configured assetreturns (roa/netincome/assets/revenue journaled, roa exact, bad assetreturns refused named) so an agent states a Return on assets above ten percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`return-on-assets-configured` / `return-on-assets-queried`
+/ `return-on-assets-status`; a SIGKILL replay returns the stored result
+exactly once). Configure assetreturns: [24, 200, 160] journaling
+roa:0.120000|netincome:24.000000|assets:200.000000|revenue:160.000000
+and revenueshare=0.800000; query probe 1 returns roa 0.120000 exact (bad
+assetreturns, bad probe refused; query before
+configure refused). Status reports the roa/revenueshare or
+empty. Config carries assetreturns/result/revenueshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts return-on-assets list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ReturnOnAssetsRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-return-on-assets.ts`, section `return-on-assets`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
