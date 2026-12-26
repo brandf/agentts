@@ -1114,6 +1114,7 @@ function usage(): never {
   agentts enterprise-value-multiple list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (enterprise-value-multiple trap, sequence 2026-12-25ai slice 1: list a run's journaled enterprise-value-multiple records — workflows enterpriseValueMultiple({name?, op, evfigures?, probe?}) durable named configure/query/status, exact Enterprise value multiple for evfigures parameters (enterprise value over earnings before interest tax depreciation and amortization, with debt over that enterprise value) over configured evfigures (enterprisevaluemultiple/enterprisevalue/ebitda/debt journaled, enterprisevaluemultiple exact, bad evfigures refused named) so an agent states an Enterprise value multiple of nine, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts price-to-cash-flow list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (price-to-cash-flow trap, sequence 2026-12-25ai slice 2: list a run's journaled price-to-cash-flow records — workflows priceToCashFlow({name?, op, pricecashfigures?, probe?}) durable named configure/query/status, exact Price to cash flow for pricecashfigures parameters (share price over cash flow per share, with earnings per share over that price) over configured pricecashfigures (pricetocashflow/price/cashflowpershare/eps journaled, pricetocashflow exact, bad pricecashfigures refused named) so an agent states a Price to cash flow of six, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts operating-cash-flow-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (operating-cash-flow-ratio trap, sequence 2026-12-25ai slice 3: list a run's journaled operating-cash-flow-ratio records — workflows operatingCashFlowRatio({name?, op, ocfratiofigures?, probe?}) durable named configure/query/status, exact Operating cash flow ratio for ocfratiofigures parameters (operating cash flow over current liabilities, with capital expenditure over that operating cash flow) over configured ocfratiofigures (operatingcashflowratio/operatingcashflow/currentliabilities/capex journaled, operatingcashflowratio exact, bad ocfratiofigures refused named) so an agent states an Operating cash flow ratio above one, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts fixed-asset-turnover list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (fixed-asset-turnover trap, sequence 2026-12-25ai slice 4: list a run's journaled fixed-asset-turnover records — workflows fixedAssetTurnover({name?, op, fixedassetfigures?, probe?}) durable named configure/query/status, exact Fixed asset turnover for fixedassetfigures parameters (revenue over net fixed assets, with depreciation over those net fixed assets) over configured fixedassetfigures (fixedassetturnover/revenue/netfixedassets/depreciation journaled, fixedassetturnover exact, bad fixedassetfigures refused named) so an agent states a Fixed asset turnover above two, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -31001,6 +31002,54 @@ async function cmdOperatingCashFlowRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Fixed asset turnover list (sequence 2026-12-25ai slice 4):
+ * a run's journaled fixed-asset-turnover records. Flag
+ * discipline matches lineage. */
+async function cmdFixedAssetTurnover(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`fixed-asset-turnover refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listFixedAssetTurnover(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "fixed-asset-turnover": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no fixed-asset-turnover for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`fixed-asset-turnover "${e.name}" ${e.op} ${e.fixedAssetTurnoverStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -34450,6 +34499,8 @@ async function main(): Promise<number> {
         return await cmdPriceToCashFlow(args);
       case "operating-cash-flow-ratio":
         return await cmdOperatingCashFlowRatio(args);
+      case "fixed-asset-turnover":
+        return await cmdFixedAssetTurnover(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

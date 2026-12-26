@@ -667,6 +667,7 @@ import {
   resolveEnterpriseValueMultipleTrap,
   resolvePriceToCashFlowTrap,
   resolveOperatingCashFlowRatioTrap,
+  resolveFixedAssetTurnoverTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -22396,6 +22397,30 @@ export class Host {
       }));
   }
 
+  /** Queryable fixed-asset-turnover (sequence 2026-12-25ai slice 4):
+   * journaled fixed-asset-turnover-configured, fixed-asset-turnover-queried, fixed-asset-turnover-status records, optionally filtered by name. */
+  listFixedAssetTurnover(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`fixed-asset-turnover refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`fixed-asset-turnover refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["fixed-asset-turnover-configured", "fixed-asset-turnover-queried", "fixed-asset-turnover-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        fixedAssetTurnoverStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -28349,6 +28374,11 @@ export class Host {
         // Operating cash flow ratio trap (sequence 2026-12-25ai slice 3):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveOperatingCashFlowRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "fixedAssetTurnover": {
+        // Fixed asset turnover trap (sequence 2026-12-25ai slice 4):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveFixedAssetTurnoverTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

@@ -6028,6 +6028,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "fixed-asset-turnover",
+   "file": "tests/test-fixed-asset-turnover.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "fixed-asset-turnover trap suite (sequence 2026-12-25ai slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

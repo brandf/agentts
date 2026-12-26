@@ -20173,6 +20173,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.664 fixed-asset-turnover trap (sequence 2026-12-25ai slice 4)
+
+**What.** `fixedAssetTurnover({name?, op, fixedassetfigures?, probe?})`
+durable named configure/query/status, exact Fixed asset turnover for fixedassetfigures parameters (revenue over net fixed assets, with depreciation over those net fixed assets) over configured fixedassetfigures (fixedassetturnover/revenue/netfixedassets/depreciation journaled, fixedassetturnover exact, bad fixedassetfigures refused named) so an agent states a Fixed asset turnover above two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`fixed-asset-turnover-configured` / `fixed-asset-turnover-queried`
+/ `fixed-asset-turnover-status`; a SIGKILL replay returns the stored result
+exactly once). Configure fixedassetfigures: [600, 240, 120] journaling
+fixedassetturnover:2.500000|revenue:600.000000|netfixedassets:240.000000|depreciation:120.000000
+and depreciationtofixed=0.500000; query probe 1 returns fixedassetturnover 2.500000 exact (bad
+fixedassetfigures, bad probe refused; query before
+configure refused). Status reports the fixedassetturnover/depreciationtofixed or
+empty. Config carries fixedassetfigures/result/depreciationtofixed= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts fixed-asset-turnover list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `FixedAssetTurnoverRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-fixed-asset-turnover.ts`, section `fixed-asset-turnover`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
