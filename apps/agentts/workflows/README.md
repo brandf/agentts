@@ -21773,6 +21773,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.728 surrender-ratio trap (sequence 2026-12-25ar slice 5)
+
+**What.** `surrenderRatio({name?, op, surrenderfigures?, probe?})`
+durable named configure/query/status, exact Surrender ratio for surrenderfigures parameters (surrender benefits over premium income, with cash surrenders over that premium income) over configured surrenderfigures (surrenderratio/surrenderbenefits/premiumincome/cashsurrenders journaled, surrenderratio exact, bad surrenderfigures refused named) so an agent states a Surrender ratio of eleven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`surrender-ratio-configured` / `surrender-ratio-queried`
+/ `surrender-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure surrenderfigures: [110, 1000, 80] journaling
+surrenderratio:0.110000|surrenderbenefits:110.000000|premiumincome:1000.000000|cashsurrenders:80.000000
+and cashsurrenderstopremium=0.080000; query probe 1 returns surrenderratio 0.110000 exact (bad
+surrenderfigures, bad probe refused; query before
+configure refused). Status reports the surrenderratio/cashsurrenderstopremium or
+empty. Config carries surrenderfigures/result/cashsurrenderstopremium= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts surrender-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SurrenderRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-surrender-ratio.ts`, section `surrender-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
