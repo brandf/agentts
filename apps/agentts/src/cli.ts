@@ -1234,6 +1234,7 @@ function usage(): never {
   agentts durability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (durability-ratio trap, sequence 2026-12-25az slice 2: list a run's journaled durability-ratio records — workflows durabilityRatio({name?, op, durabilityfigures?, probe?}) durable named configure/query/status, exact Durability ratio for durabilityfigures parameters (preserved objects over total objects, with replicated objects over those total objects) over configured durabilityfigures (durabilityratio/preservedobjects/totalobjects/replicatedobjects journaled, durabilityratio exact, bad durabilityfigures refused named) so an agent states a Durability ratio of ninety eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts maintainability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (maintainability-ratio trap, sequence 2026-12-25az slice 3: list a run's journaled maintainability-ratio records — workflows maintainabilityRatio({name?, op, maintainabilityfigures?, probe?}) durable named configure/query/status, exact Maintainability ratio for maintainabilityfigures parameters (maintainable modules over total modules, with documented modules over those total modules) over configured maintainabilityfigures (maintainabilityratio/maintainablemodules/totalmodules/documentedmodules journaled, maintainabilityratio exact, bad maintainabilityfigures refused named) so an agent states a Maintainability ratio of eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts observability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (observability-ratio trap, sequence 2026-12-25az slice 4: list a run's journaled observability-ratio records — workflows observabilityRatio({name?, op, observabilityfigures?, probe?}) durable named configure/query/status, exact Observability ratio for observabilityfigures parameters (instrumented services over total services, with traced services over those total services) over configured observabilityfigures (observabilityratio/instrumentedservices/totalservices/tracedservices journaled, observabilityratio exact, bad observabilityfigures refused named) so an agent states a Observability ratio of eighty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts recoverability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (recoverability-ratio trap, sequence 2026-12-25az slice 5: list a run's journaled recoverability-ratio records — workflows recoverabilityRatio({name?, op, recoverabilityfigures?, probe?}) durable named configure/query/status, exact Recoverability ratio for recoverabilityfigures parameters (recovered jobs over total jobs, with automated recoveries over those total jobs) over configured recoverabilityfigures (recoverabilityratio/recoveredjobs/totaljobs/automatedrecoveries journaled, recoverabilityratio exact, bad recoverabilityfigures refused named) so an agent states a Recoverability ratio of ninety three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -36881,6 +36882,54 @@ async function cmdObservabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Recoverability ratio list (sequence 2026-12-25az slice 5):
+ * a run's journaled recoverability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdRecoverabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`recoverability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listRecoverabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "recoverability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no recoverability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`recoverability-ratio "${e.name}" ${e.op} ${e.recoverabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -40570,6 +40619,8 @@ async function main(): Promise<number> {
         return await cmdMaintainabilityRatio(args);
       case "observability-ratio":
         return await cmdObservabilityRatio(args);
+      case "recoverability-ratio":
+        return await cmdRecoverabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

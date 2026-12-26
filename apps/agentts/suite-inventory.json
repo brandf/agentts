@@ -7108,6 +7108,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "recoverability-ratio",
+   "file": "tests/test-recoverability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "recoverability-ratio trap suite (sequence 2026-12-25az slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
