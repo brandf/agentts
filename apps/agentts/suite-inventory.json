@@ -5776,6 +5776,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "interest-coverage",
+   "file": "tests/test-interest-coverage.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "interest-coverage trap suite (sequence 2026-12-25ae slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
