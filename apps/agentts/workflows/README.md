@@ -22248,6 +22248,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.747 submission-ratio trap (sequence 2026-12-25au slice 3)
+
+**What.** `submissionRatio({name?, op, submissionfigures?, probe?})`
+durable named configure/query/status, exact Submission ratio for submissionfigures parameters (submitted risks over quoted risks, with broker submissions over those quoted risks) over configured submissionfigures (submissionratio/submittedrisks/quotedrisks/brokersubmissions journaled, submissionratio exact, bad submissionfigures refused named) so an agent states a Submission ratio of sixty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`submission-ratio-configured` / `submission-ratio-queried`
+/ `submission-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure submissionfigures: [640, 1000, 480] journaling
+submissionratio:0.640000|submittedrisks:640.000000|quotedrisks:1000.000000|brokersubmissions:480.000000
+and brokertoquoted=0.480000; query probe 1 returns submissionratio 0.640000 exact (bad
+submissionfigures, bad probe refused; query before
+configure refused). Status reports the submissionratio/brokertoquoted or
+empty. Config carries submissionfigures/result/brokertoquoted= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts submission-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SubmissionRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-submission-ratio.ts`, section `submission-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
