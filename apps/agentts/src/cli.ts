@@ -1117,6 +1117,7 @@ function usage(): never {
   agentts fixed-asset-turnover list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (fixed-asset-turnover trap, sequence 2026-12-25ai slice 4: list a run's journaled fixed-asset-turnover records — workflows fixedAssetTurnover({name?, op, fixedassetfigures?, probe?}) durable named configure/query/status, exact Fixed asset turnover for fixedassetfigures parameters (revenue over net fixed assets, with depreciation over those net fixed assets) over configured fixedassetfigures (fixedassetturnover/revenue/netfixedassets/depreciation journaled, fixedassetturnover exact, bad fixedassetfigures refused named) so an agent states a Fixed asset turnover above two, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts debt-to-ebitda list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (debt-to-ebitda trap, sequence 2026-12-25ai slice 5: list a run's journaled debt-to-ebitda records — workflows debtToEbitda({name?, op, debtebitdafigures?, probe?}) durable named configure/query/status, exact Debt to ebitda for debtebitdafigures parameters (total debt over earnings before interest tax depreciation and amortization, with interest over that ebitda) over configured debtebitdafigures (debttoebitda/debt/ebitda/interest journaled, debttoebitda exact, bad debtebitdafigures refused named) so an agent states a Debt to ebitda of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts dupont-decomposition list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (dupont-decomposition trap, sequence 2026-12-25ai slice 6: list a run's journaled dupont-decomposition records — workflows dupontDecomposition({name?, op, dupontfigures?, probe?}) durable named configure/query/status, exact Dupont decomposition for dupontfigures parameters (net margin times asset turnover times equity multiplier, with equity multiplier over that asset turnover) over configured dupontfigures (dupontreturn/netmargin/assetturnover/equitymultiplier journaled, dupontreturn exact, bad dupontfigures refused named) so an agent states a Dupont decomposition return below fifty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts sustainable-growth-rate list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (sustainable-growth-rate trap, sequence 2026-12-25ai slice 7: list a run's journaled sustainable-growth-rate records — workflows sustainableGrowthRate({name?, op, growthfigures?, probe?}) durable named configure/query/status, exact Sustainable growth rate for growthfigures parameters (return on equity times retention over one minus that product, with payout over retention plus payout) over configured growthfigures (sustainablegrowthrate/returnonequity/retention/payout journaled, sustainablegrowthrate exact, bad growthfigures refused named) so an agent states a Sustainable growth rate above ten percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -31148,6 +31149,54 @@ async function cmdDupontDecomposition(args: string[]): Promise<number> {
   }
 }
 
+/** Sustainable growth rate list (sequence 2026-12-25ai slice 7):
+ * a run's journaled sustainable-growth-rate records. Flag
+ * discipline matches lineage. */
+async function cmdSustainableGrowthRate(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`sustainable-growth-rate refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listSustainableGrowthRate(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "sustainable-growth-rate": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no sustainable-growth-rate for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`sustainable-growth-rate "${e.name}" ${e.op} ${e.sustainableGrowthRateStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -34603,6 +34652,8 @@ async function main(): Promise<number> {
         return await cmdDebtToEbitda(args);
       case "dupont-decomposition":
         return await cmdDupontDecomposition(args);
+      case "sustainable-growth-rate":
+        return await cmdSustainableGrowthRate(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

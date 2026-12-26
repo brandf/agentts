@@ -3147,6 +3147,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-support-vector.ts"
     ],
+    "sustainable-growth-rate": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-sustainable-growth-rate.ts"
+    ],
     "swap": [
       "apps/agentts/tests/swap-test-host.ts"
     ],
@@ -12236,6 +12240,18 @@
       "unresolved path segments: queue.json"
     ],
     "support-vector": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "sustainable-growth-rate": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
