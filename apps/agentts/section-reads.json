@@ -3997,6 +3997,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-vector-clock.ts"
     ],
+    "vectorizability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-vectorizability-ratio.ts"
+    ],
     "vendor-gate": [
       "apps/agentts/run.sh",
       "apps/agentts/tests/test-vendor-gate.ts",
@@ -15462,6 +15466,18 @@
       "unresolved path segments: queue.json"
     ],
     "vector-clock": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "vectorizability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

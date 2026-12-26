@@ -24473,6 +24473,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.836 vectorizability-ratio trap (sequence 2026-12-25bh slice 1)
+
+**What.** `vectorizabilityRatio({name?, op, vectorizabilityfigures?, probe?})`
+durable named configure/query/status, exact Vectorizability ratio for vectorizabilityfigures parameters (vectorizable loops over total loops, with simd loops over those total loops) over configured vectorizabilityfigures (vectorizabilityratio/vectorizableloops/totalloops/simdloops journaled, vectorizabilityratio exact, bad vectorizabilityfigures refused named) so an agent states a Vectorizability ratio of eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`vectorizability-ratio-configured` / `vectorizability-ratio-queried`
+/ `vectorizability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure vectorizabilityfigures: [840, 1000, 610] journaling
+vectorizabilityratio:0.840000|vectorizableloops:840.000000|totalloops:1000.000000|simdloops:610.000000
+and simdtototal=0.610000; query probe 1 returns vectorizabilityratio 0.840000 exact (bad
+vectorizabilityfigures, bad probe refused; query before
+configure refused). Status reports the vectorizabilityratio/simdtototal or
+empty. Config carries vectorizabilityfigures/result/simdtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts vectorizability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `VectorizabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-vectorizability-ratio.ts`, section `vectorizability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

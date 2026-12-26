@@ -7576,6 +7576,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "vectorizability-ratio",
+   "file": "tests/test-vectorizability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "vectorizability-ratio trap suite (sequence 2026-12-25bh slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

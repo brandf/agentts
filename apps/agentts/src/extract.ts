@@ -853,6 +853,7 @@ export const WRAPPER_NAMES = new Set([
   "batchabilityRatio",
   "streamabilityRatio",
   "parallelizabilityRatio",
+  "vectorizabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1632,6 +1633,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   batchabilityRatio: ["BatchabilityRatioSpec", "BatchabilityRatioResult"],
   streamabilityRatio: ["StreamabilityRatioSpec", "StreamabilityRatioResult"],
   parallelizabilityRatio: ["ParallelizabilityRatioSpec", "ParallelizabilityRatioResult"],
+  vectorizabilityRatio: ["VectorizabilityRatioSpec", "VectorizabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
