@@ -1151,6 +1151,7 @@ function usage(): never {
   agentts yield-on-earning-assets list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (yield-on-earning-assets trap, sequence 2026-12-25an slice 3: list a run's journaled yield-on-earning-assets records — workflows yieldOnEarningAssets({name?, op, yoeafigures?, probe?}) durable named configure/query/status, exact Yield on earning assets for yoeafigures parameters (interest income over average earning assets, with loans over those earning assets) over configured yoeafigures (yieldonearningassets/interestincome/earningassets/loans journaled, yieldonearningassets exact, bad yoeafigures refused named) so an agent states a Yield on earning assets of six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts deposit-beta list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (deposit-beta trap, sequence 2026-12-25an slice 4: list a run's journaled deposit-beta records — workflows depositBeta({name?, op, dbetafigures?, probe?}) durable named configure/query/status, exact Deposit beta for dbetafigures parameters (deposit rate change over policy rate change, with the lagged deposit change over that policy change) over configured dbetafigures (depositbeta/depositratechange/policyratechange/laggedchange journaled, depositbeta exact, bad dbetafigures refused named) so an agent states a Deposit beta of zero point four, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts loan-loss-reserve-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (loan-loss-reserve-ratio trap, sequence 2026-12-25an slice 5: list a run's journaled loan-loss-reserve-ratio records — workflows loanLossReserveRatio({name?, op, llrfigures?, probe?}) durable named configure/query/status, exact Loan loss reserve ratio for llrfigures parameters (loan loss reserves over total loans, with nonperforming loans over those total loans) over configured llrfigures (loanlossreserveratio/reserves/loans/nonperforming journaled, loanlossreserveratio exact, bad llrfigures refused named) so an agent states a Loan loss reserve ratio of two point five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts core-deposit-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (core-deposit-ratio trap, sequence 2026-12-25an slice 6: list a run's journaled core-deposit-ratio records — workflows coreDepositRatio({name?, op, cdrfigures?, probe?}) durable named configure/query/status, exact Core deposit ratio for cdrfigures parameters (core deposits over total deposits, with wholesale deposits over those total deposits) over configured cdrfigures (coredepositratio/coredeposits/totaldeposits/wholesaledeposits journaled, coredepositratio exact, bad cdrfigures refused named) so an agent states a Core deposit ratio of seventy percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -32814,6 +32815,54 @@ async function cmdLoanLossReserveRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Core deposit ratio list (sequence 2026-12-25an slice 6):
+ * a run's journaled core-deposit-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdCoreDepositRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`core-deposit-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listCoreDepositRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "core-deposit-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no core-deposit-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`core-deposit-ratio "${e.name}" ${e.op} ${e.coreDepositRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -36337,6 +36386,8 @@ async function main(): Promise<number> {
         return await cmdDepositBeta(args);
       case "loan-loss-reserve-ratio":
         return await cmdLoanLossReserveRatio(args);
+      case "core-deposit-ratio":
+        return await cmdCoreDepositRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

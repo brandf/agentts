@@ -21098,6 +21098,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.701 core-deposit-ratio trap (sequence 2026-12-25an slice 6)
+
+**What.** `coreDepositRatio({name?, op, cdrfigures?, probe?})`
+durable named configure/query/status, exact Core deposit ratio for cdrfigures parameters (core deposits over total deposits, with wholesale deposits over those total deposits) over configured cdrfigures (coredepositratio/coredeposits/totaldeposits/wholesaledeposits journaled, coredepositratio exact, bad cdrfigures refused named) so an agent states a Core deposit ratio of seventy percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`core-deposit-ratio-configured` / `core-deposit-ratio-queried`
+/ `core-deposit-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure cdrfigures: [700, 1000, 200] journaling
+coredepositratio:0.700000|coredeposits:700.000000|totaldeposits:1000.000000|wholesaledeposits:200.000000
+and wholesaletototaldeposits=0.200000; query probe 1 returns coredepositratio 0.700000 exact (bad
+cdrfigures, bad probe refused; query before
+configure refused). Status reports the coredepositratio/wholesaletototaldeposits or
+empty. Config carries cdrfigures/result/wholesaletototaldeposits= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts core-deposit-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CoreDepositRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-core-deposit-ratio.ts`, section `core-deposit-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
