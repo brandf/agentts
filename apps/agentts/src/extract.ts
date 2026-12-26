@@ -713,6 +713,7 @@ export const WRAPPER_NAMES = new Set([
   "texasRatio",
   "leverageRatioTierOne",
   "returnOnAverageAssets",
+  "returnOnAverageEquity",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1352,6 +1353,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   texasRatio: ["TexasRatioSpec", "TexasRatioResult"],
   leverageRatioTierOne: ["LeverageRatioTierOneSpec", "LeverageRatioTierOneResult"],
   returnOnAverageAssets: ["ReturnOnAverageAssetsSpec", "ReturnOnAverageAssetsResult"],
+  returnOnAverageEquity: ["ReturnOnAverageEquitySpec", "ReturnOnAverageEquityResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
