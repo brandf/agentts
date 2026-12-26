@@ -19848,6 +19848,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.651 fixed-charge-coverage trap (sequence 2026-12-25ag slice 5)
+
+**What.** `fixedChargeCoverage({name?, op, fixedfigures?, probe?})`
+durable named configure/query/status, exact Fixed charge coverage for fixedfigures parameters (earnings before interest and tax over fixed charges, with the lease share of fixed charges) over configured fixedfigures (fixedchargecoverage/ebit/fixedcharges/lease journaled, fixedchargecoverage exact, bad fixedfigures refused named) so an agent states a Fixed charge coverage of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`fixed-charge-coverage-configured` / `fixed-charge-coverage-queried`
+/ `fixed-charge-coverage-status`; a SIGKILL replay returns the stored result
+exactly once). Configure fixedfigures: [240, 80, 40] journaling
+fixedchargecoverage:3.000000|ebit:240.000000|fixedcharges:80.000000|lease:40.000000
+and leaseshare=0.500000; query probe 1 returns fixedchargecoverage 3.000000 exact (bad
+fixedfigures, bad probe refused; query before
+configure refused). Status reports the fixedchargecoverage/leaseshare or
+empty. Config carries fixedfigures/result/leaseshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts fixed-charge-coverage list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `FixedChargeCoverageRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-fixed-charge-coverage.ts`, section `fixed-charge-coverage`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

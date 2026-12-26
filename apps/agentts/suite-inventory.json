@@ -5911,6 +5911,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "fixed-charge-coverage",
+   "file": "tests/test-fixed-charge-coverage.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "fixed-charge-coverage trap suite (sequence 2026-12-25ag slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
