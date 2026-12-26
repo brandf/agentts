@@ -683,6 +683,7 @@ export const WRAPPER_NAMES = new Set([
   "operatingCashFlowRatio",
   "fixedAssetTurnover",
   "debtToEbitda",
+  "dupontDecomposition",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1292,6 +1293,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   operatingCashFlowRatio: ["OperatingCashFlowRatioSpec", "OperatingCashFlowRatioResult"],
   fixedAssetTurnover: ["FixedAssetTurnoverSpec", "FixedAssetTurnoverResult"],
   debtToEbitda: ["DebtToEbitdaSpec", "DebtToEbitdaResult"],
+  dupontDecomposition: ["DupontDecompositionSpec", "DupontDecompositionResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

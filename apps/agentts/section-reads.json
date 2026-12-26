@@ -1250,6 +1250,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-dunn-index.ts"
     ],
+    "dupont-decomposition": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-dupont-decomposition.ts"
+    ],
     "durability": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-durability.ts"
@@ -7049,6 +7053,18 @@
       "unresolved read arg: this.tickStatePath()"
     ],
     "dunn-index": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "dupont-decomposition": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

@@ -20223,6 +20223,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.666 dupont-decomposition trap (sequence 2026-12-25ai slice 6)
+
+**What.** `dupontDecomposition({name?, op, dupontfigures?, probe?})`
+durable named configure/query/status, exact Dupont decomposition for dupontfigures parameters (net margin times asset turnover times equity multiplier, with equity multiplier over that asset turnover) over configured dupontfigures (dupontreturn/netmargin/assetturnover/equitymultiplier journaled, dupontreturn exact, bad dupontfigures refused named) so an agent states a Dupont decomposition return below fifty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`dupont-decomposition-configured` / `dupont-decomposition-queried`
+/ `dupont-decomposition-status`; a SIGKILL replay returns the stored result
+exactly once). Configure dupontfigures: [0.15, 1.5, 2] journaling
+dupontreturn:0.450000|netmargin:0.150000|assetturnover:1.500000|equitymultiplier:2.000000
+and leveragetoturnover=1.333333; query probe 1 returns dupontreturn 0.450000 exact (bad
+dupontfigures, bad probe refused; query before
+configure refused). Status reports the dupontreturn/leveragetoturnover or
+empty. Config carries dupontfigures/result/leveragetoturnover= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts dupont-decomposition list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DupontDecompositionRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-dupont-decomposition.ts`, section `dupont-decomposition`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
