@@ -6325,6 +6325,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "cost-of-funds",
+   "file": "tests/test-cost-of-funds.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "cost-of-funds trap suite (sequence 2026-12-25an slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

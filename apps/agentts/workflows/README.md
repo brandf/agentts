@@ -20998,6 +20998,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.697 cost-of-funds trap (sequence 2026-12-25an slice 2)
+
+**What.** `costOfFunds({name?, op, coffigures?, probe?})`
+durable named configure/query/status, exact Cost of funds for coffigures parameters (interest expense over average funding balances, with deposits over that average funding) over configured coffigures (costoffunds/interestexpense/averagefunding/deposits journaled, costoffunds exact, bad coffigures refused named) so an agent states a Cost of funds of three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`cost-of-funds-configured` / `cost-of-funds-queried`
+/ `cost-of-funds-status`; a SIGKILL replay returns the stored result
+exactly once). Configure coffigures: [30, 1000, 400] journaling
+costoffunds:0.030000|interestexpense:30.000000|averagefunding:1000.000000|deposits:400.000000
+and depositstoaveragefunding=0.400000; query probe 1 returns costoffunds 0.030000 exact (bad
+coffigures, bad probe refused; query before
+configure refused). Status reports the costoffunds/depositstoaveragefunding or
+empty. Config carries coffigures/result/depositstoaveragefunding= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cost-of-funds list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CostOfFundsRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cost-of-funds.ts`, section `cost-of-funds`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
