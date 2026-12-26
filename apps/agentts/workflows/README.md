@@ -22398,6 +22398,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.753 inspection-ratio trap (sequence 2026-12-25av slice 2)
+
+**What.** `inspectionRatio({name?, op, inspectionfigures?, probe?})`
+durable named configure/query/status, exact Inspection ratio for inspectionfigures parameters (inspected risks over scheduled risks, with onsite inspections over those scheduled risks) over configured inspectionfigures (inspectionratio/inspectedrisks/scheduledrisks/onsiteinspections journaled, inspectionratio exact, bad inspectionfigures refused named) so an agent states a Inspection ratio of forty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`inspection-ratio-configured` / `inspection-ratio-queried`
+/ `inspection-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure inspectionfigures: [480, 1000, 350] journaling
+inspectionratio:0.480000|inspectedrisks:480.000000|scheduledrisks:1000.000000|onsiteinspections:350.000000
+and onsitetoscheduled=0.350000; query probe 1 returns inspectionratio 0.480000 exact (bad
+inspectionfigures, bad probe refused; query before
+configure refused). Status reports the inspectionratio/onsitetoscheduled or
+empty. Config carries inspectionfigures/result/onsitetoscheduled= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts inspection-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `InspectionRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-inspection-ratio.ts`, section `inspection-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

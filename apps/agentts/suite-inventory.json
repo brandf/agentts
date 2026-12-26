@@ -6829,6 +6829,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "inspection-ratio",
+   "file": "tests/test-inspection-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "inspection-ratio trap suite (sequence 2026-12-25av slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
