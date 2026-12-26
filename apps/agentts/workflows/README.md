@@ -18698,6 +18698,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.605 black-scholes-option trap (sequence 2026-12-25aa slice 1)
+
+**What.** `blackScholesOption({name?, op, option?, probe?})`
+durable named configure/query/status, exact Black-Scholes option for option parameters (spot times the normal cumulative at d-one minus discounted strike times the cumulative at d-two, with both d terms and the discount factor) over configured option (call/done/dtwo/discount journaled, call exact, bad option refused named) so an agent states call value above intrinsic value with the put from parity, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`black-scholes-option-configured` / `black-scholes-option-queried`
+/ `black-scholes-option-status`; a SIGKILL replay returns the stored result
+exactly once). Configure option: [100, 100, 0.05, 0.2, 1] journaling
+call:10.450584|done:0.350000|dtwo:0.150000|discount:0.951229
+and put=5.573526; query probe 1 returns call 10.450584 exact (bad
+option, bad probe refused; query before
+configure refused). Status reports the call/put or
+empty. Config carries option/result/put= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts black-scholes-option list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BlackScholesOptionRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-black-scholes-option.ts`, section `black-scholes-option`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

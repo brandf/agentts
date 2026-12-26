@@ -622,6 +622,7 @@ export const WRAPPER_NAMES = new Set([
   "macaulayDuration",
   "littleLawQueue",
   "erlangBBlocking",
+  "blackScholesOption",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1170,6 +1171,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   macaulayDuration: ["MacaulayDurationSpec", "MacaulayDurationResult"],
   littleLawQueue: ["LittleLawQueueSpec", "LittleLawQueueResult"],
   erlangBBlocking: ["ErlangBBlockingSpec", "ErlangBBlockingResult"],
+  blackScholesOption: ["BlackScholesOptionSpec", "BlackScholesOptionResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

@@ -5497,6 +5497,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "black-scholes-option",
+   "file": "tests/test-black-scholes-option.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "black-scholes-option trap suite (sequence 2026-12-25aa slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
