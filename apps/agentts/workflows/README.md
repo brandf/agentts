@@ -24148,6 +24148,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.823 rollbackability-ratio trap (sequence 2026-12-25bf slice 2)
+
+**What.** `rollbackabilityRatio({name?, op, rollbackabilityfigures?, probe?})`
+durable named configure/query/status, exact Rollbackability ratio for rollbackabilityfigures parameters (rollbackable deploys over total deploys, with reverted deploys over those total deploys) over configured rollbackabilityfigures (rollbackabilityratio/rollbackabledeploys/totaldeploys/reverteddeploys journaled, rollbackabilityratio exact, bad rollbackabilityfigures refused named) so an agent states a Rollbackability ratio of seventy nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`rollbackability-ratio-configured` / `rollbackability-ratio-queried`
+/ `rollbackability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure rollbackabilityfigures: [790, 1000, 580] journaling
+rollbackabilityratio:0.790000|rollbackabledeploys:790.000000|totaldeploys:1000.000000|reverteddeploys:580.000000
+and revertedtototal=0.580000; query probe 1 returns rollbackabilityratio 0.790000 exact (bad
+rollbackabilityfigures, bad probe refused; query before
+configure refused). Status reports the rollbackabilityratio/revertedtototal or
+empty. Config carries rollbackabilityfigures/result/revertedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts rollbackability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `RollbackabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-rollbackability-ratio.ts`, section `rollbackability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

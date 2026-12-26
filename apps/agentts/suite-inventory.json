@@ -7459,6 +7459,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "rollbackability-ratio",
+   "file": "tests/test-rollbackability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "rollbackability-ratio trap suite (sequence 2026-12-25bf slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
