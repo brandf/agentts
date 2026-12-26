@@ -1204,6 +1204,7 @@ function usage(): never {
   agentts cancellation-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (cancellation-ratio trap, sequence 2026-12-25au slice 7: list a run's journaled cancellation-ratio records — workflows cancellationRatio({name?, op, cancellationfigures?, probe?}) durable named configure/query/status, exact Cancellation ratio for cancellationfigures parameters (cancelled policies over active policies, with nonpay cancellations over those active policies) over configured cancellationfigures (cancellationratio/cancelledpolicies/activepolicies/nonpaycancellations journaled, cancellationratio exact, bad cancellationfigures refused named) so an agent states a Cancellation ratio of eleven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts audit-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (audit-ratio trap, sequence 2026-12-25av slice 1: list a run's journaled audit-ratio records — workflows auditRatio({name?, op, auditfigures?, probe?}) durable named configure/query/status, exact Audit ratio for auditfigures parameters (audited policies over eligible policies, with field audits over those eligible policies) over configured auditfigures (auditratio/auditedpolicies/eligiblepolicies/fieldaudits journaled, auditratio exact, bad auditfigures refused named) so an agent states a Audit ratio of thirty seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts inspection-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (inspection-ratio trap, sequence 2026-12-25av slice 2: list a run's journaled inspection-ratio records — workflows inspectionRatio({name?, op, inspectionfigures?, probe?}) durable named configure/query/status, exact Inspection ratio for inspectionfigures parameters (inspected risks over scheduled risks, with onsite inspections over those scheduled risks) over configured inspectionfigures (inspectionratio/inspectedrisks/scheduledrisks/onsiteinspections journaled, inspectionratio exact, bad inspectionfigures refused named) so an agent states a Inspection ratio of forty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts survey-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (survey-ratio trap, sequence 2026-12-25av slice 3: list a run's journaled survey-ratio records — workflows surveyRatio({name?, op, surveyfigures?, probe?}) durable named configure/query/status, exact Survey ratio for surveyfigures parameters (surveyed accounts over target accounts, with completed surveys over those target accounts) over configured surveyfigures (surveyratio/surveyedaccounts/targetaccounts/completedsurveys journaled, surveyratio exact, bad surveyfigures refused named) so an agent states a Survey ratio of twenty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -35411,6 +35412,54 @@ async function cmdInspectionRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Survey ratio list (sequence 2026-12-25av slice 3):
+ * a run's journaled survey-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdSurveyRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`survey-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listSurveyRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "survey-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no survey-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`survey-ratio "${e.name}" ${e.op} ${e.surveyRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -39040,6 +39089,8 @@ async function main(): Promise<number> {
         return await cmdAuditRatio(args);
       case "inspection-ratio":
         return await cmdInspectionRatio(args);
+      case "survey-ratio":
+        return await cmdSurveyRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

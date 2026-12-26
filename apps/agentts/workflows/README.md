@@ -22423,6 +22423,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.754 survey-ratio trap (sequence 2026-12-25av slice 3)
+
+**What.** `surveyRatio({name?, op, surveyfigures?, probe?})`
+durable named configure/query/status, exact Survey ratio for surveyfigures parameters (surveyed accounts over target accounts, with completed surveys over those target accounts) over configured surveyfigures (surveyratio/surveyedaccounts/targetaccounts/completedsurveys journaled, surveyratio exact, bad surveyfigures refused named) so an agent states a Survey ratio of twenty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`survey-ratio-configured` / `survey-ratio-queried`
+/ `survey-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure surveyfigures: [290, 1000, 190] journaling
+surveyratio:0.290000|surveyedaccounts:290.000000|targetaccounts:1000.000000|completedsurveys:190.000000
+and completedtotarget=0.190000; query probe 1 returns surveyratio 0.290000 exact (bad
+surveyfigures, bad probe refused; query before
+configure refused). Status reports the surveyratio/completedtotarget or
+empty. Config carries surveyfigures/result/completedtotarget= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts survey-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SurveyRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-survey-ratio.ts`, section `survey-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

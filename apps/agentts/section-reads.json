@@ -3471,6 +3471,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-surrender-ratio.ts"
     ],
+    "survey-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-survey-ratio.ts"
+    ],
     "sustainable-growth-rate": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-sustainable-growth-rate.ts"
@@ -13556,6 +13560,18 @@
       "unresolved path segments: queue.json"
     ],
     "surrender-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "survey-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
