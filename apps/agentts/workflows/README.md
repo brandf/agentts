@@ -23898,6 +23898,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.813 discoverability-ratio trap (sequence 2026-12-25bd slice 6)
+
+**What.** `discoverabilityRatio({name?, op, discoverabilityfigures?, probe?})`
+durable named configure/query/status, exact Discoverability ratio for discoverabilityfigures parameters (discoverable tools over total tools, with indexed tools over those total tools) over configured discoverabilityfigures (discoverabilityratio/discoverabletools/totaltools/indexedtools journaled, discoverabilityratio exact, bad discoverabilityfigures refused named) so an agent states a Discoverability ratio of sixty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`discoverability-ratio-configured` / `discoverability-ratio-queried`
+/ `discoverability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure discoverabilityfigures: [690, 1000, 520] journaling
+discoverabilityratio:0.690000|discoverabletools:690.000000|totaltools:1000.000000|indexedtools:520.000000
+and indexedtototal=0.520000; query probe 1 returns discoverabilityratio 0.690000 exact (bad
+discoverabilityfigures, bad probe refused; query before
+configure refused). Status reports the discoverabilityratio/indexedtototal or
+empty. Config carries discoverabilityfigures/result/indexedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts discoverability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DiscoverabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-discoverability-ratio.ts`, section `discoverability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
