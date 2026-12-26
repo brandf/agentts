@@ -23023,6 +23023,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.778 throughput-ratio trap (sequence 2026-12-25ay slice 6)
+
+**What.** `throughputRatio({name?, op, throughputfigures?, probe?})`
+durable named configure/query/status, exact Throughput ratio for throughputfigures parameters (processed requests over submitted requests, with prioritized requests over those submitted requests) over configured throughputfigures (throughputratio/processedrequests/submittedrequests/prioritizedrequests journaled, throughputratio exact, bad throughputfigures refused named) so an agent states a Throughput ratio of seventy six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`throughput-ratio-configured` / `throughput-ratio-queried`
+/ `throughput-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure throughputfigures: [760, 1000, 640] journaling
+throughputratio:0.760000|processedrequests:760.000000|submittedrequests:1000.000000|prioritizedrequests:640.000000
+and prioritizedtosubmitted=0.640000; query probe 1 returns throughputratio 0.760000 exact (bad
+throughputfigures, bad probe refused; query before
+configure refused). Status reports the throughputratio/prioritizedtosubmitted or
+empty. Config carries throughputfigures/result/prioritizedtosubmitted= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts throughput-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ThroughputRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-throughput-ratio.ts`, section `throughput-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
