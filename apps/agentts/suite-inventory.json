@@ -7684,6 +7684,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "searchability-ratio",
+   "file": "tests/test-searchability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "searchability-ratio trap suite (sequence 2026-12-25bi slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -1298,6 +1298,7 @@ function usage(): never {
   agentts groupability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (groupability-ratio trap, sequence 2026-12-25bi slice 3: list a run's journaled groupability-ratio records — workflows groupabilityRatio({name?, op, groupabilityfigures?, probe?}) durable named configure/query/status, exact Groupability ratio for groupabilityfigures parameters (groupable keys over total keys, with grouped keys over those total keys) over configured groupabilityfigures (groupabilityratio/groupablekeys/totalkeys/groupedkeys journaled, groupabilityratio exact, bad groupabilityfigures refused named) so an agent states a Groupability ratio of seventy four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts aggregability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (aggregability-ratio trap, sequence 2026-12-25bi slice 4: list a run's journaled aggregability-ratio records — workflows aggregabilityRatio({name?, op, aggregabilityfigures?, probe?}) durable named configure/query/status, exact Aggregability ratio for aggregabilityfigures parameters (aggregable measures over total measures, with aggregated measures over those total measures) over configured aggregabilityfigures (aggregabilityratio/aggregablemeasures/totalmeasures/aggregatedmeasures journaled, aggregabilityratio exact, bad aggregabilityfigures refused named) so an agent states a Aggregability ratio of sixty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts pivotability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (pivotability-ratio trap, sequence 2026-12-25bi slice 5: list a run's journaled pivotability-ratio records — workflows pivotabilityRatio({name?, op, pivotabilityfigures?, probe?}) durable named configure/query/status, exact Pivotability ratio for pivotabilityfigures parameters (pivotable fields over total fields, with pivoted fields over those total fields) over configured pivotabilityfigures (pivotabilityratio/pivotablefields/totalfields/pivotedfields journaled, pivotabilityratio exact, bad pivotabilityfigures refused named) so an agent states a Pivotability ratio of sixty three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts searchability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (searchability-ratio trap, sequence 2026-12-25bi slice 6: list a run's journaled searchability-ratio records — workflows searchabilityRatio({name?, op, searchabilityfigures?, probe?}) durable named configure/query/status, exact Searchability ratio for searchabilityfigures parameters (searchable documents over total documents, with indexed documents over those total documents) over configured searchabilityfigures (searchabilityratio/searchabledocuments/totaldocuments/indexeddocuments journaled, searchabilityratio exact, bad searchabilityfigures refused named) so an agent states a Searchability ratio of ninety one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -40017,6 +40018,54 @@ async function cmdPivotabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Searchability ratio list (sequence 2026-12-25bi slice 6):
+ * a run's journaled searchability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdSearchabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`searchability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listSearchabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "searchability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no searchability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`searchability-ratio "${e.name}" ${e.op} ${e.searchabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -43834,6 +43883,8 @@ async function main(): Promise<number> {
         return await cmdAggregabilityRatio(args);
       case "pivotability-ratio":
         return await cmdPivotabilityRatio(args);
+      case "searchability-ratio":
+        return await cmdSearchabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
