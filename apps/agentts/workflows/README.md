@@ -20898,6 +20898,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.693 texas-ratio trap (sequence 2026-12-25am slice 5)
+
+**What.** `texasRatio({name?, op, texasfigures?, probe?})`
+durable named configure/query/status, exact Texas ratio for texasfigures parameters (nonperforming assets over tangible equity plus reserves combined, with reserves over that combined buffer) over configured texasfigures (texasratio/nonperforming/equityplusreserves/reserves journaled, texasratio exact, bad texasfigures refused named) so an agent states a Texas ratio of eighty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`texas-ratio-configured` / `texas-ratio-queried`
+/ `texas-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure texasfigures: [72, 90, 30] journaling
+texasratio:0.800000|nonperforming:72.000000|equityplusreserves:90.000000|reserves:30.000000
+and reservestocombined=0.333333; query probe 1 returns texasratio 0.800000 exact (bad
+texasfigures, bad probe refused; query before
+configure refused). Status reports the texasratio/reservestocombined or
+empty. Config carries texasfigures/result/reservestocombined= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts texas-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `TexasRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-texas-ratio.ts`, section `texas-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

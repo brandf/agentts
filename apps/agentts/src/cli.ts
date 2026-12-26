@@ -1143,6 +1143,7 @@ function usage(): never {
   agentts provision-coverage-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (provision-coverage-ratio trap, sequence 2026-12-25am slice 2: list a run's journaled provision-coverage-ratio records — workflows provisionCoverageRatio({name?, op, pcrfigures?, probe?}) durable named configure/query/status, exact Provision coverage ratio for pcrfigures parameters (loan loss provisions over nonperforming loans, with nonperforming loans over total loans) over configured pcrfigures (provisioncoverageratio/provisions/nonperforming/loans journaled, provisioncoverageratio exact, bad pcrfigures refused named) so an agent states a Provision coverage ratio of one and a half, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts net-stable-funding-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (net-stable-funding-ratio trap, sequence 2026-12-25am slice 3: list a run's journaled net-stable-funding-ratio records — workflows netStableFundingRatio({name?, op, nsfrfigures?, probe?}) durable named configure/query/status, exact Net stable funding ratio for nsfrfigures parameters (available stable funding over required stable funding, with equity over that stable funding) over configured nsfrfigures (netstablefundingratio/stablefunding/requiredfunding/equity journaled, netstablefundingratio exact, bad nsfrfigures refused named) so an agent states a Net stable funding ratio of one point one, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts efficiency-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (efficiency-ratio trap, sequence 2026-12-25am slice 4: list a run's journaled efficiency-ratio records — workflows efficiencyRatio({name?, op, efffigures?, probe?}) durable named configure/query/status, exact Efficiency ratio for efffigures parameters (noninterest expenses over revenue, with staff costs over those expenses) over configured efffigures (efficiencyratio/expenses/revenue/staffcosts journaled, efficiencyratio exact, bad efffigures refused named) so an agent states a Efficiency ratio of fifty five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts texas-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (texas-ratio trap, sequence 2026-12-25am slice 5: list a run's journaled texas-ratio records — workflows texasRatio({name?, op, texasfigures?, probe?}) durable named configure/query/status, exact Texas ratio for texasfigures parameters (nonperforming assets over tangible equity plus reserves combined, with reserves over that combined buffer) over configured texasfigures (texasratio/nonperforming/equityplusreserves/reserves journaled, texasratio exact, bad texasfigures refused named) so an agent states a Texas ratio of eighty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -32422,6 +32423,54 @@ async function cmdEfficiencyRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Texas ratio list (sequence 2026-12-25am slice 5):
+ * a run's journaled texas-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdTexasRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`texas-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listTexasRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "texas-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no texas-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`texas-ratio "${e.name}" ${e.op} ${e.texasRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -35929,6 +35978,8 @@ async function main(): Promise<number> {
         return await cmdNetStableFundingRatio(args);
       case "efficiency-ratio":
         return await cmdEfficiencyRatio(args);
+      case "texas-ratio":
+        return await cmdTexasRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
