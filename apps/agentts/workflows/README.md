@@ -19348,6 +19348,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.631 return-on-equity trap (sequence 2026-12-25ad slice 6)
+
+**What.** `returnOnEquity({name?, op, equitybase?, probe?})`
+durable named configure/query/status, exact Return on equity for equitybase parameters (net income over equity, with the equity multiplier) over configured equitybase (roe/netincome/equity/assets journaled, roe exact, bad equitybase refused named) so an agent states a Return on equity above ten percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`return-on-equity-configured` / `return-on-equity-queried`
+/ `return-on-equity-status`; a SIGKILL replay returns the stored result
+exactly once). Configure equitybase: [18, 120, 200] journaling
+roe:0.150000|netincome:18.000000|equity:120.000000|assets:200.000000
+and equitymultiplier=1.666667; query probe 1 returns roe 0.150000 exact (bad
+equitybase, bad probe refused; query before
+configure refused). Status reports the roe/equitymultiplier or
+empty. Config carries equitybase/result/equitymultiplier= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts return-on-equity list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ReturnOnEquityRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-return-on-equity.ts`, section `return-on-equity`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

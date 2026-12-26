@@ -634,6 +634,7 @@ import {
   resolveCurrentRatioTrap,
   resolveQuickRatioTrap,
   resolveDebtEquityRatioTrap,
+  resolveReturnOnEquityTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -21571,6 +21572,30 @@ export class Host {
       }));
   }
 
+  /** Queryable return-on-equity (sequence 2026-12-25ad slice 6):
+   * journaled return-on-equity-configured, return-on-equity-queried, return-on-equity-status records, optionally filtered by name. */
+  listReturnOnEquity(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`return-on-equity refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`return-on-equity refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["return-on-equity-configured", "return-on-equity-queried", "return-on-equity-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        returnOnEquityStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -27359,6 +27384,11 @@ export class Host {
         // Debt-equity ratio trap (sequence 2026-12-25ad slice 5):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveDebtEquityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "returnOnEquity": {
+        // Return on equity trap (sequence 2026-12-25ad slice 6):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveReturnOnEquityTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

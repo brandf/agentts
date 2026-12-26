@@ -5731,6 +5731,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "return-on-equity",
+   "file": "tests/test-return-on-equity.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "return-on-equity trap suite (sequence 2026-12-25ad slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
