@@ -6181,6 +6181,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "sales-per-employee",
+   "file": "tests/test-sales-per-employee.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "sales-per-employee trap suite (sequence 2026-12-25ak slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

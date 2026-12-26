@@ -20598,6 +20598,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.681 sales-per-employee trap (sequence 2026-12-25ak slice 7)
+
+**What.** `salesPerEmployee({name?, op, salesemployeefigures?, probe?})`
+durable named configure/query/status, exact Sales per employee for salesemployeefigures parameters (sales over employees, with profit over that sales) over configured salesemployeefigures (salesperemployee/sales/employees/profit journaled, salesperemployee exact, bad salesemployeefigures refused named) so an agent states a Sales per employee of forty, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`sales-per-employee-configured` / `sales-per-employee-queried`
+/ `sales-per-employee-status`; a SIGKILL replay returns the stored result
+exactly once). Configure salesemployeefigures: [1000, 25, 100] journaling
+salesperemployee:40.000000|sales:1000.000000|employees:25.000000|profit:100.000000
+and profittosales=0.100000; query probe 1 returns salesperemployee 40.000000 exact (bad
+salesemployeefigures, bad probe refused; query before
+configure refused). Status reports the salesperemployee/profittosales or
+empty. Config carries salesemployeefigures/result/profittosales= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts sales-per-employee list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SalesPerEmployeeRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-sales-per-employee.ts`, section `sales-per-employee`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
