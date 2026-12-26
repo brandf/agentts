@@ -6973,6 +6973,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "utilization-ratio",
+   "file": "tests/test-utilization-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "utilization-ratio trap suite (sequence 2026-12-25ax slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
