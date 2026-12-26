@@ -7261,6 +7261,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "auditability-ratio",
+   "file": "tests/test-auditability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "auditability-ratio trap suite (sequence 2026-12-25bc slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
