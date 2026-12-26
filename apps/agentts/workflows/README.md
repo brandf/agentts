@@ -20073,6 +20073,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.660 tangible-book-value trap (sequence 2026-12-25ah slice 7)
+
+**What.** `tangibleBookValue({name?, op, tangiblefigures?, probe?})`
+durable named configure/query/status, exact Tangible book value for tangiblefigures parameters (shareholders equity minus intangible assets over shares outstanding, with intangibles over that equity) over configured tangiblefigures (tangiblebookvalue/equity/intangibles/shares journaled, tangiblebookvalue exact, bad tangiblefigures refused named) so an agent states a Tangible book value per share of eight, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`tangible-book-value-configured` / `tangible-book-value-queried`
+/ `tangible-book-value-status`; a SIGKILL replay returns the stored result
+exactly once). Configure tangiblefigures: [500, 100, 50] journaling
+tangiblebookvalue:8.000000|equity:500.000000|intangibles:100.000000|shares:50.000000
+and intangibleshare=0.200000; query probe 1 returns tangiblebookvalue 8.000000 exact (bad
+tangiblefigures, bad probe refused; query before
+configure refused). Status reports the tangiblebookvalue/intangibleshare or
+empty. Config carries tangiblefigures/result/intangibleshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts tangible-book-value list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `TangibleBookValueRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-tangible-book-value.ts`, section `tangible-book-value`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

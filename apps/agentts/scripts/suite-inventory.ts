@@ -795,6 +795,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-cash-conversion-cycle.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-cash-flow-margin.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-pretax-margin.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-tangible-book-value.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

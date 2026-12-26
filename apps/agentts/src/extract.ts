@@ -677,6 +677,7 @@ export const WRAPPER_NAMES = new Set([
   "cashConversionCycle",
   "cashFlowMargin",
   "pretaxMargin",
+  "tangibleBookValue",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1280,6 +1281,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   cashConversionCycle: ["CashConversionCycleSpec", "CashConversionCycleResult"],
   cashFlowMargin: ["CashFlowMarginSpec", "CashFlowMarginResult"],
   pretaxMargin: ["PretaxMarginSpec", "PretaxMarginResult"],
+  tangibleBookValue: ["TangibleBookValueSpec", "TangibleBookValueResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
