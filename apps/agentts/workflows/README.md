@@ -20573,6 +20573,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.680 price-to-free-cash-flow trap (sequence 2026-12-25ak slice 6)
+
+**What.** `priceToFreeCashFlow({name?, op, pricefcffigures?, probe?})`
+durable named configure/query/status, exact Price to free cash flow for pricefcffigures parameters (market capitalization over free cash flow, with dividends over that free cash flow) over configured pricefcffigures (pricetofreecashflow/marketcap/freecashflow/dividends journaled, pricetofreecashflow exact, bad pricefcffigures refused named) so an agent states a Price to free cash flow of nine, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`price-to-free-cash-flow-configured` / `price-to-free-cash-flow-queried`
+/ `price-to-free-cash-flow-status`; a SIGKILL replay returns the stored result
+exactly once). Configure pricefcffigures: [900, 100, 50] journaling
+pricetofreecashflow:9.000000|marketcap:900.000000|freecashflow:100.000000|dividends:50.000000
+and dividendtofcf=0.500000; query probe 1 returns pricetofreecashflow 9.000000 exact (bad
+pricefcffigures, bad probe refused; query before
+configure refused). Status reports the pricetofreecashflow/dividendtofcf or
+empty. Config carries pricefcffigures/result/dividendtofcf= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts price-to-free-cash-flow list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PriceToFreeCashFlowRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-price-to-free-cash-flow.ts`, section `price-to-free-cash-flow`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
