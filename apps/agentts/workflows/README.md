@@ -22023,6 +22023,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.738 net-premium-ratio trap (sequence 2026-12-25at slice 1)
+
+**What.** `netPremiumRatio({name?, op, netpremiumfigures?, probe?})`
+durable named configure/query/status, exact Net premium ratio for netpremiumfigures parameters (net premium over gross premium, with retained premium over that gross premium) over configured netpremiumfigures (netpremiumratio/netpremium/grosspremium/retainedpremium journaled, netpremiumratio exact, bad netpremiumfigures refused named) so an agent states a Net premium ratio of seventy five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`net-premium-ratio-configured` / `net-premium-ratio-queried`
+/ `net-premium-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure netpremiumfigures: [750, 1000, 600] journaling
+netpremiumratio:0.750000|netpremium:750.000000|grosspremium:1000.000000|retainedpremium:600.000000
+and retainedtogross=0.600000; query probe 1 returns netpremiumratio 0.750000 exact (bad
+netpremiumfigures, bad probe refused; query before
+configure refused). Status reports the netpremiumratio/retainedtogross or
+empty. Config carries netpremiumfigures/result/retainedtogross= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts net-premium-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `NetPremiumRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-net-premium-ratio.ts`, section `net-premium-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
