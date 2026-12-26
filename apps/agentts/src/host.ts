@@ -726,6 +726,7 @@ import {
   resolveClaimSeverityRatioTrap,
   resolveReinsuranceRecoverableRatioTrap,
   resolveInvestmentIncomeRatioTrap,
+  resolvePolicyholderSurplusRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -23871,6 +23872,30 @@ export class Host {
       }));
   }
 
+  /** Queryable policyholder-surplus-ratio (sequence 2026-12-25aq slice 7):
+   * journaled policyholder-surplus-ratio-configured, policyholder-surplus-ratio-queried, policyholder-surplus-ratio-status records, optionally filtered by name. */
+  listPolicyholderSurplusRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`policyholder-surplus-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`policyholder-surplus-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["policyholder-surplus-ratio-configured", "policyholder-surplus-ratio-queried", "policyholder-surplus-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        policyholderSurplusRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -30119,6 +30144,11 @@ export class Host {
         // Investment income ratio trap (sequence 2026-12-25aq slice 6):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveInvestmentIncomeRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "policyholderSurplusRatio": {
+        // Policyholder surplus ratio trap (sequence 2026-12-25aq slice 7):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolvePolicyholderSurplusRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

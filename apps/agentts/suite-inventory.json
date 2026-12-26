@@ -6559,6 +6559,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "policyholder-surplus-ratio",
+   "file": "tests/test-policyholder-surplus-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "policyholder-surplus-ratio trap suite (sequence 2026-12-25aq slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

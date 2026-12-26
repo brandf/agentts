@@ -21648,6 +21648,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.723 policyholder-surplus-ratio trap (sequence 2026-12-25aq slice 7)
+
+**What.** `policyholderSurplusRatio({name?, op, policyholdersurplusfigures?, probe?})`
+durable named configure/query/status, exact Policyholder surplus ratio for policyholdersurplusfigures parameters (policyholder surplus over total assets, with retained surplus over those total assets) over configured policyholdersurplusfigures (policyholdersurplusratio/policyholdersurplus/totalassets/retainedsurplus journaled, policyholdersurplusratio exact, bad policyholdersurplusfigures refused named) so an agent states a Policyholder surplus ratio of forty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`policyholder-surplus-ratio-configured` / `policyholder-surplus-ratio-queried`
+/ `policyholder-surplus-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure policyholdersurplusfigures: [400, 1000, 250] journaling
+policyholdersurplusratio:0.400000|policyholdersurplus:400.000000|totalassets:1000.000000|retainedsurplus:250.000000
+and retainedsurplustoassets=0.250000; query probe 1 returns policyholdersurplusratio 0.400000 exact (bad
+policyholdersurplusfigures, bad probe refused; query before
+configure refused). Status reports the policyholdersurplusratio/retainedsurplustoassets or
+empty. Config carries policyholdersurplusfigures/result/retainedsurplustoassets= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts policyholder-surplus-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PolicyholderSurplusRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-policyholder-surplus-ratio.ts`, section `policyholder-surplus-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
