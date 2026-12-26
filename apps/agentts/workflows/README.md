@@ -22898,6 +22898,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.773 activation-ratio trap (sequence 2026-12-25ay slice 1)
+
+**What.** `activationRatio({name?, op, activationfigures?, probe?})`
+durable named configure/query/status, exact Activation ratio for activationfigures parameters (activated accounts over total accounts, with verified accounts over those total accounts) over configured activationfigures (activationratio/activatedaccounts/totalaccounts/verifiedaccounts journaled, activationratio exact, bad activationfigures refused named) so an agent states a Activation ratio of forty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`activation-ratio-configured` / `activation-ratio-queried`
+/ `activation-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure activationfigures: [460, 1000, 380] journaling
+activationratio:0.460000|activatedaccounts:460.000000|totalaccounts:1000.000000|verifiedaccounts:380.000000
+and verifiedtototal=0.380000; query probe 1 returns activationratio 0.460000 exact (bad
+activationfigures, bad probe refused; query before
+configure refused). Status reports the activationratio/verifiedtototal or
+empty. Config carries activationfigures/result/verifiedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts activation-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ActivationRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-activation-ratio.ts`, section `activation-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
