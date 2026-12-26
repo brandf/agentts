@@ -662,6 +662,7 @@ export const WRAPPER_NAMES = new Set([
   "inventoryTurnover",
   "receivablesTurnover",
   "equityMultiplier",
+  "priceEarnings",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1250,6 +1251,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   inventoryTurnover: ["InventoryTurnoverSpec", "InventoryTurnoverResult"],
   receivablesTurnover: ["ReceivablesTurnoverSpec", "ReceivablesTurnoverResult"],
   equityMultiplier: ["EquityMultiplierSpec", "EquityMultiplierResult"],
+  priceEarnings: ["PriceEarningsSpec", "PriceEarningsResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

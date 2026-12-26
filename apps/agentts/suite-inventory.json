@@ -5857,6 +5857,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "price-earnings",
+   "file": "tests/test-price-earnings.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "price-earnings trap suite (sequence 2026-12-25af slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
