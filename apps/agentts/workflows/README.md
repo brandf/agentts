@@ -19998,6 +19998,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.657 cash-conversion-cycle trap (sequence 2026-12-25ah slice 4)
+
+**What.** `cashConversionCycle({name?, op, cyclefigures?, probe?})`
+durable named configure/query/status, exact Cash conversion cycle for cyclefigures parameters (days inventory outstanding plus days sales outstanding minus days payables outstanding, with payables over inventory plus sales days) over configured cyclefigures (cashconversioncycle/dio/dso/dpo journaled, cashconversioncycle exact, bad cyclefigures refused named) so an agent states a Cash conversion cycle of sixty days, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`cash-conversion-cycle-configured` / `cash-conversion-cycle-queried`
+/ `cash-conversion-cycle-status`; a SIGKILL replay returns the stored result
+exactly once). Configure cyclefigures: [45, 30, 15] journaling
+cashconversioncycle:60.000000|dio:45.000000|dso:30.000000|dpo:15.000000
+and payablesoffset=0.200000; query probe 1 returns cashconversioncycle 60.000000 exact (bad
+cyclefigures, bad probe refused; query before
+configure refused). Status reports the cashconversioncycle/payablesoffset or
+empty. Config carries cyclefigures/result/payablesoffset= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cash-conversion-cycle list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CashConversionCycleRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cash-conversion-cycle.ts`, section `cash-conversion-cycle`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
