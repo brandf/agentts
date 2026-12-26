@@ -7477,6 +7477,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "forkability-ratio",
+   "file": "tests/test-forkability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "forkability-ratio trap suite (sequence 2026-12-25bf slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
