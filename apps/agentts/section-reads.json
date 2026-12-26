@@ -3906,6 +3906,10 @@
       "apps/agentts/tests/test-vendor-gate.ts",
       "packages/durablets/src/durablets.c"
     ],
+    "verifiability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-verifiability-ratio.ts"
+    ],
     "version-pinning": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-version-pinning.ts"
@@ -15096,6 +15100,18 @@
       "unresolved read arg: Bun.env.REPORT",
       "unresolved read arg: Bun.env.SECTIONS_FILE",
       "unresolved read arg: r.resumeBase"
+    ],
+    "verifiability-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "version-pinning": [
       "dynamic read arg: c",
