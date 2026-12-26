@@ -1241,6 +1241,7 @@ function usage(): never {
   agentts elasticity-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (elasticity-ratio trap, sequence 2026-12-25ba slice 2: list a run's journaled elasticity-ratio records — workflows elasticityRatio({name?, op, elasticityfigures?, probe?}) durable named configure/query/status, exact Elasticity ratio for elasticityfigures parameters (elastic nodes over total nodes, with provisioned nodes over those total nodes) over configured elasticityfigures (elasticityratio/elasticnodes/totalnodes/provisionednodes journaled, elasticityratio exact, bad elasticityfigures refused named) so an agent states a Elasticity ratio of eighty one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts testability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (testability-ratio trap, sequence 2026-12-25ba slice 3: list a run's journaled testability-ratio records — workflows testabilityRatio({name?, op, testabilityfigures?, probe?}) durable named configure/query/status, exact Testability ratio for testabilityfigures parameters (testable units over total units, with mocked units over those total units) over configured testabilityfigures (testabilityratio/testableunits/totalunits/mockedunits journaled, testabilityratio exact, bad testabilityfigures refused named) so an agent states a Testability ratio of ninety two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts modularity-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (modularity-ratio trap, sequence 2026-12-25ba slice 4: list a run's journaled modularity-ratio records — workflows modularityRatio({name?, op, modularityfigures?, probe?}) durable named configure/query/status, exact Modularity ratio for modularityfigures parameters (modular components over total components, with decoupled components over those total components) over configured modularityfigures (modularityratio/modularcomponents/totalcomponents/decoupledcomponents journaled, modularityratio exact, bad modularityfigures refused named) so an agent states a Modularity ratio of eighty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts reusability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (reusability-ratio trap, sequence 2026-12-25ba slice 5: list a run's journaled reusability-ratio records — workflows reusabilityRatio({name?, op, reusabilityfigures?, probe?}) durable named configure/query/status, exact Reusability ratio for reusabilityfigures parameters (reusable assets over total assets, with shared assets over those total assets) over configured reusabilityfigures (reusabilityratio/reusableassets/totalassets/sharedassets journaled, reusabilityratio exact, bad reusabilityfigures refused named) so an agent states a Reusability ratio of seventy four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -37224,6 +37225,54 @@ async function cmdModularityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Reusability ratio list (sequence 2026-12-25ba slice 5):
+ * a run's journaled reusability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdReusabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`reusability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listReusabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "reusability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no reusability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`reusability-ratio "${e.name}" ${e.op} ${e.reusabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -40927,6 +40976,8 @@ async function main(): Promise<number> {
         return await cmdTestabilityRatio(args);
       case "modularity-ratio":
         return await cmdModularityRatio(args);
+      case "reusability-ratio":
+        return await cmdReusabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
