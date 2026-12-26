@@ -19623,6 +19623,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.642 inventory-turnover trap (sequence 2026-12-25af slice 3)
+
+**What.** `inventoryTurnover({name?, op, inventoryfigures?, probe?})`
+durable named configure/query/status, exact Inventory turnover for inventoryfigures parameters (cost of goods sold over average inventory, with the warehouse share of inventory) over configured inventoryfigures (inventoryturnover/cogs/inventory/warehouse journaled, inventoryturnover exact, bad inventoryfigures refused named) so an agent states an Inventory turnover of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`inventory-turnover-configured` / `inventory-turnover-queried`
+/ `inventory-turnover-status`; a SIGKILL replay returns the stored result
+exactly once). Configure inventoryfigures: [240, 80, 30] journaling
+inventoryturnover:3.000000|cogs:240.000000|inventory:80.000000|warehouse:30.000000
+and warehouseshare=0.375000; query probe 1 returns inventoryturnover 3.000000 exact (bad
+inventoryfigures, bad probe refused; query before
+configure refused). Status reports the inventoryturnover/warehouseshare or
+empty. Config carries inventoryfigures/result/warehouseshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts inventory-turnover list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `InventoryTurnoverRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-inventory-turnover.ts`, section `inventory-turnover`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -645,6 +645,7 @@ import {
   resolveDividendPayoutTrap,
   resolveNetMarginTrap,
   resolveAssetTurnoverTrap,
+  resolveInventoryTurnoverTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -21846,6 +21847,30 @@ export class Host {
       }));
   }
 
+  /** Queryable inventory-turnover (sequence 2026-12-25af slice 3):
+   * journaled inventory-turnover-configured, inventory-turnover-queried, inventory-turnover-status records, optionally filtered by name. */
+  listInventoryTurnover(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`inventory-turnover refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`inventory-turnover refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["inventory-turnover-configured", "inventory-turnover-queried", "inventory-turnover-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        inventoryTurnoverStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -27689,6 +27714,11 @@ export class Host {
         // Asset turnover trap (sequence 2026-12-25af slice 2):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveAssetTurnoverTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "inventoryTurnover": {
+        // Inventory turnover trap (sequence 2026-12-25af slice 3):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveInventoryTurnoverTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
