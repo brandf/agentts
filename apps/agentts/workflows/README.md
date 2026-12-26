@@ -18948,6 +18948,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.615 pain-index trap (sequence 2026-12-25ab slice 4)
+
+**What.** `painIndex({name?, op, paindepths?, probe?})`
+durable named configure/query/status, exact Pain index for paindepths parameters (mean of the drawdown depths in percent, with the total depth and depth range) over configured paindepths (pain/total/maximum/minimum journaled, pain exact, bad paindepths refused named) so an agent states a Pain index below the maximum depth, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`pain-index-configured` / `pain-index-queried`
+/ `pain-index-status`; a SIGKILL replay returns the stored result
+exactly once). Configure paindepths: [10, 20, 5] journaling
+pain:11.666667|total:35.000000|maximum:20.000000|minimum:5.000000
+and depthrange=15.000000; query probe 1 returns pain 11.666667 exact (bad
+paindepths, bad probe refused; query before
+configure refused). Status reports the pain/depthrange or
+empty. Config carries paindepths/result/depthrange= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts pain-index list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PainIndexRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-pain-index.ts`, section `pain-index`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
