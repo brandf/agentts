@@ -22623,6 +22623,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.762 backlog-ratio trap (sequence 2026-12-25aw slice 4)
+
+**What.** `backlogRatio({name?, op, backlogfigures?, probe?})`
+durable named configure/query/status, exact Backlog ratio for backlogfigures parameters (aged claims over open claims, with escalated claims over those open claims) over configured backlogfigures (backlogratio/agedclaims/openclaims/escalatedclaims journaled, backlogratio exact, bad backlogfigures refused named) so an agent states a Backlog ratio of twenty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`backlog-ratio-configured` / `backlog-ratio-queried`
+/ `backlog-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure backlogfigures: [260, 1000, 170] journaling
+backlogratio:0.260000|agedclaims:260.000000|openclaims:1000.000000|escalatedclaims:170.000000
+and escalatedtoopen=0.170000; query probe 1 returns backlogratio 0.260000 exact (bad
+backlogfigures, bad probe refused; query before
+configure refused). Status reports the backlogratio/escalatedtoopen or
+empty. Config carries backlogfigures/result/escalatedtoopen= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts backlog-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BacklogRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-backlog-ratio.ts`, section `backlog-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
