@@ -7612,6 +7612,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "indexability-ratio",
+   "file": "tests/test-indexability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "indexability-ratio trap suite (sequence 2026-12-25bh slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
