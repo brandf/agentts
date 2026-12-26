@@ -5947,6 +5947,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "return-on-capital-employed",
+   "file": "tests/test-return-on-capital-employed.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "return-on-capital-employed trap suite (sequence 2026-12-25ah slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
