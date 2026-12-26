@@ -735,6 +735,7 @@ export const WRAPPER_NAMES = new Set([
   "reservesToPremiumRatio",
   "cededPremiumRatio",
   "retentionRatio",
+  "underwritingMarginRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1396,6 +1397,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   reservesToPremiumRatio: ["ReservesToPremiumRatioSpec", "ReservesToPremiumRatioResult"],
   cededPremiumRatio: ["CededPremiumRatioSpec", "CededPremiumRatioResult"],
   retentionRatio: ["RetentionRatioSpec", "RetentionRatioResult"],
+  underwritingMarginRatio: ["UnderwritingMarginRatioSpec", "UnderwritingMarginRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

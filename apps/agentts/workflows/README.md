@@ -21523,6 +21523,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.718 underwriting-margin-ratio trap (sequence 2026-12-25aq slice 2)
+
+**What.** `underwritingMarginRatio({name?, op, underwritingmarginfigures?, probe?})`
+durable named configure/query/status, exact Underwriting margin ratio for underwritingmarginfigures parameters (underwriting income over earned premium, with direct underwriting income over that earned premium) over configured underwritingmarginfigures (underwritingmarginratio/underwritingincome/earnedpremium/directunderwritingincome journaled, underwritingmarginratio exact, bad underwritingmarginfigures refused named) so an agent states a Underwriting margin ratio of eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`underwriting-margin-ratio-configured` / `underwriting-margin-ratio-queried`
+/ `underwriting-margin-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure underwritingmarginfigures: [80, 1000, 50] journaling
+underwritingmarginratio:0.080000|underwritingincome:80.000000|earnedpremium:1000.000000|directunderwritingincome:50.000000
+and directtoearnedpremium=0.050000; query probe 1 returns underwritingmarginratio 0.080000 exact (bad
+underwritingmarginfigures, bad probe refused; query before
+configure refused). Status reports the underwritingmarginratio/directtoearnedpremium or
+empty. Config carries underwritingmarginfigures/result/directtoearnedpremium= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts underwriting-margin-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `UnderwritingMarginRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-underwriting-margin-ratio.ts`, section `underwriting-margin-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
