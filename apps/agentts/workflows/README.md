@@ -23973,6 +23973,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.816 inspectability-ratio trap (sequence 2026-12-25be slice 2)
+
+**What.** `inspectabilityRatio({name?, op, inspectabilityfigures?, probe?})`
+durable named configure/query/status, exact Inspectability ratio for inspectabilityfigures parameters (inspectable states over total states, with snapshotted states over those total states) over configured inspectabilityfigures (inspectabilityratio/inspectablestates/totalstates/snapshottedstates journaled, inspectabilityratio exact, bad inspectabilityfigures refused named) so an agent states a Inspectability ratio of eighty three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`inspectability-ratio-configured` / `inspectability-ratio-queried`
+/ `inspectability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure inspectabilityfigures: [830, 1000, 670] journaling
+inspectabilityratio:0.830000|inspectablestates:830.000000|totalstates:1000.000000|snapshottedstates:670.000000
+and snapshottedtototal=0.670000; query probe 1 returns inspectabilityratio 0.830000 exact (bad
+inspectabilityfigures, bad probe refused; query before
+configure refused). Status reports the inspectabilityratio/snapshottedtototal or
+empty. Config carries inspectabilityfigures/result/snapshottedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts inspectability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `InspectabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-inspectability-ratio.ts`, section `inspectability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
