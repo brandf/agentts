@@ -1192,6 +1192,7 @@ function usage(): never {
   agentts incurred-loss-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (incurred-loss-ratio trap, sequence 2026-12-25at slice 2: list a run's journaled incurred-loss-ratio records — workflows incurredLossRatio({name?, op, incurredlossfigures?, probe?}) durable named configure/query/status, exact Incurred loss ratio for incurredlossfigures parameters (incurred losses over earned premium, with paid losses over that earned premium) over configured incurredlossfigures (incurredlossratio/incurredlosses/earnedpremium/paidlosses journaled, incurredlossratio exact, bad incurredlossfigures refused named) so an agent states a Incurred loss ratio of sixty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts reserve-development-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (reserve-development-ratio trap, sequence 2026-12-25at slice 3: list a run's journaled reserve-development-ratio records — workflows reserveDevelopmentRatio({name?, op, reservedevelopmentfigures?, probe?}) durable named configure/query/status, exact Reserve development ratio for reservedevelopmentfigures parameters (reserve development over prior reserves, with adverse development over those prior reserves) over configured reservedevelopmentfigures (reservedevelopmentratio/reservedevelopment/priorreserves/adversedevelopment journaled, reservedevelopmentratio exact, bad reservedevelopmentfigures refused named) so an agent states a Reserve development ratio of nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts renewal-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (renewal-ratio trap, sequence 2026-12-25at slice 4: list a run's journaled renewal-ratio records — workflows renewalRatio({name?, op, renewalfigures?, probe?}) durable named configure/query/status, exact Renewal ratio for renewalfigures parameters (renewed policies over expiring policies, with early renewals over those expiring policies) over configured renewalfigures (renewalratio/renewedpolicies/expiringpolicies/earlyrenewals journaled, renewalratio exact, bad renewalfigures refused named) so an agent states a Renewal ratio of eighty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts churn-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (churn-ratio trap, sequence 2026-12-25at slice 5: list a run's journaled churn-ratio records — workflows churnRatio({name?, op, churnfigures?, probe?}) durable named configure/query/status, exact Churn ratio for churnfigures parameters (churned customers over starting customers, with voluntary churn over those starting customers) over configured churnfigures (churnratio/churnedcustomers/startingcustomers/voluntarychurn journaled, churnratio exact, bad churnfigures refused named) so an agent states a Churn ratio of twelve percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -34823,6 +34824,54 @@ async function cmdRenewalRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Churn ratio list (sequence 2026-12-25at slice 5):
+ * a run's journaled churn-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdChurnRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`churn-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listChurnRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "churn-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no churn-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`churn-ratio "${e.name}" ${e.op} ${e.churnRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -38428,6 +38477,8 @@ async function main(): Promise<number> {
         return await cmdReserveDevelopmentRatio(args);
       case "renewal-ratio":
         return await cmdRenewalRatio(args);
+      case "churn-ratio":
+        return await cmdChurnRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

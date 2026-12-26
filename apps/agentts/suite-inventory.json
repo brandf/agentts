@@ -6730,6 +6730,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "churn-ratio",
+   "file": "tests/test-churn-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "churn-ratio trap suite (sequence 2026-12-25at slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

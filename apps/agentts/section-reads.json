@@ -961,6 +961,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-chow-test.ts"
     ],
+    "churn-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-churn-ratio.ts"
+    ],
     "circuit-breaker": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-circuit-breaker.ts"
@@ -6504,6 +6508,18 @@
       "unresolved path segments: queue.json"
     ],
     "chow-test": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "churn-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

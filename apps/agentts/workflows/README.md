@@ -22123,6 +22123,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.742 churn-ratio trap (sequence 2026-12-25at slice 5)
+
+**What.** `churnRatio({name?, op, churnfigures?, probe?})`
+durable named configure/query/status, exact Churn ratio for churnfigures parameters (churned customers over starting customers, with voluntary churn over those starting customers) over configured churnfigures (churnratio/churnedcustomers/startingcustomers/voluntarychurn journaled, churnratio exact, bad churnfigures refused named) so an agent states a Churn ratio of twelve percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`churn-ratio-configured` / `churn-ratio-queried`
+/ `churn-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure churnfigures: [120, 1000, 80] journaling
+churnratio:0.120000|churnedcustomers:120.000000|startingcustomers:1000.000000|voluntarychurn:80.000000
+and voluntarytostarting=0.080000; query probe 1 returns churnratio 0.120000 exact (bad
+churnfigures, bad probe refused; query before
+configure refused). Status reports the churnratio/voluntarytostarting or
+empty. Config carries churnfigures/result/voluntarytostarting= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts churn-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ChurnRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-churn-ratio.ts`, section `churn-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
