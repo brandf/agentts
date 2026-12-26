@@ -7423,6 +7423,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "cancellability-ratio",
+   "file": "tests/test-cancellability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "cancellability-ratio trap suite (sequence 2026-12-25be slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
