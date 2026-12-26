@@ -6307,6 +6307,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "return-on-average-assets",
+   "file": "tests/test-return-on-average-assets.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "return-on-average-assets trap suite (sequence 2026-12-25am slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

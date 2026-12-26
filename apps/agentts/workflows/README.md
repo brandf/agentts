@@ -20948,6 +20948,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.695 return-on-average-assets trap (sequence 2026-12-25am slice 7)
+
+**What.** `returnOnAverageAssets({name?, op, roaafigures?, probe?})`
+durable named configure/query/status, exact Return on average assets for roaafigures parameters (net income over average assets, with provisions over those average assets) over configured roaafigures (returnonaverageassets/netincome/averageassets/provisions journaled, returnonaverageassets exact, bad roaafigures refused named) so an agent states a Return on average assets of one point five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`return-on-average-assets-configured` / `return-on-average-assets-queried`
+/ `return-on-average-assets-status`; a SIGKILL replay returns the stored result
+exactly once). Configure roaafigures: [15, 1000, 50] journaling
+returnonaverageassets:0.015000|netincome:15.000000|averageassets:1000.000000|provisions:50.000000
+and provisionstoassets=0.050000; query probe 1 returns returnonaverageassets 0.015000 exact (bad
+roaafigures, bad probe refused; query before
+configure refused). Status reports the returnonaverageassets/provisionstoassets or
+empty. Config carries roaafigures/result/provisionstoassets= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts return-on-average-assets list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ReturnOnAverageAssetsRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-return-on-average-assets.ts`, section `return-on-average-assets`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
