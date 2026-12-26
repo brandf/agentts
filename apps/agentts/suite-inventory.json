@@ -6037,6 +6037,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "debt-to-ebitda",
+   "file": "tests/test-debt-to-ebitda.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "debt-to-ebitda trap suite (sequence 2026-12-25ai slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
