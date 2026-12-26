@@ -1231,6 +1231,7 @@ function usage(): never {
   agentts throughput-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (throughput-ratio trap, sequence 2026-12-25ay slice 6: list a run's journaled throughput-ratio records — workflows throughputRatio({name?, op, throughputfigures?, probe?}) durable named configure/query/status, exact Throughput ratio for throughputfigures parameters (processed requests over submitted requests, with prioritized requests over those submitted requests) over configured throughputfigures (throughputratio/processedrequests/submittedrequests/prioritizedrequests journaled, throughputratio exact, bad throughputfigures refused named) so an agent states a Throughput ratio of seventy six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts availability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (availability-ratio trap, sequence 2026-12-25ay slice 7: list a run's journaled availability-ratio records — workflows availabilityRatio({name?, op, availabilityfigures?, probe?}) durable named configure/query/status, exact Availability ratio for availabilityfigures parameters (available minutes over total minutes, with scheduled minutes over those total minutes) over configured availabilityfigures (availabilityratio/availableminutes/totalminutes/scheduledminutes journaled, availabilityratio exact, bad availabilityfigures refused named) so an agent states a Availability ratio of ninety nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts reliability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (reliability-ratio trap, sequence 2026-12-25az slice 1: list a run's journaled reliability-ratio records — workflows reliabilityRatio({name?, op, reliabilityfigures?, probe?}) durable named configure/query/status, exact Reliability ratio for reliabilityfigures parameters (successful runs over total runs, with monitored runs over those total runs) over configured reliabilityfigures (reliabilityratio/successfulruns/totalruns/monitoredruns journaled, reliabilityratio exact, bad reliabilityfigures refused named) so an agent states a Reliability ratio of ninety seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts durability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (durability-ratio trap, sequence 2026-12-25az slice 2: list a run's journaled durability-ratio records — workflows durabilityRatio({name?, op, durabilityfigures?, probe?}) durable named configure/query/status, exact Durability ratio for durabilityfigures parameters (preserved objects over total objects, with replicated objects over those total objects) over configured durabilityfigures (durabilityratio/preservedobjects/totalobjects/replicatedobjects journaled, durabilityratio exact, bad durabilityfigures refused named) so an agent states a Durability ratio of ninety eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -36734,6 +36735,54 @@ async function cmdReliabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Durability ratio list (sequence 2026-12-25az slice 2):
+ * a run's journaled durability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdDurabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`durability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listDurabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "durability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no durability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`durability-ratio "${e.name}" ${e.op} ${e.durabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -40417,6 +40466,8 @@ async function main(): Promise<number> {
         return await cmdAvailabilityRatio(args);
       case "reliability-ratio":
         return await cmdReliabilityRatio(args);
+      case "durability-ratio":
+        return await cmdDurabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
