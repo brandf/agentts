@@ -22848,6 +22848,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.771 quality-ratio trap (sequence 2026-12-25ax slice 6)
+
+**What.** `qualityRatio({name?, op, qualityfigures?, probe?})`
+durable named configure/query/status, exact Quality ratio for qualityfigures parameters (passed units over inspected units, with certified units over those inspected units) over configured qualityfigures (qualityratio/passedunits/inspectedunits/certifiedunits journaled, qualityratio exact, bad qualityfigures refused named) so an agent states a Quality ratio of ninety one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`quality-ratio-configured` / `quality-ratio-queried`
+/ `quality-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure qualityfigures: [910, 1000, 840] journaling
+qualityratio:0.910000|passedunits:910.000000|inspectedunits:1000.000000|certifiedunits:840.000000
+and certifiedtoinspected=0.840000; query probe 1 returns qualityratio 0.910000 exact (bad
+qualityfigures, bad probe refused; query before
+configure refused). Status reports the qualityratio/certifiedtoinspected or
+empty. Config carries qualityfigures/result/certifiedtoinspected= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts quality-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `QualityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-quality-ratio.ts`, section `quality-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

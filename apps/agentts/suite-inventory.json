@@ -6991,6 +6991,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "quality-ratio",
+   "file": "tests/test-quality-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "quality-ratio trap suite (sequence 2026-12-25ax slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
