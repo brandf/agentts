@@ -19523,6 +19523,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.638 debt-ratio trap (sequence 2026-12-25ae slice 6)
+
+**What.** `debtRatio({name?, op, leveragestructure?, probe?})`
+durable named configure/query/status, exact Debt ratio for leveragestructure parameters (total debt over total assets, with the equity share of assets) over configured leveragestructure (debtratio/debt/assets/equity journaled, debtratio exact, bad leveragestructure refused named) so an agent states a Debt ratio above one half, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`debt-ratio-configured` / `debt-ratio-queried`
+/ `debt-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure leveragestructure: [150, 250, 100] journaling
+debtratio:0.600000|debt:150.000000|assets:250.000000|equity:100.000000
+and equityshare=0.400000; query probe 1 returns debtratio 0.600000 exact (bad
+leveragestructure, bad probe refused; query before
+configure refused). Status reports the debtratio/equityshare or
+empty. Config carries leveragestructure/result/equityshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts debt-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DebtRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-debt-ratio.ts`, section `debt-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
