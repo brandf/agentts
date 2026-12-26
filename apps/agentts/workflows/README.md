@@ -18998,6 +18998,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.617 burke-ratio trap (sequence 2026-12-25ab slice 6)
+
+**What.** `burkeRatio({name?, op, drawdowns?, probe?})`
+durable named configure/query/status, exact Burke ratio for drawdowns parameters (return minus risk-free rate over the root sum of squared drawdowns, with the excess return and maximum drawdown) over configured drawdowns (burke/excess/root/squares journaled, burke exact, bad drawdowns refused named) so an agent states a Burke ratio above one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`burke-ratio-configured` / `burke-ratio-queried`
+/ `burke-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure drawdowns: [0.21, 0.03, 0.09, 0.12] journaling
+burke:1.200000|excess:0.180000|root:0.150000|squares:0.022500
+and maxdrawdown=0.120000; query probe 1 returns burke 1.200000 exact (bad
+drawdowns, bad probe refused; query before
+configure refused). Status reports the burke/maxdrawdown or
+empty. Config carries drawdowns/result/maxdrawdown= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts burke-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BurkeRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-burke-ratio.ts`, section `burke-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

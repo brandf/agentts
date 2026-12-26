@@ -5605,6 +5605,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "burke-ratio",
+   "file": "tests/test-burke-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "burke-ratio trap suite (sequence 2026-12-25ab slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
