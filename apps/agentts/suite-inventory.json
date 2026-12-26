@@ -5848,6 +5848,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "equity-multiplier",
+   "file": "tests/test-equity-multiplier.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "equity-multiplier trap suite (sequence 2026-12-25af slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

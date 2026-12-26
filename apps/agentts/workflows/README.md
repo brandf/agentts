@@ -19673,6 +19673,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.644 equity-multiplier trap (sequence 2026-12-25af slice 5)
+
+**What.** `equityMultiplier({name?, op, balancesheet?, probe?})`
+durable named configure/query/status, exact Equity multiplier for balancesheet parameters (total assets over equity, with debt over equity) over configured balancesheet (equitymultiplier/assets/equity/debt journaled, equitymultiplier exact, bad balancesheet refused named) so an agent states an Equity multiplier above two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`equity-multiplier-configured` / `equity-multiplier-queried`
+/ `equity-multiplier-status`; a SIGKILL replay returns the stored result
+exactly once). Configure balancesheet: [250, 100, 60] journaling
+equitymultiplier:2.500000|assets:250.000000|equity:100.000000|debt:60.000000
+and debttoequity=0.600000; query probe 1 returns equitymultiplier 2.500000 exact (bad
+balancesheet, bad probe refused; query before
+configure refused). Status reports the equitymultiplier/debttoequity or
+empty. Config carries balancesheet/result/debttoequity= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts equity-multiplier list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `EquityMultiplierRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-equity-multiplier.ts`, section `equity-multiplier`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

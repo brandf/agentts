@@ -1094,6 +1094,7 @@ function usage(): never {
   agentts asset-turnover list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (asset-turnover trap, sequence 2026-12-25af slice 2: list a run's journaled asset-turnover records — workflows assetTurnover({name?, op, revenueassets?, probe?}) durable named configure/query/status, exact Asset turnover for revenueassets parameters (revenue over total assets, with the net-income share of assets) over configured revenueassets (assetturnover/revenue/assets/netincome journaled, assetturnover exact, bad revenueassets refused named) so an agent states an Asset turnover above one, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts inventory-turnover list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (inventory-turnover trap, sequence 2026-12-25af slice 3: list a run's journaled inventory-turnover records — workflows inventoryTurnover({name?, op, inventoryfigures?, probe?}) durable named configure/query/status, exact Inventory turnover for inventoryfigures parameters (cost of goods sold over average inventory, with the warehouse share of inventory) over configured inventoryfigures (inventoryturnover/cogs/inventory/warehouse journaled, inventoryturnover exact, bad inventoryfigures refused named) so an agent states an Inventory turnover of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts receivables-turnover list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (receivables-turnover trap, sequence 2026-12-25af slice 4: list a run's journaled receivables-turnover records — workflows receivablesTurnover({name?, op, creditfigures?, probe?}) durable named configure/query/status, exact Receivables turnover for creditfigures parameters (credit sales over average receivables, with the allowance share of receivables) over configured creditfigures (receivablesturnover/creditsales/receivables/allowance journaled, receivablesturnover exact, bad creditfigures refused named) so an agent states a Receivables turnover of four, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts equity-multiplier list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (equity-multiplier trap, sequence 2026-12-25af slice 5: list a run's journaled equity-multiplier records — workflows equityMultiplier({name?, op, balancesheet?, probe?}) durable named configure/query/status, exact Equity multiplier for balancesheet parameters (total assets over equity, with debt over equity) over configured balancesheet (equitymultiplier/assets/equity/debt journaled, equitymultiplier exact, bad balancesheet refused named) so an agent states an Equity multiplier above two, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -30021,6 +30022,54 @@ async function cmdReceivablesTurnover(args: string[]): Promise<number> {
   }
 }
 
+/** Equity multiplier list (sequence 2026-12-25af slice 5):
+ * a run's journaled equity-multiplier records. Flag
+ * discipline matches lineage. */
+async function cmdEquityMultiplier(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`equity-multiplier refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listEquityMultiplier(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "equity-multiplier": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no equity-multiplier for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`equity-multiplier "${e.name}" ${e.op} ${e.equityMultiplierStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -33430,6 +33479,8 @@ async function main(): Promise<number> {
         return await cmdInventoryTurnover(args);
       case "receivables-turnover":
         return await cmdReceivablesTurnover(args);
+      case "equity-multiplier":
+        return await cmdEquityMultiplier(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
