@@ -654,6 +654,7 @@ export const WRAPPER_NAMES = new Set([
   "grossMargin",
   "operatingMargin",
   "interestCoverage",
+  "cashRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1234,6 +1235,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   grossMargin: ["GrossMarginSpec", "GrossMarginResult"],
   operatingMargin: ["OperatingMarginSpec", "OperatingMarginResult"],
   interestCoverage: ["InterestCoverageSpec", "InterestCoverageResult"],
+  cashRatio: ["CashRatioSpec", "CashRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

@@ -5785,6 +5785,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "cash-ratio",
+   "file": "tests/test-cash-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "cash-ratio trap suite (sequence 2026-12-25ae slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

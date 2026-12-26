@@ -19498,6 +19498,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.637 cash-ratio trap (sequence 2026-12-25ae slice 5)
+
+**What.** `cashRatio({name?, op, cashposition?, probe?})`
+durable named configure/query/status, exact Cash ratio for cashposition parameters (cash over current liabilities, with the receivables share of current liabilities) over configured cashposition (cashratio/cash/liabilities/receivables journaled, cashratio exact, bad cashposition refused named) so an agent states a Cash ratio of one half, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`cash-ratio-configured` / `cash-ratio-queried`
+/ `cash-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure cashposition: [60, 120, 30] journaling
+cashratio:0.500000|cash:60.000000|liabilities:120.000000|receivables:30.000000
+and receivableshare=0.250000; query probe 1 returns cashratio 0.500000 exact (bad
+cashposition, bad probe refused; query before
+configure refused). Status reports the cashratio/receivableshare or
+empty. Config carries cashposition/result/receivableshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cash-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CashRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cash-ratio.ts`, section `cash-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
