@@ -23473,6 +23473,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.796 supportability-ratio trap (sequence 2026-12-25bb slice 3)
+
+**What.** `supportabilityRatio({name?, op, supportabilityfigures?, probe?})`
+durable named configure/query/status, exact Supportability ratio for supportabilityfigures parameters (supportable products over total products, with documented products over those total products) over configured supportabilityfigures (supportabilityratio/supportableproducts/totalproducts/documentedproducts journaled, supportabilityratio exact, bad supportabilityfigures refused named) so an agent states a Supportability ratio of eighty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`supportability-ratio-configured` / `supportability-ratio-queried`
+/ `supportability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure supportabilityfigures: [800, 1000, 680] journaling
+supportabilityratio:0.800000|supportableproducts:800.000000|totalproducts:1000.000000|documentedproducts:680.000000
+and documentedtototal=0.680000; query probe 1 returns supportabilityratio 0.800000 exact (bad
+supportabilityfigures, bad probe refused; query before
+configure refused). Status reports the supportabilityratio/documentedtototal or
+empty. Config carries supportabilityfigures/result/documentedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts supportability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SupportabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-supportability-ratio.ts`, section `supportability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

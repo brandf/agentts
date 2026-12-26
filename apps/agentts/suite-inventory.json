@@ -7216,6 +7216,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "supportability-ratio",
+   "file": "tests/test-supportability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "supportability-ratio trap suite (sequence 2026-12-25bb slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
