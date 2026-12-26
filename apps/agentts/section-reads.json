@@ -3223,6 +3223,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-solow-steady-state.ts"
     ],
+    "solvency-margin-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-solvency-margin-ratio.ts"
+    ],
     "somers-d": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-somers-d.ts"
@@ -12648,6 +12652,18 @@
       "unresolved path segments: queue.json"
     ],
     "solow-steady-state": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "solvency-margin-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

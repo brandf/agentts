@@ -21398,6 +21398,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.713 solvency-margin-ratio trap (sequence 2026-12-25ap slice 4)
+
+**What.** `solvencyMarginRatio({name?, op, solvencyfigures?, probe?})`
+durable named configure/query/status, exact Solvency margin ratio for solvencyfigures parameters (available solvency margin over required solvency margin, with core solvency over that required margin) over configured solvencyfigures (solvencymarginratio/availablesolvency/requiredsolvency/coresolvency journaled, solvencymarginratio exact, bad solvencyfigures refused named) so an agent states a Solvency margin ratio of ninety percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`solvency-margin-ratio-configured` / `solvency-margin-ratio-queried`
+/ `solvency-margin-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure solvencyfigures: [90, 100, 70] journaling
+solvencymarginratio:0.900000|availablesolvency:90.000000|requiredsolvency:100.000000|coresolvency:70.000000
+and coretorequiredsolvency=0.700000; query probe 1 returns solvencymarginratio 0.900000 exact (bad
+solvencyfigures, bad probe refused; query before
+configure refused). Status reports the solvencymarginratio/coretorequiredsolvency or
+empty. Config carries solvencyfigures/result/coretorequiredsolvency= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts solvency-margin-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SolvencyMarginRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-solvency-margin-ratio.ts`, section `solvency-margin-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

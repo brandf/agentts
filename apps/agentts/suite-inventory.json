@@ -6469,6 +6469,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "solvency-margin-ratio",
+   "file": "tests/test-solvency-margin-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "solvency-margin-ratio trap suite (sequence 2026-12-25ap slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
