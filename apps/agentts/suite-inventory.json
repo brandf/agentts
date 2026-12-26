@@ -6019,6 +6019,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "operating-cash-flow-ratio",
+   "file": "tests/test-operating-cash-flow-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "operating-cash-flow-ratio trap suite (sequence 2026-12-25ai slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
