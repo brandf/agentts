@@ -24848,6 +24848,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.851 findability-ratio trap (sequence 2026-12-25bj slice 2)
+
+**What.** `findabilityRatio({name?, op, findabilityfigures?, probe?})`
+durable named configure/query/status, exact Findability ratio for findabilityfigures parameters (findable items over total items, with tagged items over those total items) over configured findabilityfigures (findabilityratio/findableitems/totalitems/taggeditems journaled, findabilityratio exact, bad findabilityfigures refused named) so an agent states a Findability ratio of seventy six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`findability-ratio-configured` / `findability-ratio-queried`
+/ `findability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure findabilityfigures: [760, 1000, 530] journaling
+findabilityratio:0.760000|findableitems:760.000000|totalitems:1000.000000|taggeditems:530.000000
+and taggedtototal=0.530000; query probe 1 returns findabilityratio 0.760000 exact (bad
+findabilityfigures, bad probe refused; query before
+configure refused). Status reports the findabilityratio/taggedtototal or
+empty. Config carries findabilityfigures/result/taggedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts findability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `FindabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-findability-ratio.ts`, section `findability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

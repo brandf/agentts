@@ -7711,6 +7711,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "findability-ratio",
+   "file": "tests/test-findability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "findability-ratio trap suite (sequence 2026-12-25bj slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
