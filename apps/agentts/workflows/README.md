@@ -19573,6 +19573,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.640 net-margin trap (sequence 2026-12-25af slice 1)
+
+**What.** `netMargin({name?, op, profitfigures?, probe?})`
+durable named configure/query/status, exact Net margin for profitfigures parameters (net income over revenue, with the tax share of revenue) over configured profitfigures (netmargin/netincome/revenue/tax journaled, netmargin exact, bad profitfigures refused named) so an agent states a Net margin above ten percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`net-margin-configured` / `net-margin-queried`
+/ `net-margin-status`; a SIGKILL replay returns the stored result
+exactly once). Configure profitfigures: [30, 200, 50] journaling
+netmargin:0.150000|netincome:30.000000|revenue:200.000000|tax:50.000000
+and taxshare=0.250000; query probe 1 returns netmargin 0.150000 exact (bad
+profitfigures, bad probe refused; query before
+configure refused). Status reports the netmargin/taxshare or
+empty. Config carries profitfigures/result/taxshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts net-margin list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `NetMarginRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-net-margin.ts`, section `net-margin`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

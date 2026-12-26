@@ -1090,6 +1090,7 @@ function usage(): never {
   agentts cash-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (cash-ratio trap, sequence 2026-12-25ae slice 5: list a run's journaled cash-ratio records — workflows cashRatio({name?, op, cashposition?, probe?}) durable named configure/query/status, exact Cash ratio for cashposition parameters (cash over current liabilities, with the receivables share of current liabilities) over configured cashposition (cashratio/cash/liabilities/receivables journaled, cashratio exact, bad cashposition refused named) so an agent states a Cash ratio of one half, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts debt-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (debt-ratio trap, sequence 2026-12-25ae slice 6: list a run's journaled debt-ratio records — workflows debtRatio({name?, op, leveragestructure?, probe?}) durable named configure/query/status, exact Debt ratio for leveragestructure parameters (total debt over total assets, with the equity share of assets) over configured leveragestructure (debtratio/debt/assets/equity journaled, debtratio exact, bad leveragestructure refused named) so an agent states a Debt ratio above one half, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts dividend-payout list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (dividend-payout trap, sequence 2026-12-25ae slice 7: list a run's journaled dividend-payout records — workflows dividendPayout({name?, op, dividendpolicy?, probe?}) durable named configure/query/status, exact Dividend payout for dividendpolicy parameters (dividends over net income, with the retained share of net income) over configured dividendpolicy (payout/dividends/netincome/retained journaled, payout exact, bad dividendpolicy refused named) so an agent states a Dividend payout below one half, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts net-margin list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (net-margin trap, sequence 2026-12-25af slice 1: list a run's journaled net-margin records — workflows netMargin({name?, op, profitfigures?, probe?}) durable named configure/query/status, exact Net margin for profitfigures parameters (net income over revenue, with the tax share of revenue) over configured profitfigures (netmargin/netincome/revenue/tax journaled, netmargin exact, bad profitfigures refused named) so an agent states a Net margin above ten percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -29825,6 +29826,54 @@ async function cmdDividendPayout(args: string[]): Promise<number> {
   }
 }
 
+/** Net margin list (sequence 2026-12-25af slice 1):
+ * a run's journaled net-margin records. Flag
+ * discipline matches lineage. */
+async function cmdNetMargin(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`net-margin refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listNetMargin(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "net-margin": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no net-margin for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`net-margin "${e.name}" ${e.op} ${e.netMarginStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -33226,6 +33275,8 @@ async function main(): Promise<number> {
         return await cmdDebtRatio(args);
       case "dividend-payout":
         return await cmdDividendPayout(args);
+      case "net-margin":
+        return await cmdNetMargin(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
