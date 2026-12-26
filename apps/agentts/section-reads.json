@@ -1997,6 +1997,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-lande-beta.ts"
     ],
+    "lapse-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-lapse-ratio.ts"
+    ],
     "lasso-regression": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-lasso-regression.ts"
@@ -9543,6 +9547,18 @@
       "unresolved read arg: this.tickStatePath()"
     ],
     "lande-beta": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "lapse-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
