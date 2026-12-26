@@ -6541,6 +6541,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "reinsurance-recoverable-ratio",
+   "file": "tests/test-reinsurance-recoverable-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "reinsurance-recoverable-ratio trap suite (sequence 2026-12-25aq slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

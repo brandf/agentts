@@ -21598,6 +21598,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.721 reinsurance-recoverable-ratio trap (sequence 2026-12-25aq slice 5)
+
+**What.** `reinsuranceRecoverableRatio({name?, op, recoverablefigures?, probe?})`
+durable named configure/query/status, exact Reinsurance recoverable ratio for recoverablefigures parameters (reinsurance recoverables over policyholder surplus, with collateralized recoverables over that surplus) over configured recoverablefigures (reinsurancerecoverableratio/reinsurancerecoverables/surplus/collateralizedrecoverables journaled, reinsurancerecoverableratio exact, bad recoverablefigures refused named) so an agent states a Reinsurance recoverable ratio of thirty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`reinsurance-recoverable-ratio-configured` / `reinsurance-recoverable-ratio-queried`
+/ `reinsurance-recoverable-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure recoverablefigures: [300, 1000, 120] journaling
+reinsurancerecoverableratio:0.300000|reinsurancerecoverables:300.000000|surplus:1000.000000|collateralizedrecoverables:120.000000
+and collateralizedtosurplus=0.120000; query probe 1 returns reinsurancerecoverableratio 0.300000 exact (bad
+recoverablefigures, bad probe refused; query before
+configure refused). Status reports the reinsurancerecoverableratio/collateralizedtosurplus or
+empty. Config carries recoverablefigures/result/collateralizedtosurplus= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts reinsurance-recoverable-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ReinsuranceRecoverableRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-reinsurance-recoverable-ratio.ts`, section `reinsurance-recoverable-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
