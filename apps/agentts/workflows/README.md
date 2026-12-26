@@ -23373,6 +23373,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.792 extensibility-ratio trap (sequence 2026-12-25ba slice 6)
+
+**What.** `extensibilityRatio({name?, op, extensibilityfigures?, probe?})`
+durable named configure/query/status, exact Extensibility ratio for extensibilityfigures parameters (extensible interfaces over total interfaces, with plugin interfaces over those total interfaces) over configured extensibilityfigures (extensibilityratio/extensibleinterfaces/totalinterfaces/plugininterfaces journaled, extensibilityratio exact, bad extensibilityfigures refused named) so an agent states a Extensibility ratio of seventy nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`extensibility-ratio-configured` / `extensibility-ratio-queried`
+/ `extensibility-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure extensibilityfigures: [790, 1000, 660] journaling
+extensibilityratio:0.790000|extensibleinterfaces:790.000000|totalinterfaces:1000.000000|plugininterfaces:660.000000
+and plugintototal=0.660000; query probe 1 returns extensibilityratio 0.790000 exact (bad
+extensibilityfigures, bad probe refused; query before
+configure refused). Status reports the extensibilityratio/plugintototal or
+empty. Config carries extensibilityfigures/result/plugintototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts extensibility-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ExtensibilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-extensibility-ratio.ts`, section `extensibility-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

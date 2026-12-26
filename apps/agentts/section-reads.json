@@ -1538,6 +1538,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-extended-euclid.ts"
     ],
+    "extensibility-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-extensibility-ratio.ts"
+    ],
     "f-beta": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-f-beta.ts"
@@ -8424,6 +8428,18 @@
       "unresolved path segments: queue.json"
     ],
     "extended-euclid": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "extensibility-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

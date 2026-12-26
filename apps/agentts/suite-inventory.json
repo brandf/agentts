@@ -7180,6 +7180,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "extensibility-ratio",
+   "file": "tests/test-extensibility-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "extensibility-ratio trap suite (sequence 2026-12-25ba slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
