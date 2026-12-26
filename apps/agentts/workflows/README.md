@@ -24698,6 +24698,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.845 groupability-ratio trap (sequence 2026-12-25bi slice 3)
+
+**What.** `groupabilityRatio({name?, op, groupabilityfigures?, probe?})`
+durable named configure/query/status, exact Groupability ratio for groupabilityfigures parameters (groupable keys over total keys, with grouped keys over those total keys) over configured groupabilityfigures (groupabilityratio/groupablekeys/totalkeys/groupedkeys journaled, groupabilityratio exact, bad groupabilityfigures refused named) so an agent states a Groupability ratio of seventy four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`groupability-ratio-configured` / `groupability-ratio-queried`
+/ `groupability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure groupabilityfigures: [740, 1000, 520] journaling
+groupabilityratio:0.740000|groupablekeys:740.000000|totalkeys:1000.000000|groupedkeys:520.000000
+and groupedtototal=0.520000; query probe 1 returns groupabilityratio 0.740000 exact (bad
+groupabilityfigures, bad probe refused; query before
+configure refused). Status reports the groupabilityratio/groupedtototal or
+empty. Config carries groupabilityfigures/result/groupedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts groupability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `GroupabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-groupability-ratio.ts`, section `groupability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

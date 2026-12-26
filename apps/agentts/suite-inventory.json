@@ -7657,6 +7657,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "groupability-ratio",
+   "file": "tests/test-groupability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "groupability-ratio trap suite (sequence 2026-12-25bi slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
