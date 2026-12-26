@@ -20423,6 +20423,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.674 sales-to-working-capital trap (sequence 2026-12-25aj slice 7)
+
+**What.** `salesToWorkingCapital({name?, op, saleswcfigures?, probe?})`
+durable named configure/query/status, exact Sales to working capital for saleswcfigures parameters (sales over working capital, with inventory over that working capital) over configured saleswcfigures (salestoworkingcapital/sales/workingcapital/inventory journaled, salestoworkingcapital exact, bad saleswcfigures refused named) so an agent states a Sales to working capital of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`sales-to-working-capital-configured` / `sales-to-working-capital-queried`
+/ `sales-to-working-capital-status`; a SIGKILL replay returns the stored result
+exactly once). Configure saleswcfigures: [900, 300, 100] journaling
+salestoworkingcapital:3.000000|sales:900.000000|workingcapital:300.000000|inventory:100.000000
+and inventoryshare=0.333333; query probe 1 returns salestoworkingcapital 3.000000 exact (bad
+saleswcfigures, bad probe refused; query before
+configure refused). Status reports the salestoworkingcapital/inventoryshare or
+empty. Config carries saleswcfigures/result/inventoryshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts sales-to-working-capital list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SalesToWorkingCapitalRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-sales-to-working-capital.ts`, section `sales-to-working-capital`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

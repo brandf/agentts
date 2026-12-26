@@ -2953,6 +2953,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-saga.ts"
     ],
+    "sales-to-working-capital": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-sales-to-working-capital.ts"
+    ],
     "sampling": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-sampling.ts"
@@ -11680,6 +11684,18 @@
       "dynamic read arg: workflowPath",
       "unresolved const path: file = cost-actuals.jsonl",
       "unresolved const path: p = counter.txt"
+    ],
+    "sales-to-working-capital": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "sampling": [
       "dynamic read arg: c",
