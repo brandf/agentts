@@ -6892,6 +6892,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "licensing-ratio",
+   "file": "tests/test-licensing-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "licensing-ratio trap suite (sequence 2026-12-25aw slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
