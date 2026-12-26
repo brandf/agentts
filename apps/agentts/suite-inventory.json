@@ -6478,6 +6478,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "premium-to-surplus-ratio",
+   "file": "tests/test-premium-to-surplus-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "premium-to-surplus-ratio trap suite (sequence 2026-12-25ap slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

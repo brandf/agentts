@@ -731,6 +731,7 @@ export const WRAPPER_NAMES = new Set([
   "lossRatio",
   "expenseRatio",
   "solvencyMarginRatio",
+  "premiumToSurplusRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1388,6 +1389,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   lossRatio: ["LossRatioSpec", "LossRatioResult"],
   expenseRatio: ["ExpenseRatioSpec", "ExpenseRatioResult"],
   solvencyMarginRatio: ["SolvencyMarginRatioSpec", "SolvencyMarginRatioResult"],
+  premiumToSurplusRatio: ["PremiumToSurplusRatioSpec", "PremiumToSurplusRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

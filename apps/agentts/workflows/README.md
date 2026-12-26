@@ -21423,6 +21423,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.714 premium-to-surplus-ratio trap (sequence 2026-12-25ap slice 5)
+
+**What.** `premiumToSurplusRatio({name?, op, premiumsurplusfigures?, probe?})`
+durable named configure/query/status, exact Premium to surplus ratio for premiumsurplusfigures parameters (net written premium over policyholder surplus, with retained premium over that surplus) over configured premiumsurplusfigures (premiumtosurplusratio/netpremium/surplus/retainedpremium journaled, premiumtosurplusratio exact, bad premiumsurplusfigures refused named) so an agent states a Premium to surplus ratio of eighty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`premium-to-surplus-ratio-configured` / `premium-to-surplus-ratio-queried`
+/ `premium-to-surplus-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure premiumsurplusfigures: [800, 1000, 600] journaling
+premiumtosurplusratio:0.800000|netpremium:800.000000|surplus:1000.000000|retainedpremium:600.000000
+and retainedpremiumtosurplus=0.600000; query probe 1 returns premiumtosurplusratio 0.800000 exact (bad
+premiumsurplusfigures, bad probe refused; query before
+configure refused). Status reports the premiumtosurplusratio/retainedpremiumtosurplus or
+empty. Config carries premiumsurplusfigures/result/retainedpremiumtosurplus= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts premium-to-surplus-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PremiumToSurplusRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-premium-to-surplus-ratio.ts`, section `premium-to-surplus-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
