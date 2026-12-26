@@ -18723,6 +18723,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.606 sharpe-ratio trap (sequence 2026-12-25aa slice 2)
+
+**What.** `sharpeRatio({name?, op, portfolio?, probe?})`
+durable named configure/query/status, exact Sharpe ratio for portfolio parameters (return minus risk-free rate over volatility, with the excess return and return variance) over configured portfolio (sharpe/excess/volatility/riskfree journaled, sharpe exact, bad portfolio refused named) so an agent states a positive Sharpe ratio below one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`sharpe-ratio-configured` / `sharpe-ratio-queried`
+/ `sharpe-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure portfolio: [0.12, 0.04, 0.16] journaling
+sharpe:0.500000|excess:0.080000|volatility:0.160000|riskfree:0.040000
+and variance=0.025600; query probe 1 returns sharpe 0.500000 exact (bad
+portfolio, bad probe refused; query before
+configure refused). Status reports the sharpe/variance or
+empty. Config carries portfolio/result/variance= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts sharpe-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SharpeRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-sharpe-ratio.ts`, section `sharpe-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
