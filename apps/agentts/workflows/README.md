@@ -18823,6 +18823,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.610 jensen-alpha trap (sequence 2026-12-25aa slice 6)
+
+**What.** `jensenAlpha({name?, op, performance?, probe?})`
+durable named configure/query/status, exact Jensen alpha for performance parameters (actual return minus the capital-asset-pricing expected return, with the excess return and market premium) over configured performance (alpha/expected/excess/beta journaled, alpha exact, bad performance refused named) so an agent states positive alpha above the expected return, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`jensen-alpha-configured` / `jensen-alpha-queried`
+/ `jensen-alpha-status`; a SIGKILL replay returns the stored result
+exactly once). Configure performance: [0.15, 0.03, 1.2, 0.11] journaling
+alpha:0.024000|expected:0.126000|excess:0.120000|beta:1.200000
+and marketpremium=0.080000; query probe 1 returns alpha 0.024000 exact (bad
+performance, bad probe refused; query before
+configure refused). Status reports the alpha/marketpremium or
+empty. Config carries performance/result/marketpremium= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts jensen-alpha list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `JensenAlphaRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-jensen-alpha.ts`, section `jensen-alpha`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
