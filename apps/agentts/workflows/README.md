@@ -20023,6 +20023,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.658 cash-flow-margin trap (sequence 2026-12-25ah slice 5)
+
+**What.** `cashFlowMargin({name?, op, cashmarginfigures?, probe?})`
+durable named configure/query/status, exact Cash flow margin for cashmarginfigures parameters (operating cash flow over revenue, with capital expenditure over that operating cash flow) over configured cashmarginfigures (cashflowmargin/operatingcashflow/revenue/capex journaled, cashflowmargin exact, bad cashmarginfigures refused named) so an agent states a Cash flow margin above ten percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`cash-flow-margin-configured` / `cash-flow-margin-queried`
+/ `cash-flow-margin-status`; a SIGKILL replay returns the stored result
+exactly once). Configure cashmarginfigures: [45, 300, 15] journaling
+cashflowmargin:0.150000|operatingcashflow:45.000000|revenue:300.000000|capex:15.000000
+and capextoocf=0.333333; query probe 1 returns cashflowmargin 0.150000 exact (bad
+cashmarginfigures, bad probe refused; query before
+configure refused). Status reports the cashflowmargin/capextoocf or
+empty. Config carries cashmarginfigures/result/capextoocf= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cash-flow-margin list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CashFlowMarginRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cash-flow-margin.ts`, section `cash-flow-margin`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

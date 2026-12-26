@@ -5974,6 +5974,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "cash-flow-margin",
+   "file": "tests/test-cash-flow-margin.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "cash-flow-margin trap suite (sequence 2026-12-25ah slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
