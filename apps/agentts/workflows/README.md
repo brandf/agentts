@@ -23148,6 +23148,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.783 observability-ratio trap (sequence 2026-12-25az slice 4)
+
+**What.** `observabilityRatio({name?, op, observabilityfigures?, probe?})`
+durable named configure/query/status, exact Observability ratio for observabilityfigures parameters (instrumented services over total services, with traced services over those total services) over configured observabilityfigures (observabilityratio/instrumentedservices/totalservices/tracedservices journaled, observabilityratio exact, bad observabilityfigures refused named) so an agent states a Observability ratio of eighty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`observability-ratio-configured` / `observability-ratio-queried`
+/ `observability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure observabilityfigures: [890, 1000, 820] journaling
+observabilityratio:0.890000|instrumentedservices:890.000000|totalservices:1000.000000|tracedservices:820.000000
+and tracedtototal=0.820000; query probe 1 returns observabilityratio 0.890000 exact (bad
+observabilityfigures, bad probe refused; query before
+configure refused). Status reports the observabilityratio/tracedtototal or
+empty. Config carries observabilityfigures/result/tracedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts observability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ObservabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-observability-ratio.ts`, section `observability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
