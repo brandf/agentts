@@ -19173,6 +19173,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.624 diversification-ratio trap (sequence 2026-12-25ac slice 6)
+
+**What.** `diversificationRatio({name?, op, volatilities?, probe?})`
+durable named configure/query/status, exact Diversification ratio for volatilities parameters (weighted-average volatility over portfolio volatility, with the volatility benefit and benefit share) over configured volatilities (diversification/benefit/portfolio/weighted journaled, diversification exact, bad volatilities refused named) so an agent states a Diversification ratio above one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`diversification-ratio-configured` / `diversification-ratio-queried`
+/ `diversification-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure volatilities: [0.24, 0.16, 0.03] journaling
+diversification:1.500000|benefit:0.080000|portfolio:0.160000|weighted:0.240000
+and benefitshare=0.333333; query probe 1 returns diversification 1.500000 exact (bad
+volatilities, bad probe refused; query before
+configure refused). Status reports the diversification/benefitshare or
+empty. Config carries volatilities/result/benefitshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts diversification-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DiversificationRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-diversification-ratio.ts`, section `diversification-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
