@@ -22073,6 +22073,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.740 reserve-development-ratio trap (sequence 2026-12-25at slice 3)
+
+**What.** `reserveDevelopmentRatio({name?, op, reservedevelopmentfigures?, probe?})`
+durable named configure/query/status, exact Reserve development ratio for reservedevelopmentfigures parameters (reserve development over prior reserves, with adverse development over those prior reserves) over configured reservedevelopmentfigures (reservedevelopmentratio/reservedevelopment/priorreserves/adversedevelopment journaled, reservedevelopmentratio exact, bad reservedevelopmentfigures refused named) so an agent states a Reserve development ratio of nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`reserve-development-ratio-configured` / `reserve-development-ratio-queried`
+/ `reserve-development-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure reservedevelopmentfigures: [90, 1000, 60] journaling
+reservedevelopmentratio:0.090000|reservedevelopment:90.000000|priorreserves:1000.000000|adversedevelopment:60.000000
+and adversetoprior=0.060000; query probe 1 returns reservedevelopmentratio 0.090000 exact (bad
+reservedevelopmentfigures, bad probe refused; query before
+configure refused). Status reports the reservedevelopmentratio/adversetoprior or
+empty. Config carries reservedevelopmentfigures/result/adversetoprior= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts reserve-development-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ReserveDevelopmentRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-reserve-development-ratio.ts`, section `reserve-development-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
