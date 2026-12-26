@@ -6523,6 +6523,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "claim-frequency-ratio",
+   "file": "tests/test-claim-frequency-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "claim-frequency-ratio trap suite (sequence 2026-12-25aq slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

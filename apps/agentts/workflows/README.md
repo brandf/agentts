@@ -21548,6 +21548,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.719 claim-frequency-ratio trap (sequence 2026-12-25aq slice 3)
+
+**What.** `claimFrequencyRatio({name?, op, claimfrequencyfigures?, probe?})`
+durable named configure/query/status, exact Claim frequency ratio for claimfrequencyfigures parameters (reported claims over policies in force, with large claims over those policies in force) over configured claimfrequencyfigures (claimfrequencyratio/reportedclaims/policiesinforce/largeclaims journaled, claimfrequencyratio exact, bad claimfrequencyfigures refused named) so an agent states a Claim frequency ratio of twelve percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`claim-frequency-ratio-configured` / `claim-frequency-ratio-queried`
+/ `claim-frequency-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure claimfrequencyfigures: [120, 1000, 40] journaling
+claimfrequencyratio:0.120000|reportedclaims:120.000000|policiesinforce:1000.000000|largeclaims:40.000000
+and largeclaimstopolicies=0.040000; query probe 1 returns claimfrequencyratio 0.120000 exact (bad
+claimfrequencyfigures, bad probe refused; query before
+configure refused). Status reports the claimfrequencyratio/largeclaimstopolicies or
+empty. Config carries claimfrequencyfigures/result/largeclaimstopolicies= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts claim-frequency-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ClaimFrequencyRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-claim-frequency-ratio.ts`, section `claim-frequency-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
