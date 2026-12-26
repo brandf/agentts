@@ -22173,6 +22173,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.744 bind-ratio trap (sequence 2026-12-25at slice 7)
+
+**What.** `bindRatio({name?, op, bindfigures?, probe?})`
+durable named configure/query/status, exact Bind ratio for bindfigures parameters (bound policies over quoted policies, with agent bound policies over those quoted policies) over configured bindfigures (bindratio/boundpolicies/quotedpolicies/agentboundpolicies journaled, bindratio exact, bad bindfigures refused named) so an agent states a Bind ratio of thirty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`bind-ratio-configured` / `bind-ratio-queried`
+/ `bind-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure bindfigures: [340, 1000, 250] journaling
+bindratio:0.340000|boundpolicies:340.000000|quotedpolicies:1000.000000|agentboundpolicies:250.000000
+and agentboundtoquoted=0.250000; query probe 1 returns bindratio 0.340000 exact (bad
+bindfigures, bad probe refused; query before
+configure refused). Status reports the bindratio/agentboundtoquoted or
+empty. Config carries bindfigures/result/agentboundtoquoted= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts bind-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BindRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-bind-ratio.ts`, section `bind-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
