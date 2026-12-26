@@ -856,6 +856,7 @@ export const WRAPPER_NAMES = new Set([
   "vectorizabilityRatio",
   "memoizabilityRatio",
   "compressibilityRatio",
+  "deduplicabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1638,6 +1639,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   vectorizabilityRatio: ["VectorizabilityRatioSpec", "VectorizabilityRatioResult"],
   memoizabilityRatio: ["MemoizabilityRatioSpec", "MemoizabilityRatioResult"],
   compressibilityRatio: ["CompressibilityRatioSpec", "CompressibilityRatioResult"],
+  deduplicabilityRatio: ["DeduplicabilityRatioSpec", "DeduplicabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

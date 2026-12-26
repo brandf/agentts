@@ -24548,6 +24548,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.839 deduplicability-ratio trap (sequence 2026-12-25bh slice 4)
+
+**What.** `deduplicabilityRatio({name?, op, deduplicabilityfigures?, probe?})`
+durable named configure/query/status, exact Deduplicability ratio for deduplicabilityfigures parameters (deduplicable files over total files, with merged files over those total files) over configured deduplicabilityfigures (deduplicabilityratio/deduplicablefiles/totalfiles/mergedfiles journaled, deduplicabilityratio exact, bad deduplicabilityfigures refused named) so an agent states a Deduplicability ratio of fifty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`deduplicability-ratio-configured` / `deduplicability-ratio-queried`
+/ `deduplicability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure deduplicabilityfigures: [590, 1000, 370] journaling
+deduplicabilityratio:0.590000|deduplicablefiles:590.000000|totalfiles:1000.000000|mergedfiles:370.000000
+and mergedtototal=0.370000; query probe 1 returns deduplicabilityratio 0.590000 exact (bad
+deduplicabilityfigures, bad probe refused; query before
+configure refused). Status reports the deduplicabilityratio/mergedtototal or
+empty. Config carries deduplicabilityfigures/result/mergedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts deduplicability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DeduplicabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-deduplicability-ratio.ts`, section `deduplicability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
