@@ -806,6 +806,7 @@ export const WRAPPER_NAMES = new Set([
   "interoperabilityRatio",
   "scalabilityRatio",
   "elasticityRatio",
+  "testabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1538,6 +1539,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   interoperabilityRatio: ["InteroperabilityRatioSpec", "InteroperabilityRatioResult"],
   scalabilityRatio: ["ScalabilityRatioSpec", "ScalabilityRatioResult"],
   elasticityRatio: ["ElasticityRatioSpec", "ElasticityRatioResult"],
+  testabilityRatio: ["TestabilityRatioSpec", "TestabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

@@ -3639,6 +3639,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-bra263.ts"
     ],
+    "testability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-testability-ratio.ts"
+    ],
     "texas-ratio": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-texas-ratio.ts"
@@ -14215,6 +14219,18 @@
       "unresolved read arg: bad?.suites[0]?.logPath ?? \"\"",
       "unresolved read arg: good?.suites[0]?.logPath ?? \"\"",
       "unresolved read arg: this.tickStatePath()"
+    ],
+    "testability-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "texas-ratio": [
       "dynamic read arg: c",
