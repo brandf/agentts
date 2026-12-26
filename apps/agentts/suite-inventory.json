@@ -7297,6 +7297,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "compatibility-ratio",
+   "file": "tests/test-compatibility-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "compatibility-ratio trap suite (sequence 2026-12-25bc slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
