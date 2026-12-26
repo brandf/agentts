@@ -2916,6 +2916,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-quota.ts"
     ],
+    "quote-conversion-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-quote-conversion-ratio.ts"
+    ],
     "quotient-filter": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-quotient-filter.ts"
@@ -11871,6 +11875,18 @@
       "unresolved path segments: queue.json"
     ],
     "quota": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "quote-conversion-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

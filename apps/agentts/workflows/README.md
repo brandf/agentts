@@ -22148,6 +22148,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.743 quote-conversion-ratio trap (sequence 2026-12-25at slice 6)
+
+**What.** `quoteConversionRatio({name?, op, quoteconversionfigures?, probe?})`
+durable named configure/query/status, exact Quote conversion ratio for quoteconversionfigures parameters (converted quotes over issued quotes, with online conversions over those issued quotes) over configured quoteconversionfigures (quoteconversionratio/convertedquotes/issuedquotes/onlineconversions journaled, quoteconversionratio exact, bad quoteconversionfigures refused named) so an agent states a Quote conversion ratio of twenty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`quote-conversion-ratio-configured` / `quote-conversion-ratio-queried`
+/ `quote-conversion-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure quoteconversionfigures: [260, 1000, 190] journaling
+quoteconversionratio:0.260000|convertedquotes:260.000000|issuedquotes:1000.000000|onlineconversions:190.000000
+and onlinetoissued=0.190000; query probe 1 returns quoteconversionratio 0.260000 exact (bad
+quoteconversionfigures, bad probe refused; query before
+configure refused). Status reports the quoteconversionratio/onlinetoissued or
+empty. Config carries quoteconversionfigures/result/onlinetoissued= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts quote-conversion-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `QuoteConversionRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-quote-conversion-ratio.ts`, section `quote-conversion-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
