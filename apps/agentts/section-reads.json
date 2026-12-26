@@ -3077,6 +3077,10 @@
       "packages/durablets/plugin/driver.ts",
       "packages/durablets/src/durablets.c"
     ],
+    "referral-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-referral-ratio.ts"
+    ],
     "reflection": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-reflection.ts"
@@ -12504,6 +12508,18 @@
       "unresolved read arg: path.join(WORKDIR, prefixFor(\"run-trap-types\") + \".out\")",
       "unresolved read arg: path.join(WORKDIR, prefixFor(runId) + \".out\")",
       "unresolved read arg: r.parentOut"
+    ],
+    "referral-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "reflection": [
       "dynamic read arg: c",

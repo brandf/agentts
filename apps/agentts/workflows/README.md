@@ -22973,6 +22973,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.776 referral-ratio trap (sequence 2026-12-25ay slice 4)
+
+**What.** `referralRatio({name?, op, referralfigures?, probe?})`
+durable named configure/query/status, exact Referral ratio for referralfigures parameters (referred customers over total customers, with converted referrals over those total customers) over configured referralfigures (referralratio/referredcustomers/totalcustomers/convertedreferrals journaled, referralratio exact, bad referralfigures refused named) so an agent states a Referral ratio of twenty seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`referral-ratio-configured` / `referral-ratio-queried`
+/ `referral-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure referralfigures: [270, 1000, 190] journaling
+referralratio:0.270000|referredcustomers:270.000000|totalcustomers:1000.000000|convertedreferrals:190.000000
+and convertedtototal=0.190000; query probe 1 returns referralratio 0.270000 exact (bad
+referralfigures, bad probe refused; query before
+configure refused). Status reports the referralratio/convertedtototal or
+empty. Config carries referralfigures/result/convertedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts referral-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ReferralRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-referral-ratio.ts`, section `referral-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
