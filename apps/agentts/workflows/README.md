@@ -21148,6 +21148,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.703 cash-reserve-ratio trap (sequence 2026-12-25ao slice 1)
+
+**What.** `cashReserveRatio({name?, op, crrfigures?, probe?})`
+durable named configure/query/status, exact Cash reserve ratio for crrfigures parameters (cash reserves over total deposits, with vault cash over those total deposits) over configured crrfigures (cashreserveratio/cashreserves/totaldeposits/vaultcash journaled, cashreserveratio exact, bad crrfigures refused named) so an agent states a Cash reserve ratio of four point five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`cash-reserve-ratio-configured` / `cash-reserve-ratio-queried`
+/ `cash-reserve-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure crrfigures: [45, 1000, 200] journaling
+cashreserveratio:0.045000|cashreserves:45.000000|totaldeposits:1000.000000|vaultcash:200.000000
+and vaultcashtodeposits=0.200000; query probe 1 returns cashreserveratio 0.045000 exact (bad
+crrfigures, bad probe refused; query before
+configure refused). Status reports the cashreserveratio/vaultcashtodeposits or
+empty. Config carries crrfigures/result/vaultcashtodeposits= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cash-reserve-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CashReserveRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cash-reserve-ratio.ts`, section `cash-reserve-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
