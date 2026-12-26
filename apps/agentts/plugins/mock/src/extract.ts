@@ -863,6 +863,7 @@ export const WRAPPER_NAMES = new Set([
   "sortabilityRatio",
   "rankabilityRatio",
   "groupabilityRatio",
+  "aggregabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1652,6 +1653,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   sortabilityRatio: ["SortabilityRatioSpec", "SortabilityRatioResult"],
   rankabilityRatio: ["RankabilityRatioSpec", "RankabilityRatioResult"],
   groupabilityRatio: ["GroupabilityRatioSpec", "GroupabilityRatioResult"],
+  aggregabilityRatio: ["AggregabilityRatioSpec", "AggregabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

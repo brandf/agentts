@@ -74,6 +74,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-agents-balance-ratio.ts"
     ],
+    "aggregability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-aggregability-ratio.ts"
+    ],
     "aggregation": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-aggregation.ts"
@@ -4407,6 +4411,18 @@
       "unresolved path segments: queue.json"
     ],
     "agents-balance-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "aggregability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

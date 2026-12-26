@@ -7666,6 +7666,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "aggregability-ratio",
+   "file": "tests/test-aggregability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "aggregability-ratio trap suite (sequence 2026-12-25bi slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
