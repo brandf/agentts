@@ -20273,6 +20273,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.668 altman-z-score trap (sequence 2026-12-25aj slice 1)
+
+**What.** `altmanZScore({name?, op, zscorefigures?, probe?})`
+durable named configure/query/status, exact Altman z score for zscorefigures parameters (3.3 times earnings before interest and tax to assets plus sales to assets plus 0.6 times equity to liabilities, with sales to assets over the sum of the three ratios) over configured zscorefigures (altmanzscore/ebittoassets/salestoassets/equitytoliabilities journaled, altmanzscore exact, bad zscorefigures refused named) so an agent states an Altman z score above two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`altman-z-score-configured` / `altman-z-score-queried`
+/ `altman-z-score-status`; a SIGKILL replay returns the stored result
+exactly once). Configure zscorefigures: [0.15, 1.2, 1.5] journaling
+altmanzscore:2.595000|ebittoassets:0.150000|salestoassets:1.200000|equitytoliabilities:1.500000
+and salesshare=0.421053; query probe 1 returns altmanzscore 2.595000 exact (bad
+zscorefigures, bad probe refused; query before
+configure refused). Status reports the altmanzscore/salesshare or
+empty. Config carries zscorefigures/result/salesshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts altman-z-score list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AltmanZScoreRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-altman-z-score.ts`, section `altman-z-score`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

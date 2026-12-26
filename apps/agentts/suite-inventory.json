@@ -6064,6 +6064,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "altman-z-score",
+   "file": "tests/test-altman-z-score.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "altman-z-score trap suite (sequence 2026-12-25aj slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
