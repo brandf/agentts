@@ -1127,6 +1127,7 @@ function usage(): never {
   agentts sales-to-working-capital list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (sales-to-working-capital trap, sequence 2026-12-25aj slice 7: list a run's journaled sales-to-working-capital records — workflows salesToWorkingCapital({name?, op, saleswcfigures?, probe?}) durable named configure/query/status, exact Sales to working capital for saleswcfigures parameters (sales over working capital, with inventory over that working capital) over configured saleswcfigures (salestoworkingcapital/sales/workingcapital/inventory journaled, salestoworkingcapital exact, bad saleswcfigures refused named) so an agent states a Sales to working capital of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts days-sales-outstanding list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (days-sales-outstanding trap, sequence 2026-12-25ak slice 1: list a run's journaled days-sales-outstanding records — workflows daysSalesOutstanding({name?, op, dsofigures?, probe?}) durable named configure/query/status, exact Days sales outstanding for dsofigures parameters (receivables over sales times 365, with cash over that sales) over configured dsofigures (dayssalesoutstanding/receivables/sales/cash journaled, dayssalesoutstanding exact, bad dsofigures refused named) so an agent states a Days sales outstanding of thirty six and a half, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts days-inventory-outstanding list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (days-inventory-outstanding trap, sequence 2026-12-25ak slice 2: list a run's journaled days-inventory-outstanding records — workflows daysInventoryOutstanding({name?, op, diofigures?, probe?}) durable named configure/query/status, exact Days inventory outstanding for diofigures parameters (inventory over cost of goods sold times 365, with payables over that cost of goods sold) over configured diofigures (daysinventoryoutstanding/inventory/cogs/payables journaled, daysinventoryoutstanding exact, bad diofigures refused named) so an agent states a Days inventory outstanding above forty five, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts days-payables-outstanding list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (days-payables-outstanding trap, sequence 2026-12-25ak slice 3: list a run's journaled days-payables-outstanding records — workflows daysPayablesOutstanding({name?, op, dpofigures?, probe?}) durable named configure/query/status, exact Days payables outstanding for dpofigures parameters (payables over cost of goods sold times 365, with inventory over that cost of goods sold) over configured dpofigures (dayspayablesoutstanding/payables/cogs/inventory journaled, dayspayablesoutstanding exact, bad dpofigures refused named) so an agent states a Days payables outstanding of thirty six and a half, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -31638,6 +31639,54 @@ async function cmdDaysInventoryOutstanding(args: string[]): Promise<number> {
   }
 }
 
+/** Days payables outstanding list (sequence 2026-12-25ak slice 3):
+ * a run's journaled days-payables-outstanding records. Flag
+ * discipline matches lineage. */
+async function cmdDaysPayablesOutstanding(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`days-payables-outstanding refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listDaysPayablesOutstanding(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "days-payables-outstanding": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no days-payables-outstanding for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`days-payables-outstanding "${e.name}" ${e.op} ${e.daysPayablesOutstandingStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -35113,6 +35162,8 @@ async function main(): Promise<number> {
         return await cmdDaysSalesOutstanding(args);
       case "days-inventory-outstanding":
         return await cmdDaysInventoryOutstanding(args);
+      case "days-payables-outstanding":
+        return await cmdDaysPayablesOutstanding(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

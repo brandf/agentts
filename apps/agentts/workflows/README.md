@@ -20498,6 +20498,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.677 days-payables-outstanding trap (sequence 2026-12-25ak slice 3)
+
+**What.** `daysPayablesOutstanding({name?, op, dpofigures?, probe?})`
+durable named configure/query/status, exact Days payables outstanding for dpofigures parameters (payables over cost of goods sold times 365, with inventory over that cost of goods sold) over configured dpofigures (dayspayablesoutstanding/payables/cogs/inventory journaled, dayspayablesoutstanding exact, bad dpofigures refused named) so an agent states a Days payables outstanding of thirty six and a half, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`days-payables-outstanding-configured` / `days-payables-outstanding-queried`
+/ `days-payables-outstanding-status`; a SIGKILL replay returns the stored result
+exactly once). Configure dpofigures: [80, 800, 40] journaling
+dayspayablesoutstanding:36.500000|payables:80.000000|cogs:800.000000|inventory:40.000000
+and inventorytocogs=0.050000; query probe 1 returns dayspayablesoutstanding 36.500000 exact (bad
+dpofigures, bad probe refused; query before
+configure refused). Status reports the dayspayablesoutstanding/inventorytocogs or
+empty. Config carries dpofigures/result/inventorytocogs= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts days-payables-outstanding list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DaysPayablesOutstandingRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-days-payables-outstanding.ts`, section `days-payables-outstanding`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

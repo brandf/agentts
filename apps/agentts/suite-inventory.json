@@ -6145,6 +6145,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "days-payables-outstanding",
+   "file": "tests/test-days-payables-outstanding.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "days-payables-outstanding trap suite (sequence 2026-12-25ak slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
