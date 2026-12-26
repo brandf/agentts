@@ -5983,6 +5983,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "pretax-margin",
+   "file": "tests/test-pretax-margin.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "pretax-margin trap suite (sequence 2026-12-25ah slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

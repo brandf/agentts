@@ -20048,6 +20048,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.659 pretax-margin trap (sequence 2026-12-25ah slice 6)
+
+**What.** `pretaxMargin({name?, op, pretaxfigures?, probe?})`
+durable named configure/query/status, exact Pretax margin for pretaxfigures parameters (pretax income over revenue, with tax over that pretax income) over configured pretaxfigures (pretaxmargin/pretaxincome/revenue/tax journaled, pretaxmargin exact, bad pretaxfigures refused named) so an agent states a Pretax margin of twenty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`pretax-margin-configured` / `pretax-margin-queried`
+/ `pretax-margin-status`; a SIGKILL replay returns the stored result
+exactly once). Configure pretaxfigures: [40, 200, 10] journaling
+pretaxmargin:0.200000|pretaxincome:40.000000|revenue:200.000000|tax:10.000000
+and taxtopretax=0.250000; query probe 1 returns pretaxmargin 0.200000 exact (bad
+pretaxfigures, bad probe refused; query before
+configure refused). Status reports the pretaxmargin/taxtopretax or
+empty. Config carries pretaxfigures/result/taxtopretax= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts pretax-margin list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PretaxMarginRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-pretax-margin.ts`, section `pretax-margin`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
