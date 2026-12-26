@@ -19723,6 +19723,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.646 dividend-yield trap (sequence 2026-12-25af slice 7)
+
+**What.** `dividendYield({name?, op, yieldfigures?, probe?})`
+durable named configure/query/status, exact Dividend yield for yieldfigures parameters (dividend per share over share price, with the earnings-per-share share of price) over configured yieldfigures (dividendyield/dividend/price/eps journaled, dividendyield exact, bad yieldfigures refused named) so an agent states a Dividend yield of five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`dividend-yield-configured` / `dividend-yield-queried`
+/ `dividend-yield-status`; a SIGKILL replay returns the stored result
+exactly once). Configure yieldfigures: [6, 120, 8] journaling
+dividendyield:0.050000|dividend:6.000000|price:120.000000|eps:8.000000
+and epsshare=0.066667; query probe 1 returns dividendyield 0.050000 exact (bad
+yieldfigures, bad probe refused; query before
+configure refused). Status reports the dividendyield/epsshare or
+empty. Config carries yieldfigures/result/epsshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts dividend-yield list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DividendYieldRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-dividend-yield.ts`, section `dividend-yield`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

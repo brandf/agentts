@@ -5866,6 +5866,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "dividend-yield",
+   "file": "tests/test-dividend-yield.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "dividend-yield trap suite (sequence 2026-12-25af slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
