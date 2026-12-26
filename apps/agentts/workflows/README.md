@@ -20298,6 +20298,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.669 cash-flow-to-debt trap (sequence 2026-12-25aj slice 2)
+
+**What.** `cashFlowToDebt({name?, op, cfdebtfigures?, probe?})`
+durable named configure/query/status, exact Cash flow to debt for cfdebtfigures parameters (operating cash flow over total debt, with interest over that operating cash flow) over configured cfdebtfigures (cashflowtodebt/operatingcashflow/totaldebt/interest journaled, cashflowtodebt exact, bad cfdebtfigures refused named) so an agent states a Cash flow to debt of thirty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`cash-flow-to-debt-configured` / `cash-flow-to-debt-queried`
+/ `cash-flow-to-debt-status`; a SIGKILL replay returns the stored result
+exactly once). Configure cfdebtfigures: [180, 600, 30] journaling
+cashflowtodebt:0.300000|operatingcashflow:180.000000|totaldebt:600.000000|interest:30.000000
+and interesttoocf=0.166667; query probe 1 returns cashflowtodebt 0.300000 exact (bad
+cfdebtfigures, bad probe refused; query before
+configure refused). Status reports the cashflowtodebt/interesttoocf or
+empty. Config carries cfdebtfigures/result/interesttoocf= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts cash-flow-to-debt list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CashFlowToDebtRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-cash-flow-to-debt.ts`, section `cash-flow-to-debt`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

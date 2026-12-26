@@ -884,6 +884,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-cash-flow-margin.ts"
     ],
+    "cash-flow-to-debt": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-cash-flow-to-debt.ts"
+    ],
     "cash-ratio": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-cash-ratio.ts"
@@ -5985,6 +5989,18 @@
       "unresolved path segments: queue.json"
     ],
     "cash-flow-margin": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "cash-flow-to-debt": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

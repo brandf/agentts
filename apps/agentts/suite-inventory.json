@@ -6073,6 +6073,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "cash-flow-to-debt",
+   "file": "tests/test-cash-flow-to-debt.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "cash-flow-to-debt trap suite (sequence 2026-12-25aj slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
