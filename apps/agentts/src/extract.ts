@@ -725,6 +725,7 @@ export const WRAPPER_NAMES = new Set([
   "prioritySectorLendingRatio",
   "creditDepositRatio",
   "investmentDepositRatio",
+  "casaRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1376,6 +1377,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   prioritySectorLendingRatio: ["PrioritySectorLendingRatioSpec", "PrioritySectorLendingRatioResult"],
   creditDepositRatio: ["CreditDepositRatioSpec", "CreditDepositRatioResult"],
   investmentDepositRatio: ["InvestmentDepositRatioSpec", "InvestmentDepositRatioResult"],
+  casaRatio: ["CasaRatioSpec", "CasaRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

@@ -6424,6 +6424,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "casa-ratio",
+   "file": "tests/test-casa-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "casa-ratio trap suite (sequence 2026-12-25ao slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
