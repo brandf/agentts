@@ -7540,6 +7540,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "cacheability-ratio",
+   "file": "tests/test-cacheability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "cacheability-ratio trap suite (sequence 2026-12-25bg slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
