@@ -21698,6 +21698,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.725 agents-balance-ratio trap (sequence 2026-12-25ar slice 2)
+
+**What.** `agentsBalanceRatio({name?, op, agentsbalancefigures?, probe?})`
+durable named configure/query/status, exact Agents balance ratio for agentsbalancefigures parameters (agents balances over admitted assets, with current agents balances over those admitted assets) over configured agentsbalancefigures (agentsbalanceratio/agentsbalances/admittedassets/currentagentsbalances journaled, agentsbalanceratio exact, bad agentsbalancefigures refused named) so an agent states a Agents balance ratio of nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`agents-balance-ratio-configured` / `agents-balance-ratio-queried`
+/ `agents-balance-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure agentsbalancefigures: [90, 1000, 70] journaling
+agentsbalanceratio:0.090000|agentsbalances:90.000000|admittedassets:1000.000000|currentagentsbalances:70.000000
+and currentagentsbalancestoadmitted=0.070000; query probe 1 returns agentsbalanceratio 0.090000 exact (bad
+agentsbalancefigures, bad probe refused; query before
+configure refused). Status reports the agentsbalanceratio/currentagentsbalancestoadmitted or
+empty. Config carries agentsbalancefigures/result/currentagentsbalancestoadmitted= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts agents-balance-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AgentsBalanceRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-agents-balance-ratio.ts`, section `agents-balance-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

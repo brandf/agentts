@@ -6577,6 +6577,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "agents-balance-ratio",
+   "file": "tests/test-agents-balance-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "agents-balance-ratio trap suite (sequence 2026-12-25ar slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

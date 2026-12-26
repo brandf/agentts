@@ -728,6 +728,7 @@ import {
   resolveInvestmentIncomeRatioTrap,
   resolvePolicyholderSurplusRatioTrap,
   resolveUnearnedPremiumRatioTrap,
+  resolveAgentsBalanceRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -23921,6 +23922,30 @@ export class Host {
       }));
   }
 
+  /** Queryable agents-balance-ratio (sequence 2026-12-25ar slice 2):
+   * journaled agents-balance-ratio-configured, agents-balance-ratio-queried, agents-balance-ratio-status records, optionally filtered by name. */
+  listAgentsBalanceRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`agents-balance-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`agents-balance-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["agents-balance-ratio-configured", "agents-balance-ratio-queried", "agents-balance-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        agentsBalanceRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -30179,6 +30204,11 @@ export class Host {
         // Unearned premium ratio trap (sequence 2026-12-25ar slice 1):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveUnearnedPremiumRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "agentsBalanceRatio": {
+        // Agents balance ratio trap (sequence 2026-12-25ar slice 2):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveAgentsBalanceRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the
