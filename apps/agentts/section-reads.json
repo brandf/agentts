@@ -3249,6 +3249,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-replay-eval.ts"
     ],
+    "replayability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-replayability-ratio.ts"
+    ],
     "reproducibility-ratio": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-reproducibility-ratio.ts"
@@ -13217,6 +13221,18 @@
       "unresolved read arg: host.journalPath(\"eval-bad-input\")",
       "unresolved read arg: host.journalPath(\"eval-missing-wf\")",
       "unresolved read arg: host.journalPath(\"eval-src\")"
+    ],
+    "replayability-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
     ],
     "reproducibility-ratio": [
       "dynamic read arg: c",
