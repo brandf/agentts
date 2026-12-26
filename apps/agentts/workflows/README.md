@@ -22473,6 +22473,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.756 premium-audit-ratio trap (sequence 2026-12-25av slice 5)
+
+**What.** `premiumAuditRatio({name?, op, premiumauditfigures?, probe?})`
+durable named configure/query/status, exact Premium audit ratio for premiumauditfigures parameters (adjusted premiums over audited premiums, with additional premiums over those audited premiums) over configured premiumauditfigures (premiumauditratio/adjustedpremiums/auditedpremiums/additionalpremiums journaled, premiumauditratio exact, bad premiumauditfigures refused named) so an agent states a Premium audit ratio of thirty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`premium-audit-ratio-configured` / `premium-audit-ratio-queried`
+/ `premium-audit-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure premiumauditfigures: [340, 1000, 230] journaling
+premiumauditratio:0.340000|adjustedpremiums:340.000000|auditedpremiums:1000.000000|additionalpremiums:230.000000
+and additionaltoaudited=0.230000; query probe 1 returns premiumauditratio 0.340000 exact (bad
+premiumauditfigures, bad probe refused; query before
+configure refused). Status reports the premiumauditratio/additionaltoaudited or
+empty. Config carries premiumauditfigures/result/additionaltoaudited= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts premium-audit-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PremiumAuditRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-premium-audit-ratio.ts`, section `premium-audit-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

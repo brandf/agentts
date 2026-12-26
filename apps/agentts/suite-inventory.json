@@ -6856,6 +6856,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "premium-audit-ratio",
+   "file": "tests/test-premium-audit-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "premium-audit-ratio trap suite (sequence 2026-12-25av slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
