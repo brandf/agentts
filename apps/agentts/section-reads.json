@@ -78,6 +78,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-anti-entropy.ts"
     ],
+    "appraisal-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-appraisal-ratio.ts"
+    ],
     "approval-escalation": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-approval-escalation.ts"
@@ -3517,6 +3521,18 @@
       "unresolved path segments: queue.json"
     ],
     "anti-entropy": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "appraisal-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

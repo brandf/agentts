@@ -639,6 +639,7 @@ export const WRAPPER_NAMES = new Set([
   "gainToPainRatio",
   "rachevRatio",
   "upsidePotentialRatio",
+  "appraisalRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1204,6 +1205,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   gainToPainRatio: ["GainToPainRatioSpec", "GainToPainRatioResult"],
   rachevRatio: ["RachevRatioSpec", "RachevRatioResult"],
   upsidePotentialRatio: ["UpsidePotentialRatioSpec", "UpsidePotentialRatioResult"],
+  appraisalRatio: ["AppraisalRatioSpec", "AppraisalRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

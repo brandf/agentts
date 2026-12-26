@@ -5650,6 +5650,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "appraisal-ratio",
+   "file": "tests/test-appraisal-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "appraisal-ratio trap suite (sequence 2026-12-25ac slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

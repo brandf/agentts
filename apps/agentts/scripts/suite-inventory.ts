@@ -757,6 +757,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-gain-to-pain-ratio.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-rachev-ratio.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-upside-potential-ratio.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-appraisal-ratio.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

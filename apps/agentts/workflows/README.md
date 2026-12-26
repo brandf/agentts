@@ -19123,6 +19123,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.622 appraisal-ratio trap (sequence 2026-12-25ac slice 4)
+
+**What.** `appraisalRatio({name?, op, residual?, probe?})`
+durable named configure/query/status, exact Appraisal ratio for residual parameters (alpha over residual risk, with the benchmark alpha and residual variance) over configured residual (appraisal/alpha/residual/benchmark journaled, appraisal exact, bad residual refused named) so an agent states an Appraisal ratio above one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`appraisal-ratio-configured` / `appraisal-ratio-queried`
+/ `appraisal-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure residual: [0.06, 0.04, 0.02] journaling
+appraisal:1.500000|alpha:0.060000|residual:0.040000|benchmark:0.020000
+and residualvariance=0.001600; query probe 1 returns appraisal 1.500000 exact (bad
+residual, bad probe refused; query before
+configure refused). Status reports the appraisal/residualvariance or
+empty. Config carries residual/result/residualvariance= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts appraisal-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AppraisalRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-appraisal-ratio.ts`, section `appraisal-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
