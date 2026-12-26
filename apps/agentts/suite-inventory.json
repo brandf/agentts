@@ -7072,6 +7072,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "reliability-ratio",
+   "file": "tests/test-reliability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "reliability-ratio trap suite (sequence 2026-12-25az slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

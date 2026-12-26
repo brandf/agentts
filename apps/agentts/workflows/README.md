@@ -23073,6 +23073,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.780 reliability-ratio trap (sequence 2026-12-25az slice 1)
+
+**What.** `reliabilityRatio({name?, op, reliabilityfigures?, probe?})`
+durable named configure/query/status, exact Reliability ratio for reliabilityfigures parameters (successful runs over total runs, with monitored runs over those total runs) over configured reliabilityfigures (reliabilityratio/successfulruns/totalruns/monitoredruns journaled, reliabilityratio exact, bad reliabilityfigures refused named) so an agent states a Reliability ratio of ninety seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`reliability-ratio-configured` / `reliability-ratio-queried`
+/ `reliability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure reliabilityfigures: [970, 1000, 910] journaling
+reliabilityratio:0.970000|successfulruns:970.000000|totalruns:1000.000000|monitoredruns:910.000000
+and monitoredtototal=0.910000; query probe 1 returns reliabilityratio 0.970000 exact (bad
+reliabilityfigures, bad probe refused; query before
+configure refused). Status reports the reliabilityratio/monitoredtototal or
+empty. Config carries reliabilityfigures/result/monitoredtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts reliability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ReliabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-reliability-ratio.ts`, section `reliability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
