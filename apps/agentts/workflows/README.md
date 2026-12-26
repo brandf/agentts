@@ -20923,6 +20923,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.694 leverage-ratio-tier-one trap (sequence 2026-12-25am slice 6)
+
+**What.** `leverageRatioTierOne({name?, op, levfigures?, probe?})`
+durable named configure/query/status, exact Leverage ratio tier one for levfigures parameters (tier one capital over total exposure, with total capital over that exposure) over configured levfigures (leverageratiotierone/tierone/exposure/capital journaled, leverageratiotierone exact, bad levfigures refused named) so an agent states a Leverage ratio tier one of six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`leverage-ratio-tier-one-configured` / `leverage-ratio-tier-one-queried`
+/ `leverage-ratio-tier-one-status`; a SIGKILL replay returns the stored result
+exactly once). Configure levfigures: [60, 1000, 120] journaling
+leverageratiotierone:0.060000|tierone:60.000000|exposure:1000.000000|capital:120.000000
+and capitaltoexposure=0.120000; query probe 1 returns leverageratiotierone 0.060000 exact (bad
+levfigures, bad probe refused; query before
+configure refused). Status reports the leverageratiotierone/capitaltoexposure or
+empty. Config carries levfigures/result/capitaltoexposure= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts leverage-ratio-tier-one list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LeverageRatioTierOneRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-leverage-ratio-tier-one.ts`, section `leverage-ratio-tier-one`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
