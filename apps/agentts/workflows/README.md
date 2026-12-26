@@ -24248,6 +24248,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.827 checkpointability-ratio trap (sequence 2026-12-25bf slice 6)
+
+**What.** `checkpointabilityRatio({name?, op, checkpointabilityfigures?, probe?})`
+durable named configure/query/status, exact Checkpointability ratio for checkpointabilityfigures parameters (checkpointable jobs over total jobs, with persisted jobs over those total jobs) over configured checkpointabilityfigures (checkpointabilityratio/checkpointablejobs/totaljobs/persistedjobs journaled, checkpointabilityratio exact, bad checkpointabilityfigures refused named) so an agent states a Checkpointability ratio of eighty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`checkpointability-ratio-configured` / `checkpointability-ratio-queried`
+/ `checkpointability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure checkpointabilityfigures: [890, 1000, 760] journaling
+checkpointabilityratio:0.890000|checkpointablejobs:890.000000|totaljobs:1000.000000|persistedjobs:760.000000
+and persistedtototal=0.760000; query probe 1 returns checkpointabilityratio 0.890000 exact (bad
+checkpointabilityfigures, bad probe refused; query before
+configure refused). Status reports the checkpointabilityratio/persistedtototal or
+empty. Config carries checkpointabilityfigures/result/persistedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts checkpointability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CheckpointabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-checkpointability-ratio.ts`, section `checkpointability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
