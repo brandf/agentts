@@ -19223,6 +19223,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.626 active-share trap (sequence 2026-12-25ad slice 1)
+
+**What.** `activeShare({name?, op, holdings?, probe?})`
+durable named configure/query/status, exact Active share for holdings parameters (half the sum of absolute portfolio-versus-benchmark weight differences, with the benchmark overlap) over configured holdings (activeshare/totaldifference/largest/smallest journaled, activeshare exact, bad holdings refused named) so an agent states an Active share below one half, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`active-share-configured` / `active-share-queried`
+/ `active-share-status`; a SIGKILL replay returns the stored result
+exactly once). Configure holdings: [0.36, 0.24, 0.12] journaling
+activeshare:0.360000|totaldifference:0.720000|largest:0.360000|smallest:0.120000
+and overlap=0.640000; query probe 1 returns activeshare 0.360000 exact (bad
+holdings, bad probe refused; query before
+configure refused). Status reports the activeshare/overlap or
+empty. Config carries holdings/result/overlap= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts active-share list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ActiveShareRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-active-share.ts`, section `active-share`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

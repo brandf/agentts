@@ -10,6 +10,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-ace-richness.ts"
     ],
+    "active-share": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-active-share.ts"
+    ],
     "adaboost": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-adaboost.ts"
@@ -3335,6 +3339,18 @@
       "unresolved path segments: queue.json"
     ],
     "ace-richness": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "active-share": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

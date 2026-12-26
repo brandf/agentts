@@ -5686,6 +5686,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "active-share",
+   "file": "tests/test-active-share.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "active-share trap suite (sequence 2026-12-25ad slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
