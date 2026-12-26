@@ -6370,6 +6370,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "wholesale-funding-ratio",
+   "file": "tests/test-wholesale-funding-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "wholesale-funding-ratio trap suite (sequence 2026-12-25an slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
