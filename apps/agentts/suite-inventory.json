@@ -6802,6 +6802,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "reinstatement-ratio",
+   "file": "tests/test-reinstatement-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "reinstatement-ratio trap suite (sequence 2026-12-25au slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

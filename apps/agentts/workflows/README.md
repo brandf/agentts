@@ -22323,6 +22323,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.750 reinstatement-ratio trap (sequence 2026-12-25au slice 6)
+
+**What.** `reinstatementRatio({name?, op, reinstatementfigures?, probe?})`
+durable named configure/query/status, exact Reinstatement ratio for reinstatementfigures parameters (reinstated policies over expired policies, with paid reinstatements over those expired policies) over configured reinstatementfigures (reinstatementratio/reinstatedpolicies/expiredpolicies/paidreinstatements journaled, reinstatementratio exact, bad reinstatementfigures refused named) so an agent states a Reinstatement ratio of fifty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`reinstatement-ratio-configured` / `reinstatement-ratio-queried`
+/ `reinstatement-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure reinstatementfigures: [560, 1000, 430] journaling
+reinstatementratio:0.560000|reinstatedpolicies:560.000000|expiredpolicies:1000.000000|paidreinstatements:430.000000
+and paidtoexpired=0.430000; query probe 1 returns reinstatementratio 0.560000 exact (bad
+reinstatementfigures, bad probe refused; query before
+configure refused). Status reports the reinstatementratio/paidtoexpired or
+empty. Config carries reinstatementfigures/result/paidtoexpired= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts reinstatement-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ReinstatementRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-reinstatement-ratio.ts`, section `reinstatement-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
