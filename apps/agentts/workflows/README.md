@@ -22598,6 +22598,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.761 staffing-ratio trap (sequence 2026-12-25aw slice 3)
+
+**What.** `staffingRatio({name?, op, staffingfigures?, probe?})`
+durable named configure/query/status, exact Staffing ratio for staffingfigures parameters (filled roles over approved roles, with confirmed roles over those approved roles) over configured staffingfigures (staffingratio/filledroles/approvedroles/confirmedroles journaled, staffingratio exact, bad staffingfigures refused named) so an agent states a Staffing ratio of fifty seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`staffing-ratio-configured` / `staffing-ratio-queried`
+/ `staffing-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure staffingfigures: [570, 1000, 430] journaling
+staffingratio:0.570000|filledroles:570.000000|approvedroles:1000.000000|confirmedroles:430.000000
+and confirmedtoapproved=0.430000; query probe 1 returns staffingratio 0.570000 exact (bad
+staffingfigures, bad probe refused; query before
+configure refused). Status reports the staffingratio/confirmedtoapproved or
+empty. Config carries staffingfigures/result/confirmedtoapproved= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts staffing-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `StaffingRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-staffing-ratio.ts`, section `staffing-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
