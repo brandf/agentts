@@ -18748,6 +18748,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.607 sortino-ratio trap (sequence 2026-12-25aa slice 3)
+
+**What.** `sortinoRatio({name?, op, downside?, probe?})`
+durable named configure/query/status, exact Sortino ratio for downside parameters (return minus target over downside deviation, with the excess return and downside variance) over configured downside (sortino/excess/deviation/target journaled, sortino exact, bad downside refused named) so an agent states a Sortino ratio above one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`sortino-ratio-configured` / `sortino-ratio-queried`
+/ `sortino-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure downside: [0.14, 0.04, 0.08] journaling
+sortino:1.250000|excess:0.100000|deviation:0.080000|target:0.040000
+and downsidevariance=0.006400; query probe 1 returns sortino 1.250000 exact (bad
+downside, bad probe refused; query before
+configure refused). Status reports the sortino/downsidevariance or
+empty. Config carries downside/result/downsidevariance= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts sortino-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SortinoRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-sortino-ratio.ts`, section `sortino-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

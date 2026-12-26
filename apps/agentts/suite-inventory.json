@@ -5515,6 +5515,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "sortino-ratio",
+   "file": "tests/test-sortino-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "sortino-ratio trap suite (sequence 2026-12-25aa slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
