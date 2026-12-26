@@ -2888,6 +2888,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-population-attributable-fraction.ts"
     ],
+    "portability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-portability-ratio.ts"
+    ],
     "portfolio-turnover": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-portfolio-turnover.ts"
@@ -11955,6 +11959,18 @@
       "unresolved path segments: queue.json"
     ],
     "population-attributable-fraction": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "portability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
