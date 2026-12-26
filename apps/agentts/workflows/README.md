@@ -22198,6 +22198,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.745 hit-ratio trap (sequence 2026-12-25au slice 1)
+
+**What.** `hitRatio({name?, op, hitfigures?, probe?})`
+durable named configure/query/status, exact Hit ratio for hitfigures parameters (bound accounts over submitted accounts, with direct hits over those submitted accounts) over configured hitfigures (hitratio/boundaccounts/submittedaccounts/directhits journaled, hitratio exact, bad hitfigures refused named) so an agent states a Hit ratio of forty one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`hit-ratio-configured` / `hit-ratio-queried`
+/ `hit-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure hitfigures: [410, 1000, 300] journaling
+hitratio:0.410000|boundaccounts:410.000000|submittedaccounts:1000.000000|directhits:300.000000
+and directtosubmitted=0.300000; query probe 1 returns hitratio 0.410000 exact (bad
+hitfigures, bad probe refused; query before
+configure refused). Status reports the hitratio/directtosubmitted or
+empty. Config carries hitfigures/result/directtosubmitted= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts hit-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `HitRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-hit-ratio.ts`, section `hit-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

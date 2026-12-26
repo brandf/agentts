@@ -6757,6 +6757,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "hit-ratio",
+   "file": "tests/test-hit-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "hit-ratio trap suite (sequence 2026-12-25au slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

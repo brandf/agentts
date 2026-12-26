@@ -1195,6 +1195,7 @@ function usage(): never {
   agentts churn-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (churn-ratio trap, sequence 2026-12-25at slice 5: list a run's journaled churn-ratio records — workflows churnRatio({name?, op, churnfigures?, probe?}) durable named configure/query/status, exact Churn ratio for churnfigures parameters (churned customers over starting customers, with voluntary churn over those starting customers) over configured churnfigures (churnratio/churnedcustomers/startingcustomers/voluntarychurn journaled, churnratio exact, bad churnfigures refused named) so an agent states a Churn ratio of twelve percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts quote-conversion-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (quote-conversion-ratio trap, sequence 2026-12-25at slice 6: list a run's journaled quote-conversion-ratio records — workflows quoteConversionRatio({name?, op, quoteconversionfigures?, probe?}) durable named configure/query/status, exact Quote conversion ratio for quoteconversionfigures parameters (converted quotes over issued quotes, with online conversions over those issued quotes) over configured quoteconversionfigures (quoteconversionratio/convertedquotes/issuedquotes/onlineconversions journaled, quoteconversionratio exact, bad quoteconversionfigures refused named) so an agent states a Quote conversion ratio of twenty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts bind-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (bind-ratio trap, sequence 2026-12-25at slice 7: list a run's journaled bind-ratio records — workflows bindRatio({name?, op, bindfigures?, probe?}) durable named configure/query/status, exact Bind ratio for bindfigures parameters (bound policies over quoted policies, with agent bound policies over those quoted policies) over configured bindfigures (bindratio/boundpolicies/quotedpolicies/agentboundpolicies journaled, bindratio exact, bad bindfigures refused named) so an agent states a Bind ratio of thirty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts hit-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (hit-ratio trap, sequence 2026-12-25au slice 1: list a run's journaled hit-ratio records — workflows hitRatio({name?, op, hitfigures?, probe?}) durable named configure/query/status, exact Hit ratio for hitfigures parameters (bound accounts over submitted accounts, with direct hits over those submitted accounts) over configured hitfigures (hitratio/boundaccounts/submittedaccounts/directhits journaled, hitratio exact, bad hitfigures refused named) so an agent states a Hit ratio of forty one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -34970,6 +34971,54 @@ async function cmdBindRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Hit ratio list (sequence 2026-12-25au slice 1):
+ * a run's journaled hit-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdHitRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`hit-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listHitRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "hit-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no hit-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`hit-ratio "${e.name}" ${e.op} ${e.hitRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -38581,6 +38630,8 @@ async function main(): Promise<number> {
         return await cmdQuoteConversionRatio(args);
       case "bind-ratio":
         return await cmdBindRatio(args);
+      case "hit-ratio":
+        return await cmdHitRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
