@@ -872,6 +872,7 @@ export const WRAPPER_NAMES = new Set([
   "shareabilityRatio",
   "printabilityRatio",
   "exportabilityRatio",
+  "importabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1670,6 +1671,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   shareabilityRatio: ["ShareabilityRatioSpec", "ShareabilityRatioResult"],
   printabilityRatio: ["PrintabilityRatioSpec", "PrintabilityRatioResult"],
   exportabilityRatio: ["ExportabilityRatioSpec", "ExportabilityRatioResult"],
+  importabilityRatio: ["ImportabilityRatioSpec", "ImportabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

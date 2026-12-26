@@ -1305,6 +1305,7 @@ function usage(): never {
   agentts shareability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (shareability-ratio trap, sequence 2026-12-25bj slice 3: list a run's journaled shareability-ratio records — workflows shareabilityRatio({name?, op, shareabilityfigures?, probe?}) durable named configure/query/status, exact Shareability ratio for shareabilityfigures parameters (shareable assets over total assets, with shared assets over those total assets) over configured shareabilityfigures (shareabilityratio/shareableassets/totalassets/sharedassets journaled, shareabilityratio exact, bad shareabilityfigures refused named) so an agent states a Shareability ratio of sixty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts printability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (printability-ratio trap, sequence 2026-12-25bj slice 4: list a run's journaled printability-ratio records — workflows printabilityRatio({name?, op, printabilityfigures?, probe?}) durable named configure/query/status, exact Printability ratio for printabilityfigures parameters (printable pages over total pages, with printed pages over those total pages) over configured printabilityfigures (printabilityratio/printablepages/totalpages/printedpages journaled, printabilityratio exact, bad printabilityfigures refused named) so an agent states a Printability ratio of ninety two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts exportability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (exportability-ratio trap, sequence 2026-12-25bj slice 5: list a run's journaled exportability-ratio records — workflows exportabilityRatio({name?, op, exportabilityfigures?, probe?}) durable named configure/query/status, exact Exportability ratio for exportabilityfigures parameters (exportable records over total records, with exported records over those total records) over configured exportabilityfigures (exportabilityratio/exportablerecords/totalrecords/exportedrecords journaled, exportabilityratio exact, bad exportabilityfigures refused named) so an agent states a Exportability ratio of seventy one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts importability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (importability-ratio trap, sequence 2026-12-25bj slice 6: list a run's journaled importability-ratio records — workflows importabilityRatio({name?, op, importabilityfigures?, probe?}) durable named configure/query/status, exact Importability ratio for importabilityfigures parameters (importable files over total files, with imported files over those total files) over configured importabilityfigures (importabilityratio/importablefiles/totalfiles/importedfiles journaled, importabilityratio exact, bad importabilityfigures refused named) so an agent states a Importability ratio of sixty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -40360,6 +40361,54 @@ async function cmdExportabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Importability ratio list (sequence 2026-12-25bj slice 6):
+ * a run's journaled importability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdImportabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`importability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listImportabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "importability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no importability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`importability-ratio "${e.name}" ${e.op} ${e.importabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -44191,6 +44240,8 @@ async function main(): Promise<number> {
         return await cmdPrintabilityRatio(args);
       case "exportability-ratio":
         return await cmdExportabilityRatio(args);
+      case "importability-ratio":
+        return await cmdImportabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

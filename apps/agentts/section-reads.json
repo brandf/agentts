@@ -1981,6 +1981,10 @@
       "apps/agentts/tests/test-idempotency-key.ts",
       "apps/agentts/tests/workflows/workflow-idempotency-key.ts"
     ],
+    "importability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-importability-ratio.ts"
+    ],
     "improve": [
       "apps/agentts/tests/test-improve-loop.ts"
     ],
@@ -10019,6 +10023,18 @@
       "dynamic read arg: workflowPath",
       "unresolved const path: file = cost-actuals.jsonl",
       "unresolved const path: p = counter.txt",
+      "unresolved path segments: queue.json"
+    ],
+    "importability-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
       "unresolved path segments: queue.json"
     ],
     "improve": [
