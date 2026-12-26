@@ -21848,6 +21848,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.731 mortality-ratio trap (sequence 2026-12-25as slice 1)
+
+**What.** `mortalityRatio({name?, op, mortalityfigures?, probe?})`
+durable named configure/query/status, exact Mortality ratio for mortalityfigures parameters (deaths over exposed lives, with accidental deaths over those exposed lives) over configured mortalityfigures (mortalityratio/deaths/exposedlives/accidentaldeaths journaled, mortalityratio exact, bad mortalityfigures refused named) so an agent states a Mortality ratio of four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`mortality-ratio-configured` / `mortality-ratio-queried`
+/ `mortality-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure mortalityfigures: [40, 1000, 25] journaling
+mortalityratio:0.040000|deaths:40.000000|exposedlives:1000.000000|accidentaldeaths:25.000000
+and accidentaldeathstoexposed=0.025000; query probe 1 returns mortalityratio 0.040000 exact (bad
+mortalityfigures, bad probe refused; query before
+configure refused). Status reports the mortalityratio/accidentaldeathstoexposed or
+empty. Config carries mortalityfigures/result/accidentaldeathstoexposed= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts mortality-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MortalityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-mortality-ratio.ts`, section `mortality-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
