@@ -706,6 +706,7 @@ export const WRAPPER_NAMES = new Set([
   "liquidityCoverageRatio",
   "netInterestMargin",
   "costToIncomeRatio",
+  "nonperformingLoanRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1338,6 +1339,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   liquidityCoverageRatio: ["LiquidityCoverageRatioSpec", "LiquidityCoverageRatioResult"],
   netInterestMargin: ["NetInterestMarginSpec", "NetInterestMarginResult"],
   costToIncomeRatio: ["CostToIncomeRatioSpec", "CostToIncomeRatioResult"],
+  nonperformingLoanRatio: ["NonperformingLoanRatioSpec", "NonperformingLoanRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

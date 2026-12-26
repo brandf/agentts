@@ -6253,6 +6253,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "nonperforming-loan-ratio",
+   "file": "tests/test-nonperforming-loan-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "nonperforming-loan-ratio trap suite (sequence 2026-12-25am slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
