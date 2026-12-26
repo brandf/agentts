@@ -20548,6 +20548,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.679 equity-to-assets trap (sequence 2026-12-25ak slice 5)
+
+**What.** `equityToAssets({name?, op, equityassetsfigures?, probe?})`
+durable named configure/query/status, exact Equity to assets for equityassetsfigures parameters (equity over assets, with debt over those assets) over configured equityassetsfigures (equitytoassets/equity/assets/debt journaled, equitytoassets exact, bad equityassetsfigures refused named) so an agent states an Equity to assets of forty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`equity-to-assets-configured` / `equity-to-assets-queried`
+/ `equity-to-assets-status`; a SIGKILL replay returns the stored result
+exactly once). Configure equityassetsfigures: [400, 1000, 100] journaling
+equitytoassets:0.400000|equity:400.000000|assets:1000.000000|debt:100.000000
+and debttoassets=0.100000; query probe 1 returns equitytoassets 0.400000 exact (bad
+equityassetsfigures, bad probe refused; query before
+configure refused). Status reports the equitytoassets/debttoassets or
+empty. Config carries equityassetsfigures/result/debttoassets= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts equity-to-assets list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `EquityToAssetsRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-equity-to-assets.ts`, section `equity-to-assets`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

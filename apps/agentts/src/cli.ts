@@ -1129,6 +1129,7 @@ function usage(): never {
   agentts days-inventory-outstanding list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (days-inventory-outstanding trap, sequence 2026-12-25ak slice 2: list a run's journaled days-inventory-outstanding records — workflows daysInventoryOutstanding({name?, op, diofigures?, probe?}) durable named configure/query/status, exact Days inventory outstanding for diofigures parameters (inventory over cost of goods sold times 365, with payables over that cost of goods sold) over configured diofigures (daysinventoryoutstanding/inventory/cogs/payables journaled, daysinventoryoutstanding exact, bad diofigures refused named) so an agent states a Days inventory outstanding above forty five, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts days-payables-outstanding list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (days-payables-outstanding trap, sequence 2026-12-25ak slice 3: list a run's journaled days-payables-outstanding records — workflows daysPayablesOutstanding({name?, op, dpofigures?, probe?}) durable named configure/query/status, exact Days payables outstanding for dpofigures parameters (payables over cost of goods sold times 365, with inventory over that cost of goods sold) over configured dpofigures (dayspayablesoutstanding/payables/cogs/inventory journaled, dayspayablesoutstanding exact, bad dpofigures refused named) so an agent states a Days payables outstanding of thirty six and a half, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts net-debt-to-ebitda list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (net-debt-to-ebitda trap, sequence 2026-12-25ak slice 4: list a run's journaled net-debt-to-ebitda records — workflows netDebtToEbitda({name?, op, netdebtfigures?, probe?}) durable named configure/query/status, exact Net debt to ebitda for netdebtfigures parameters (debt minus cash over earnings before interest tax depreciation and amortization, with cash over that debt) over configured netdebtfigures (netdebttoebitda/debt/cash/ebitda journaled, netdebttoebitda exact, bad netdebtfigures refused named) so an agent states a Net debt to ebitda of four, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts equity-to-assets list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (equity-to-assets trap, sequence 2026-12-25ak slice 5: list a run's journaled equity-to-assets records — workflows equityToAssets({name?, op, equityassetsfigures?, probe?}) durable named configure/query/status, exact Equity to assets for equityassetsfigures parameters (equity over assets, with debt over those assets) over configured equityassetsfigures (equitytoassets/equity/assets/debt journaled, equitytoassets exact, bad equityassetsfigures refused named) so an agent states an Equity to assets of forty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -31736,6 +31737,54 @@ async function cmdNetDebtToEbitda(args: string[]): Promise<number> {
   }
 }
 
+/** Equity to assets list (sequence 2026-12-25ak slice 5):
+ * a run's journaled equity-to-assets records. Flag
+ * discipline matches lineage. */
+async function cmdEquityToAssets(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`equity-to-assets refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listEquityToAssets(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "equity-to-assets": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no equity-to-assets for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`equity-to-assets "${e.name}" ${e.op} ${e.equityToAssetsStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -35215,6 +35264,8 @@ async function main(): Promise<number> {
         return await cmdDaysPayablesOutstanding(args);
       case "net-debt-to-ebitda":
         return await cmdNetDebtToEbitda(args);
+      case "equity-to-assets":
+        return await cmdEquityToAssets(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
