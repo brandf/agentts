@@ -18898,6 +18898,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.613 omega-ratio trap (sequence 2026-12-25ab slice 2)
+
+**What.** `omegaRatio({name?, op, threshold?, probe?})`
+durable named configure/query/status, exact Omega ratio for threshold parameters (upside mass above the threshold over downside mass below it, with the net mass and upside share) over configured threshold (omega/net/downside/threshold journaled, omega exact, bad threshold refused named) so an agent states an Omega ratio above one, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`omega-ratio-configured` / `omega-ratio-queried`
+/ `omega-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure threshold: [0.24, 0.16, 0.04] journaling
+omega:1.500000|net:0.080000|downside:0.160000|threshold:0.040000
+and upshare=0.600000; query probe 1 returns omega 1.500000 exact (bad
+threshold, bad probe refused; query before
+configure refused). Status reports the omega/upshare or
+empty. Config carries threshold/result/upshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts omega-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `OmegaRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-omega-ratio.ts`, section `omega-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
