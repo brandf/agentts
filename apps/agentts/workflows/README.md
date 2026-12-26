@@ -20873,6 +20873,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.692 efficiency-ratio trap (sequence 2026-12-25am slice 4)
+
+**What.** `efficiencyRatio({name?, op, efffigures?, probe?})`
+durable named configure/query/status, exact Efficiency ratio for efffigures parameters (noninterest expenses over revenue, with staff costs over those expenses) over configured efffigures (efficiencyratio/expenses/revenue/staffcosts journaled, efficiencyratio exact, bad efffigures refused named) so an agent states a Efficiency ratio of fifty five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`efficiency-ratio-configured` / `efficiency-ratio-queried`
+/ `efficiency-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure efffigures: [550, 1000, 300] journaling
+efficiencyratio:0.550000|expenses:550.000000|revenue:1000.000000|staffcosts:300.000000
+and stafftoexpenses=0.545455; query probe 1 returns efficiencyratio 0.550000 exact (bad
+efffigures, bad probe refused; query before
+configure refused). Status reports the efficiencyratio/stafftoexpenses or
+empty. Config carries efffigures/result/stafftoexpenses= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts efficiency-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `EfficiencyRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-efficiency-ratio.ts`, section `efficiency-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
