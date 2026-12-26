@@ -24348,6 +24348,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.831 shardability-ratio trap (sequence 2026-12-25bg slice 3)
+
+**What.** `shardabilityRatio({name?, op, shardabilityfigures?, probe?})`
+durable named configure/query/status, exact Shardability ratio for shardabilityfigures parameters (shardable tables over total tables, with partitioned tables over those total tables) over configured shardabilityfigures (shardabilityratio/shardabletables/totaltables/partitionedtables journaled, shardabilityratio exact, bad shardabilityfigures refused named) so an agent states a Shardability ratio of sixty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`shardability-ratio-configured` / `shardability-ratio-queried`
+/ `shardability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure shardabilityfigures: [690, 1000, 450] journaling
+shardabilityratio:0.690000|shardabletables:690.000000|totaltables:1000.000000|partitionedtables:450.000000
+and partitionedtototal=0.450000; query probe 1 returns shardabilityratio 0.690000 exact (bad
+shardabilityfigures, bad probe refused; query before
+configure refused). Status reports the shardabilityratio/partitionedtototal or
+empty. Config carries shardabilityfigures/result/partitionedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts shardability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ShardabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-shardability-ratio.ts`, section `shardability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
