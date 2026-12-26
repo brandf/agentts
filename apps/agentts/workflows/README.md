@@ -20323,6 +20323,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.670 debt-to-capital trap (sequence 2026-12-25aj slice 3)
+
+**What.** `debtToCapital({name?, op, debtcapitalfigures?, probe?})`
+durable named configure/query/status, exact Debt to capital for debtcapitalfigures parameters (debt over debt plus equity, with cash over that debt plus equity) over configured debtcapitalfigures (debttocapital/debt/equity/cash journaled, debttocapital exact, bad debtcapitalfigures refused named) so an agent states a Debt to capital of forty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`debt-to-capital-configured` / `debt-to-capital-queried`
+/ `debt-to-capital-status`; a SIGKILL replay returns the stored result
+exactly once). Configure debtcapitalfigures: [400, 600, 100] journaling
+debttocapital:0.400000|debt:400.000000|equity:600.000000|cash:100.000000
+and cashshare=0.100000; query probe 1 returns debttocapital 0.400000 exact (bad
+debtcapitalfigures, bad probe refused; query before
+configure refused). Status reports the debttocapital/cashshare or
+empty. Config carries debtcapitalfigures/result/cashshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts debt-to-capital list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DebtToCapitalRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-debt-to-capital.ts`, section `debt-to-capital`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

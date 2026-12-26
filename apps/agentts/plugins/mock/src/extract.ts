@@ -687,6 +687,7 @@ export const WRAPPER_NAMES = new Set([
   "sustainableGrowthRate",
   "altmanZScore",
   "cashFlowToDebt",
+  "debtToCapital",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1300,6 +1301,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   sustainableGrowthRate: ["SustainableGrowthRateSpec", "SustainableGrowthRateResult"],
   altmanZScore: ["AltmanZScoreSpec", "AltmanZScoreResult"],
   cashFlowToDebt: ["CashFlowToDebtSpec", "CashFlowToDebtResult"],
+  debtToCapital: ["DebtToCapitalSpec", "DebtToCapitalResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
