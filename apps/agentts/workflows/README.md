@@ -21073,6 +21073,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.700 loan-loss-reserve-ratio trap (sequence 2026-12-25an slice 5)
+
+**What.** `loanLossReserveRatio({name?, op, llrfigures?, probe?})`
+durable named configure/query/status, exact Loan loss reserve ratio for llrfigures parameters (loan loss reserves over total loans, with nonperforming loans over those total loans) over configured llrfigures (loanlossreserveratio/reserves/loans/nonperforming journaled, loanlossreserveratio exact, bad llrfigures refused named) so an agent states a Loan loss reserve ratio of two point five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`loan-loss-reserve-ratio-configured` / `loan-loss-reserve-ratio-queried`
+/ `loan-loss-reserve-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure llrfigures: [25, 1000, 40] journaling
+loanlossreserveratio:0.025000|reserves:25.000000|loans:1000.000000|nonperforming:40.000000
+and nonperformingtoloans=0.040000; query probe 1 returns loanlossreserveratio 0.025000 exact (bad
+llrfigures, bad probe refused; query before
+configure refused). Status reports the loanlossreserveratio/nonperformingtoloans or
+empty. Config carries llrfigures/result/nonperformingtoloans= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts loan-loss-reserve-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LoanLossReserveRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-loan-loss-reserve-ratio.ts`, section `loan-loss-reserve-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

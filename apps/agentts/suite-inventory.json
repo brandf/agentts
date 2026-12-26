@@ -6352,6 +6352,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "loan-loss-reserve-ratio",
+   "file": "tests/test-loan-loss-reserve-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "loan-loss-reserve-ratio trap suite (sequence 2026-12-25an slice 5)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
