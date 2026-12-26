@@ -20698,6 +20698,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.685 capital-adequacy-ratio trap (sequence 2026-12-25al slice 4)
+
+**What.** `capitalAdequacyRatio({name?, op, carfigures?, probe?})`
+durable named configure/query/status, exact Capital adequacy ratio for carfigures parameters (regulatory capital over risk weighted assets, with tier one capital over that capital) over configured carfigures (capitaladequacyratio/capital/riskweightedassets/tierone journaled, capitaladequacyratio exact, bad carfigures refused named) so an agent states a Capital adequacy ratio of twelve percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`capital-adequacy-ratio-configured` / `capital-adequacy-ratio-queried`
+/ `capital-adequacy-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure carfigures: [120, 1000, 60] journaling
+capitaladequacyratio:0.120000|capital:120.000000|riskweightedassets:1000.000000|tierone:60.000000
+and tieronetocapital=0.500000; query probe 1 returns capitaladequacyratio 0.120000 exact (bad
+carfigures, bad probe refused; query before
+configure refused). Status reports the capitaladequacyratio/tieronetocapital or
+empty. Config carries carfigures/result/tieronetocapital= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts capital-adequacy-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CapitalAdequacyRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-capital-adequacy-ratio.ts`, section `capital-adequacy-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
