@@ -5929,6 +5929,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "return-on-invested-capital",
+   "file": "tests/test-return-on-invested-capital.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "return-on-invested-capital trap suite (sequence 2026-12-25ag slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

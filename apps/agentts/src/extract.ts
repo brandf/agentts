@@ -670,6 +670,7 @@ export const WRAPPER_NAMES = new Set([
   "debtServiceCoverage",
   "fixedChargeCoverage",
   "freeCashFlowYield",
+  "returnOnInvestedCapital",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1266,6 +1267,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   debtServiceCoverage: ["DebtServiceCoverageSpec", "DebtServiceCoverageResult"],
   fixedChargeCoverage: ["FixedChargeCoverageSpec", "FixedChargeCoverageResult"],
   freeCashFlowYield: ["FreeCashFlowYieldSpec", "FreeCashFlowYieldResult"],
+  returnOnInvestedCapital: ["ReturnOnInvestedCapitalSpec", "ReturnOnInvestedCapitalResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
