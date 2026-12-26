@@ -21623,6 +21623,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.722 investment-income-ratio trap (sequence 2026-12-25aq slice 6)
+
+**What.** `investmentIncomeRatio({name?, op, investmentincomefigures?, probe?})`
+durable named configure/query/status, exact Investment income ratio for investmentincomefigures parameters (investment income over earned premium, with dividend income over that earned premium) over configured investmentincomefigures (investmentincomeratio/investmentincome/earnedpremium/dividendincome journaled, investmentincomeratio exact, bad investmentincomefigures refused named) so an agent states a Investment income ratio of six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`investment-income-ratio-configured` / `investment-income-ratio-queried`
+/ `investment-income-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure investmentincomefigures: [60, 1000, 45] journaling
+investmentincomeratio:0.060000|investmentincome:60.000000|earnedpremium:1000.000000|dividendincome:45.000000
+and dividendtoearnedpremium=0.045000; query probe 1 returns investmentincomeratio 0.060000 exact (bad
+investmentincomefigures, bad probe refused; query before
+configure refused). Status reports the investmentincomeratio/dividendtoearnedpremium or
+empty. Config carries investmentincomefigures/result/dividendtoearnedpremium= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts investment-income-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `InvestmentIncomeRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-investment-income-ratio.ts`, section `investment-income-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
