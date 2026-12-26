@@ -21873,6 +21873,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.732 morbidity-ratio trap (sequence 2026-12-25as slice 2)
+
+**What.** `morbidityRatio({name?, op, morbidityfigures?, probe?})`
+durable named configure/query/status, exact Morbidity ratio for morbidityfigures parameters (illness cases over insured lives, with chronic cases over those insured lives) over configured morbidityfigures (morbidityratio/illnesscases/insuredlives/chroniccases journaled, morbidityratio exact, bad morbidityfigures refused named) so an agent states a Morbidity ratio of thirteen percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`morbidity-ratio-configured` / `morbidity-ratio-queried`
+/ `morbidity-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure morbidityfigures: [130, 1000, 90] journaling
+morbidityratio:0.130000|illnesscases:130.000000|insuredlives:1000.000000|chroniccases:90.000000
+and chroniccasestoinsured=0.090000; query probe 1 returns morbidityratio 0.130000 exact (bad
+morbidityfigures, bad probe refused; query before
+configure refused). Status reports the morbidityratio/chroniccasestoinsured or
+empty. Config carries morbidityfigures/result/chroniccasestoinsured= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts morbidity-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MorbidityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-morbidity-ratio.ts`, section `morbidity-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

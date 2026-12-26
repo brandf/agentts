@@ -6640,6 +6640,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "morbidity-ratio",
+   "file": "tests/test-morbidity-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "morbidity-ratio trap suite (sequence 2026-12-25as slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

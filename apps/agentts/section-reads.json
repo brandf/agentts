@@ -2466,6 +2466,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-moods-median.ts"
     ],
+    "morbidity-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-morbidity-ratio.ts"
+    ],
     "morisita-horn-similarity": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-morisita-horn-similarity.ts"
@@ -10480,6 +10484,18 @@
       "unresolved path segments: queue.json"
     ],
     "moods-median": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "morbidity-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
