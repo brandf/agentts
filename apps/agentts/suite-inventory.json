@@ -6532,6 +6532,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "claim-severity-ratio",
+   "file": "tests/test-claim-severity-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "claim-severity-ratio trap suite (sequence 2026-12-25aq slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

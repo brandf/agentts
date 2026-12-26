@@ -21573,6 +21573,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.720 claim-severity-ratio trap (sequence 2026-12-25aq slice 4)
+
+**What.** `claimSeverityRatio({name?, op, claimseverityfigures?, probe?})`
+durable named configure/query/status, exact Claim severity ratio for claimseverityfigures parameters (average claim cost over average premium, with median claim cost over that average premium) over configured claimseverityfigures (claimseverityratio/averageclaim/averagepremium/medianclaim journaled, claimseverityratio exact, bad claimseverityfigures refused named) so an agent states a Claim severity ratio of forty five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`claim-severity-ratio-configured` / `claim-severity-ratio-queried`
+/ `claim-severity-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure claimseverityfigures: [450, 1000, 300] journaling
+claimseverityratio:0.450000|averageclaim:450.000000|averagepremium:1000.000000|medianclaim:300.000000
+and medianclaimtopremium=0.300000; query probe 1 returns claimseverityratio 0.450000 exact (bad
+claimseverityfigures, bad probe refused; query before
+configure refused). Status reports the claimseverityratio/medianclaimtopremium or
+empty. Config carries claimseverityfigures/result/medianclaimtopremium= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts claim-severity-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ClaimSeverityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-claim-severity-ratio.ts`, section `claim-severity-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
