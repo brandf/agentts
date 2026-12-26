@@ -763,6 +763,7 @@ export const WRAPPER_NAMES = new Set([
   "quoteConversionRatio",
   "bindRatio",
   "hitRatio",
+  "closeRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1452,6 +1453,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   quoteConversionRatio: ["QuoteConversionRatioSpec", "QuoteConversionRatioResult"],
   bindRatio: ["BindRatioSpec", "BindRatioResult"],
   hitRatio: ["HitRatioSpec", "HitRatioResult"],
+  closeRatio: ["CloseRatioSpec", "CloseRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

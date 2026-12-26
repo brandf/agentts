@@ -22223,6 +22223,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.746 close-ratio trap (sequence 2026-12-25au slice 2)
+
+**What.** `closeRatio({name?, op, closefigures?, probe?})`
+durable named configure/query/status, exact Close ratio for closefigures parameters (closed deals over qualified leads, with referral closes over those qualified leads) over configured closefigures (closeratio/closeddeals/qualifiedleads/referralcloses journaled, closeratio exact, bad closefigures refused named) so an agent states a Close ratio of twenty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`close-ratio-configured` / `close-ratio-queried`
+/ `close-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure closefigures: [280, 1000, 210] journaling
+closeratio:0.280000|closeddeals:280.000000|qualifiedleads:1000.000000|referralcloses:210.000000
+and referraltoqualified=0.210000; query probe 1 returns closeratio 0.280000 exact (bad
+closefigures, bad probe refused; query before
+configure refused). Status reports the closeratio/referraltoqualified or
+empty. Config carries closefigures/result/referraltoqualified= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts close-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CloseRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-close-ratio.ts`, section `close-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

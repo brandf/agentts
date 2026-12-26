@@ -6766,6 +6766,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "close-ratio",
+   "file": "tests/test-close-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "close-ratio trap suite (sequence 2026-12-25au slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
