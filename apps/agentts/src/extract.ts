@@ -791,6 +791,7 @@ export const WRAPPER_NAMES = new Set([
   "qualityRatio",
   "deliveryRatio",
   "activationRatio",
+  "adoptionRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1508,6 +1509,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   qualityRatio: ["QualityRatioSpec", "QualityRatioResult"],
   deliveryRatio: ["DeliveryRatioSpec", "DeliveryRatioResult"],
   activationRatio: ["ActivationRatioSpec", "ActivationRatioResult"],
+  adoptionRatio: ["AdoptionRatioSpec", "AdoptionRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

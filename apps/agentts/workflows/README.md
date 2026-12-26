@@ -22923,6 +22923,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.774 adoption-ratio trap (sequence 2026-12-25ay slice 2)
+
+**What.** `adoptionRatio({name?, op, adoptionfigures?, probe?})`
+durable named configure/query/status, exact Adoption ratio for adoptionfigures parameters (adopting teams over total teams, with active teams over those total teams) over configured adoptionfigures (adoptionratio/adoptingteams/totalteams/activeteams journaled, adoptionratio exact, bad adoptionfigures refused named) so an agent states a Adoption ratio of fifty three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`adoption-ratio-configured` / `adoption-ratio-queried`
+/ `adoption-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure adoptionfigures: [530, 1000, 410] journaling
+adoptionratio:0.530000|adoptingteams:530.000000|totalteams:1000.000000|activeteams:410.000000
+and activetototal=0.410000; query probe 1 returns adoptionratio 0.530000 exact (bad
+adoptionfigures, bad probe refused; query before
+configure refused). Status reports the adoptionratio/activetototal or
+empty. Config carries adoptionfigures/result/activetototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts adoption-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `AdoptionRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-adoption-ratio.ts`, section `adoption-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

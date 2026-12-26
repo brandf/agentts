@@ -7018,6 +7018,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "adoption-ratio",
+   "file": "tests/test-adoption-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "adoption-ratio trap suite (sequence 2026-12-25ay slice 2)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
