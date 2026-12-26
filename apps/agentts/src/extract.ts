@@ -837,6 +837,7 @@ export const WRAPPER_NAMES = new Set([
   "restartabilityRatio",
   "resumabilityRatio",
   "cancellabilityRatio",
+  "interchangeabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1600,6 +1601,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   restartabilityRatio: ["RestartabilityRatioSpec", "RestartabilityRatioResult"],
   resumabilityRatio: ["ResumabilityRatioSpec", "ResumabilityRatioResult"],
   cancellabilityRatio: ["CancellabilityRatioSpec", "CancellabilityRatioResult"],
+  interchangeabilityRatio: ["InterchangeabilityRatioSpec", "InterchangeabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

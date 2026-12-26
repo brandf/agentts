@@ -24073,6 +24073,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.820 interchangeability-ratio trap (sequence 2026-12-25be slice 6)
+
+**What.** `interchangeabilityRatio({name?, op, interchangeabilityfigures?, probe?})`
+durable named configure/query/status, exact Interchangeability ratio for interchangeabilityfigures parameters (interchangeable adapters over total adapters, with conforming adapters over those total adapters) over configured interchangeabilityfigures (interchangeabilityratio/interchangeableadapters/totaladapters/conformingadapters journaled, interchangeabilityratio exact, bad interchangeabilityfigures refused named) so an agent states a Interchangeability ratio of sixty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`interchangeability-ratio-configured` / `interchangeability-ratio-queried`
+/ `interchangeability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure interchangeabilityfigures: [660, 1000, 480] journaling
+interchangeabilityratio:0.660000|interchangeableadapters:660.000000|totaladapters:1000.000000|conformingadapters:480.000000
+and conformingtototal=0.480000; query probe 1 returns interchangeabilityratio 0.660000 exact (bad
+interchangeabilityfigures, bad probe refused; query before
+configure refused). Status reports the interchangeabilityratio/conformingtototal or
+empty. Config carries interchangeabilityfigures/result/conformingtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts interchangeability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `InterchangeabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-interchangeability-ratio.ts`, section `interchangeability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
