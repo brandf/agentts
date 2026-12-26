@@ -695,6 +695,7 @@ export const WRAPPER_NAMES = new Set([
   "daysSalesOutstanding",
   "daysInventoryOutstanding",
   "daysPayablesOutstanding",
+  "netDebtToEbitda",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1316,6 +1317,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   daysSalesOutstanding: ["DaysSalesOutstandingSpec", "DaysSalesOutstandingResult"],
   daysInventoryOutstanding: ["DaysInventoryOutstandingSpec", "DaysInventoryOutstandingResult"],
   daysPayablesOutstanding: ["DaysPayablesOutstandingSpec", "DaysPayablesOutstandingResult"],
+  netDebtToEbitda: ["NetDebtToEbitdaSpec", "NetDebtToEbitdaResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

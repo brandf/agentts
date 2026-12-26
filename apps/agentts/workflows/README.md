@@ -20523,6 +20523,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.678 net-debt-to-ebitda trap (sequence 2026-12-25ak slice 4)
+
+**What.** `netDebtToEbitda({name?, op, netdebtfigures?, probe?})`
+durable named configure/query/status, exact Net debt to ebitda for netdebtfigures parameters (debt minus cash over earnings before interest tax depreciation and amortization, with cash over that debt) over configured netdebtfigures (netdebttoebitda/debt/cash/ebitda journaled, netdebttoebitda exact, bad netdebtfigures refused named) so an agent states a Net debt to ebitda of four, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`net-debt-to-ebitda-configured` / `net-debt-to-ebitda-queried`
+/ `net-debt-to-ebitda-status`; a SIGKILL replay returns the stored result
+exactly once). Configure netdebtfigures: [600, 200, 100] journaling
+netdebttoebitda:4.000000|debt:600.000000|cash:200.000000|ebitda:100.000000
+and cashtodebt=0.333333; query probe 1 returns netdebttoebitda 4.000000 exact (bad
+netdebtfigures, bad probe refused; query before
+configure refused). Status reports the netdebttoebitda/cashtodebt or
+empty. Config carries netdebtfigures/result/cashtodebt= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts net-debt-to-ebitda list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `NetDebtToEbitdaRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-net-debt-to-ebitda.ts`, section `net-debt-to-ebitda`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
