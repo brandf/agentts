@@ -19548,6 +19548,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.639 dividend-payout trap (sequence 2026-12-25ae slice 7)
+
+**What.** `dividendPayout({name?, op, dividendpolicy?, probe?})`
+durable named configure/query/status, exact Dividend payout for dividendpolicy parameters (dividends over net income, with the retained share of net income) over configured dividendpolicy (payout/dividends/netincome/retained journaled, payout exact, bad dividendpolicy refused named) so an agent states a Dividend payout below one half, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`dividend-payout-configured` / `dividend-payout-queried`
+/ `dividend-payout-status`; a SIGKILL replay returns the stored result
+exactly once). Configure dividendpolicy: [36, 90, 54] journaling
+payout:0.400000|dividends:36.000000|netincome:90.000000|retained:54.000000
+and retainedshare=0.600000; query probe 1 returns payout 0.400000 exact (bad
+dividendpolicy, bad probe refused; query before
+configure refused). Status reports the payout/retainedshare or
+empty. Config carries dividendpolicy/result/retainedshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts dividend-payout list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DividendPayoutRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-dividend-payout.ts`, section `dividend-payout`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
