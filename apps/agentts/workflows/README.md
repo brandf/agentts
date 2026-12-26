@@ -21023,6 +21023,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.698 yield-on-earning-assets trap (sequence 2026-12-25an slice 3)
+
+**What.** `yieldOnEarningAssets({name?, op, yoeafigures?, probe?})`
+durable named configure/query/status, exact Yield on earning assets for yoeafigures parameters (interest income over average earning assets, with loans over those earning assets) over configured yoeafigures (yieldonearningassets/interestincome/earningassets/loans journaled, yieldonearningassets exact, bad yoeafigures refused named) so an agent states a Yield on earning assets of six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`yield-on-earning-assets-configured` / `yield-on-earning-assets-queried`
+/ `yield-on-earning-assets-status`; a SIGKILL replay returns the stored result
+exactly once). Configure yoeafigures: [60, 1000, 800] journaling
+yieldonearningassets:0.060000|interestincome:60.000000|earningassets:1000.000000|loans:800.000000
+and loanstoearningassets=0.800000; query probe 1 returns yieldonearningassets 0.060000 exact (bad
+yoeafigures, bad probe refused; query before
+configure refused). Status reports the yieldonearningassets/loanstoearningassets or
+empty. Config carries yoeafigures/result/loanstoearningassets= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts yield-on-earning-assets list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `YieldOnEarningAssetsRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-yield-on-earning-assets.ts`, section `yield-on-earning-assets`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

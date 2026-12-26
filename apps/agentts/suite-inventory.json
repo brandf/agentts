@@ -6334,6 +6334,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "yield-on-earning-assets",
+   "file": "tests/test-yield-on-earning-assets.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "yield-on-earning-assets trap suite (sequence 2026-12-25an slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
