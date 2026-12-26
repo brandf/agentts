@@ -23498,6 +23498,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.797 upgradability-ratio trap (sequence 2026-12-25bb slice 4)
+
+**What.** `upgradabilityRatio({name?, op, upgradabilityfigures?, probe?})`
+durable named configure/query/status, exact Upgradability ratio for upgradabilityfigures parameters (upgradable components over total components, with versioned components over those total components) over configured upgradabilityfigures (upgradabilityratio/upgradablecomponents/totalcomponents/versionedcomponents journaled, upgradabilityratio exact, bad upgradabilityfigures refused named) so an agent states a Upgradability ratio of seventy seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`upgradability-ratio-configured` / `upgradability-ratio-queried`
+/ `upgradability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure upgradabilityfigures: [770, 1000, 640] journaling
+upgradabilityratio:0.770000|upgradablecomponents:770.000000|totalcomponents:1000.000000|versionedcomponents:640.000000
+and versionedtototal=0.640000; query probe 1 returns upgradabilityratio 0.770000 exact (bad
+upgradabilityfigures, bad probe refused; query before
+configure refused). Status reports the upgradabilityratio/versionedtototal or
+empty. Config carries upgradabilityfigures/result/versionedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts upgradability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `UpgradabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-upgradability-ratio.ts`, section `upgradability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
