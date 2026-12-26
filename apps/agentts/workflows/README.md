@@ -24273,6 +24273,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.828 pausability-ratio trap (sequence 2026-12-25bf slice 7)
+
+**What.** `pausabilityRatio({name?, op, pausabilityfigures?, probe?})`
+durable named configure/query/status, exact Pausability ratio for pausabilityfigures parameters (pausable workflows over total workflows, with suspended workflows over those total workflows) over configured pausabilityfigures (pausabilityratio/pausableworkflows/totalworkflows/suspendedworkflows journaled, pausabilityratio exact, bad pausabilityfigures refused named) so an agent states a Pausability ratio of seventy one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`pausability-ratio-configured` / `pausability-ratio-queried`
+/ `pausability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure pausabilityfigures: [710, 1000, 490] journaling
+pausabilityratio:0.710000|pausableworkflows:710.000000|totalworkflows:1000.000000|suspendedworkflows:490.000000
+and suspendedtototal=0.490000; query probe 1 returns pausabilityratio 0.710000 exact (bad
+pausabilityfigures, bad probe refused; query before
+configure refused). Status reports the pausabilityratio/suspendedtototal or
+empty. Config carries pausabilityfigures/result/suspendedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts pausability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `PausabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-pausability-ratio.ts`, section `pausability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

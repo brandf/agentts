@@ -845,6 +845,7 @@ export const WRAPPER_NAMES = new Set([
   "forkabilityRatio",
   "mergeabilityRatio",
   "checkpointabilityRatio",
+  "pausabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1616,6 +1617,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   forkabilityRatio: ["ForkabilityRatioSpec", "ForkabilityRatioResult"],
   mergeabilityRatio: ["MergeabilityRatioSpec", "MergeabilityRatioResult"],
   checkpointabilityRatio: ["CheckpointabilityRatioSpec", "CheckpointabilityRatioResult"],
+  pausabilityRatio: ["PausabilityRatioSpec", "PausabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
