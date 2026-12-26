@@ -19923,6 +19923,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.654 ebitda-margin trap (sequence 2026-12-25ah slice 1)
+
+**What.** `ebitdaMargin({name?, op, ebitdafigures?, probe?})`
+durable named configure/query/status, exact Ebitda margin for ebitdafigures parameters (earnings before interest tax depreciation and amortization over revenue, with depreciation over that ebitda) over configured ebitdafigures (ebitdamargin/ebitda/revenue/depreciation journaled, ebitdamargin exact, bad ebitdafigures refused named) so an agent states an Ebitda margin of thirty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`ebitda-margin-configured` / `ebitda-margin-queried`
+/ `ebitda-margin-status`; a SIGKILL replay returns the stored result
+exactly once). Configure ebitdafigures: [60, 200, 15] journaling
+ebitdamargin:0.300000|ebitda:60.000000|revenue:200.000000|depreciation:15.000000
+and depreciationtoebitda=0.250000; query probe 1 returns ebitdamargin 0.300000 exact (bad
+ebitdafigures, bad probe refused; query before
+configure refused). Status reports the ebitdamargin/depreciationtoebitda or
+empty. Config carries ebitdafigures/result/depreciationtoebitda= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts ebitda-margin list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `EbitdaMarginRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-ebitda-margin.ts`, section `ebitda-margin`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

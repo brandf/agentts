@@ -1104,6 +1104,7 @@ function usage(): never {
   agentts fixed-charge-coverage list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (fixed-charge-coverage trap, sequence 2026-12-25ag slice 5: list a run's journaled fixed-charge-coverage records — workflows fixedChargeCoverage({name?, op, fixedfigures?, probe?}) durable named configure/query/status, exact Fixed charge coverage for fixedfigures parameters (earnings before interest and tax over fixed charges, with the lease share of fixed charges) over configured fixedfigures (fixedchargecoverage/ebit/fixedcharges/lease journaled, fixedchargecoverage exact, bad fixedfigures refused named) so an agent states a Fixed charge coverage of three, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts free-cash-flow-yield list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (free-cash-flow-yield trap, sequence 2026-12-25ag slice 6: list a run's journaled free-cash-flow-yield records — workflows freeCashFlowYield({name?, op, cashflowfigures?, probe?}) durable named configure/query/status, exact Free cash flow yield for cashflowfigures parameters (free cash flow over market capitalization, with capital expenditure over free cash flow) over configured cashflowfigures (freecashflowyield/freecashflow/marketcap/capex journaled, freecashflowyield exact, bad cashflowfigures refused named) so an agent states a Free cash flow yield of ten percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts return-on-invested-capital list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (return-on-invested-capital trap, sequence 2026-12-25ag slice 7: list a run's journaled return-on-invested-capital records — workflows returnOnInvestedCapital({name?, op, capitalfigures?, probe?}) durable named configure/query/status, exact Return on invested capital for capitalfigures parameters (net operating profit after tax over invested capital, with tax over that profit) over configured capitalfigures (returnoninvestedcapital/nopat/capital/tax journaled, returnoninvestedcapital exact, bad capitalfigures refused named) so an agent states a Return on invested capital above ten percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts ebitda-margin list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (ebitda-margin trap, sequence 2026-12-25ah slice 1: list a run's journaled ebitda-margin records — workflows ebitdaMargin({name?, op, ebitdafigures?, probe?}) durable named configure/query/status, exact Ebitda margin for ebitdafigures parameters (earnings before interest tax depreciation and amortization over revenue, with depreciation over that ebitda) over configured ebitdafigures (ebitdamargin/ebitda/revenue/depreciation journaled, ebitdamargin exact, bad ebitdafigures refused named) so an agent states an Ebitda margin of thirty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -30511,6 +30512,54 @@ async function cmdReturnOnInvestedCapital(args: string[]): Promise<number> {
   }
 }
 
+/** Ebitda margin list (sequence 2026-12-25ah slice 1):
+ * a run's journaled ebitda-margin records. Flag
+ * discipline matches lineage. */
+async function cmdEbitdaMargin(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`ebitda-margin refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listEbitdaMargin(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "ebitda-margin": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no ebitda-margin for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`ebitda-margin "${e.name}" ${e.op} ${e.ebitdaMarginStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -33940,6 +33989,8 @@ async function main(): Promise<number> {
         return await cmdFreeCashFlowYield(args);
       case "return-on-invested-capital":
         return await cmdReturnOnInvestedCapital(args);
+      case "ebitda-margin":
+        return await cmdEbitdaMargin(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":

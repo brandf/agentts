@@ -5938,6 +5938,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "ebitda-margin",
+   "file": "tests/test-ebitda-margin.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "ebitda-margin trap suite (sequence 2026-12-25ah slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
