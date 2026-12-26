@@ -24398,6 +24398,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.833 batchability-ratio trap (sequence 2026-12-25bg slice 5)
+
+**What.** `batchabilityRatio({name?, op, batchabilityfigures?, probe?})`
+durable named configure/query/status, exact Batchability ratio for batchabilityfigures parameters (batchable requests over total requests, with grouped requests over those total requests) over configured batchabilityfigures (batchabilityratio/batchablerequests/totalrequests/groupedrequests journaled, batchabilityratio exact, bad batchabilityfigures refused named) so an agent states a Batchability ratio of seventy three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`batchability-ratio-configured` / `batchability-ratio-queried`
+/ `batchability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure batchabilityfigures: [730, 1000, 510] journaling
+batchabilityratio:0.730000|batchablerequests:730.000000|totalrequests:1000.000000|groupedrequests:510.000000
+and groupedtototal=0.510000; query probe 1 returns batchabilityratio 0.730000 exact (bad
+batchabilityfigures, bad probe refused; query before
+configure refused). Status reports the batchabilityratio/groupedtototal or
+empty. Config carries batchabilityfigures/result/groupedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts batchability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `BatchabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-batchability-ratio.ts`, section `batchability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
