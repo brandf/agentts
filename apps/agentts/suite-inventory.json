@@ -6784,6 +6784,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "declination-ratio",
+   "file": "tests/test-declination-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "declination-ratio trap suite (sequence 2026-12-25au slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

@@ -22273,6 +22273,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.748 declination-ratio trap (sequence 2026-12-25au slice 4)
+
+**What.** `declinationRatio({name?, op, declinationfigures?, probe?})`
+durable named configure/query/status, exact Declination ratio for declinationfigures parameters (declined risks over submitted risks, with appetite declinations over those submitted risks) over configured declinationfigures (declinationratio/declinedrisks/submittedrisks/appetitedeclinations journaled, declinationratio exact, bad declinationfigures refused named) so an agent states a Declination ratio of fifteen percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`declination-ratio-configured` / `declination-ratio-queried`
+/ `declination-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure declinationfigures: [150, 1000, 90] journaling
+declinationratio:0.150000|declinedrisks:150.000000|submittedrisks:1000.000000|appetitedeclinations:90.000000
+and appetitetosubmitted=0.090000; query probe 1 returns declinationratio 0.150000 exact (bad
+declinationfigures, bad probe refused; query before
+configure refused). Status reports the declinationratio/appetitetosubmitted or
+empty. Config carries declinationfigures/result/appetitetosubmitted= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts declination-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DeclinationRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-declination-ratio.ts`, section `declination-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
