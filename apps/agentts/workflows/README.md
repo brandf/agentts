@@ -22548,6 +22548,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.759 training-ratio trap (sequence 2026-12-25aw slice 1)
+
+**What.** `trainingRatio({name?, op, trainingfigures?, probe?})`
+durable named configure/query/status, exact Training ratio for trainingfigures parameters (trained staff over required staff, with certified staff over those required staff) over configured trainingfigures (trainingratio/trainedstaff/requiredstaff/certifiedstaff journaled, trainingratio exact, bad trainingfigures refused named) so an agent states a Training ratio of sixty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`training-ratio-configured` / `training-ratio-queried`
+/ `training-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure trainingfigures: [640, 1000, 510] journaling
+trainingratio:0.640000|trainedstaff:640.000000|requiredstaff:1000.000000|certifiedstaff:510.000000
+and certifiedtorequired=0.510000; query probe 1 returns trainingratio 0.640000 exact (bad
+trainingfigures, bad probe refused; query before
+configure refused). Status reports the trainingratio/certifiedtorequired or
+empty. Config carries trainingfigures/result/certifiedtorequired= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts training-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `TrainingRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-training-ratio.ts`, section `training-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
