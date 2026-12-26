@@ -18848,6 +18848,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.611 kelly-criterion trap (sequence 2026-12-25aa slice 7)
+
+**What.** `kellyCriterion({name?, op, wager?, probe?})`
+durable named configure/query/status, exact Kelly criterion for wager parameters (net odds times win probability minus loss probability, over net odds, with the edge and expected log growth) over configured wager (fraction/edge/odds/probability journaled, fraction exact, bad wager refused named) so an agent states a stake fraction strictly between zero and one with positive growth, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`kelly-criterion-configured` / `kelly-criterion-queried`
+/ `kelly-criterion-status`; a SIGKILL replay returns the stored result
+exactly once). Configure wager: [0.6, 2] journaling
+fraction:0.400000|edge:0.800000|odds:2.000000|probability:0.600000
+and growth=0.148342; query probe 1 returns fraction 0.400000 exact (bad
+wager, bad probe refused; query before
+configure refused). Status reports the fraction/growth or
+empty. Config carries wager/result/growth= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts kelly-criterion list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `KellyCriterionRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-kelly-criterion.ts`, section `kelly-criterion`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
