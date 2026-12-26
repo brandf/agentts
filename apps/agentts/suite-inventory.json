@@ -5704,6 +5704,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "current-ratio",
+   "file": "tests/test-current-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "current-ratio trap suite (sequence 2026-12-25ad slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

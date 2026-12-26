@@ -19273,6 +19273,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.628 current-ratio trap (sequence 2026-12-25ad slice 3)
+
+**What.** `currentRatio({name?, op, balancesheet?, probe?})`
+durable named configure/query/status, exact Current ratio for balancesheet parameters (current assets over current liabilities, with working capital and its share of current assets) over configured balancesheet (current/workingcapital/liabilities/inventory journaled, current exact, bad balancesheet refused named) so an agent states a Current ratio of two, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`current-ratio-configured` / `current-ratio-queried`
+/ `current-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure balancesheet: [240, 120, 60] journaling
+current:2.000000|workingcapital:120.000000|liabilities:120.000000|inventory:60.000000
+and workingcapitalshare=0.500000; query probe 1 returns current 2.000000 exact (bad
+balancesheet, bad probe refused; query before
+configure refused). Status reports the current/workingcapitalshare or
+empty. Config carries balancesheet/result/workingcapitalshare= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts current-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CurrentRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-current-ratio.ts`, section `current-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
