@@ -21323,6 +21323,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.710 combined-ratio trap (sequence 2026-12-25ap slice 1)
+
+**What.** `combinedRatio({name?, op, combinedfigures?, probe?})`
+durable named configure/query/status, exact Combined ratio for combinedfigures parameters (combined claims and expense costs over earned premium, with incurred claims over that earned premium) over configured combinedfigures (combinedratio/combinedcosts/earnedpremium/incurredclaims journaled, combinedratio exact, bad combinedfigures refused named) so an agent states a Combined ratio of ninety five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`combined-ratio-configured` / `combined-ratio-queried`
+/ `combined-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure combinedfigures: [950, 1000, 650] journaling
+combinedratio:0.950000|combinedcosts:950.000000|earnedpremium:1000.000000|incurredclaims:650.000000
+and claimstopremium=0.650000; query probe 1 returns combinedratio 0.950000 exact (bad
+combinedfigures, bad probe refused; query before
+configure refused). Status reports the combinedratio/claimstopremium or
+empty. Config carries combinedfigures/result/claimstopremium= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts combined-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CombinedRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-combined-ratio.ts`, section `combined-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
