@@ -22648,6 +22648,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.763 escalation-ratio trap (sequence 2026-12-25aw slice 5)
+
+**What.** `escalationRatio({name?, op, escalationfigures?, probe?})`
+durable named configure/query/status, exact Escalation ratio for escalationfigures parameters (escalated cases over handled cases, with reviewed cases over those handled cases) over configured escalationfigures (escalationratio/escalatedcases/handledcases/reviewedcases journaled, escalationratio exact, bad escalationfigures refused named) so an agent states a Escalation ratio of nineteen percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`escalation-ratio-configured` / `escalation-ratio-queried`
+/ `escalation-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure escalationfigures: [190, 1000, 120] journaling
+escalationratio:0.190000|escalatedcases:190.000000|handledcases:1000.000000|reviewedcases:120.000000
+and reviewedtohandled=0.120000; query probe 1 returns escalationratio 0.190000 exact (bad
+escalationfigures, bad probe refused; query before
+configure refused). Status reports the escalationratio/reviewedtohandled or
+empty. Config carries escalationfigures/result/reviewedtohandled= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts escalation-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `EscalationRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-escalation-ratio.ts`, section `escalation-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
