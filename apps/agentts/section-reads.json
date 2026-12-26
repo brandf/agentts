@@ -3703,6 +3703,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-streak.ts"
     ],
+    "streamability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-streamability-ratio.ts"
+    ],
     "streaming": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-streaming.ts"
@@ -14572,6 +14576,18 @@
       "unresolved path segments: queue.json"
     ],
     "streak": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "streamability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
