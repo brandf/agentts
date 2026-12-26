@@ -21373,6 +21373,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.712 expense-ratio trap (sequence 2026-12-25ap slice 3)
+
+**What.** `expenseRatio({name?, op, expensefigures?, probe?})`
+durable named configure/query/status, exact Expense ratio for expensefigures parameters (underwriting expenses over earned premium, with commissions over that earned premium) over configured expensefigures (expenseratio/underwritingexpenses/earnedpremium/commissions journaled, expenseratio exact, bad expensefigures refused named) so an agent states a Expense ratio of thirty percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`expense-ratio-configured` / `expense-ratio-queried`
+/ `expense-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure expensefigures: [300, 1000, 120] journaling
+expenseratio:0.300000|underwritingexpenses:300.000000|earnedpremium:1000.000000|commissions:120.000000
+and commissionstopremium=0.120000; query probe 1 returns expenseratio 0.300000 exact (bad
+expensefigures, bad probe refused; query before
+configure refused). Status reports the expenseratio/commissionstopremium or
+empty. Config carries expensefigures/result/commissionstopremium= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts expense-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ExpenseRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-expense-ratio.ts`, section `expense-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

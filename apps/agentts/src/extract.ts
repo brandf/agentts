@@ -729,6 +729,7 @@ export const WRAPPER_NAMES = new Set([
   "advanceDepositRatio",
   "combinedRatio",
   "lossRatio",
+  "expenseRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1384,6 +1385,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   advanceDepositRatio: ["AdvanceDepositRatioSpec", "AdvanceDepositRatioResult"],
   combinedRatio: ["CombinedRatioSpec", "CombinedRatioResult"],
   lossRatio: ["LossRatioSpec", "LossRatioResult"],
+  expenseRatio: ["ExpenseRatioSpec", "ExpenseRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
