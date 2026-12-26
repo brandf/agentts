@@ -23398,6 +23398,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.793 configurability-ratio trap (sequence 2026-12-25ba slice 7)
+
+**What.** `configurabilityRatio({name?, op, configurabilityfigures?, probe?})`
+durable named configure/query/status, exact Configurability ratio for configurabilityfigures parameters (configurable options over total options, with documented options over those total options) over configured configurabilityfigures (configurabilityratio/configurableoptions/totaloptions/documentedoptions journaled, configurabilityratio exact, bad configurabilityfigures refused named) so an agent states a Configurability ratio of eighty three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`configurability-ratio-configured` / `configurability-ratio-queried`
+/ `configurability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure configurabilityfigures: [830, 1000, 710] journaling
+configurabilityratio:0.830000|configurableoptions:830.000000|totaloptions:1000.000000|documentedoptions:710.000000
+and documentedtototal=0.710000; query probe 1 returns configurabilityratio 0.830000 exact (bad
+configurabilityfigures, bad probe refused; query before
+configure refused). Status reports the configurabilityratio/documentedtototal or
+empty. Config carries configurabilityfigures/result/documentedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts configurability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ConfigurabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-configurability-ratio.ts`, section `configurability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

@@ -7189,6 +7189,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "configurability-ratio",
+   "file": "tests/test-configurability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "configurability-ratio trap suite (sequence 2026-12-25ba slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
