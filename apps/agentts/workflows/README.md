@@ -20623,6 +20623,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.682 profit-per-employee trap (sequence 2026-12-25al slice 1)
+
+**What.** `profitPerEmployee({name?, op, profitemployeefigures?, probe?})`
+durable named configure/query/status, exact Profit per employee for profitemployeefigures parameters (profit over employees, with sales over that profit) over configured profitemployeefigures (profitperemployee/profit/employees/sales journaled, profitperemployee exact, bad profitemployeefigures refused named) so an agent states a Profit per employee of eight, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`profit-per-employee-configured` / `profit-per-employee-queried`
+/ `profit-per-employee-status`; a SIGKILL replay returns the stored result
+exactly once). Configure profitemployeefigures: [200, 25, 1000] journaling
+profitperemployee:8.000000|profit:200.000000|employees:25.000000|sales:1000.000000
+and salestoprofit=5.000000; query probe 1 returns profitperemployee 8.000000 exact (bad
+profitemployeefigures, bad probe refused; query before
+configure refused). Status reports the profitperemployee/salestoprofit or
+empty. Config carries profitemployeefigures/result/salestoprofit= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts profit-per-employee list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ProfitPerEmployeeRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-profit-per-employee.ts`, section `profit-per-employee`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
