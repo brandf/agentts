@@ -6964,6 +6964,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "engagement-ratio",
+   "file": "tests/test-engagement-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "engagement-ratio trap suite (sequence 2026-12-25ax slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

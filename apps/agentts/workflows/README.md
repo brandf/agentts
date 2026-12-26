@@ -22773,6 +22773,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.768 engagement-ratio trap (sequence 2026-12-25ax slice 3)
+
+**What.** `engagementRatio({name?, op, engagementfigures?, probe?})`
+durable named configure/query/status, exact Engagement ratio for engagementfigures parameters (engaged staff over surveyed staff, with committed staff over those surveyed staff) over configured engagementfigures (engagementratio/engagedstaff/surveyedstaff/committedstaff journaled, engagementratio exact, bad engagementfigures refused named) so an agent states a Engagement ratio of sixty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`engagement-ratio-configured` / `engagement-ratio-queried`
+/ `engagement-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure engagementfigures: [680, 1000, 540] journaling
+engagementratio:0.680000|engagedstaff:680.000000|surveyedstaff:1000.000000|committedstaff:540.000000
+and committedtosurveyed=0.540000; query probe 1 returns engagementratio 0.680000 exact (bad
+engagementfigures, bad probe refused; query before
+configure refused). Status reports the engagementratio/committedtosurveyed or
+empty. Config carries engagementfigures/result/committedtosurveyed= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts engagement-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `EngagementRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-engagement-ratio.ts`, section `engagement-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
