@@ -7162,6 +7162,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "modularity-ratio",
+   "file": "tests/test-modularity-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "modularity-ratio trap suite (sequence 2026-12-25ba slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
