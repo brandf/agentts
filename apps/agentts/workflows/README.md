@@ -21348,6 +21348,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.711 loss-ratio trap (sequence 2026-12-25ap slice 2)
+
+**What.** `lossRatio({name?, op, lossfigures?, probe?})`
+durable named configure/query/status, exact Loss ratio for lossfigures parameters (incurred claims over earned premium, with paid claims over that earned premium) over configured lossfigures (lossratio/incurredclaims/earnedpremium/paidclaims journaled, lossratio exact, bad lossfigures refused named) so an agent states a Loss ratio of sixty five percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`loss-ratio-configured` / `loss-ratio-queried`
+/ `loss-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure lossfigures: [650, 1000, 500] journaling
+lossratio:0.650000|incurredclaims:650.000000|earnedpremium:1000.000000|paidclaims:500.000000
+and paidclaimstopremium=0.500000; query probe 1 returns lossratio 0.650000 exact (bad
+lossfigures, bad probe refused; query before
+configure refused). Status reports the lossratio/paidclaimstopremium or
+empty. Config carries lossfigures/result/paidclaimstopremium= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts loss-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LossRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-loss-ratio.ts`, section `loss-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
