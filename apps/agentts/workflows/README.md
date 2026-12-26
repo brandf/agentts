@@ -21173,6 +21173,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.704 statutory-liquidity-ratio trap (sequence 2026-12-25ao slice 2)
+
+**What.** `statutoryLiquidityRatio({name?, op, slrfigures?, probe?})`
+durable named configure/query/status, exact Statutory liquidity ratio for slrfigures parameters (liquid assets over net demand liabilities, with government securities over those liabilities) over configured slrfigures (statutoryliquidityratio/liquidassets/netdemandliabilities/govtsecurities journaled, statutoryliquidityratio exact, bad slrfigures refused named) so an agent states a Statutory liquidity ratio of eighteen percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`statutory-liquidity-ratio-configured` / `statutory-liquidity-ratio-queried`
+/ `statutory-liquidity-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure slrfigures: [180, 1000, 60] journaling
+statutoryliquidityratio:0.180000|liquidassets:180.000000|netdemandliabilities:1000.000000|govtsecurities:60.000000
+and govtsecuritiestoliabilities=0.060000; query probe 1 returns statutoryliquidityratio 0.180000 exact (bad
+slrfigures, bad probe refused; query before
+configure refused). Status reports the statutoryliquidityratio/govtsecuritiestoliabilities or
+empty. Config carries slrfigures/result/govtsecuritiestoliabilities= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts statutory-liquidity-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `StatutoryLiquidityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-statutory-liquidity-ratio.ts`, section `statutory-liquidity-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
