@@ -20473,6 +20473,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.676 days-inventory-outstanding trap (sequence 2026-12-25ak slice 2)
+
+**What.** `daysInventoryOutstanding({name?, op, diofigures?, probe?})`
+durable named configure/query/status, exact Days inventory outstanding for diofigures parameters (inventory over cost of goods sold times 365, with payables over that cost of goods sold) over configured diofigures (daysinventoryoutstanding/inventory/cogs/payables journaled, daysinventoryoutstanding exact, bad diofigures refused named) so an agent states a Days inventory outstanding above forty five, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`days-inventory-outstanding-configured` / `days-inventory-outstanding-queried`
+/ `days-inventory-outstanding-status`; a SIGKILL replay returns the stored result
+exactly once). Configure diofigures: [120, 960, 60] journaling
+daysinventoryoutstanding:45.625000|inventory:120.000000|cogs:960.000000|payables:60.000000
+and payablestocogs=0.062500; query probe 1 returns daysinventoryoutstanding 45.625000 exact (bad
+diofigures, bad probe refused; query before
+configure refused). Status reports the daysinventoryoutstanding/payablestocogs or
+empty. Config carries diofigures/result/payablestocogs= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts days-inventory-outstanding list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `DaysInventoryOutstandingRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-days-inventory-outstanding.ts`, section `days-inventory-outstanding`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
