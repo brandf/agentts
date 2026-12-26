@@ -22723,6 +22723,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.766 onboarding-ratio trap (sequence 2026-12-25ax slice 1)
+
+**What.** `onboardingRatio({name?, op, onboardingfigures?, probe?})`
+durable named configure/query/status, exact Onboarding ratio for onboardingfigures parameters (completed hires over total hires, with verified hires over those total hires) over configured onboardingfigures (onboardingratio/completedhires/totalhires/verifiedhires journaled, onboardingratio exact, bad onboardingfigures refused named) so an agent states a Onboarding ratio of seventy two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`onboarding-ratio-configured` / `onboarding-ratio-queried`
+/ `onboarding-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure onboardingfigures: [720, 1000, 610] journaling
+onboardingratio:0.720000|completedhires:720.000000|totalhires:1000.000000|verifiedhires:610.000000
+and verifiedtototal=0.610000; query probe 1 returns onboardingratio 0.720000 exact (bad
+onboardingfigures, bad probe refused; query before
+configure refused). Status reports the onboardingratio/verifiedtototal or
+empty. Config carries onboardingfigures/result/verifiedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts onboarding-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `OnboardingRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-onboarding-ratio.ts`, section `onboarding-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
