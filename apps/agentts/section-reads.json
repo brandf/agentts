@@ -1766,6 +1766,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-escalation-ratio.ts"
     ],
+    "escheatability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-escheatability-ratio.ts"
+    ],
     "escrow": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-escrow.ts"
@@ -9924,6 +9928,18 @@
       "unresolved path segments: queue.json"
     ],
     "escalation-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "escheatability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
