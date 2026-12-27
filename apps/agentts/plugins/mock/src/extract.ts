@@ -936,6 +936,7 @@ export const WRAPPER_NAMES = new Set([
   "diffabilityRatio",
   "patchabilityRatio",
   "revertabilityRatio",
+  "serializabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1798,6 +1799,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   diffabilityRatio: ["DiffabilityRatioSpec", "DiffabilityRatioResult"],
   patchabilityRatio: ["PatchabilityRatioSpec", "PatchabilityRatioResult"],
   revertabilityRatio: ["RevertabilityRatioSpec", "RevertabilityRatioResult"],
+  serializabilityRatio: ["SerializabilityRatioSpec", "SerializabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

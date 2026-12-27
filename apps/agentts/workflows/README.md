@@ -26548,6 +26548,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.919 serializability-ratio trap (sequence 2026-12-25bs slice 7)
+
+**What.** `serializabilityRatio({name?, op, serializabilityfigures?, probe?})`
+durable named configure/query/status, exact Serializability ratio for serializabilityfigures parameters (serializable items over total items, with serialized items over those total items) over configured serializabilityfigures (serializabilityratio/serializableitems/totalitems/serializeditems journaled, serializabilityratio exact, bad serializabilityfigures refused named) so an agent states a Serializability ratio of ninety percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`serializability-ratio-configured` / `serializability-ratio-queried`
+/ `serializability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure serializabilityfigures: [900, 1000, 600] journaling
+serializabilityratio:0.900000|serializableitems:900.000000|totalitems:1000.000000|serializeditems:600.000000
+and serializedtototal=0.600000; query probe 1 returns serializabilityratio 0.900000 exact (bad
+serializabilityfigures, bad probe refused; query before
+configure refused). Status reports the serializabilityratio/serializedtototal or
+empty. Config carries serializabilityfigures/result/serializedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts serializability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `SerializabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-serializability-ratio.ts`, section `serializability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
