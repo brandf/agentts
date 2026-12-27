@@ -1484,6 +1484,7 @@ function usage(): never {
   agentts vestability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (vestability-ratio trap, sequence 2026-12-25ci slice 7: list a run's journaled vestability-ratio records — workflows vestabilityRatio({name?, op, vestabilityfigures?, probe?}) durable named configure/query/status, exact Vestability ratio for vestabilityfigures parameters (vestable items over total items, with vested items over those total items) over configured vestabilityfigures (vestabilityratio/vestableitems/totalitems/vesteditems journaled, vestabilityratio exact, bad vestabilityfigures refused named) so an agent states a Vestability ratio of sixty nine percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts lapsability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (lapsability-ratio trap, sequence 2026-12-25cj slice 1: list a run's journaled lapsability-ratio records — workflows lapsabilityRatio({name?, op, lapsabilityfigures?, probe?}) durable named configure/query/status, exact Lapsability ratio for lapsabilityfigures parameters (lapsable items over total items, with lapsed items over those total items) over configured lapsabilityfigures (lapsabilityratio/lapsableitems/totalitems/lapseditems journaled, lapsabilityratio exact, bad lapsabilityfigures refused named) so an agent states a Lapsability ratio of sixty two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts expirability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (expirability-ratio trap, sequence 2026-12-25cj slice 2: list a run's journaled expirability-ratio records — workflows expirabilityRatio({name?, op, expirabilityfigures?, probe?}) durable named configure/query/status, exact Expirability ratio for expirabilityfigures parameters (expirable items over total items, with expired items over those total items) over configured expirabilityfigures (expirabilityratio/expirableitems/totalitems/expireditems journaled, expirabilityratio exact, bad expirabilityfigures refused named) so an agent states a Expirability ratio of seventy eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
+  agentts reinstatability-ratio list <runId> [--name NAME] [--json] [--namespace NAME] [--state-dir DIR] (reinstatability-ratio trap, sequence 2026-12-25cj slice 3: list a run's journaled reinstatability-ratio records — workflows reinstatabilityRatio({name?, op, reinstatabilityfigures?, probe?}) durable named configure/query/status, exact Reinstatability ratio for reinstatabilityfigures parameters (reinstatable items over total items, with reinstated items over those total items) over configured reinstatabilityfigures (reinstatabilityratio/reinstatableitems/totalitems/reinstateditems journaled, reinstatabilityratio exact, bad reinstatabilityfigures refused named) so an agent states a Reinstatability ratio of fifty four percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named)
   agentts feedback give <runId> --rating N [--comment C] [--by NAME] [--namespace NAME] [--state-dir DIR] (feedback trap, PM 2026-12-23c slice 6: answer a run parked at feedback({output, prompt?, minRating?, maxRating?}) — rating validated against the declared scale before anything queues, wrong rating refused named run stays held, then queue run resumes it with the rating/comment journaled against the output hash)
   agentts feedback list <runId> [--json] [--namespace NAME] [--state-dir DIR] (pending + recorded feedback for a run, from its journal)
   (--namespace NAME on any verb — or $AGENTTS_NAMESPACE — operates inside that namespace: runs/artifacts/store/environments/rules/schedules/assets/inbox/search are scoped to it, queue run drives only its runs, and another namespace's runId answers exactly like an unknown runId — no cross-see, no cross-cancel. Children/forks/replays/continue-as-new/triggered runs inherit the namespace; concurrency groups + idempotency keys are per-namespace; runIds stay globally unique. A namespace registered with a token additionally requires --namespace-token TOKEN or $AGENTTS_NAMESPACE_TOKEN on every verb operating in it — missing/wrong refused named; a tokenless namespace needs none, exactly as before)
@@ -49131,6 +49132,54 @@ async function cmdExpirabilityRatio(args: string[]): Promise<number> {
   }
 }
 
+/** Reinstatability ratio list (sequence 2026-12-25cj slice 3):
+ * a run's journaled reinstatability-ratio records. Flag
+ * discipline matches lineage. */
+async function cmdReinstatabilityRatio(args: string[]): Promise<number> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const refuse = (msg: string): number => {
+    console.error(`reinstatability-ratio refused: ${msg} — nothing listed`);
+    return 1;
+  };
+  if (sub !== "list") {
+    return refuse(`unknown subcommand ${JSON.stringify(sub ?? "")} — use list`);
+  }
+  const known = new Set(["--name", "--json", "--state-dir", "--namespace", "--namespace-token", "--adapter", "--gates", "--clock"]);
+  const seen = new Set<string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a.startsWith("--")) {
+      if (!known.has(a)) return refuse(`unknown flag ${JSON.stringify(a)} — use --name/--json/--namespace/--state-dir`);
+      if (seen.has(a)) return refuse(`${a} given twice — give it once`);
+      seen.add(a);
+      if (a !== "--json") {
+        if (rest[i + 1] === undefined) return refuse(`${a} needs a value`);
+        i++;
+      }
+    } else positional.push(a);
+  }
+  if (positional.length !== 1) return refuse(`list needs exactly one runId`);
+  const runId = positional[0];
+  try {
+    const host = await makeHost(args);
+    const entries = host.listReinstatabilityRatio(
+      runId, seen.has("--name") ? flag(args, "--name")! : undefined);
+    if (seen.has("--json")) {
+      console.log(JSON.stringify({ runId, "reinstatability-ratio": entries }, null, 2));
+    } else if (!entries.length) {
+      console.log(`no reinstatability-ratio for run ${runId}`);
+    } else {
+      for (const e of entries) console.log(`reinstatability-ratio "${e.name}" ${e.op} ${e.reinstatabilityRatioStatus} key=${e.key} total=${e.total} count=${e.count} changed=${e.changed}`);
+    }
+    return 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+}
+
 /** Feedback trap verbs (PM 2026-12-23c slice 6): give a
  * human rating/comment to a run parked at feedback(), list
  * pending + recorded feedback from the run journal. Flag
@@ -53320,6 +53369,8 @@ async function main(): Promise<number> {
         return await cmdLapsabilityRatio(args);
       case "expirability-ratio":
         return await cmdExpirabilityRatio(args);
+      case "reinstatability-ratio":
+        return await cmdReinstatabilityRatio(args);
       case "feedback":
         return await cmdFeedback(args);
       case "fork":
