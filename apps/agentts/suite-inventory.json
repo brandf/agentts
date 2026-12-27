@@ -7828,6 +7828,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "taggability-ratio",
+   "file": "tests/test-taggability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "taggability-ratio trap suite (sequence 2026-12-25bl slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

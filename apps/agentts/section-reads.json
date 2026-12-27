@@ -3890,6 +3890,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-tabu-search.ts"
     ],
+    "taggability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-taggability-ratio.ts"
+    ],
     "tajima-d": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-tajima-d.ts"
@@ -15250,6 +15254,18 @@
       "unresolved path segments: queue.json"
     ],
     "tabu-search": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "taggability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
