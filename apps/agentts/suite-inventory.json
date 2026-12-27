@@ -8251,6 +8251,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "migratability-ratio",
+   "file": "tests/test-migratability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "migratability-ratio trap suite (sequence 2026-12-25br slice 6)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
