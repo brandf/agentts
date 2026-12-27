@@ -8548,6 +8548,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "optimizability-ratio",
+   "file": "tests/test-optimizability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "optimizability-ratio trap suite (sequence 2026-12-25bw slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
