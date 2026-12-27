@@ -1618,6 +1618,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-eval-harness.ts"
     ],
+    "expandability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-expandability-ratio.ts"
+    ],
     "expected-calibration-error": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-expected-calibration-error.ts"
@@ -8997,6 +9001,18 @@
       "dynamic read arg: workflowPath",
       "unresolved const path: file = cost-actuals.jsonl",
       "unresolved const path: p = counter.txt",
+      "unresolved path segments: queue.json"
+    ],
+    "expandability-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
       "unresolved path segments: queue.json"
     ],
     "expected-calibration-error": [

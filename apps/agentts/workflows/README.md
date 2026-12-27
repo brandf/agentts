@@ -25398,6 +25398,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.873 expandability-ratio trap (sequence 2026-12-25bm slice 3)
+
+**What.** `expandabilityRatio({name?, op, expandabilityfigures?, probe?})`
+durable named configure/query/status, exact Expandability ratio for expandabilityfigures parameters (expandable panels over total panels, with expanded panels over those total panels) over configured expandabilityfigures (expandabilityratio/expandablepanels/totalpanels/expandedpanels journaled, expandabilityratio exact, bad expandabilityfigures refused named) so an agent states a Expandability ratio of seventy two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`expandability-ratio-configured` / `expandability-ratio-queried`
+/ `expandability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure expandabilityfigures: [720, 1000, 460] journaling
+expandabilityratio:0.720000|expandablepanels:720.000000|totalpanels:1000.000000|expandedpanels:460.000000
+and expandedtototal=0.460000; query probe 1 returns expandabilityratio 0.720000 exact (bad
+expandabilityfigures, bad probe refused; query before
+configure refused). Status reports the expandabilityratio/expandedtototal or
+empty. Config carries expandabilityfigures/result/expandedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts expandability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `ExpandabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-expandability-ratio.ts`, section `expandability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
