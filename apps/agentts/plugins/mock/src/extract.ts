@@ -974,6 +974,7 @@ export const WRAPPER_NAMES = new Set([
   "samplabilityRatio",
   "tokenizabilityRatio",
   "promptabilityRatio",
+  "groundabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1874,6 +1875,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   samplabilityRatio: ["SamplabilityRatioSpec", "SamplabilityRatioResult"],
   tokenizabilityRatio: ["TokenizabilityRatioSpec", "TokenizabilityRatioResult"],
   promptabilityRatio: ["PromptabilityRatioSpec", "PromptabilityRatioResult"],
+  groundabilityRatio: ["GroundabilityRatioSpec", "GroundabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):
