@@ -339,6 +339,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-book-value-per-share.ts"
     ],
+    "bookmarkability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-bookmarkability-ratio.ts"
+    ],
     "bootstrap-richness": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-bootstrap-richness.ts"
@@ -5245,6 +5249,18 @@
       "unresolved path segments: queue.json"
     ],
     "book-value-per-share": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "bookmarkability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
