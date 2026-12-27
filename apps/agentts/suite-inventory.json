@@ -9295,6 +9295,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "terminability-ratio",
+   "file": "tests/test-terminability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "terminability-ratio trap suite (sequence 2026-12-25ci slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
