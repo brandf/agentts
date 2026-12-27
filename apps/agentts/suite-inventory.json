@@ -8386,6 +8386,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "enumerability-ratio",
+   "file": "tests/test-enumerability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "enumerability-ratio trap suite (sequence 2026-12-25bt slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
