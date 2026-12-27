@@ -8008,6 +8008,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "pressability-ratio",
+   "file": "tests/test-pressability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "pressability-ratio trap suite (sequence 2026-12-25bn slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
