@@ -28298,6 +28298,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.989 indemnifiability-ratio trap (sequence 2026-12-25cc slice 7)
+
+**What.** `indemnifiabilityRatio({name?, op, indemnifiabilityfigures?, probe?})`
+durable named configure/query/status, exact Indemnifiability ratio for indemnifiabilityfigures parameters (indemnifiable items over total items, with indemnified items over those total items) over configured indemnifiabilityfigures (indemnifiabilityratio/indemnifiableitems/totalitems/indemnifieditems journaled, indemnifiabilityratio exact, bad indemnifiabilityfigures refused named) so an agent states a Indemnifiability ratio of sixty seven percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`indemnifiability-ratio-configured` / `indemnifiability-ratio-queried`
+/ `indemnifiability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure indemnifiabilityfigures: [670, 1000, 390] journaling
+indemnifiabilityratio:0.670000|indemnifiableitems:670.000000|totalitems:1000.000000|indemnifieditems:390.000000
+and indemnifiedtototal=0.390000; query probe 1 returns indemnifiabilityratio 0.670000 exact (bad
+indemnifiabilityfigures, bad probe refused; query before
+configure refused). Status reports the indemnifiabilityratio/indemnifiedtototal or
+empty. Config carries indemnifiabilityfigures/result/indemnifiedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts indemnifiability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `IndemnifiabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-indemnifiability-ratio.ts`, section `indemnifiability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
