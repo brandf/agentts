@@ -1177,6 +1177,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-compatibility-ratio.ts"
     ],
+    "compilability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-compilability-ratio.ts"
+    ],
     "completeness-score": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-completeness-score.ts"
@@ -7944,6 +7948,18 @@
       "unresolved path segments: queue.json"
     ],
     "compatibility-ratio": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "compilability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
