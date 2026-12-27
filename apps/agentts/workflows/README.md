@@ -25823,6 +25823,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.890 minimizability-ratio trap (sequence 2026-12-25bo slice 6)
+
+**What.** `minimizabilityRatio({name?, op, minimizabilityfigures?, probe?})`
+durable named configure/query/status, exact Minimizability ratio for minimizabilityfigures parameters (minimizable windows over total windows, with minimized windows over those total windows) over configured minimizabilityfigures (minimizabilityratio/minimizablewindows/totalwindows/minimizedwindows journaled, minimizabilityratio exact, bad minimizabilityfigures refused named) so an agent states a Minimizability ratio of ninety three percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`minimizability-ratio-configured` / `minimizability-ratio-queried`
+/ `minimizability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure minimizabilityfigures: [930, 1000, 760] journaling
+minimizabilityratio:0.930000|minimizablewindows:930.000000|totalwindows:1000.000000|minimizedwindows:760.000000
+and minimizedtototal=0.760000; query probe 1 returns minimizabilityratio 0.930000 exact (bad
+minimizabilityfigures, bad probe refused; query before
+configure refused). Status reports the minimizabilityratio/minimizedtototal or
+empty. Config carries minimizabilityfigures/result/minimizedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts minimizability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MinimizabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-minimizability-ratio.ts`, section `minimizability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
