@@ -27648,6 +27648,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.963 legibility-ratio trap (sequence 2026-12-25bz slice 2)
+
+**What.** `legibilityRatio({name?, op, legibilityfigures?, probe?})`
+durable named configure/query/status, exact Legibility ratio for legibilityfigures parameters (legible items over total items, with read items over those total items) over configured legibilityfigures (legibilityratio/legibleitems/totalitems/readitems journaled, legibilityratio exact, bad legibilityfigures refused named) so an agent states a Legibility ratio of seventy six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`legibility-ratio-configured` / `legibility-ratio-queried`
+/ `legibility-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure legibilityfigures: [760, 1000, 480] journaling
+legibilityratio:0.760000|legibleitems:760.000000|totalitems:1000.000000|readitems:480.000000
+and readtototal=0.480000; query probe 1 returns legibilityratio 0.760000 exact (bad
+legibilityfigures, bad probe refused; query before
+configure refused). Status reports the legibilityratio/readtototal or
+empty. Config carries legibilityfigures/result/readtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts legibility-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `LegibilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-legibility-ratio.ts`, section `legibility-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
