@@ -28823,6 +28823,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1010 underwritability-ratio trap (sequence 2026-12-25cf slice 7)
+
+**What.** `underwritabilityRatio({name?, op, underwritabilityfigures?, probe?})`
+durable named configure/query/status, exact Underwritability ratio for underwritabilityfigures parameters (underwritable items over total items, with underwritten items over those total items) over configured underwritabilityfigures (underwritabilityratio/underwritableitems/totalitems/underwrittenitems journaled, underwritabilityratio exact, bad underwritabilityfigures refused named) so an agent states a Underwritability ratio of sixty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`underwritability-ratio-configured` / `underwritability-ratio-queried`
+/ `underwritability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure underwritabilityfigures: [660, 1000, 330] journaling
+underwritabilityratio:0.660000|underwritableitems:660.000000|totalitems:1000.000000|underwrittenitems:330.000000
+and underwrittentototal=0.330000; query probe 1 returns underwritabilityratio 0.660000 exact (bad
+underwritabilityfigures, bad probe refused; query before
+configure refused). Status reports the underwritabilityratio/underwrittentototal or
+empty. Config carries underwritabilityfigures/result/underwrittentototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts underwritability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `UnderwritabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-underwritability-ratio.ts`, section `underwritability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
