@@ -27598,6 +27598,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.961 transferability-ratio trap (sequence 2026-12-25by slice 7)
+
+**What.** `transferabilityRatio({name?, op, transferabilityfigures?, probe?})`
+durable named configure/query/status, exact Transferability ratio for transferabilityfigures parameters (transferable items over total items, with transferred items over those total items) over configured transferabilityfigures (transferabilityratio/transferableitems/totalitems/transferreditems journaled, transferabilityratio exact, bad transferabilityfigures refused named) so an agent states a Transferability ratio of sixty six percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`transferability-ratio-configured` / `transferability-ratio-queried`
+/ `transferability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure transferabilityfigures: [660, 1000, 370] journaling
+transferabilityratio:0.660000|transferableitems:660.000000|totalitems:1000.000000|transferreditems:370.000000
+and transferredtototal=0.370000; query probe 1 returns transferabilityratio 0.660000 exact (bad
+transferabilityfigures, bad probe refused; query before
+configure refused). Status reports the transferabilityratio/transferredtototal or
+empty. Config carries transferabilityfigures/result/transferredtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts transferability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `TransferabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-transferability-ratio.ts`, section `transferability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

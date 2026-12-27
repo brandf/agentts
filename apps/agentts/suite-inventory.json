@@ -8701,6 +8701,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "transferability-ratio",
+   "file": "tests/test-transferability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "transferability-ratio trap suite (sequence 2026-12-25by slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
