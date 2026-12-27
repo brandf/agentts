@@ -9484,6 +9484,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "clearability-ratio",
+   "file": "tests/test-clearability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "clearability-ratio trap suite (sequence 2026-12-25cl slice 3)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
