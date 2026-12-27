@@ -983,6 +983,7 @@ export const WRAPPER_NAMES = new Set([
   "legibilityRatio",
   "contestabilityRatio",
   "appealabilityRatio",
+  "overridabilityRatio",
 ]);
 
 /** Fixed (input, output) type names per wrapper, from the agentts module. */
@@ -1892,6 +1893,7 @@ export const FIXED_WRAPPER_TYPES: Record<string, [string, string]> = {
   legibilityRatio: ["LegibilityRatioSpec", "LegibilityRatioResult"],
   contestabilityRatio: ["ContestabilityRatioSpec", "ContestabilityRatioResult"],
   appealabilityRatio: ["AppealabilityRatioSpec", "AppealabilityRatioResult"],
+  overridabilityRatio: ["OverridabilityRatioSpec", "OverridabilityRatioResult"],
 };
 
 /** Workflow-ref literal (next-slices 2026-12-23 slice 7):

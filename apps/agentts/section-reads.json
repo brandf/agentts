@@ -3184,6 +3184,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-overlap-coefficient.ts"
     ],
+    "overridability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-overridability-ratio.ts"
+    ],
     "pabak": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-pabak.ts"
@@ -13565,6 +13569,18 @@
       "unresolved read arg: this.tickStatePath()"
     ],
     "overlap-coefficient": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "overridability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",

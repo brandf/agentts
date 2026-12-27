@@ -27723,6 +27723,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.966 overridability-ratio trap (sequence 2026-12-25bz slice 5)
+
+**What.** `overridabilityRatio({name?, op, overridabilityfigures?, probe?})`
+durable named configure/query/status, exact Overridability ratio for overridabilityfigures parameters (overridable items over total items, with overridden items over those total items) over configured overridabilityfigures (overridabilityratio/overridableitems/totalitems/overriddenitems journaled, overridabilityratio exact, bad overridabilityfigures refused named) so an agent states a Overridability ratio of seventy one percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`overridability-ratio-configured` / `overridability-ratio-queried`
+/ `overridability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure overridabilityfigures: [710, 1000, 430] journaling
+overridabilityratio:0.710000|overridableitems:710.000000|totalitems:1000.000000|overriddenitems:430.000000
+and overriddentototal=0.430000; query probe 1 returns overridabilityratio 0.710000 exact (bad
+overridabilityfigures, bad probe refused; query before
+configure refused). Status reports the overridabilityratio/overriddentototal or
+empty. Config carries overridabilityfigures/result/overriddentototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts overridability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `OverridabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-overridability-ratio.ts`, section `overridability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
