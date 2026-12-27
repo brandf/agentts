@@ -28998,6 +28998,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.1017 guaranteeability-ratio trap (sequence 2026-12-25cg slice 7)
+
+**What.** `guaranteeabilityRatio({name?, op, guaranteeabilityfigures?, probe?})`
+durable named configure/query/status, exact Guaranteeability ratio for guaranteeabilityfigures parameters (guaranteeable items over total items, with guaranteed items over those total items) over configured guaranteeabilityfigures (guaranteeabilityratio/guaranteeableitems/totalitems/guaranteeditems journaled, guaranteeabilityratio exact, bad guaranteeabilityfigures refused named) so an agent states a Guaranteeability ratio of ninety two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`guaranteeability-ratio-configured` / `guaranteeability-ratio-queried`
+/ `guaranteeability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure guaranteeabilityfigures: [920, 1000, 660] journaling
+guaranteeabilityratio:0.920000|guaranteeableitems:920.000000|totalitems:1000.000000|guaranteeditems:660.000000
+and guaranteedtototal=0.660000; query probe 1 returns guaranteeabilityratio 0.920000 exact (bad
+guaranteeabilityfigures, bad probe refused; query before
+configure refused). Status reports the guaranteeabilityratio/guaranteedtototal or
+empty. Config carries guaranteeabilityfigures/result/guaranteedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts guaranteeability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `GuaranteeabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-guaranteeability-ratio.ts`, section `guaranteeability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,

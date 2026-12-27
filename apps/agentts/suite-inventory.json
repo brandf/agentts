@@ -9205,6 +9205,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "guaranteeability-ratio",
+   "file": "tests/test-guaranteeability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "guaranteeability-ratio trap suite (sequence 2026-12-25cg slice 7)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
