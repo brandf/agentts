@@ -979,6 +979,7 @@ import {
   resolveRevocabilityRatioTrap,
   resolveAttestabilityRatioTrap,
   resolveVetoabilityRatioTrap,
+  resolveRatifiabilityRatioTrap,
   validateAssertionAnswer,
   lineageAncestors,
   lineageDescendants,
@@ -30196,6 +30197,30 @@ export class Host {
       }));
   }
 
+  /** Queryable ratifiability-ratio (sequence 2026-12-25cb slice 1):
+   * journaled ratifiability-ratio-configured, ratifiability-ratio-queried, ratifiability-ratio-status records, optionally filtered by name. */
+  listRatifiabilityRatio(runId: string, name?: string): any[] {
+    if (this.runNamespace(runId) !== this.namespace) {
+      throw new HostRefusalError(`ratifiability-ratio refused: no run ${runId} in namespace "${this.namespace}"`);
+    }
+    const events = this.journal(runId);
+    if (!events.length && !this.latestQueueEntry(this.readQueue(), runId)) {
+      throw new HostRefusalError(`ratifiability-ratio refused: no run ${runId} — nothing to list`);
+    }
+    return events
+      .filter((e) => ["ratifiability-ratio-configured", "ratifiability-ratio-queried", "ratifiability-ratio-status"].includes(e.event) &&
+        (name === undefined || e.name === name))
+      .map((e) => ({
+        status: e.event, name: e.name, runId,
+        op: e.op ?? null,
+        ratifiabilityRatioStatus: e.status ?? null,
+        key: e.key ?? null,
+        total: e.total ?? null,
+        count: e.count ?? null,
+        changed: e.changed ?? null,
+      }));
+  }
+
   /** State of another run for dependency-wait (PM
    * 2026-12-23e slice 6): the latest queue entry's
    * status when the run is in this namespace, settled
@@ -37709,6 +37734,11 @@ export class Host {
         // Vetoability ratio trap (sequence 2026-12-25ca slice 7):
         // host-owned, journaled (src/agent-traps.ts).
         return resolveVetoabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
+      }
+      case "ratifiabilityRatio": {
+        // Ratifiability ratio trap (sequence 2026-12-25cb slice 1):
+        // host-owned, journaled (src/agent-traps.ts).
+        return resolveRatifiabilityRatioTrap(this.agentTrapHost(), runId, trapId, arg);
       }
       case "gate": {
         // A delivered answer (host queue) wins over the adapter: the

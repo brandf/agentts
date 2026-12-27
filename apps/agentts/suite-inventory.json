@@ -8836,6 +8836,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "ratifiability-ratio",
+   "file": "tests/test-ratifiability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "ratifiability-ratio trap suite (sequence 2026-12-25cb slice 1)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,
