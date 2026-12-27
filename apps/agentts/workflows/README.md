@@ -25373,6 +25373,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.872 collapsibility-ratio trap (sequence 2026-12-25bm slice 2)
+
+**What.** `collapsibilityRatio({name?, op, collapsibilityfigures?, probe?})`
+durable named configure/query/status, exact Collapsibility ratio for collapsibilityfigures parameters (collapsible sections over total sections, with collapsed sections over those total sections) over configured collapsibilityfigures (collapsibilityratio/collapsiblesections/totalsections/collapsedsections journaled, collapsibilityratio exact, bad collapsibilityfigures refused named) so an agent states a Collapsibility ratio of sixty eight percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`collapsibility-ratio-configured` / `collapsibility-ratio-queried`
+/ `collapsibility-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure collapsibilityfigures: [680, 1000, 430] journaling
+collapsibilityratio:0.680000|collapsiblesections:680.000000|totalsections:1000.000000|collapsedsections:430.000000
+and collapsedtototal=0.430000; query probe 1 returns collapsibilityratio 0.680000 exact (bad
+collapsibilityfigures, bad probe refused; query before
+configure refused). Status reports the collapsibilityratio/collapsedtototal or
+empty. Config carries collapsibilityfigures/result/collapsedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts collapsibility-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `CollapsibilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-collapsibility-ratio.ts`, section `collapsibility-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
