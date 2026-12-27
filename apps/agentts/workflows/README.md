@@ -26148,6 +26148,31 @@ named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
 leg; CLI cross-process).
 
 
+### 1.903 movability-ratio trap (sequence 2026-12-25bq slice 5)
+
+**What.** `movabilityRatio({name?, op, movabilityfigures?, probe?})`
+durable named configure/query/status, exact Movability ratio for movabilityfigures parameters (movable items over total items, with moved items over those total items) over configured movabilityfigures (movabilityratio/movableitems/totalitems/moveditems journaled, movabilityratio exact, bad movabilityfigures refused named) so an agent states a Movability ratio of seventy two percent, reproducibly with journaled result values, reconfigure / query-before-configure refused named per name per run,
+host-owned and journaled (`movability-ratio-configured` / `movability-ratio-queried`
+/ `movability-ratio-status`; a SIGKILL replay returns the stored result
+exactly once). Configure movabilityfigures: [720, 1000, 490] journaling
+movabilityratio:0.720000|movableitems:720.000000|totalitems:1000.000000|moveditems:490.000000
+and movedtototal=0.490000; query probe 1 returns movabilityratio 0.720000 exact (bad
+movabilityfigures, bad probe refused; query before
+configure refused). Status reports the movabilityratio/movedtototal or
+empty. Config carries movabilityfigures/result/movedtototal= entries, query
+history carries query=probeP:label:value entries. Result: `{name, op,
+status, key, value, items, total, count, changed, config,
+computations}`. Queryable with `agentts movability-ratio list <runId> [--name
+NAME] [--json]`; timeline plain words. Bad op/fields, the named refusals
+above, fields on the wrong op, secret-named name/field, unknown fields,
+and direct-trap garbage refuse named `MovabilityRatioRefusal`. Host-owned: the
+mock adapter behaves identically.
+
+**State.** Tested (`tests/test-movability-ratio.ts`, section `movability-ratio`: exact, refused
+named, hostile + direct refusals, SIGKILL cross-shift exactly-once, mock
+leg; CLI cross-process).
+
+
 ## 2. Versioning and pinning
 
 **There is no version number on any library file.** No semver,
