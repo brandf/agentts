@@ -7918,6 +7918,15 @@
    "alwaysRun": false
   },
   {
+   "slug": "resizability-ratio",
+   "file": "tests/test-resizability-ratio.ts",
+   "tier": 1,
+   "estSeconds": 120,
+   "label": "resizability-ratio trap suite (sequence 2026-12-25bm slice 4)",
+   "area": "core-plugin",
+   "alwaysRun": false
+  },
+  {
    "slug": "bra118",
    "tier": 1,
    "estSeconds": 13,

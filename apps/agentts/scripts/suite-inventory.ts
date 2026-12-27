@@ -1009,6 +1009,7 @@ const FILE_AREA_EXACT: Record<string, string[]> = {
   "apps/agentts/tests/workflows/workflow-highlightability-ratio.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-collapsibility-ratio.ts": ["core-plugin"],
   "apps/agentts/tests/workflows/workflow-expandability-ratio.ts": ["core-plugin"],
+  "apps/agentts/tests/workflows/workflow-resizability-ratio.ts": ["core-plugin"],
   "apps/agentts/src/admittance.ts": ["scheduler"],
   "apps/agentts/src/agentts.ts": ["core-plugin"],
   "apps/agentts/src/branch-worker.ts": ["core-plugin"],

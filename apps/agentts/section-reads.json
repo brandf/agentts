@@ -3425,6 +3425,10 @@
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-reservoir.ts"
     ],
+    "resizability-ratio": [
+      "apps/agentts/src/cli.ts",
+      "apps/agentts/tests/test-resizability-ratio.ts"
+    ],
     "resolution-ratio": [
       "apps/agentts/src/cli.ts",
       "apps/agentts/tests/test-resolution-ratio.ts"
@@ -13935,6 +13939,18 @@
       "unresolved path segments: queue.json"
     ],
     "reservoir": [
+      "dynamic read arg: c",
+      "dynamic read arg: dir",
+      "dynamic read arg: inputFile",
+      "dynamic read arg: instructionFile",
+      "dynamic read arg: mapFile",
+      "dynamic read arg: p",
+      "dynamic read arg: payloadFile",
+      "dynamic read arg: workflowPath",
+      "unresolved const path: file = cost-actuals.jsonl",
+      "unresolved path segments: queue.json"
+    ],
+    "resizability-ratio": [
       "dynamic read arg: c",
       "dynamic read arg: dir",
       "dynamic read arg: inputFile",
